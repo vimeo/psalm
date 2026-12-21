@@ -1171,23 +1171,7 @@ final class IssueBuffer
 
         Perf\Collector::step('report_files');
 
-        foreach ($project_analyzer->generated_report_options as $report_options) {
-            if (!$report_options->output_path) {
-                throw new UnexpectedValueException('Output path should not be null here');
-            }
-
-            $folder = dirname($report_options->output_path);
-            if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
-                throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
-            }
-            $report_file = fopen($report_options->output_path, 'wb');
-            if ($report_file === false) {
-                // fopen() warned about it, as file_put_contents() did
-                continue;
-            }
-            self::writeReport(self::getReport($issues_data, $report_options, $type_coverage), $report_file);
-            fclose($report_file);
-        }
+        self::writeReportFiles($issues_data, $project_analyzer->generated_report_options, $type_coverage);
 
         Perf\Collector::step('summary');
 
@@ -1552,6 +1536,35 @@ final class IssueBuffer
         array $mixed_counts = [0, 0],
     ): string {
         return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array<ReportOptions> $generated_report_options
+     * @param array{int, int} $mixed_counts
+     */
+    private static function writeReportFiles(
+        array $issues_data,
+        array $generated_report_options,
+        array $mixed_counts,
+    ): void {
+        foreach ($generated_report_options as $report_options) {
+            if (!$report_options->output_path) {
+                throw new UnexpectedValueException('Output path should not be null here');
+            }
+
+            $folder = dirname($report_options->output_path);
+            if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
+                throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
+            }
+            $report_file = fopen($report_options->output_path, 'wb');
+            if ($report_file === false) {
+                // fopen() warned about it, as file_put_contents() did
+                continue;
+            }
+            self::writeReport(self::getReport($issues_data, $report_options, $mixed_counts), $report_file);
+            fclose($report_file);
+        }
     }
 
     /**
