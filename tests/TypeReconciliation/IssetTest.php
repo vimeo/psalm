@@ -5933,6 +5933,26 @@ final class IssetTest extends TestCase
                     PHP,
                 'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16',
             ],
+            'issetOfAKeyWithAQuoteThatAShapeAlwaysHasIsRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{"it's": int} $a */
+                    function f(array $a): void {
+                        if (isset($a["it's"])) {
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'issetOfAKeyWithABackslashThatAShapeAlwaysHasIsRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = ['App\Foo' => 1];
+                    if (isset($a['App\Foo'])) {
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition',
+            ],
             'comparisonOfACoalesceOfAnItemThatIsAlwaysSetWithADefaultItCannotBeIsRedundant' => [
                 'code' => '<?php
                     /** @param array{k: int} $a */
