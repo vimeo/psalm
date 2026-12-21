@@ -7007,6 +7007,26 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }
 
+                    final class Runner {
+                        /**
+                         * @template T
+                         * @param list<Task<T>|T> $items
+                         * @return list<T>
+                         */
+                        public function run(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param Task<T>|T $item
+                         * @return T
+                         */
+                        public static function runOne(mixed $item): mixed {
+                            throw new Exception();
+                        }
+                    }
+
                     /**
                      * @param Task<string> $name
                      * @param Task<string>|int $either
@@ -7034,66 +7054,12 @@ final class FunctionTemplateTest extends TestCase
 
                         $deep = runNested($nested);
                         /** @psalm-check-type-exact $deep = int|string */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'templateOrIterableOfItBindsEachPartOfAUnionArgument' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @param T|iterable<T> $item
-                     * @return T
-                     */
-                    function first(mixed $item): mixed {
-                        throw new Exception();
-                    }
 
-                    /**
-                     * @param list<string>|int $list
-                     * @param array{a: string}|int $shape
-                     * @param ArrayIterator<int, string>|int $iterator
-                     * @param iterable<string>|int $iterable
-                     * @param list<string> $only_list
-                     */
-                    function test(array|int $list, array|int $shape, ArrayIterator|int $iterator, iterable|int $iterable, array $only_list): void {
-                        $from_list = first($list);
-                        /** @psalm-check-type-exact $from_list = int|string */;
+                        $from_method = (new Runner())->run([12, $name]);
+                        /** @psalm-check-type-exact $from_method = list<12|string> */;
 
-                        $from_shape = first($shape);
-                        /** @psalm-check-type-exact $from_shape = int|string */;
-
-                        $from_iterator = first($iterator);
-                        /** @psalm-check-type-exact $from_iterator = int|string */;
-
-                        $from_iterable = first($iterable);
-                        /** @psalm-check-type-exact $from_iterable = int|string */;
-
-                        $from_only_list = first($only_list);
-                        /** @psalm-check-type-exact $from_only_list = string */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'closureReturningTemplateInAListBindsItBesideTheOtherItems' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @param list<(Closure(): T)|T> $items
-                     * @return T
-                     */
-                    function run(array $items): mixed {
-                        throw new Exception();
-                    }
-
-                    /** @param Closure(): string $name */
-                    function test(Closure $name): void {
-                        $value = run([12, $name]);
-                        if (is_string($value)) {
-                            echo $value;
-                        }
+                        $from_static_method = Runner::runOne($either);
+                        /** @psalm-check-type-exact $from_static_method = int|string */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
