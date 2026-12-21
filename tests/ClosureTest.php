@@ -6976,6 +6976,62 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstBoundInTheElseBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            // not narrowed
+                        } else {
+                            if (!is_a($c, A::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Method B::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstBoundInTheIfBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, A::class, true)) {
+                                return;
+                            }
+                        } else {
+                            // not narrowed
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Method B::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticMethodOfAClassStringOfATemplateNarrowedInBranchesIsLookedUpOnEach' => [
                 'code' => '<?php
                     abstract class Base {}
