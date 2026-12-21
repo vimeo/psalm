@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -62,11 +63,224 @@ final class MethodCallTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->analyzeFile($file_path, new Context(), false);
 
-        // the method may come from the missing parent, in the loop as before it
+        // the method may come from the missing parent: what the call leaves isn't known, so the loop isn't analysed
         self::assertSame(
-            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'MissingDependency'],
+            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'UnanalyzedCode'],
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAStaticCallOfAnInaccessibleMethodStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getCodebase()->methods->visibility_provider->registerClosure(
+            'VisibilityDenied',
+            static fn(): bool => false,
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {
+                    private static function priv(): int { return 1; }
+                    protected static function prot(): int { return 1; }
+                }
+
+                class VisibilityDenied {
+                    public static function denied(): int { return 1; }
+                }
+
+                function f(): void {
+                    $x = A::priv();
+                    $y = A::prot();
+                    $z = VisibilityDenied::denied();
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = A::priv();
+                        $y = A::prot();
+                        $z = VisibilityDenied::denied();
+                    }
+                }
+
+                final class B {
+                    public function f(): void {
+                        $y = A::prot();
+                    }
+
+                    public function g(array $arr): void {
+                        foreach ($arr as $_) {
+                            $y = A::prot();
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // no call gives its return type, in the loop as before it
+        self::assertSame(
+            [
+                'InaccessibleMethod:12',
+                'MixedAssignment:12',
+                'InaccessibleMethod:13',
+                'MixedAssignment:13',
+                'InaccessibleMethod:14',
+                'MixedAssignment:14',
+                'InaccessibleMethod:19',
+                'MixedAssignment:19',
+                'InaccessibleMethod:20',
+                'MixedAssignment:20',
+                'InaccessibleMethod:21',
+                'MixedAssignment:21',
+                'InaccessibleMethod:27',
+                'MixedAssignment:27',
+                'InaccessibleMethod:32',
+                'MixedAssignment:32',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testANewOfAClassWithAnInaccessibleConstructorStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class A {
+                    /** @param T $v */
+                    private function __construct(public mixed $v) {}
+                }
+
+                function f(): void {
+                    $a = new A(1);
+                    /** @psalm-trace $a */;
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $a = new A(1);
+                        /** @psalm-trace $a */;
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the arguments infer no template of the class, in the loop as before it
+        self::assertSame(
+            [
+                'InaccessibleMethod:9',
+                'Trace:10 $a: A',
+                'InaccessibleMethod:15',
+                'Trace:16 $a: A',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from
+                    . ($issue->type === 'Trace' ? ' ' . $issue->message : ''),
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testANewOfAnAbstractClassStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(int $i) {}
+                }
+
+                function f(): void {
+                    $a = new A();
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $a = new A();
+                    }
+                }
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress AbstractInstantiation */
+                    $a = new A();
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress AbstractInstantiation */
+                        $a = new A();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the constructor arguments aren't checked unless the issue is suppressed, in the loop as before it
+        self::assertSame(
+            [
+                'AbstractInstantiation:7',
+                'AbstractInstantiation:12',
+                'TooFewArguments:18',
+                'TooFewArguments:24',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testANewOfAnAbstractClassReportedAsInfoChecksItsArgumentsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->setCustomErrorLevel('AbstractInstantiation', Config::REPORT_INFO);
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(int $i) {}
+                }
+
+                function f(): void {
+                    $a = new A();
+                }
+
+                function g(array $arr): void {
+                    foreach ($arr as $_) {
+                        $a = new A();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // an issue that is only reported as info doesn't skip the arguments, in a loop as outside it
+        self::assertSame(
+            [
+                'AbstractInstantiation:7',
+                'TooFewArguments:7',
+                'AbstractInstantiation:12',
+                'TooFewArguments:12',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -387,7 +601,13 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         self::assertSame(
-            ['4: MixedMethodCall', '4: InvalidScope', '11: InvalidScope'],
+            [
+                '4: MixedMethodCall',
+                '4: InvalidScope',
+                '5: UnanalyzedCode',
+                '11: InvalidScope',
+                '12: UnanalyzedCode',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
@@ -541,14 +761,15 @@ final class MethodCallTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        // what A has from the missing interface is unknown: as outside a loop, each call stops at MissingDependency
+        // what A has from the missing interface is unknown: the analysis stops at the first call, in a loop too
         self::assertSame(
             [
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
+                'UnanalyzedCode:8',
                 'MissingDependency:14',
-                'MissingDependency:16',
+                'UnanalyzedCode:15',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -591,6 +812,16 @@ final class MethodCallTest extends TestCase
                 function gConst(array $arr): void {
                     foreach ($arr as $_) {
                         $x = self::C;
+                    }
+                }
+
+                function fProperty(): void {
+                    static::$p = 1;
+                }
+
+                function gProperty(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::$p;
                     }
                 }
 
@@ -651,14 +882,16 @@ final class MethodCallTest extends TestCase
                 'NonStaticSelfCall:18',
                 'NonStaticSelfCall:23',
                 'NonStaticSelfCall:28',
-                'MixedAssignment:34',
-                'MixedAssignment:40',
-                'ParentNotFound:46',
-                'ParentNotFound:51',
+                'NonStaticSelfCall:33',
+                'NonStaticSelfCall:38',
+                'MixedAssignment:44',
+                'MixedAssignment:50',
                 'ParentNotFound:56',
                 'ParentNotFound:61',
                 'ParentNotFound:66',
                 'ParentNotFound:71',
+                'ParentNotFound:76',
+                'ParentNotFound:81',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -2860,6 +3093,72 @@ final class MethodCallTest extends TestCase
                         if ($h?->box?->get()->get() !== null) {
                             /** @psalm-check-type-exact $h = Holder */;
                             $h->box->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallTakingTheOffsetOfItsReceiverNarrowsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function ok(string $_key): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @param array<string, Box|null> $boxes */
+                    function f(array $boxes, string $key): void {
+                        if ($boxes[$key]?->ok($key)) {
+                            $boxes[$key]->ok("a");
+                        }
+
+                        if ($boxes[$key]?->get()->ok($key)) {
+                            $boxes[$key]->ok("a");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedStringArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'truthyNullsafeChainNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+                        /** @var array<string, bool> */
+                        public array $flags = [];
+                        public function get(): self { return $this; }
+                        public function ok(): bool { return (bool) rand(0, 1); }
+                    }
+
+                    function severalNullsafeLinks(?Box $box): void {
+                        if ($box?->next?->next?->ok()) {
+                            /** @psalm-check-type-exact $box = Box */;
+                            $box->next->next->ok();
+                        } else {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        }
+                    }
+
+                    function plainLinksAfter(?Box $box): void {
+                        if (!$box?->get()->get()->ok()) {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $box = Box */;
+                    }
+
+                    function offsetAfter(?Box $box): void {
+                        if ($box?->get()->flags["a"]) {
+                            /** @psalm-check-type-exact $box = Box */;
+                        }
+                    }
+
+                    function assigned(?Box $box): void {
+                        if ($found = $box?->next?->get()) {
+                            $found->ok();
+                        } else {
+                            /** @psalm-check-type-exact $found = null */;
                         }
                     }',
                 'assertions' => [],
@@ -8673,6 +8972,95 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeCallWithAnArgumentAssigningTheOffsetOfTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function ok(int $_i): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @param array<int, Box|null> $boxes */
+                    function f(array $boxes, int $i): void {
+                        if (isset($boxes[$i], $boxes[$i + 1])) {
+                            return;
+                        }
+                        if ($boxes[$i]?->ok($i++)) {
+                            $boxes[$i]->ok(1);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedToAConstantOfACallWritingTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public const OFF = false;
+                        public function isOn(): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @return Box::class */
+                    function clear(?Box &$box): string {
+                        $box = rand(0, 1) ? new Box() : null;
+
+                        return Box::class;
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->isOn() === clear($box)::OFF) {
+                            $box->isOn();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallThatIsNeverTheBoolConstantItIsComparedTo' => [
+                'code' => '<?php
+                    final class Box {
+                        public const ON = true;
+                        public function count(): int { return 1; }
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->count() === Box::ON) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallThatIsNeverTheBoolLiteralItIsComparedTo' => [
+                'code' => '<?php
+                    final class Box {
+                        public function count(): int { return 1; }
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->count() === true) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'truthyNullsafeChainWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function ok(?self $_box): bool { return (bool) rand(0, 1); }
+                    }
+
+                    function f(?Box $box, ?Box $other): void {
+                        if ($box?->get()->ok($box = $other)) {
+                            $box->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeChainWithTwoHopsAndAnInnerArgumentWritingTheRootByReferenceDoesNotNarrowIt' => [
                 'code' => '<?php
                     final class Box {
@@ -9717,6 +10105,26 @@ final class MethodCallTest extends TestCase
                      */
                     function f(?B $b, mixed $value): void {
                         $b?->id($value)->c();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainIdenticalToAPossiblyNullValueOfATemplateDoesNotNarrowTheReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $size = null;
+                        public function get(): self { return $this; }
+                    }
+
+                    /**
+                     * @template T of array<string, int|null>
+                     * @param value-of<T> $size
+                     */
+                    function f(?Box $box, mixed $size): void {
+                        if ($box?->size === $size) {
+                            $box->get();
+                        }
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],

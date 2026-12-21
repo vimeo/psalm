@@ -182,7 +182,7 @@ final class MatchAnalyzer
             IssueBuffer::maybeAdd(
                 new UnhandledMatchCondition(
                     'This match expression does not match anything',
-                    new CodeLocation($statements_analyzer->getSource(), $match_condition),
+                    new CodeLocation($statements_analyzer, $match_condition),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -257,7 +257,7 @@ final class MatchAnalyzer
         }
 
         if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             $all_conds = $last_arm->conds;
 
@@ -395,7 +395,7 @@ final class MatchAnalyzer
                             new UnhandledMatchCondition(
                                 'This match expression is not exhaustive - consider values '
                                     . $vars_in_scope_reconciled[$switch_var_id]->getId(),
-                                new CodeLocation($statements_analyzer->getSource(), $match_condition),
+                                new CodeLocation($statements_analyzer, $match_condition),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -493,7 +493,7 @@ final class MatchAnalyzer
                 );
 
                 if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $other_values,
                     $cond_type,
                 )) {
@@ -504,7 +504,7 @@ final class MatchAnalyzer
             IssueBuffer::maybeAdd(
                 new ParadoxicalCondition(
                     $value->getId() . ' is already one of the values of this match arm',
-                    new CodeLocation($statements_analyzer->getSource(), $cond),
+                    new CodeLocation($statements_analyzer, $cond),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

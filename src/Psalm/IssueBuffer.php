@@ -220,10 +220,12 @@ final class IssueBuffer
         $is_fixable = $is_fixable && ProjectAnalyzer::canFixIssue($e);
 
         $config = Config::getInstance();
-        $project_analyzer = ProjectAnalyzer::getInstance();
-        $codebase = $project_analyzer->getCodebase();
-        $event = new BeforeAddIssueEvent($e, $is_fixable, $codebase);
-        if ($config->eventDispatcher->dispatchBeforeAddIssue($event) === false) {
+
+        if ($config->eventDispatcher->hasBeforeAddIssueHandlers()
+            && $config->eventDispatcher->dispatchBeforeAddIssue(
+                new BeforeAddIssueEvent($e, $is_fixable, ProjectAnalyzer::getInstance()->getCodebase()),
+            ) === false
+        ) {
             return false;
         }
 
@@ -279,6 +281,34 @@ final class IssueBuffer
     public static function maybeAdd(CodeIssue $e, array $suppressed_issues = [], bool $is_fixable = false): void
     {
         self::accepts($e, $suppressed_issues, $is_fixable);
+    }
+
+    /**
+     * Tracks the `@psalm-suppress` tags of one docblock, by offset, until an issue uses them. A docblock that also
+     * suppresses UnusedPsalmSuppress is left out, unless that is all it suppresses.
+     *
+     * @internal
+     * @param array<int, string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function addUnusedDocblockSuppressions(
+        Codebase $codebase,
+        string $file_path,
+        array $suppressed_issues,
+    ): void {
+        if (!$codebase->track_unused_suppressions
+            || $suppressed_issues === []
+            || (count($suppressed_issues) > 1
+                && $codebase->config->suppressesIssueType($suppressed_issues, 'UnusedPsalmSuppress'))
+        ) {
+            return;
+        }
+
+        $taint_analysis = $codebase->taint_flow_graph !== null;
+
+        foreach ($suppressed_issues as $offset => $issue_type) {
+            self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
+        }
     }
 
     /**
@@ -381,6 +411,10 @@ final class IssueBuffer
         string $file_path,
         array $suppressed_issues,
     ): bool {
+        if ($suppressed_issues === []) {
+            return false;
+        }
+
         $config = Config::getInstance();
 
         if (!$config->isSuppressible($e)) {
@@ -388,43 +422,36 @@ final class IssueBuffer
             $suppressed_issues = array_filter($suppressed_issues, is_string(...), ARRAY_FILTER_USE_KEY);
         }
 
-        $suppressed_issue_position = array_search($issue_type, $suppressed_issues, true);
-
-        if ($suppressed_issue_position !== false) {
-            if (is_int($suppressed_issue_position)) {
-                self::$used_suppressions[$file_path][$suppressed_issue_position] = true;
-            }
-
+        if (self::useSuppression($issue_type, $file_path, $suppressed_issues)) {
             return true;
         }
 
         $parent_issue_type = Config::getParentIssueType($issue_type);
 
-        if ($parent_issue_type) {
-            $suppressed_issue_position = array_search($parent_issue_type, $suppressed_issues, true);
+        return ($parent_issue_type !== null
+                && self::useSuppression($parent_issue_type, $file_path, $suppressed_issues))
+            || (!$config->disable_suppress_all && self::useSuppression('all', $file_path, $suppressed_issues));
+    }
 
-            if ($suppressed_issue_position !== false) {
-                if (is_int($suppressed_issue_position)) {
-                    self::$used_suppressions[$file_path][$suppressed_issue_position] = true;
-                }
+    /**
+     * Whether $suppressed_issues has $name, which is then marked as used
+     *
+     * @param string[] $suppressed_issues
+     * @psalm-capabilities read-globals|write-globals
+     */
+    private static function useSuppression(string $name, string $file_path, array $suppressed_issues): bool
+    {
+        $position = array_search($name, $suppressed_issues, true);
 
-                return true;
-            }
+        if ($position === false) {
+            return false;
         }
 
-        $suppress_all_position = $config->disable_suppress_all
-            ? false
-            : array_search('all', $suppressed_issues, true);
-
-        if ($suppress_all_position !== false) {
-            if (is_int($suppress_all_position)) {
-                self::$used_suppressions[$file_path][$suppress_all_position] = true;
-            }
-
-            return true;
+        if (is_int($position)) {
+            self::$used_suppressions[$file_path][$position] = true;
         }
 
-        return false;
+        return true;
     }
 
     /**
@@ -632,12 +659,10 @@ final class IssueBuffer
             $filtered_issues = [];
 
             foreach (self::$recorded_issues[$level] as $issue) {
-                [$from] = $issue->code_location->getSelectionBounds();
-
                 // an included file is analysed while the loops of its includer record
                 if ($issue::getIssueType() !== $issue_type
-                    || $from !== $file_offset
                     || $issue->getFilePath() !== $file_path
+                    || $issue->code_location->getSelectionBounds()[0] !== $file_offset
                 ) {
                     $filtered_issues[] = $issue;
                 }
@@ -681,7 +706,7 @@ final class IssueBuffer
             }
         }
 
-        if (empty($filtered_issues)) {
+        if ($filtered_issues === []) {
             unset(self::$issues_data[$file_path]);
         } else {
             self::$issues_data[$file_path] = $filtered_issues;
@@ -834,36 +859,28 @@ final class IssueBuffer
         $config = Config::getInstance();
 
         foreach (self::$unused_suppressions as $file_path => $offsets) {
-            if (!$offsets) {
-                continue;
-            }
+            $offsets = array_diff_key($offsets, self::$used_suppressions[$file_path] ?? []);
 
-            if (!$config->isInProjectDirs($file_path)) {
+            if ($offsets === [] || !$config->isInProjectDirs($file_path)) {
                 continue;
             }
 
             $file_contents = $file_provider->getContents($file_path);
 
-            $unused_offsets = array_diff_key($offsets, self::$used_suppressions[$file_path] ?? []);
+            $codebase = ProjectAnalyzer::getInstance()->getCodebase();
 
-            if ($unused_offsets
-                && ProjectAnalyzer::getInstance()->getCodebase()->shouldFixIssueType(
-                    'UnusedPsalmSuppress',
-                    $file_path,
-                    [],
-                )
-            ) {
-                self::$suppressions_to_remove[$file_path] = $unused_offsets;
+            if ($codebase->shouldFixIssueType('UnusedPsalmSuppress', $file_path, [])) {
+                self::$suppressions_to_remove[$file_path] = $offsets;
 
                 FileManipulationBuffer::add(
                     $file_path,
-                    UnusedSuppressionRemover::getManipulations($file_contents, $unused_offsets),
+                    UnusedSuppressionRemover::getManipulations($file_contents, $offsets),
                 );
 
                 continue;
             }
 
-            foreach ($unused_offsets as $start => $end) {
+            foreach ($offsets as $start => $end) {
                 self::add(
                     new UnusedPsalmSuppress(
                         'This suppression is never used',
@@ -1596,102 +1613,34 @@ final class IssueBuffer
 
         $normalized_data = $issues_data === [] ? [] : array_merge(...array_values($issues_data));
 
-        $format = $report_options->format;
-
-        return match ($format) {
-            Report::TYPE_COMPACT => new CompactReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_EMACS => new EmacsReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_TABLE => new TableReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_TEXT => new TextReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_JSON => new JsonReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_BY_ISSUE_LEVEL => new ByIssueLevelAndTypeReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_JSON_SUMMARY => new JsonSummaryReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-                $mixed_expression_count,
-                $total_expression_count,
-            ),
-            Report::TYPE_SONARQUBE => new SonarqubeReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_PYLINT => new PylintReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_CHECKSTYLE => new CheckstyleReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_XML => new XmlReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_JUNIT => new JunitReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_CONSOLE => new ConsoleReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_GITHUB_ACTIONS => new GithubActionsReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_PHP_STORM => new PhpStormReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_SARIF => new SarifReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_CODECLIMATE => new CodeClimateReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
-            Report::TYPE_COUNT => new CountReport(
-                $normalized_data,
-                self::$fixable_issue_counts,
-                $report_options,
-            ),
+        $report_class = match ($report_options->format) {
+            Report::TYPE_COMPACT => CompactReport::class,
+            Report::TYPE_EMACS => EmacsReport::class,
+            Report::TYPE_TABLE => TableReport::class,
+            Report::TYPE_TEXT => TextReport::class,
+            Report::TYPE_JSON => JsonReport::class,
+            Report::TYPE_BY_ISSUE_LEVEL => ByIssueLevelAndTypeReport::class,
+            Report::TYPE_JSON_SUMMARY => JsonSummaryReport::class,
+            Report::TYPE_SONARQUBE => SonarqubeReport::class,
+            Report::TYPE_PYLINT => PylintReport::class,
+            Report::TYPE_CHECKSTYLE => CheckstyleReport::class,
+            Report::TYPE_XML => XmlReport::class,
+            Report::TYPE_JUNIT => JunitReport::class,
+            Report::TYPE_CONSOLE => ConsoleReport::class,
+            Report::TYPE_GITHUB_ACTIONS => GithubActionsReport::class,
+            Report::TYPE_PHP_STORM => PhpStormReport::class,
+            Report::TYPE_SARIF => SarifReport::class,
+            Report::TYPE_CODECLIMATE => CodeClimateReport::class,
+            Report::TYPE_COUNT => CountReport::class,
         };
+
+        return new $report_class(
+            $normalized_data,
+            self::$fixable_issue_counts,
+            $report_options,
+            $mixed_expression_count,
+            $total_expression_count,
+        );
     }
 
     /**

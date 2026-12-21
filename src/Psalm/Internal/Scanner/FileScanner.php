@@ -20,6 +20,7 @@ use Psalm\Storage\FileStorage;
 use function count;
 use function is_string;
 use function ltrim;
+use function preg_match;
 use function stripos;
 use function strtolower;
 
@@ -84,17 +85,17 @@ class FileScanner implements FileSource
 
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
         // conditions it decides are false
-        $contents = $codebase->file_provider->getContents($file_storage->file_path);
-        if (stripos($contents, 'const') !== false) {
-            self::scanConstStatements($file_storage, $stmts);
-        }
+        self::scanConstStatements($file_storage, $stmts);
 
+        $contents = $codebase->file_provider->getContents($file_storage->file_path);
         self::scanCalls(
             $file_storage,
             $stmts,
             stripos($contents, 'class_alias') !== false,
-            stripos($contents, 'define') !== false,
-            stripos($contents, 'global') !== false,
+            // not `defined`; what comes before the name may be an escape sequence: "\x5cdefine"
+            preg_match('/define\b/i', $contents) === 1,
+            // a `global` statement, which a comment may split, or a use of $GLOBALS
+            preg_match('~\bglobal\s*[$/#]|\$\{?GLOBALS\b~i', $contents) === 1,
         );
 
         $file_storage->deep_scan = $this->will_analyze;
@@ -195,6 +196,39 @@ class FileScanner implements FileSource
     }
 
     /**
+     * The argument of a call, by its position or its name: null when the call doesn't have it, false when it can be
+     * anything
+     *
+     * @param PhpParser\Node $node a call of the function, or a string naming it
+     * @param lowercase-string $name
+     * @psalm-capabilities read-props
+     */
+    private static function getArgument(
+        PhpParser\Node $node,
+        int $position,
+        string $name,
+    ): PhpParser\Node\Expr|false|null {
+        // a callable string, or a first-class callable: called with any argument
+        if (!$node instanceof PhpParser\Node\Expr\FuncCall || $node->isFirstClassCallable()) {
+            return false;
+        }
+
+        $argument = null;
+
+        foreach ($node->getArgs() as $offset => $arg) {
+            if ($arg->unpack) {
+                return false;
+            }
+
+            if ($arg->name === null ? $offset === $position : strtolower($arg->name->name) === $name) {
+                $argument = $arg->value;
+            }
+        }
+
+        return $argument;
+    }
+
+    /**
      * Records the names the class_alias() calls of the file may give a class (see ConstantFlags)
      *
      * @param list<PhpParser\Node> $nodes the calls of class_alias() and the strings naming it
@@ -202,25 +236,12 @@ class FileScanner implements FileSource
     private static function scanClassAliases(FileStorage $file_storage, array $nodes): void
     {
         foreach ($nodes as $node) {
-            // a callable string, or a first-class callable: called with any name
-            if (!$node instanceof PhpParser\Node\Expr\FuncCall || $node->isFirstClassCallable()) {
+            $alias = self::getArgument($node, 1, 'alias');
+
+            if ($alias === false) {
                 $file_storage->has_dynamic_class_alias = true;
 
                 continue;
-            }
-
-            $alias = null;
-
-            foreach ($node->getArgs() as $offset => $arg) {
-                if ($arg->unpack) {
-                    $file_storage->has_dynamic_class_alias = true;
-
-                    continue 2;
-                }
-
-                if ($arg->name === null ? $offset === 1 : strtolower($arg->name->name) === 'alias') {
-                    $alias = $arg->value;
-                }
             }
 
             if ($alias === null) {
@@ -282,25 +303,12 @@ class FileScanner implements FileSource
     private static function scanDefines(FileStorage $file_storage, array $nodes): void
     {
         foreach ($nodes as $node) {
-            // a callable string, or a first-class callable: called with any name
-            if (!$node instanceof PhpParser\Node\Expr\FuncCall || $node->isFirstClassCallable()) {
+            $constant_name = self::getArgument($node, 0, 'constant_name');
+
+            if ($constant_name === false) {
                 $file_storage->has_dynamic_define = true;
 
                 continue;
-            }
-
-            $constant_name = null;
-
-            foreach ($node->getArgs() as $offset => $arg) {
-                if ($arg->unpack) {
-                    $file_storage->has_dynamic_define = true;
-
-                    continue 2;
-                }
-
-                if ($arg->name === null ? $offset === 0 : strtolower($arg->name->name) === 'constant_name') {
-                    $constant_name = $arg->value;
-                }
             }
 
             if ($constant_name instanceof PhpParser\Node\Scalar\String_) {

@@ -121,8 +121,8 @@ class CodeLocation
         /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
         $attributes = $stmt->getAttributes();
 
-        $this->file_start = (int) ($attributes['startFilePos'] ?? 0);
-        $this->file_end = (int) ($attributes['endFilePos'] ?? 0);
+        $this->file_start = $attributes['startFilePos'] ?? 0;
+        $this->file_end = $attributes['endFilePos'] ?? 0;
         $this->raw_file_start = $this->file_start;
         $this->raw_file_end = $this->file_end;
         $this->file_path = $file_source->getFilePath();
@@ -133,7 +133,6 @@ class CodeLocation
         $this->text = $selected_text;
 
         // the last doc comment, as PhpParser\Node::getDocComment() finds it
-        /** @var list<PhpParser\Comment> $comments */
         $comments = $attributes['comments'] ?? [];
         for ($i = count($comments) - 1; $i >= 0; $i--) {
             if ($comments[$i] instanceof Doc) {
@@ -144,7 +143,7 @@ class CodeLocation
 
         $this->preview_start = $this->docblock_start ?: $this->file_start;
 
-        $this->raw_line_number = (int) ($attributes['startLine'] ?? -1);
+        $this->raw_line_number = $attributes['startLine'] ?? -1;
 
         $this->docblock_line_number = $comment_line;
     }
@@ -391,7 +390,7 @@ class CodeLocation
                 self::FUNCTION_RETURN_TYPE => '/\\:\s+(\\??\s*[A-Za-z0-9_\\\\\[\]]+)/',
                 self::FUNCTION_PARAM_TYPE => '/^(\\??\s*[A-Za-z0-9_\\\\\[\]]+)\s/',
                 self::FUNCTION_PHPDOC_RETURN_TYPE => '/@(?:psalm-)?return[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
-                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+(.*)/',
+                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+([^\r\n]*)/',
                 self::FUNCTION_PHPDOC_PARAM_TYPE => '/@(?:psalm-)?param[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
                 self::FUNCTION_PARAM_VAR => '/(\$[^ ]*)/',
                 self::CATCH_VAR => '/(\$[^ ^\)]*)/',

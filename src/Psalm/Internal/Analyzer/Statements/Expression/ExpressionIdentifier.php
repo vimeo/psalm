@@ -375,7 +375,6 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
-                    /** @var string|null */
                     $resolved_name = $stmt->dim->class->getAttribute('resolvedName');
 
                     if ($resolved_name) {
@@ -395,7 +394,7 @@ final class ExpressionIdentifier
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                return $object_id . '->' . $stmt->name;
+                return $object_id . '->' . $stmt->name->name;
             }
 
             $stmt_name_type = $source instanceof StatementsAnalyzer
@@ -426,7 +425,6 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
         ) {
-            /** @var string|null */
             $resolved_name = $stmt->class->getAttribute('resolvedName');
 
             if ($resolved_name) {
@@ -439,7 +437,7 @@ final class ExpressionIdentifier
                     $resolved_name = $this_class_name;
                 }
 
-                return $resolved_name . '::' . $stmt->name;
+                return $resolved_name . '::' . $stmt->name->name;
             }
         }
 
@@ -530,6 +528,15 @@ final class ExpressionIdentifier
     public static function isFunctionCallId(string $key): bool
     {
         return preg_match('/^[\w\\\\]+\\(.*\\)$/s', $key) === 1;
+    }
+
+    /**
+     * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
+     * `*` is no variable
+     */
+    public static function getPositionId(PhpParser\Node $node): string
+    {
+        return '*' . (int) $node->getAttribute('startFilePos') . ':' . (int) $node->getAttribute('endFilePos');
     }
 
     /**
@@ -687,7 +694,6 @@ final class ExpressionIdentifier
             }
         }
 
-        /** @var string|null $resolved_name */
         $resolved_name = $stmt->name->getAttribute('resolvedName');
 
         return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';

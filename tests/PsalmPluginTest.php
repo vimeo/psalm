@@ -292,6 +292,23 @@ final class PsalmPluginTest extends TestCase
         $this->assertSame(0, $disable_command->getStatusCode());
     }
 
+    #[Test]
+    public function disableComplainsWhenThePluginStaysEnabled(): void
+    {
+        $plugin_class = 'Vendor\Package\PluginClass';
+        $this->plugin_list->shouldReceive('resolvePluginClass')->with('vendor/package')->andReturns($plugin_class);
+        $this->plugin_list->shouldReceive('isEnabled')->with($plugin_class)->andReturns(true);
+        $this->plugin_list->shouldReceive('disable')->once()->with($plugin_class)->andReturns(true);
+
+        $disable_command = new CommandTester($this->app->find('disable'));
+        $disable_command->execute(['pluginName' => 'vendor/package']);
+
+        $output = $disable_command->getDisplay();
+        $this->assertStringContainsString('Psalm still enables this plugin', $output);
+        $this->assertStringNotContainsString('Plugin disabled', $output);
+        $this->assertSame(1, $disable_command->getStatusCode());
+    }
+
     /**
      * @return string[][]
      * @psalm-pure

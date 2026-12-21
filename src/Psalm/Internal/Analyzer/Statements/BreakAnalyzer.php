@@ -29,47 +29,24 @@ final class BreakAnalyzer
         PhpParser\Node\Stmt\Break_ $stmt,
         Context $context,
     ): void {
-        if ($context->break_types
-            && $stmt->num instanceof PhpParser\Node\Scalar\Int_
-            && $stmt->num->value > count($context->break_types)
-        ) {
-            IssueBuffer::maybeAdd(
-                new ContinueOutsideLoop(
-                    'Cannot \'break\' ' . $stmt->num->value . ' levels, only ' . count($context->break_types)
-                        . ' enclosing loop or switch structure(s)',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSource()->getSuppressedIssues(),
-            );
-        }
-
         $loop_scope = $context->loop_scope;
 
-        $break_depth = $stmt->num instanceof PhpParser\Node\Scalar\Int_ ? $stmt->num->value : 1;
+        $break_depth = self::getJumpDepth($statements_analyzer, $stmt, $context);
         [$target_index, $loops_between, $target_scope] = self::getJumpTarget($context, $break_depth);
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
         if ($loop_scope) {
-            $leaving_switch = true;
-
-            if ($targets_switch && $loops_between === 0) {
-                $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_LEAVE_SWITCH;
-            } else {
-                $leaving_switch = false;
-
-                $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
-            }
+            $loop_scope->final_actions[] = $targets_switch && $loops_between === 0
+                ? ScopeAnalyzer::ACTION_LEAVE_SWITCH
+                : ScopeAnalyzer::ACTION_BREAK;
 
             // a `break 2` or more out of a nested loop does not land after this loop: it leaves the loops around it too
-            $ends_this_loop = !$leaving_switch && $loops_between === 0;
-
-            // a break out of a switch only reaches the end of the switch, which keeps what every case read; one out of
-            // the loops around this one (`break 2`) doesn't go on in this loop either
-            if (!$leaving_switch && $loops_between === 0) {
-                $loop_scope->addJump($context);
-            }
+            $ends_this_loop = !$targets_switch && $loops_between === 0;
 
             if ($ends_this_loop) {
+                // a break out of a switch only reaches the end of the switch, which keeps what every case read; one
+                // out of the loops around this one (`break 2`) doesn't go on in this loop either
+                $loop_scope->addJump($context);
                 $loop_scope->addBreak($context);
                 $loop_scope->references_in_scope_at_exits[] = $context->references_in_scope;
             }
@@ -160,11 +137,7 @@ final class BreakAnalyzer
                 }
             }
 
-            if ($context->finally_scope) {
-                foreach ($context->vars_in_scope as $var_id => $type) {
-                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
-                }
-            }
+            $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
         }
 
         // the case of the switch the break leaves, which a `break 2` or more reaches past the inner switches
@@ -207,6 +180,32 @@ final class BreakAnalyzer
         }
 
         $context->has_returned = true;
+    }
+
+    /**
+     * The number of levels `break N` / `continue N` leaves, reporting more levels than there are
+     */
+    public static function getJumpDepth(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Break_|PhpParser\Node\Stmt\Continue_ $stmt,
+        Context $context,
+    ): int {
+        $depth = $stmt->num instanceof PhpParser\Node\Scalar\Int_ ? $stmt->num->value : 1;
+
+        if ($context->break_types && $depth > count($context->break_types)) {
+            $keyword = $stmt instanceof PhpParser\Node\Stmt\Break_ ? 'break' : 'continue';
+
+            IssueBuffer::maybeAdd(
+                new ContinueOutsideLoop(
+                    'Cannot \'' . $keyword . '\' ' . $depth . ' levels, only ' . count($context->break_types)
+                        . ' enclosing loop or switch structure(s)',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSource()->getSuppressedIssues(),
+            );
+        }
+
+        return $depth;
     }
 
     /**

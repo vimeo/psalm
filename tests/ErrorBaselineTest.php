@@ -675,11 +675,7 @@ bar&#13;
 
         $this->assertSame([
             'sample/sample-file.php' => [
-                'MixedAssignment' => ['o' => 2, 's' => ['bar']],
-                'MixedOperand' => ['o' => 1, 's' => []],
-            ],
-            'sample/sample-file2.php' => [
-                'TypeCoercion' => ['o' => 1, 's' => []],
+                'MixedAssignment' => ['o' => 1, 's' => ['bar']],
             ],
         ], $remainingBaseline);
     }

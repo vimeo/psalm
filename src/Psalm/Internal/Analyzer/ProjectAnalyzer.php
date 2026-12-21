@@ -1106,68 +1106,64 @@ final class ProjectAnalyzer
             $this->codebase->file_provider,
         );
 
-        if ($migration_manipulations) {
-            foreach ($migration_manipulations as $file_path => $file_manipulations) {
-                usort(
-                    $file_manipulations,
-                    static function (FileManipulation $a, FileManipulation $b): int {
-                        if ($a->start === $b->start) {
-                            if ($b->end === $a->end) {
-                                return $b->insertion_text > $a->insertion_text ? 1 : -1;
-                            }
-
-                            return $b->end > $a->end ? 1 : -1;
+        foreach ($migration_manipulations as $file_path => $file_manipulations) {
+            usort(
+                $file_manipulations,
+                static function (FileManipulation $a, FileManipulation $b): int {
+                    if ($a->start === $b->start) {
+                        if ($b->end === $a->end) {
+                            return $b->insertion_text > $a->insertion_text ? 1 : -1;
                         }
 
-                        return $b->start > $a->start ? 1 : -1;
-                    },
+                        return $b->end > $a->end ? 1 : -1;
+                    }
+
+                    return $b->start > $a->start ? 1 : -1;
+                },
+            );
+
+            $original_contents = $this->codebase->file_provider->getContents($file_path);
+            $existing_contents = $original_contents;
+
+            foreach ($file_manipulations as $manipulation) {
+                $existing_contents = $manipulation->transform($existing_contents);
+            }
+
+            if ($existing_contents !== $original_contents) {
+                $this->codebase->analyzer->setChangedContents(
+                    $file_path,
+                    $original_contents,
+                    $existing_contents,
+                    $this->dry_run,
                 );
-
-                $original_contents = $this->codebase->file_provider->getContents($file_path);
-                $existing_contents = $original_contents;
-
-                foreach ($file_manipulations as $manipulation) {
-                    $existing_contents = $manipulation->transform($existing_contents);
-                }
-
-                if ($existing_contents !== $original_contents) {
-                    $this->codebase->analyzer->setChangedContents(
-                        $file_path,
-                        $original_contents,
-                        $existing_contents,
-                        $this->dry_run,
-                    );
-                }
             }
         }
 
         $moved_files = [];
 
-        if ($this->codebase->classes_to_move) {
-            foreach ($this->codebase->classes_to_move as $source => $destination) {
-                $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
-                if (!$source_class_storage->location) {
+            if (!$source_class_storage->location) {
+                continue;
+            }
+
+            $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+
+            if ($potential_file_path && !file_exists($potential_file_path)) {
+                $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
+
+                if ($this->dry_run) {
                     continue;
                 }
 
-                $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+                $containing_dir = dirname($potential_file_path);
 
-                if ($potential_file_path && !file_exists($potential_file_path)) {
-                    $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
-
-                    if ($this->dry_run) {
-                        continue;
-                    }
-
-                    $containing_dir = dirname($potential_file_path);
-
-                    if (!file_exists($containing_dir)) {
-                        mkdir($containing_dir, 0777, true);
-                    }
-
-                    rename($source_class_storage->location->file_path, $potential_file_path);
+                if (!file_exists($containing_dir)) {
+                    mkdir($containing_dir, 0777, true);
                 }
+
+                rename($source_class_storage->location->file_path, $potential_file_path);
             }
         }
 
@@ -1507,7 +1503,7 @@ final class ProjectAnalyzer
 
         $unsupportedIssues = array_diff(array_keys($issues), $supported_issues_to_fix);
 
-        if (! empty($unsupportedIssues)) {
+        if ($unsupportedIssues !== []) {
             throw new UnsupportedIssueToFixException(
                 'Psalm doesn\'t know how to fix issue(s): ' . implode(', ', $unsupportedIssues) . PHP_EOL
                 . 'Supported issues to fix are: ' . implode(',', $supported_issues_to_fix),
@@ -1788,11 +1784,8 @@ final class ProjectAnalyzer
     {
         return $issue instanceof PluginIssue
             || !str_starts_with($issue::class, 'Psalm\\Issue\\')
-            || in_array(
-                $issue::getIssueType(),
-                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
-                true,
-            );
+            || in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true)
+            || in_array($issue::getIssueType(), self::NAMED_ISSUES_TO_FIX, true);
     }
 
     /**
