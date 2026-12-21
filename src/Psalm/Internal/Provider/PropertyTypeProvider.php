@@ -75,11 +75,6 @@ final class PropertyTypeProvider
         ?StatementsSource $source = null,
         ?Context $context = null,
     ): ?Union {
-
-        if ($source) {
-            $source->addSuppressedIssues(['NonInvariantDocblockPropertyType']);
-        }
-
         foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $property_handler) {
             $event = new PropertyTypeProviderEvent(
                 $fq_classlike_name,
