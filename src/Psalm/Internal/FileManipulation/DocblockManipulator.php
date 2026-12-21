@@ -69,7 +69,7 @@ abstract class DocblockManipulator
 
     /**
      * @param string $annotation the tag to add, with its value if it has one
-     * @psalm-capabilities write-props
+     * @psalm-capabilities read-props|write-props
      */
     protected static function replacePurityTags(ParsedDocblock $parsed_docblock, string $annotation): void
     {

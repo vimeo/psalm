@@ -29,7 +29,6 @@ use function sort;
 use function str_replace;
 use function strlen;
 use function strpos;
-use function strrpos;
 use function strtolower;
 use function trim;
 
@@ -138,18 +137,13 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             if ($param->var instanceof PhpParser\Node\Expr\Variable
                 && is_string($param->var->name)
             ) {
-                // the type goes after the attributes and modifiers, before `&` and `...`
-                $param_offset = (int) $param->var->getAttribute('startFilePos');
+                $param_start = (int) $param->getAttribute('startFilePos');
 
-                if ($param->variadic) {
-                    $param_offset = (int) strrpos($file_contents, '...', $param_offset - strlen($file_contents));
+                foreach ($param->attrGroups as $attribute) {
+                    $param_start = (int) $attribute->getAttribute('endFilePos') + 1;
                 }
 
-                if ($param->byRef) {
-                    $param_offset = (int) strrpos($file_contents, '&', $param_offset - strlen($file_contents));
-                }
-
-                $this->param_offsets[$param->var->name] = $param_offset;
+                $this->param_offsets[$param->var->name] = self::skipComments($file_contents, $param_start);
             }
         }
 
