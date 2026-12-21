@@ -3234,7 +3234,7 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TFalse
-                || ($type instanceof TNull && $is_read)
+                || $type instanceof TNull
                 || ($type instanceof TNamedObject && !self::isIndexableObject($codebase, $type, $is_read))
             ) {
                 unset($receiver_types[$key]);

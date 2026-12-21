@@ -279,7 +279,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($kept_types) {
             $root_type = self::restoreKeptTypes($context, $kept_types, $new_child_type);
-        } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
+        } elseif (!$root_type->hasObjectType() || $root_type->hasArray() || $root_type->isNullable()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
         }
