@@ -67,6 +67,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function basename;
+use function chdir;
 use function chmod;
 use function class_exists;
 use function dirname;
@@ -4247,6 +4248,26 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
+    public function testReadsTheComposerJsonAboveAConfigWithARelativePath(): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+        $cwd = (string) getcwd();
+
+        try {
+            mkdir($root . '/build');
+            file_put_contents($root . '/composer.json', '{"require": {"php": "^8.1"}}');
+            file_put_contents($root . '/build/psalm.xml', '<?xml version="1.0"?><psalm></psalm>');
+            chdir($root);
+
+            $config = Config::loadFromXMLFile('build/psalm.xml', $root);
+
+            $this->assertSame('8.1', $config->getPhpVersion());
+        } finally {
+            chdir($cwd);
+            Config::removeCacheDirectory($root);
+        }
+    }
+
     public function testReadsTheComposerJsonOfTheConfigDirectoryBeforeTheOneAbove(): void
     {
         $root = TemporaryDirectory::create('PsalmConfigDirectory_');
@@ -4259,6 +4280,22 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             $config = Config::loadFromXML($root . '/package', '<?xml version="1.0"?><psalm></psalm>');
 
             $this->assertSame('8.3', $config->getPhpVersion());
+        } finally {
+            Config::removeCacheDirectory($root);
+        }
+    }
+
+    public function testIgnoresRequirementsThatAreNotAMap(): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+
+        try {
+            file_put_contents($root . '/composer.json', '{"require": "x", "require-dev": "y"}');
+
+            $config = Config::loadFromXML($root, '<?xml version="1.0"?><psalm></psalm>');
+
+            $this->assertSame([], $config->getPluginClasses());
+            $this->assertSame([], $config->declared_extensions);
         } finally {
             Config::removeCacheDirectory($root);
         }

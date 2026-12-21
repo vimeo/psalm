@@ -130,6 +130,8 @@ use function is_scalar;
 use function is_string;
 use function is_writable;
 use function json_decode;
+use function json_last_error;
+use function json_last_error_msg;
 use function libxml_clear_errors;
 use function libxml_get_errors;
 use function libxml_use_internal_errors;
@@ -165,6 +167,7 @@ use function version_compare;
 
 use const DIRECTORY_SEPARATOR;
 use const GLOB_NOSORT;
+use const JSON_ERROR_NONE;
 use const LIBXML_ERR_ERROR;
 use const LIBXML_ERR_FATAL;
 use const LIBXML_NONET;
@@ -1047,6 +1050,10 @@ final class Config
 
         try {
             $base_dir = dirname($file_path);
+            if (Path::isRelative($base_dir)) {
+                $base_dir = Path::makeAbsolute($base_dir, $current_dir);
+            }
+
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
             $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
@@ -1497,7 +1504,6 @@ final class Config
 
     /**
      * @param non-empty-string $file_contents
-     * @psalm-suppress MixedAssignment
      * @throws ConfigException
      */
     private static function fromXmlAndPaths(
@@ -1641,7 +1647,8 @@ final class Config
         SimpleXMLElement $config_xml,
         ?array $composer_json,
     ): void {
-        foreach (($composer_json["require"] ?? []) as $required => $_) {
+        $requirements = $composer_json['require'] ?? null;
+        foreach (is_array($requirements) ? $requirements : [] as $required => $_) {
             if (str_starts_with((string) $required, "ext-")) {
                 $required_ext = strtolower(substr((string) $required, 4));
                 if (array_key_exists($required_ext, $config->php_extensions)) {
@@ -1883,15 +1890,14 @@ final class Config
             }
 
             if ($paths_to_add_to_project_files !== []) {
-                if (!isset($config_xml->projectFiles)) {
-                    $config_xml->addChild('projectFiles');
-                }
+                $project_files_xml = $config_xml->projectFiles ?? $config_xml->addChild('projectFiles');
+                assert($project_files_xml !== null);
 
                 foreach ($paths_to_add_to_project_files as $path) {
                     if (is_dir($path)) {
-                        $child = $config_xml->projectFiles->addChild('directory');
+                        $child = $project_files_xml->addChild('directory');
                     } else {
-                        $child = $config_xml->projectFiles->addChild('file');
+                        $child = $project_files_xml->addChild('file');
                     }
 
                     $child->addAttribute('name', $path);
@@ -1899,7 +1905,7 @@ final class Config
 
                 $config->project_files = self::loadProjectFileFilter(
                     '<projectFiles>',
-                    $config_xml->projectFiles,
+                    $project_files_xml,
                     $base_dir,
                 );
             }
@@ -2117,7 +2123,8 @@ final class Config
             }
 
             foreach (['require', 'require-dev'] as $section) {
-                foreach ($composer_json[$section] ?? [] as $package => $_) {
+                $requirements = $composer_json[$section] ?? null;
+                foreach (is_array($requirements) ? $requirements : [] as $package => $_) {
                     $plugin_class_name = self::getFirstPartyPluginClass(strtolower((string) $package));
                     if ($plugin_class_name !== null) {
                         $library_plugin_classes[] = $plugin_class_name;
@@ -4116,8 +4123,10 @@ final class Config
     /**
      * The directory with the composer.json of the project: the one of the config file, or the nearest above it that
      * has one (a config kept in `build/` or `ci/`)
+     *
+     * @internal
      */
-    private function getProjectRoot(): string
+    public function getProjectRoot(): string
     {
         $dir = $this->base_dir;
 
@@ -4155,7 +4164,10 @@ final class Config
         $composer_json = $this->readProjectComposerJson();
         $composer_json_path = Composer::getJsonFilePath($this->getProjectRoot());
         if ($composer_json === null && is_file($composer_json_path)) {
-            throw new UnexpectedValueException('Invalid composer.json at ' . $composer_json_path);
+            throw new UnexpectedValueException(
+                'Invalid composer.json at ' . $composer_json_path
+                . (json_last_error() === JSON_ERROR_NONE ? '' : ': ' . json_last_error_msg()),
+            );
         }
 
         return $composer_json;
@@ -4785,7 +4797,7 @@ final class Config
     {
         // on Windows, paths may separate their directories with / too
         $root = str_replace('/', DIRECTORY_SEPARATOR, rtrim($this->getProjectRoot(), '/\\'));
-        $directory = str_replace('/', DIRECTORY_SEPARATOR, $directory);
+        $directory = rtrim(str_replace('/', DIRECTORY_SEPARATOR, $directory), DIRECTORY_SEPARATOR);
         if (!str_starts_with($directory, $root . DIRECTORY_SEPARATOR)) {
             return null;
         }
