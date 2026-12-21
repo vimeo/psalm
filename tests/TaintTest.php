@@ -37074,6 +37074,34 @@ final class TaintTest extends TestCase
                     (new Text())->show((string) $_GET["id"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTraitMethodCallingOneAnotherClassReplacesByAnAlias' => [
+                'code' => '<?php
+                    trait Formats {
+                        public static function format(): string { return "%d"; }
+                    }
+
+                    trait Prints {
+                        public static function show(string $v): void { echo sprintf(self::format(), $v); }
+                        /** @return "%s" */
+                        public static function format(): string { return "%s"; }
+                        /** @return "%d" */
+                        public static function formatNumber(): string { return "%d"; }
+                    }
+
+                    final class Text { use Prints; }
+
+                    final class Number {
+                        use Prints, Formats {
+                            Prints::formatNumber as format;
+                            Formats::format insteadof Prints;
+                            Prints::format insteadof Formats;
+                        }
+                    }
+
+                    Text::show((string) $_GET["id"]);
+                    Number::show("1");',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTraitMethodCalledByAnotherTraitOfTheClass' => [
                 'code' => '<?php // --taint-analysis
                     trait Formats {

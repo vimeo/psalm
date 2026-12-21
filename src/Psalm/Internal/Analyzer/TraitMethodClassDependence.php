@@ -65,12 +65,14 @@ final class TraitMethodClassDependence
         }
 
         foreach ($self_calls as $called_name) {
-            $declaring_class = $class_storage->declaring_method_ids[$called_name]->fq_class_name ?? null;
+            $declaring_method_id = $class_storage->declaring_method_ids[$called_name] ?? null;
             $called_method = $trait->getMethod($called_name);
 
             if ($called_method?->stmts === null
-                || $declaring_class === null
-                || strtolower($declaring_class) !== strtolower($trait_storage->name)
+                || $declaring_method_id === null
+                || strtolower($declaring_method_id->fq_class_name) !== strtolower($trait_storage->name)
+                // the class may give the name to another method of the trait (`use T { other as called; }`)
+                || $declaring_method_id->method_name !== $called_name
                 || self::dependsOnClass($called_method, $trait, $trait_storage, $class_storage, $checked)
             ) {
                 return true;
@@ -131,13 +133,15 @@ final class TraitMethodClassDependence
                     return $node->isSpecialClassName() && !isset($called_classes[spl_object_id($node)]);
                 }
 
-                if ($node instanceof Expr\FuncCall) {
-                    return $node->name instanceof Name
-                        && in_array(
-                            $node->name->toLowerString(),
-                            ['get_called_class', 'get_class', 'get_parent_class'],
-                            true,
-                        );
+                if ($node instanceof Expr\FuncCall && $node->name instanceof Name) {
+                    // the name an import gives the function
+                    $function_name = (string) ($node->name->getAttribute('resolvedName') ?? $node->name);
+
+                    return in_array(
+                        strtolower($function_name),
+                        ['get_called_class', 'get_class', 'get_parent_class'],
+                        true,
+                    );
                 }
 
                 if ($node instanceof Scalar\String_) {
