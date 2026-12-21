@@ -102,6 +102,10 @@ final class TraitMethodClassDependenceTest extends TestCase
         yield 'nameOfTheClass' => [2, $method('return $w . self::class;'), $use];
         yield 'classConstant' => [2, $method('return $w . __CLASS__;'), $use];
         yield 'getCalledClass' => [2, $method('return $w . get_called_class();'), $use];
+        yield 'getCalledClassImportedUnderAnotherName' => [
+            2,
+            'use function get_called_class as gcc; ' . $method('return $w . gcc();'),
+        ];
         yield 'callableString' => [
             2,
             $method('return implode("", array_map("self::help", [$w]));'),
@@ -143,6 +147,17 @@ final class TraitMethodClassDependenceTest extends TestCase
             1,
             $helper('return trim($w);'),
             '{ use T; private static function help(string $v): string { return "b"; } }',
+        ];
+
+        yield 'calledMethodReplacedByAnotherOneOfTheTrait' => [
+            1,
+            'trait U { private static function help(string $v): string { return $v; } }
+            trait T {
+                public static function show(string $v): string { return self::help($v); }
+                private static function help(string $v): string { return trim($v); }
+                private static function other(string $v): string { return "b"; }
+            }',
+            '{ use T, U { T::other as help; U::help insteadof T; T::help insteadof U; } }',
         ];
 
         yield 'calledMethodUsesTheClass' => [2, $helper('return $w . self::class;'), $use];
