@@ -17529,6 +17529,32 @@ final class TaintTest extends TestCase
                         echo $mapper::create("clean");
                     }',
             ],
+            'dontTaintTheCallableOfAnotherCallThroughTheInterfaceOfAnImplementationSpecializedByCall' => [
+                'code' => '<?php
+                    interface Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void;
+                    }
+
+                    final class Caller implements Each {
+                        /**
+                         * @param callable(string): void $c
+                         * @psalm-taint-specialize
+                         */
+                        public function each(string $v, callable $c): void {
+                            $c($v);
+                        }
+                    }
+
+                    function f(Each $each): void {
+                        $each->each((string) $_GET["x"], function (string $s): void {
+                            error_log($s);
+                        });
+                        $each->each("safe", function (string $s): void {
+                            echo $s;
+                        });
+                    }',
+            ],
             'dontTaintWhatAnInheritedBodyReturnsOfAnotherObjectThroughAnOverrideSpecializedByInstance' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-immutable */
@@ -21174,6 +21200,51 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.3',
             ],
+            'callablePassedThroughTheInterfaceIsCalledByTheImplementation' => [
+                'code' => '<?php
+                    interface Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void;
+                    }
+
+                    final class Caller implements Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void {
+                            $c($v);
+                        }
+                    }
+
+                    function f(Each $each): void {
+                        $each->each((string) $_GET["x"], function (string $s): void {
+                            echo $s;
+                        });
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callablePassedThroughTheInterfaceIsCalledByAnImplementationSpecializedByCall' => [
+                'code' => '<?php
+                    interface Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void;
+                    }
+
+                    final class Caller implements Each {
+                        /**
+                         * @param callable(string): void $c
+                         * @psalm-taint-specialize
+                         */
+                        public function each(string $v, callable $c): void {
+                            $c($v);
+                        }
+                    }
+
+                    function f(Each $each): void {
+                        $each->each((string) $_GET["x"], function (string $s): void {
+                            echo $s;
+                        });
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedListOfTaintedListsTaintsWhatTheCallReturns' => [
                 'code' => '<?php
                     /**
@@ -24511,6 +24582,57 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedShell',
             ],
+            'argumentOfACallThroughTheInterfaceIsASinkOfTheImplementation' => [
+                'code' => '<?php
+                    interface Loader {
+                        public function load(string $in): void;
+                    }
+
+                    final class HtmlLoader implements Loader {
+                        /** @psalm-taint-sink html $in */
+                        public function load(string $in): void {}
+                    }
+
+                    function load(Loader $loader): void {
+                        $loader->load((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'argumentOfACallThroughTheParentClassIsASinkOfTheOverride' => [
+                'code' => '<?php
+                    class Loader {
+                        public function load(string $in): void {}
+                    }
+
+                    final class HtmlLoader extends Loader {
+                        /** @psalm-taint-sink html $in */
+                        public function load(string $in): void {}
+                    }
+
+                    function load(Loader $loader): void {
+                        $loader->load((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'argumentOfACallThroughTheInterfaceIsASinkOfAnImplementationSpecializedByCall' => [
+                'code' => '<?php
+                    interface Loader {
+                        public function load(string $in): void;
+                    }
+
+                    final class HtmlLoader implements Loader {
+                        /**
+                         * @psalm-taint-sink html $in
+                         * @psalm-taint-specialize
+                         */
+                        public function load(string $in): void {}
+                    }
+
+                    function load(Loader $loader): void {
+                        $loader->load((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'methodOverridingASourceIsASource' => [
                 'code' => '<?php
                     class Input {
@@ -27375,6 +27497,23 @@ final class TaintTest extends TestCase
 
                     function viaParent(Base $receiver): void {
                         $receiver->v("", "", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariadicOfAnImplementationThroughAFixedParameterOfTheInterface' => [
+                'code' => '<?php
+                    interface Shows {
+                        public function show(string $a, string $b): void;
+                    }
+
+                    final class Shower implements Shows {
+                        public function show(string ...$in): void {
+                            echo implode("", $in);
+                        }
+                    }
+
+                    function show(Shows $shows): void {
+                        $shows->show("safe", (string) $_GET["x"]);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
