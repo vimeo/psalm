@@ -11206,6 +11206,56 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
             ],
+            'writingAReferenceALoopBindsToAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @param list<int> $path
+                     * @psalm-pure
+                     */
+                    function f(array &$a, array $path): int {
+                        $local = ["k" => ["n" => 0]];
+                        $r = &$local["k"];
+                        foreach ($path as $_) {
+                            $r = &$a["k"];
+                        }
+                        $r["n"] = 1;
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'writingAnItemOfALocalArrayBoundToAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $local = [];
+                        $local["x"] = &$a["x"];
+                        foreach ($local as &$item) {
+                            $item["n"] = 1;
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29',
+            ],
+            'writingAnItemThroughAnAliasOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array<string, int>> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            foreach ($alias as &$item) {
+                                $item["n"] = 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'somefile.php:10:33',
+            ],
             'unsettingAnElementOfAByRefParameterOfAnotherDocblockTypeWritesIt' => [
                 'code' => '<?php
                     /**

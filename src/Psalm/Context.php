@@ -817,6 +817,12 @@ final class Context
         Context $confusing_scope_context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
+        foreach ($this->references_to_external_scope as $reference_id => $_) {
+            if ($confusing_scope_context->references_to_external_scope[$reference_id] ?? false) {
+                $this->references_to_external_scope[$reference_id] = true;
+            }
+        }
+
         $references = $confusing_scope_context->references_in_scope
             + $confusing_scope_context->references_to_external_scope;
         foreach ($references as $reference_id => $_) {
