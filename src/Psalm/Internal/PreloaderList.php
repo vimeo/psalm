@@ -987,6 +987,7 @@ final class PreloaderList {
         \Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockParser::class,
         \Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner::class,
         \Psalm\Internal\PhpVisitor\Reflector\FunctionLikeNodeScanner::class,
+        \Psalm\Internal\PhpVisitor\Reflector\PropertyHookResolver::class,
         \Psalm\Internal\PhpVisitor\Reflector\PropertyVisibilityResolver::class,
         \Psalm\Internal\PhpVisitor\Reflector\PseudoMethodParser::class,
         \Psalm\Internal\PhpVisitor\Reflector\PurityTemplateParser::class,

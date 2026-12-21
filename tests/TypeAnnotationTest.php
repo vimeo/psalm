@@ -212,6 +212,40 @@ final class TypeAnnotationTest extends TestCase
                     '$x===' => 'array{a: int}',
                 ],
             ],
+            'typeImportOfAnAliasDeclaredInADocblockBeforeAnotherOne' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{a: int}
+                     */
+
+                    /**
+                     * @psalm-type Y = array{b: string}
+                     */
+                    final class Other {}
+
+                    /**
+                     * @psalm-import-type X from Other
+                     * @psalm-import-type Y from Other
+                     */
+                    final class A {
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+
+                        /** @return Y */
+                        public function y(): array {
+                            return ["b" => "1"];
+                        }
+                    }
+
+                    $x = (new A())->x();
+                    $y = (new A())->y();',
+                'assertions' => [
+                    '$x===' => 'array{a: int}',
+                    '$y===' => 'array{b: string}',
+                ],
+            ],
             'importedTypeAliasInAnIntersectionOfAnotherAlias' => [
                 'code' => '<?php
                     /**
