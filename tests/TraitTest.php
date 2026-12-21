@@ -1159,6 +1159,50 @@ final class TraitTest extends TestCase
                         }
                     }',
             ],
+            'constructorOfTheTraitListedBeforeTheExcludedOne' => [
+                'code' => '<?php
+                    trait A {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }
+
+                    trait B {
+                        public function __construct() {}
+                    }
+
+                    class C {
+                        use A, B {
+                            A::__construct insteadof B;
+                        }
+
+                        private int $x;
+
+                        public function getX(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
+            'constructorOfTheClassBeforeATraitWithAnAbstractOne' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function __construct();
+                    }
+
+                    class C {
+                        private int $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+
+                        use T;
+
+                        public function getX(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
             'methodOfTheClassIsNotMadePrivateByTheVisibilityOfANestedTrait' => [
                 'code' => '<?php
                     trait Inner {
@@ -3669,6 +3713,31 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
             ],
+            'constructorOfTheTraitListedBeforeTheExcludedOneDoesNotInitializeProperty' => [
+                'code' => '<?php
+                    trait A {
+                        public function __construct() {}
+                    }
+
+                    trait B {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }
+
+                    class C {
+                        use A, B {
+                            A::__construct insteadof B;
+                        }
+
+                        private int $x;
+
+                        public function getX(): int {
+                            return $this->x;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'constructorCallsAPublicAliasOfATraitMethodThatSetsAPrivateProperty' => [
                 'code' => '<?php
                     trait TraitA {
@@ -4229,6 +4298,57 @@ final class TraitTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'MissingPropertyType',
+            ],
+            'missingPropertyTypeInANestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        public $foo = 5;
+                    }
+
+                    trait Middle {
+                        use Inner;
+                    }
+
+                    trait Outer {
+                        use Middle;
+                    }
+
+                    class A {
+                        use Outer;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property Inner::$foo',
+            ],
+            'missingPropertyTypeInATraitUsedThroughAClassAlias' => [
+                'code' => '<?php
+                    trait FeatureV1 {
+                        public $foo = 5;
+                    }
+
+                    class_alias(FeatureV1::class, Feature::class);
+
+                    class A {
+                        use Feature;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+            ],
+            'propertyHookOfANestedTrait' => [
+                'code' => '<?php
+                    trait Inner {
+                        public int $foo {
+                            get => "five";
+                        }
+                    }
+
+                    trait Outer {
+                        use Inner;
+                    }
+
+                    class A {
+                        use Outer;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'nestedTraitWithBadReturnType' => [
                 'code' => '<?php

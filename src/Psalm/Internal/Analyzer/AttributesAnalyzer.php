@@ -66,6 +66,10 @@ final class AttributesAnalyzer
         int $target,
         array $suppressed_issues,
     ): void {
+        if ($attribute_groups === []) {
+            return;
+        }
+
         $codebase = $source->getCodebase();
         $appearing_non_repeatable_attributes = [];
         $has_delayed_target_validation = false;
