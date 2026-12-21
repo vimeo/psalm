@@ -11,6 +11,8 @@ use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
 
+use function array_fill;
+use function array_reverse;
 use function dirname;
 use function file_put_contents;
 use function mkdir;
@@ -134,12 +136,32 @@ final class CreatorTest extends TestCase
 
     public function testLevelIsNeverAboveTheMostLenientOne(): void
     {
-        $issue = new IssueData(
+        $this->assertSame(8, Creator::getLevel([self::createIssue('CheckType', 8)], 1));
+    }
+
+    public function testLevelDoesNotDependOnTheOrderOfTheIssues(): void
+    {
+        $issues = [
+            ...array_fill(0, 7, self::createIssue('MixedReturnStatement', 1)),
+            ...array_fill(0, 3, self::createIssue('MixedAssignment', 1)),
+            ...array_fill(0, 3, self::createIssue('MixedArgument', 1)),
+        ];
+
+        $this->assertSame(1, Creator::getLevel($issues, 2600));
+        $this->assertSame(1, Creator::getLevel(array_reverse($issues), 2600));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function createIssue(string $type, int $error_level): IssueData
+    {
+        return new IssueData(
             IssueData::SEVERITY_ERROR,
             1,
             1,
-            'CheckType',
-            'Checked variable $a = int does not match $a = string',
+            $type,
+            'message',
             'src/File.php',
             '/tmp/app/src/File.php',
             '',
@@ -150,10 +172,8 @@ final class CreatorTest extends TestCase
             0,
             1,
             1,
-            error_level: 8,
+            error_level: $error_level,
         );
-
-        $this->assertSame(8, Creator::getLevel([$issue], 1));
     }
 
     /**

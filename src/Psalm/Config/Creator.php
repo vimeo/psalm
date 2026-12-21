@@ -27,6 +27,7 @@ use function is_array;
 use function is_dir;
 use function is_string;
 use function json_decode;
+use function ksort;
 use function ltrim;
 use function max;
 use function min;
@@ -145,6 +146,9 @@ final class Creator
         $max_level = 0;
 
         foreach ($issues_at_level as $level => $issues) {
+            // the order of the issues may change how the sum is rounded
+            ksort($issues);
+
             // ignore any issues where < 0.1% of expressions are affected
             $filtered_issues = array_filter(
                 $issues,
