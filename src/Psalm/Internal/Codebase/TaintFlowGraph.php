@@ -848,6 +848,28 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether adding a path `=` without taints from each of $from_nodes to $to, a node without location, would
+     * change nothing: another path may have replaced one added before
+     *
+     * @param array<string, DataFlowNode> $from_nodes
+     * @psalm-external-mutation-free
+     */
+    public function hasPlainPaths(array $from_nodes, DataFlowNode $to): bool
+    {
+        $path = $this->getPath('=', 0);
+
+        foreach ($from_nodes as $from_node) {
+            if ($from_node->id !== $to->id
+                && ($this->forward_edges[$from_node->id][$to->id] ?? null) !== $path
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Adds a path between two nodes from the graph of another worker (see addGraph()), which may have added one
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace

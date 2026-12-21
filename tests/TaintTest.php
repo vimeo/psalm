@@ -29811,6 +29811,37 @@ final class TaintTest extends TestCase
                     show();',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTopLevelVariableAssignedToItsOwnGlobalAsAString' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function find(mixed $filter): void {}
+
+                    function show(): void {
+                        global $value;
+                        find($value);
+                    }
+
+                    $value = $_GET["a"];
+                    /** @var string $value */
+                    $GLOBALS["value"] = $value;',
+                'error_message' => 'TaintedNosql',
+            ],
+            'taintTopLevelVariableAssignedInALoopAfterItIsRead' => [
+                'code' => '<?php
+                    function show(): void {
+                        global $value;
+                        echo (string) $value;
+                    }
+
+                    $value = "safe";
+                    $next = "safe";
+                    foreach ([1, 2, 3] as $_) {
+                        show();
+                        $value = $next;
+                        $next = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintListItemAssignedInABranch' => [
                 'code' => '<?php
                     /** @param list<string> $l */
