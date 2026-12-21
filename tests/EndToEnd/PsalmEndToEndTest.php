@@ -978,6 +978,27 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testTheJsonMapOfInvalidUtf8IsWritten(): void
+    {
+        $this->runPsalmInit(1);
+        $file = self::$tmpDir . '/src/Latin1.php';
+        $map = self::$tmpDir . '/map.json';
+        file_put_contents($file, "<?php\nclass Caf\xe9 {}\nfunction latin1(): Caf\xe9\n{\n    return new Caf\xe9();\n}\n");
+
+        try {
+            $this->runPsalm(['--no-cache', '--generate-json-map=' . $map, $file], self::$tmpDir);
+
+            $this->assertFileExists($map);
+            $decoded = json_decode((string) file_get_contents($map), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertIsArray($decoded);
+            $this->assertIsArray($decoded['references']);
+            $this->assertArrayHasKey("Caf\u{FFFD}", $decoded['references']);
+        } finally {
+            @unlink($file);
+            @unlink($map);
+        }
+    }
+
     /**
      * @param list<string> $args
      * @param array<string, string|false> $env
