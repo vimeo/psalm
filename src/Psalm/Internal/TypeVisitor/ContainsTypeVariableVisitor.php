@@ -22,7 +22,7 @@ final class ContainsTypeVariableVisitor extends TypeFinder
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int

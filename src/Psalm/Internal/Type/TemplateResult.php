@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -161,7 +162,8 @@ final class TemplateResult
     }
 
     /**
-     * Binds the templates of the ancestors of a class to what it extends them with
+     * Binds the templates of the ancestors of a class to what it extends them with, through the classes in between:
+     * the replacement of a template that is intersected with (`Countable&T`) isn't replaced in turn
      *
      * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
      * @psalm-pure
@@ -172,7 +174,12 @@ final class TemplateResult
 
         foreach ($extended_params as $template_class => $type_map) {
             foreach ($type_map as $template_name => $extended_type) {
-                $lower_bounds[$template_name][$template_class] = $extended_type;
+                $lower_bounds[$template_name][$template_class] = $extended_type->hasTemplate()
+                    ? new Union(Methods::getExtendedTemplatedTypes(
+                        new TTemplateParam($template_name, Type::getMixed(), $template_class),
+                        $extended_params,
+                    ))
+                    : $extended_type;
             }
         }
 

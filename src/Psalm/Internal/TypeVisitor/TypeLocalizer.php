@@ -130,6 +130,8 @@ final class TypeLocalizer extends MutableTypeVisitor
 
     /**
      * Whether the type is an intersection with a template to replace, as `T&Countable` or `Foo&T`
+     *
+     * @psalm-capabilities read-props
      */
     private function intersectsTemplate(Atomic $atomic_type): bool
     {
@@ -151,6 +153,7 @@ final class TypeLocalizer extends MutableTypeVisitor
         // replacing the templates of a type computed from them takes a Codebase
         return !(new ContainsTemplateExpressionVisitor())->isIn($atomic_type);
     }
+
     /**
      * The class-strings of the objects of $types, as $class_string: those of a template bounded by several classes, of
      * which a class-string can only have one
