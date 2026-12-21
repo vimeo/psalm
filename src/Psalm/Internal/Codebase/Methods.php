@@ -37,14 +37,17 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
@@ -490,7 +493,7 @@ final class Methods
 
     /**
      * @param array<string, array<string, Union>> $extends
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getExtendedTemplatedTypes(
@@ -501,15 +504,16 @@ final class Methods
 
         if (isset($extends[$atomic_type->defining_class][$atomic_type->param_name])) {
             $extended_param = $extends[$atomic_type->defining_class][$atomic_type->param_name];
+            // classes that extend each other bind their templates to one another
+            unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
-                if ($extended_atomic_type instanceof TTemplateParam) {
-                    $extra_added_types = [...$extra_added_types, ...self::getExtendedTemplatedTypes(
-                        $extended_atomic_type,
-                        $extends,
-                    )];
-                } else {
-                    $extra_added_types[] = $extended_atomic_type;
+                $types = $extended_atomic_type instanceof TTemplateParam
+                    ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
+                    : [$extended_atomic_type];
+
+                foreach ($types as $type) {
+                    $extra_added_types[] = self::intersectWithMembersOf($atomic_type, $type, $extends);
                 }
             }
         } else {
@@ -517,6 +521,55 @@ final class Methods
         }
 
         return $extra_added_types;
+    }
+
+    /**
+     * $type, which replaces $template, with what the template is intersected with: `A&M` for `U&M`, with U as A
+     *
+     * @param array<string, array<string, Union>> $extends
+     * @psalm-pure
+     */
+    public static function intersectWithMembersOf(TTemplateParam $template, Atomic $type, array $extends): Atomic
+    {
+        if ($template->extra_types === [] || !self::canBeIntersected($type)) {
+            return $type;
+        }
+
+        $members = [];
+
+        foreach ($template->extra_types as $member) {
+            if ($member instanceof TTemplateParam) {
+                $member_types = self::getExtendedTemplatedTypes($member, $extends);
+
+                if (count($member_types) !== 1 || !self::canBeIntersected($member_types[0])) {
+                    continue;
+                }
+
+                $member = $member_types[0];
+            } elseif ((new Union([$member]))->getTemplateTypes() !== []) {
+                // the templates of `U&Box<U>` are those of the class in between
+                continue;
+            }
+
+            $members[$member->getKey()] = $member;
+        }
+
+        unset($members[$type->getKey(false)]);
+
+        return $type->setIntersectionTypes([...$members, ...$type->extra_types]);
+    }
+
+    /**
+     * @psalm-assert-if-true TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type
+     * @psalm-pure
+     */
+    private static function canBeIntersected(Atomic $type): bool
+    {
+        return $type instanceof TNamedObject
+            || $type instanceof TTemplateParam
+            || $type instanceof TIterable
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TCallableObject;
     }
 
     /**
@@ -1411,7 +1464,7 @@ final class Methods
         try {
             $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
         } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage());
+            throw new UnexpectedValueException($e->getMessage(), 0, $e);
         }
 
         $method_name = $method_id->method_name;

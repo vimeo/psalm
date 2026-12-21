@@ -13,8 +13,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
@@ -27,11 +26,9 @@ use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidClone;
 use Psalm\Issue\InvalidNamedArgument;
-use Psalm\Issue\InvalidPropertyAssignmentValue;
 use Psalm\Issue\MixedClone;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidClone;
-use Psalm\Issue\PossiblyInvalidPropertyAssignmentValue;
 use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedPropertyAssignment;
@@ -323,7 +320,7 @@ final class CloneAnalyzer
                     $is_method_visible = MethodAnalyzer::isMethodVisible(
                         $clone_method_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                     );
                     if ($does_method_exist && !$is_method_visible) {
                         $invalid_clones[] = $clone_type_part->getId();
@@ -668,26 +665,16 @@ final class CloneAnalyzer
             return;
         }
 
-        $possibly = UnionTypeComparator::canBeContainedBy(
-            $codebase,
+        $reporter = new PropertyTypeMismatchReporter(
+            $statements_analyzer,
             $value_type,
             $declared_type,
-            true,
-            true,
-            coerced_parts_match: true,
+            $location,
+            $property_id,
+            $property_id,
+            strict_types: false,
         );
-        $before = $property_id . ' with declared type \'' . $declared_type->getId()
-            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
-        $explanation = MismatchReasonPrinter::explain($codebase, $value_type, $declared_type);
-        $message = $before . $value_type->getId() . '\'' . $explanation->lines;
-        $issue = $possibly
-            ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
-            : new InvalidPropertyAssignmentValue($message, $location, $property_id);
-
-        IssueBuffer::maybeAdd(
-            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+        $reporter->reportMismatch($reporter->canFit());
     }
 
     /** Returns the single named class behind $object_type, or null if not exactly one. */

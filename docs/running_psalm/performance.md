@@ -54,6 +54,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`algebra.simplify_cnf.no_resolution_pass`|a formula has more than 256 clauses: `(A ∨ X) ∧ (¬A ∨ Y) ∧ (X ∨ Y)` is not simplified|
 |`algebra.group_impossibilities.upper_bound`, `.complexity`|negating a formula would make more than 20,000 clauses: it is not negated|
 |`algebra.combine_ored_clauses`|the two sides of an `\|\|` would make more than 20,000 pairs of clauses: it says nothing|
+|`formula.expanded_ternary.condition_too_costly`|the ternaries and `match (true)` expressions in the condition of a ternary, outside of calls and closures, cost more than 255, where each costs 1 plus twice the cost of its own condition (8 ternaries each in the condition of the next): `$a ? $b : $c` is not read as `($a && $b) \|\| (!$a && $c)`|
 |`if.too_many_clauses`|the condition of an `if` has more than 256 clauses: it says nothing|
 |`elseif.too_many_clauses`|the conditions of an `if`/`elseif` chain exceed 20,000 clauses: what holds after it is forgotten|
 |`switch.too_many_negated_clauses`, `switch.too_many_case_clauses`|a `case` follows cases of 50 clauses or more, or adds its own to reach 50: they are not combined|
@@ -72,7 +73,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
 |`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
 |`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
-|`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, or 10 or more changes: the file is reparsed whole|
+|`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, 10 or more changes, or more than 500 lines removed or added: the file is reparsed whole|
 
 ### Work
 

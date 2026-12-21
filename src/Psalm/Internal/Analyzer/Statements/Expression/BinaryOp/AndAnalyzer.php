@@ -240,9 +240,9 @@ final class AndAnalyzer
         // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
         $right_context->phantom_classes = [
             ...$context->phantom_classes,
-            ...array_diff_key(
+            ...GuardedClasses::notCheckedIn(
                 array_diff_key($right_context->phantom_classes, $context->phantom_classes),
-                GuardedClasses::checkedIn($stmt->left),
+                $stmt->left,
             ),
             ...GuardedClasses::unknownWhenResult($stmt->left, true, $codebase),
         ];

@@ -114,7 +114,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
 
             $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
 
-            if ($function_analyzer && $function_analyzer->getFunctionNode() === $stmt) {
+            if ($function_analyzer && $function_analyzer->getFunctionLikeNode() === $stmt) {
                 $function_analyzer->analyze(
                     $function_context,
                     $statements_analyzer->node_data,

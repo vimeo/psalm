@@ -191,22 +191,16 @@ final class ArrayFetchAnalyzer
             $was_inside_by_ref_offset = $context->inside_by_ref_offset;
             $context->inside_by_ref_offset = false;
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->dim, $context) === false) {
-                $context->inside_isset = $was_inside_isset;
-                $context->inside_unset = $was_inside_unset;
-                $context->inside_general_use = $was_inside_general_use;
-                $context->inside_by_ref_offset = $was_inside_by_ref_offset;
-
-                return false;
-            }
+            $dim_analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->dim, $context);
 
             $context->inside_isset = $was_inside_isset;
-
+            $context->inside_unset = $was_inside_unset;
+            $context->inside_general_use = $was_inside_general_use;
             $context->inside_by_ref_offset = $was_inside_by_ref_offset;
 
-            $context->inside_unset = $was_inside_unset;
-
-            $context->inside_general_use = $was_inside_general_use;
+            if ($dim_analyzed === false) {
+                return false;
+            }
         }
 
         $keyed_array_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -280,7 +274,9 @@ final class ArrayFetchAnalyzer
                 $stmt_type,
                 $used_key_type,
                 $context,
-                key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
+                key_prefix_path_suffix: $statements_analyzer->data_flow_graph
+                    ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
+                    : null,
                 may_fetch_character: true,
             );
 
@@ -509,7 +505,9 @@ final class ArrayFetchAnalyzer
             $stmt_type,
             $used_key_type,
             $context,
-            key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
+            key_prefix_path_suffix: $statements_analyzer->data_flow_graph
+                ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
+                : null,
             may_fetch_character: true,
         );
 
@@ -1012,7 +1010,8 @@ final class ArrayFetchAnalyzer
 
         $array_access_type = null;
 
-        $only_array_access_objects = array_all(
+        // only read for a null offset
+        $only_array_access_objects = $offset_type->isNullable() && array_all(
             $array_type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
                 && self::isKnownArrayAccessObject($codebase, $atomic),
@@ -1739,7 +1738,13 @@ final class ArrayFetchAnalyzer
      */
     public static function replaceOffsetTypeWithInts(Union $offset_type): Union
     {
-        $offset_type = ArrayAnalyzer::castArrayKeyType($offset_type)->getBuilder();
+        $offset_type = ArrayAnalyzer::castArrayKeyType($offset_type);
+
+        if (!$offset_type->hasBool()) {
+            return $offset_type;
+        }
+
+        $offset_type = $offset_type->getBuilder();
         $offset_types = $offset_type->getAtomicTypes();
 
         foreach ($offset_types as $key => $offset_type_part) {
@@ -2097,10 +2102,6 @@ final class ArrayFetchAnalyzer
                 $expected_offset_types,
                 $has_valid_offset,
             );
-        }
-
-        if ($context->inside_isset) {
-            $offset_type->ignore_isset = true;
         }
     }
 
@@ -2754,6 +2755,11 @@ final class ArrayFetchAnalyzer
             $properties = $type->properties;
             $missing_key_in_isset = false;
             $missing_key_outside_isset = false;
+            $distinct_keys = [];
+            foreach ($key_values as $key_value) {
+                $distinct_keys[$key_value->value] = true;
+            }
+            $has_several_keys = count($distinct_keys) > 1;
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2772,7 +2778,10 @@ final class ArrayFetchAnalyzer
                 ) {
                     $has_valid_offset = true;
 
-                    if ($replacement_type) {
+                    if ($replacement_type && $has_several_keys && !isset($properties[$key_value->value])) {
+                        // another of the keys may be the one written
+                        $properties[$key_value->value] = new Union([new TNever]);
+                    } elseif ($replacement_type) {
                         $properties[$key_value->value] = Type::combineUnionTypes(
                             $properties[$key_value->value] ?? null,
                             $replacement_type,
@@ -2945,12 +2954,11 @@ final class ArrayFetchAnalyzer
                         $replacement_type,
                     );
 
-                    $new_key_type = Type::combineUnionTypes(
-                        $generic_key_type,
-                        $offset_type->hasMixed()
-                            ? Type::getArrayKey()
-                            : self::castOffsetTypeOfAWrite($offset_type->freeze()),
-                    );
+                    $written_key_type = $offset_type->hasMixed()
+                        ? Type::getArrayKey()
+                        : self::castOffsetTypeOfAWrite($offset_type->freeze());
+
+                    $new_key_type = Type::combineUnionTypes($generic_key_type, $written_key_type);
 
                     if (!$stmt->dim) {
                         if ($type->is_list) {
@@ -2988,9 +2996,7 @@ final class ArrayFetchAnalyzer
                         $offset_atomic_type = reset($offset_atomic_types);
                         $shape = self::writeUnknownKeyOfAShape(
                             $type,
-                            $offset_type->hasMixed()
-                                ? Type::getArrayKey()
-                                : self::castOffsetTypeOfAWrite($offset_type->freeze()),
+                            $written_key_type,
                             $replacement_type,
                             false,
                             // a key of the list from a foreach over it
@@ -3142,15 +3148,13 @@ final class ArrayFetchAnalyzer
                 return;
             }
         }
-        if (IssueBuffer::accepts(
+        IssueBuffer::maybeAdd(
             new LiteralKeyUnshapedArray(
                 'Literal offset ' . implode('|', $literal_offsets) . ' was used on unshaped array '.$array_type,
                 new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
-        )) {
-            // fall through
-        }
+        );
     }
 
     /**

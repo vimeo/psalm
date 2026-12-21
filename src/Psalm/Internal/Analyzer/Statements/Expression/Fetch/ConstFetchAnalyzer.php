@@ -31,7 +31,6 @@ use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -632,12 +631,9 @@ final class ConstFetchAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->codebase;
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
-        $taints = $codebase->getInputTaints();
-        $taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $taints &= ~$codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        $taints = ($statements_analyzer->codebase->getInputTaints() | $added_taints) & ~$removed_taints;
 
         if ($taints === 0) {
             return;

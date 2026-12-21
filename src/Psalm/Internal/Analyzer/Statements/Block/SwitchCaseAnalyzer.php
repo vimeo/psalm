@@ -109,8 +109,8 @@ final class SwitchCaseAnalyzer
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
-        $case_scope = $case_context->case_scope = new CaseScope($case_context);
-        $case_scope->outer_case_scope = $original_context->case_scope;
+        $case_scope = new CaseScope($original_context->finally_scope, $original_context->case_scope);
+        $case_context->case_scope = $case_scope;
 
         // what the earlier cases said of a variable this case condition assigns is not true of the new value
         if ($case->cond) {
@@ -213,9 +213,6 @@ final class SwitchCaseAnalyzer
                 $case_context,
                 $entry_formula,
             )) {
-                unset($case_scope->parent_context);
-                unset($case_context->case_scope);
-
                 return false;
             }
 
@@ -286,9 +283,6 @@ final class SwitchCaseAnalyzer
                 $continue_case_equality_expr,
                 $context,
             );
-
-            unset($case_scope->parent_context);
-            unset($case_context->case_scope);
 
             return null;
         }
@@ -482,9 +476,6 @@ final class SwitchCaseAnalyzer
                 $case_exit_type,
                 $switch_scope,
             ) === false) {
-                unset($case_scope->parent_context);
-                unset($case_context->case_scope);
-
                 return false;
             }
         }
@@ -501,9 +492,6 @@ final class SwitchCaseAnalyzer
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
-
-        unset($case_scope->parent_context);
-        unset($case_context->case_scope);
 
         return null;
     }
@@ -1343,10 +1331,8 @@ final class SwitchCaseAnalyzer
 
             // the loop may be left, or go on, with the variables the case defined
             if ($context->loop_scope) {
-                $context->loop_scope->vars_possibly_in_scope = [
-                    ...array_diff_key($case_context->vars_possibly_in_scope, $context->vars_possibly_in_scope),
-                    ...$context->loop_scope->vars_possibly_in_scope,
-                ];
+                $context->loop_scope->vars_possibly_in_scope
+                    += array_diff_key($case_context->vars_possibly_in_scope, $context->vars_possibly_in_scope);
             }
         } else {
             $switch_scope->addWayOut(

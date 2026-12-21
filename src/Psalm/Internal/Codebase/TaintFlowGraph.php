@@ -654,7 +654,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return $node;
         }
 
-        return $node->withSpecialization($node->unspecialized_id, null, null, $node->context);
+        return $node->withSpecialization($node->unspecialized_id, null, null);
     }
 
     /**
@@ -753,7 +753,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 // call gives it to another: its call stays specialized, and what it reads still flows out of all
                 // its calls (see the exits reached through shared state in TaintFlowResolution). What it writes
                 // through its by-reference parameters only reaches the variables of the call passing them, like
-                // its return (see ArgumentsAnalyzer::getByRefParamOutNode()).
+                // its return (see ArgumentsAnalyzer::getByRefParamOutNodes()).
                 if ((($mutation_levels[$function_node_id] ?? Capabilities::ALL)
                         & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
                 ) {
@@ -811,8 +811,8 @@ final class TaintFlowGraph extends DataFlowGraph
         int $restored_taints = 0,
     ): void {
         if ($removed_taints === TaintKind::ALL
-            || $to->id === DataFlowNode::getForVariableUse()->id
-            || $to->id === DataFlowNode::getForClosureUse()->id
+            || $to->id === DataFlowNode::VARIABLE_USE
+            || $to->id === DataFlowNode::CLOSURE_USE
         ) {
             return;
         }
@@ -2166,6 +2166,15 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['keep_edges'],
             $data['replaced_paths'],
             $data['object_parameters'],
+            $data['output_streams'],
+            $data['string_starts'],
+            $data['database_statements'],
+            $data['url_hosts'],
+            $data['taint_validations'],
+            $data['taint_validations_of_calls'],
+            $data['canonical_paths'],
+            $data['empty_arrays'],
+            $data['empty_dispatches'],
         );
 
         $ids = [];
@@ -2906,7 +2915,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $row = $this->nodes[$id] ?? null;
 
             if ($row !== null && $id !== $to_id) {
-                $node = $this->table->decode($id, $row)->withFlow(TaintKind::HARDCODED_SECRET, $node, [], null);
+                $node = $this->table->decode($id, $row)->withFlow(TaintKind::HARDCODED_SECRET, $node, []);
             }
         }
 
@@ -3964,7 +3973,6 @@ final class TaintFlowGraph extends DataFlowGraph
                 $unspecialized_id . self::SPECIALIZATION_SEPARATOR . $specialization_key,
                 $unspecialized_id,
                 $specialization_key,
-                null,
             );
 
             if (!self::hasOrigin($reverse, $unspecialized_id, $sent_node->id)) {
@@ -4525,7 +4533,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
                 if ($node_row !== null) {
                     $predecessor = $this->table->decode($id, $node_row)
-                        ->withFlow(0, $predecessor, $path_type === '' ? [] : [$path_type], null);
+                        ->withFlow(0, $predecessor, $path_type === '' ? [] : [$path_type]);
                 }
             }
 

@@ -325,10 +325,7 @@ final class TypeExpander
         string|TNamedObject $static_class_type,
         bool $final,
     ): Union {
-        $static_visitor = new ContainsStaticVisitor(with_class_constants: $final);
-        $static_visitor->traverse($type);
-
-        return $static_visitor->matches()
+        return (new ContainsStaticVisitor(with_class_constants: $final))->isIn($type)
             ? self::expandUnion($codebase, $type, null, $static_class_type, null, true, false, $final)
             : $type;
     }
@@ -1050,17 +1047,19 @@ final class TypeExpander
 
                 // the variance of the template's declaration written again (`Source<covariant X>` for
                 // `@template-covariant T`) is the same type as without it
-                $return_type = $return_type->setProjections(array_filter(
-                    $return_type->getProjections(),
-                    static fn(TypeArgumentProjection $projection, int $offset): bool => match ($projection) {
-                        TypeArgumentProjection::Covariant
-                            => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Covariant,
-                        TypeArgumentProjection::Contravariant
-                            => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Contravariant,
-                        default => true,
-                    },
-                    ARRAY_FILTER_USE_BOTH,
-                ));
+                if ($return_type->getProjections() !== []) {
+                    $return_type = $return_type->setProjections(array_filter(
+                        $return_type->getProjections(),
+                        static fn(TypeArgumentProjection $projection, int $offset): bool => match ($projection) {
+                            TypeArgumentProjection::Covariant
+                                => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Covariant,
+                            TypeArgumentProjection::Contravariant
+                                => $class_storage->getTemplateVariance($offset) !== TemplateVariance::Contravariant,
+                            default => true,
+                        },
+                        ARRAY_FILTER_USE_BOTH,
+                    ));
+                }
 
                 $type_params = StarProjection::boundStars(
                     $return_type,

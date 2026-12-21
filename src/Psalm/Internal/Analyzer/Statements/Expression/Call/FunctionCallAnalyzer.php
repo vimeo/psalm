@@ -741,7 +741,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $stmt,
                         $function_call_info->function_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $codebase,
                     ),
                 );
@@ -3088,6 +3088,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $invalid_function_call_types[] = (string)$var_type_part;
                 } else {
+                    $has_valid_function_call_type = true;
                     $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
@@ -3126,12 +3127,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($statements_analyzer->taint_flow_graph
-                && $stmt_name_type->parent_nodes
-                && !$codebase->config->suppressesIssueType(
-                    $statements_analyzer->getSuppressedIssues(),
-                    'TaintedInput',
-                )
+            if ($stmt_name_type->parent_nodes
+                && $statements_analyzer->getTaintFlowGraphWithSuppressed()
                 && !self::isOnlyObjects($stmt_name_type)
                 && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
                     || $stmt_name_type->containsFromTypeVariable())
@@ -3960,10 +3957,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
-
         foreach ($args as $offset => $arg) {
-            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->by_ref) {
                 continue;
             }
 
@@ -3999,20 +3994,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($stmt->getArgs() as $index => $argument) {
-            $parameter = null;
-            if (null !== $argument->name) {
-                $argument_name = $argument->name->toString();
-                foreach ($parameters as $param) {
-                    if ($param->name === $argument_name) {
-                        $parameter = $param;
-                        break;
-                    }
-                }
-            } else {
-                $parameter = $parameters[$index] ?? null;
-            }
-
-            if ($parameter && $parameter->by_ref) {
+            if (ArgumentsAnalyzer::getParamOfArg($parameters, $argument, $index)?->by_ref) {
                 return true;
             }
         }
@@ -4110,8 +4092,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
      * the namespace or one `use function` imports under that name
+     *
+     * @param lowercase-string $global_function_id
      */
-    private static function callsGlobalFunction(
+    public static function callsGlobalFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
         string $global_function_id,
@@ -4124,7 +4108,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         return $function_id === $global_function_id
-            || (self::canBeGlobalFunction($statements_analyzer, $function_name)
+            || (strtolower($function_name->toString()) === $global_function_id
+                && self::canBeGlobalFunction($statements_analyzer, $function_name)
                 && !$functions->functionExists($statements_analyzer, $function_id));
     }
 

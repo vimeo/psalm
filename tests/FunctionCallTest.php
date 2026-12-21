@@ -1883,6 +1883,33 @@ final class FunctionCallTest extends TestCase
                     '$knownRange===' => '5',
                 ],
             ],
+            'filterVarWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(int $min): void {
+                        $int = filter_var("3", FILTER_VALIDATE_INT, ["options" => ["min_range" => $min, "max_range" => 10]]);
+                        /** @psalm-check-type-exact $int = false|int<min, 10> */
+                    }',
+            ],
+            'filterVarFloatWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(float $max): void {
+                        $float = filter_var(3.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $max]]);
+                        /** @psalm-check-type-exact $float = false|float */
+                    }',
+            ],
+            'filterVarWithANonLiteralBoundKeepsTheOtherOne' => [
+                'code' => '<?php
+                    function f(string $raw, int $bound): void {
+                        $min = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        $default = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["default" => 1, "min_range" => 1, "max_range" => $bound]]);
+                        $out = filter_var("20", FILTER_VALIDATE_INT, ["options" => ["min_range" => $bound, "max_range" => 10]]);
+                        $float_out = filter_var(0.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        /** @psalm-check-type-exact $min = false|int<1, max> */
+                        /** @psalm-check-type-exact $default = int<1, max> */
+                        /** @psalm-check-type-exact $out = false */
+                        /** @psalm-check-type-exact $float_out = false */
+                    }',
+            ],
             'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
                 'code' => '<?php
                     $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
@@ -6175,6 +6202,18 @@ final class FunctionCallTest extends TestCase
                     '$spacedPossessive===' => 'list{non-empty-string, string}',
                 ],
             ],
+            'pregMatchCreatesTheOffsetOfItsMatchesNamedFirst' => [
+                'code' => '<?php
+                    /** @param array{x?: string} $a */
+                    function f(array $a, string $s): array {
+                        preg_match(matches: $a["m"], pattern: "/a/", subject: $s);
+
+                        return $a["m"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchOptionalGroupThatCanBeSkipped' => [
                 'code' => '<?php
                     $s = (string) getenv("S");
@@ -8386,6 +8425,20 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'pregReplaceCallbackWithUnmatchedAsNullFlagInAVariable' => [
+                'code' => '<?php
+                    $flags = PREG_UNMATCHED_AS_NULL;
+                    preg_replace_callback(
+                        "#^([a-z]+)$|^([0-9]+)$#",
+                        fn (array $m): string => $m[1] === null ? "1" : "a",
+                        "1234567890",
+                        -1,
+                        $count,
+                        $flags,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'pregReplaceCallbackWithFlagsThatAreNotKnown' => [
                 'code' => '<?php
                     function spread(): void {
@@ -8832,6 +8885,49 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'isAWithAStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RedundantFunctionCall */
+                    function f(string $name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'isAWithADocblockStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param string $name
+                     * @psalm-suppress RedundantFunctionCallGivenDocblockType
+                     */
+                    function f($name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'propertyPassedToAnUnknownCallableKeepsItsDeclaredType' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    function getCallable(): callable {
+                        return "strlen";
+                    }
+
+                    $c = getCallable();
+                    $o = new Box();
+                    $c($o->n);
+                    $w = $o->n;',
+                'assertions' => [
+                    '$w===' => 'int|null',
+                ],
             ],
         ];
     }
@@ -9516,6 +9612,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - '
                     . '@psalm-overload (string $a: int is not a valid overload: Unterminated method '
                     . 'in docblock for pick',
+            ],
+            'psalmOverloadWithAnInvalidParamType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (list<int, string, bool> $a): int
+                     */
+                    function pick(array $a): int {
+                        return 0;
+                    }',
+                'error_message' => 'is not a valid overload: Too many template parameters for list',
             ],
             'fileTestFunctionOnAnEmptyStringIsAlwaysFalse' => [
                 'code' => '<?php
@@ -10831,6 +10937,27 @@ final class FunctionCallTest extends TestCase
                     $a = rand(0, 1) ? function(): void {} : 23515;
                     $a();',
                 'error_message' => 'PossiblyInvalidFunctionCall',
+            ],
+            'possiblyInvalidFunctionCallOnAnInvokableObjectOrInt' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(): void {}
+                    }
+
+                    function f(Invokable|int $f): void {
+                        $f();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedToAnUnknownCallableDoesNotDefineAVariableNamedAfterIt' => [
+                'code' => '<?php
+                    function f(callable $c, stdClass $o): void {
+                        $c($o->foo);
+                        echo $foo;
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'assignmentOfVoidOrNeverReturn' => [
                 'code' => '<?php
@@ -12254,6 +12381,28 @@ final class FunctionCallTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testParseUrlFollowsTheConfigOfEachAnalysis(): void
+    {
+        foreach ([true, false] as $ignored) {
+            $this->testConfig->ignore_internal_falsable_issues = $ignored;
+            $this->testConfig->ignore_internal_nullable_issues = $ignored;
+            $file_path = self::$src_dir_path . 'somefile' . (int) $ignored . '.php';
+            $this->addFile(
+                $file_path,
+                '<?php
+                    $host = parse_url("https://psalm.dev/r/1", PHP_URL_HOST);
+                    $parts = parse_url("https://psalm.dev/r/1");',
+            );
+
+            $context = new Context();
+            $this->analyzeFile($file_path, $context);
+
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_falsable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_nullable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$parts']->ignore_falsable_issues);
+        }
     }
 
     public function testTriggerErrorDefault(): void

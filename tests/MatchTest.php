@@ -231,6 +231,24 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchArmOfACallOfSeveralLiteralsLeavesTheSharedOneToTheDefault' => [
+                'code' => '<?php
+                    /** @return "draft"|"sent" */
+                    function lastStatus(): string {
+                        return random_int(0, 1) ? "draft" : "sent";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): int {
+                        return match ($status) {
+                            lastStatus() => 0,
+                            default => $status === "draft" ? 1 : 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nestedTernaryWithAThrowingBranchAssignsVarInTheParent' => [
                 'code' => '<?php
                     function pick(bool $a, bool $b): int {
@@ -512,8 +530,8 @@ final class MatchTest extends TestCase
                     };
                     PHP,
                 'assertions' => [
-                    '$a' => 'Stringable|null|string',
-                    '$b' => 'Stringable|int|string',
+                    '$a' => 'Stringable[impure]|null|string',
+                    '$b' => 'Stringable[impure]|int|string',
                     '$c' => 'int|string',
                 ],
                 'ignored_issues' => [],
@@ -929,6 +947,28 @@ final class MatchTest extends TestCase
                 'error_message' => 'UnhandledMatchCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'matchAfterACallOfSeveralEnumCasesDoesNotExcludeTheSharedCase' => [
+                'code' => '<?php
+                    enum Status { case Draft; case Paid; }
+
+                    /** @return Status::Draft|null */
+                    function lastStatus(): ?Status {
+                        return random_int(0, 1) ? Status::Draft : null;
+                    }
+
+                    function f(Status $status): int {
+                        if ($status === lastStatus()) {
+                            return 0;
+                        }
+
+                        return match ($status) {
+                            Status::Paid => 1,
+                        };
+                    }',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'paradoxWithDuplicateValue' => [
                 'code' => '<?php

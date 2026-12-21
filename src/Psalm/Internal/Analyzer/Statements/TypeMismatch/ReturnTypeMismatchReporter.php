@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
-use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\FalsableReturnStatement;
 use Psalm\Issue\InvalidReturnStatement;
@@ -73,7 +72,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
         $issue = new MixedReturnTypeCoercion(
-            'The type \'' . $this->getReturnedTypeId() . $after . $explanation->lines,
+            'The type \'' . $this->getTypeId($this->returned_type) . $after . $explanation->lines,
             $this->location,
         );
         return self::explained($issue, $explanation, 'The type \'', $after);
@@ -85,7 +84,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
         $issue = new LessSpecificReturnStatement(
-            'The type \'' . $this->getReturnedTypeId() . $after . $explanation->lines,
+            'The type \'' . $this->getTypeId($this->returned_type) . $after . $explanation->lines,
             $this->location,
         );
         return self::explained($issue, $explanation, 'The type \'', $after);
@@ -103,7 +102,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
         $after = '\' does not match the declared return type \'' . $this->expected_type->getId()
             . '\' for ' . $this->cased_method_id;
@@ -145,15 +144,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return $this->context->strict_types && !$this->expected_type->from_docblock;
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    protected function reportsPossiblyInvalid(): bool
-    {
-        return false;
-    }
-
     #[Override]
     protected function acceptsNull(): bool
     {
@@ -167,13 +157,5 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     {
         return '\' is more general than the declared return type \'' . $this->expected_type->getId() . '\' for '
             . $this->cased_method_id;
-    }
-
-    private function getReturnedTypeId(): string
-    {
-        return TypeVariableResolver::resolveForMessage(
-            $this->returned_type,
-            $this->statements_analyzer->getCodebase(),
-        )->getId();
     }
 }

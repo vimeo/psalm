@@ -163,21 +163,15 @@ final class AtomicStaticCallAnalyzer
         } elseif ($lhs_type_part instanceof TDependentGetClass
             && !$lhs_type_part->as_type->hasObject()
         ) {
-            $fq_class_name = 'object';
+            $typeof_type_atomic = $lhs_type_part->as_type->isSingleAtomic()
+                ? $lhs_type_part->as_type->getSingleAtomic()
+                : null;
 
-            if ($lhs_type_part->as_type->hasObjectType()
-                && $lhs_type_part->as_type->isSingleAtomic()
-            ) {
-                foreach ($lhs_type_part->as_type->getAtomicTypes() as $typeof_type_atomic) {
-                    if ($typeof_type_atomic instanceof TNamedObject) {
-                        $fq_class_name = $typeof_type_atomic->value;
-                    }
-                }
-            }
-
-            if ($fq_class_name === 'object') {
+            if (!$typeof_type_atomic instanceof TNamedObject) {
                 return;
             }
+
+            $fq_class_name = $typeof_type_atomic->value;
         } elseif ($lhs_type_part instanceof TLiteralClassString) {
             $fq_class_name = $lhs_type_part->value;
 
@@ -418,7 +412,7 @@ final class AtomicStaticCallAnalyzer
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         $method_visible = $naive_method_exists
-            && MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer->getSource());
+            && MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer);
 
         // the caller can't access the method, so PHP calls __callStatic() of the class, which forwards to its mixins
         $hidden_by_magic_call = $naive_method_exists
@@ -574,7 +568,7 @@ final class AtomicStaticCallAnalyzer
                     MethodVisibilityAnalyzer::analyze(
                         $method_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         new CodeLocation($statements_analyzer, $stmt),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -747,13 +741,9 @@ final class AtomicStaticCallAnalyzer
 
         // PHP doesn't call a method the caller can't access, but __callStatic()
         $forwarded_to_callstatic = $naive_method_exists
+            && !$method_visible
             && $callstatic_method_exists
-            && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true
-            && !MethodAnalyzer::isMethodVisible(
-                $method_id,
-                $context,
-                $statements_analyzer->getSource(),
-            );
+            && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
         if (!$forwarded_to_callstatic && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)) {
             if ((!$stmt->class instanceof PhpParser\Node\Name
@@ -1067,13 +1057,15 @@ final class AtomicStaticCallAnalyzer
             }
         }
 
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
+
         if (!$forwarded_to_callstatic
             && ($naive_method_exists || !$callstatic_method_exists || $class_storage->hasSealedMethods($config))
         ) {
             $does_method_exist = MethodAnalyzer::checkMethodExists(
                 $codebase,
                 $method_id,
-                new CodeLocation($statements_analyzer, $stmt),
+                $code_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $context->calling_method_id,
                 $with_pseudo,
@@ -1112,15 +1104,13 @@ final class AtomicStaticCallAnalyzer
             return true;
         }
 
-        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
         ClassLikeAnalyzer::checkClassReferenceProhibitions(
             $statements_analyzer,
             $context,
             $class_storage,
             $fq_class_name,
             $stmt->class,
-            new CodeLocation($statements_analyzer, $stmt),
+            $code_location,
         );
 
         // the implicit call of the parent constructor only collects the properties it initialises: whether the class
@@ -1129,8 +1119,8 @@ final class AtomicStaticCallAnalyzer
             && MethodVisibilityAnalyzer::analyze(
                 $method_id,
                 $context,
-                $statements_analyzer->getSource(),
-                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer,
+                $code_location,
                 $statements_analyzer->getSuppressedIssues(),
             ) === false
         ) {
@@ -1144,6 +1134,7 @@ final class AtomicStaticCallAnalyzer
             $statements_analyzer,
             $stmt,
             $stmt_name,
+            $code_location,
             $args,
             $context,
             $lhs_type_part,
@@ -1637,18 +1628,19 @@ final class AtomicStaticCallAnalyzer
         MethodIdentifier $method_id,
         bool $method_visible,
     ): ?array {
-        if ($method_visible && !$codebase->methods->pseudoMethodWinsOverMethod($method_id, true)) {
-            return null;
-        }
-
-        if ($pseudo_method_storage = $static_class_storage->pseudo_static_methods[$method_name_lc] ?? null) {
-            return [$pseudo_method_storage, $static_class_storage];
-        }
+        $pseudo_method_storage = $static_class_storage->pseudo_static_methods[$method_name_lc] ?? null;
 
         // the class already has the ones of its parents that its own public methods don't override, and the ones of
         // its interfaces don't override a method the call reaches
         if ($method_visible) {
-            return null;
+            return $pseudo_method_storage !== null
+                && $codebase->methods->pseudoMethodWinsOverMethod($method_id, true)
+                ? [$pseudo_method_storage, $static_class_storage]
+                : null;
+        }
+
+        if ($pseudo_method_storage !== null) {
+            return [$pseudo_method_storage, $static_class_storage];
         }
 
         foreach ($static_class_storage->class_implements as $fq_class_name => $_) {

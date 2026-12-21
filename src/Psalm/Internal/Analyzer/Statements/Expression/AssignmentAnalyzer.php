@@ -138,7 +138,6 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
-use function count;
 use function end;
 use function implode;
 use function is_int;
@@ -944,34 +943,20 @@ final class AssignmentAnalyzer
                 && !$comment_type
                 && !str_starts_with($var_id ?? '', '$_')
             ) {
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($assign_value_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
                 $message = $var_id
                     ? 'Unable to determine the type that ' . $var_id . ' is being assigned to'
                     : 'Unable to determine the type of this assignment';
 
                 $issue_location = new CodeLocation($statements_analyzer, $assign_var);
 
-                if ($origin_location && $origin_location->getHash() === $issue_location->getHash()) {
-                    $origin_location = null;
-                }
-
                 IssueBuffer::maybeAdd(
                     new MixedAssignment(
                         $message,
                         $issue_location,
-                        $origin_location,
+                        $statements_analyzer->variable_use_graph?->getOriginLocation(
+                            $assign_value_type,
+                            $issue_location,
+                        ),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2949,11 +2934,13 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                if ($codebase->properties->hasStorage($property_id)) {
+                $property_storage = $codebase->properties->findStorage($property_id);
+
+                if ($property_storage !== null) {
                     $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
                         $codebase,
                         $by_ref_out_type,
-                        $codebase->properties->getStorage($property_id)->signature_type,
+                        $property_storage->signature_type,
                     );
                 }
             }
@@ -4461,7 +4448,7 @@ final class AssignmentAnalyzer
                 $original_type = $context->vars_in_scope[$var_id] ?? null;
 
                 if ($original_type !== null) {
-                    self::keepOverwrittenNodesForCatches($context, $var_id, $original_type);
+                    $context->try_scope?->addOverwrittenNodes($var_id, $original_type->parent_nodes);
                 }
 
                 $context->vars_in_scope[$var_id] = $assign_value_type;
@@ -4831,29 +4818,13 @@ final class AssignmentAnalyzer
         ];
 
         if ($extended_var_id !== null && isset($context->vars_in_scope[$extended_var_id])) {
-            self::keepOverwrittenNodesForCatches($context, $extended_var_id, $context->vars_in_scope[$extended_var_id]);
+            $context->try_scope?->addOverwrittenNodes(
+                $extended_var_id,
+                $context->vars_in_scope[$extended_var_id]->parent_nodes,
+            );
         }
 
         return $assign_value_type->setParentNodes($parent_nodes);
-    }
-
-    /**
-     * An exception could be thrown at any point of a try body, so a catch or the finally of a try the assignment is in
-     * uses all the previous assignments (see TryAnalyzer)
-     *
-     * @psalm-capabilities read-props|write-props
-     */
-    private static function keepOverwrittenNodesForCatches(
-        Context $context,
-        string $var_id,
-        Union $overwritten_type,
-    ): void {
-        for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
-            $try_scope->overwritten_parent_nodes[$var_id] = [
-                ...($try_scope->overwritten_parent_nodes[$var_id] ?? []),
-                ...$overwritten_type->parent_nodes,
-            ];
-        }
     }
 
     private static function analyzeAssignValueDataFlow(

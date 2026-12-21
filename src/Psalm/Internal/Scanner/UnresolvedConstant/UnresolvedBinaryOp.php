@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scanner\UnresolvedConstant;
 
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
-use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 /**
@@ -14,7 +13,6 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
  */
 abstract class UnresolvedBinaryOp extends UnresolvedConstantComponent
 {
-    use ImmutableNonCloneableTrait;
     use UnserializeMemoryUsageSuppressionTrait;
 
     /**

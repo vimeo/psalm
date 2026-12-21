@@ -28,7 +28,6 @@ use Psalm\Storage\HasAttributesInterface;
 use Psalm\Type\Union;
 
 use function array_key_first;
-use function array_shift;
 use function count;
 use function strtolower;
 
@@ -433,12 +432,9 @@ final class AttributesAnalyzer
         }
 
         $arg = $args[0];
-        if ($arg->name !== null) {
-            for (; !empty($args) && ($arg->name->name ?? null) !== "name"; $arg = array_shift($args));
-            if ($arg->name->name ?? null !== "name") {
-                // No named argument for "name" parameter
-                return;
-            }
+        if ($arg->name !== null && $arg->name->name !== 'name') {
+            // a lone named argument for another parameter, such as flags:
+            return;
         }
 
         $arg_type = $statements_analyzer->getNodeTypeProvider()->getType($arg->value);

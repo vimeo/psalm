@@ -137,6 +137,7 @@ class FileAnalyzer extends SourceAnalyzer
     ) {
         $this->source = $this;
         $this->codebase = $project_analyzer->getCodebase();
+        $this->refreshAliases();
     }
 
     public function analyze(
@@ -235,7 +236,6 @@ class FileAnalyzer extends SourceAnalyzer
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(
-                    $this->codebase,
                     new CodeLocation($this, $leftover_stmts[0]),
                     $statements_analyzer->getSuppressedIssues(),
                 );
