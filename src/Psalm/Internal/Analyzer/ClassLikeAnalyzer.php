@@ -896,11 +896,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
 
             $codebase->config->eventDispatcher->dispatchAfterClassLikeExistenceCheck($event);
-
-            $file_manipulations = $event->getFileReplacements();
-            if ($file_manipulations) {
-                FileManipulationBuffer::add($code_location->file_path, $file_manipulations);
-            }
+            FileManipulationBuffer::add($code_location->file_path, $event->getFileReplacements());
         }
 
         return true;
@@ -1077,7 +1073,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $source,
                 $fq_class_name,
                 $property_name,
-                true,
+                !$is_write,
                 $context,
                 $code_location,
             );
