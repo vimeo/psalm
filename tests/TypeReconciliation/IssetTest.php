@@ -54,7 +54,7 @@ final class IssetTest extends TestCase
         }
 
         self::assertSame(
-            ['10: Cannot access array value on mixed variable $args[\'data\'][$id]'],
+            ['10: Cannot access array value on mixed variable $args[\'data\']'],
             $issues,
         );
     }
