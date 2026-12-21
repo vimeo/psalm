@@ -1403,6 +1403,44 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A value escaped for SQL quotes can only break out of them less than the value itself: a query taking both in a
+     * function is reported once
+     */
+    public function testQueryTakingAValueAndTheSameValueEscapedForSqlQuotesIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-specialize */
+            function run(mysqli $m, string $id): void {
+                $m->query("SELECT * FROM t WHERE id = " . $id);
+            }
+
+            function f(mysqli $m): void {
+                $id = (string) ($_GET["id"] ?? "");
+                run($m, $id);
+                run($m, $m->real_escape_string($id));
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertSame(
+            [[4, 'TaintedSql', 'Detected tainted SQL']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type, $issue->message],
+                $issues,
+            ),
+        );
+    }
+
+    /**
      * The flags only remove a taint when they are a constant expression escaping it: `|` with an unknown operand has
      * the bits of the other one, but a variable has none for sure whatever its type, nor `&` or a ternary with one.
      */
@@ -14032,6 +14070,49 @@ final class TaintTest extends TestCase
                         echo (string) ($item["city"] ?? "");
                     }',
             ],
+            'dontTaintTheValueOfAKeyOverwrittenInANestedSpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwrite(array $a): array {
+                        $a["b"] = "safe";
+                        return $a;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $c = overwrite($a);
+                        echo (string) $c["b"];
+                    }
+
+                    show(["a" => "safe", "b" => (string) $_GET["b"]]);',
+            ],
+            'dontTaintTheValueOfAKeyReplacedByItselfPastAnotherOverwrittenInASpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function normalize(array $a): array {
+                        $a["c"] = "safe";
+                        $a["a"] = $a["a"] ?? "";
+                        return $a;
+                    }
+
+                    $z = normalize(["a" => "safe", "b" => (string) $_GET["q"]]);
+                    echo (string) $z["a"];',
+            ],
+            'dontTaintTheValueOfAKeyOverwrittenPastAnotherAlsoFetchedFromACopyInASpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function normalize(array $a): array {
+                        $t = $a;
+                        $t["d"] = "safe";
+                        echo htmlspecialchars((string) $t["c"], ENT_QUOTES);
+                        $a["c"] = "safe";
+                        $a["d"] = "safe";
+                        return $a;
+                    }
+
+                    $z = normalize(["c" => (string) $_GET["q"]]);
+                    echo (string) $z["c"];',
+            ],
             'dontTaintTheValueAWholeArrayHeldUnderAKeyUnsetSinceThen' => [
                 'code' => '<?php // --taint-analysis
                     $data = $_GET;
@@ -19579,6 +19660,26 @@ final class TaintTest extends TestCase
                     static fn(int $i): string => ', "k' . $i . '" => "safe"',
                     range(1, 64),
                 )) . ']);',
+            ],
+            'conversionsOfAnUntypedValueDontExhaustTheFiltersOfASpecializedCall' => [
+                // more conversions than a specialized call has filters, and the last key is fetched past them
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function f($a0): void {
+                        $text0 = $a0;
+' . implode('', array_map(
+                    static fn(int $i): string => '/** @var mixed */ $text' . $i . ' = (string) $text' . ($i - 1) . ";\n",
+                    range(1, 80),
+                )) . '
+                        echo $text80;
+' . implode('', array_map(
+                    static fn(int $i): string => 'echo $a' . ($i - 1) . '["first"]; $a' . $i . ' = $a' . ($i - 1) . ";\n",
+                    range(1, 200),
+                )) . '
+                        echo $a200["last"];
+                    }
+
+                    f(["bad" => (string) $_GET["x"], "first" => "safe", "last" => "safe"]);',
             ],
             'specializedCallDoesntPassTheSafeKeyOfAnArrayWithATaintedOneThroughAnImpureHelperOfANestedSpecializedCall' => [
                 'code' => '<?php // --taint-analysis
@@ -38769,6 +38870,73 @@ final class TaintTest extends TestCase
 
                     relay(["other" => (string) $_GET["other"]]);
                     relay(["name" => (string) $_GET["name"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyNotOverwrittenInANestedSpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwrite(array $a): array {
+                        $a["b"] = "safe";
+                        return $a;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $c = overwrite($a);
+                        echo (string) $c["a"];
+                    }
+
+                    show(["a" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyFetchedInANestedSpecializedCallThatOverwroteAnother' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        echo overwriteAndFetch($a);
+                    }
+
+                    show(["a" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyFetchedPastTwoOverwritesInNestedSpecializedCalls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $a["c"] = "safe";
+                        echo (string) $a["d"];
+                        echo overwriteAndFetch($a);
+                    }
+
+                    show(["a" => (string) $_GET["a"], "d" => "safe"]);',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+            ],
+            'taintTheValueOfAKeyFetchedPastAnOverwriteInACallMadePastManyFetches' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        echo overwriteAndFetch($a["x"]["y"]["z"]);
+                    }
+
+                    show(["x" => ["y" => ["z" => ["a" => (string) $_GET["a"]]]]]);',
                 'error_message' => 'TaintedHtml',
             ],
             'specializedFetchOfOneKeyWhereManyKeyedArraysConvergeTakesItsValue' => [
