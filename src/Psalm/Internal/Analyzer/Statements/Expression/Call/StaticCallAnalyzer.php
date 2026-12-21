@@ -704,7 +704,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isPropertyOf(
+    public static function isPropertyOf(
         ClassLikeStorage $storage,
         string $property_name,
         ClassLikeStorage $ancestor_storage,
