@@ -21,15 +21,12 @@ use function explode;
 use function filter_var;
 use function fwrite;
 use function gc_disable;
-use function in_array;
 use function is_numeric;
 use function is_string;
-use function scandir;
 use function setlocale;
 use function str_contains;
 use function strlen;
 
-use const DIRECTORY_SEPARATOR;
 use const FILTER_NULL_ON_FAILURE;
 use const FILTER_VALIDATE_BOOLEAN;
 use const LC_CTYPE;
@@ -270,7 +267,11 @@ final class LanguageServer
         if ($inMemory) {
             $config->cache_directory = null;
         } else {
-            self::clearCache($config);
+            $cache_directory = $config->getCacheDirectory();
+
+            if ($cache_directory !== null) {
+                Config::removeCacheDirectory($cache_directory);
+            }
         }
 
         require_once __DIR__ . '/Psalm.php';
@@ -286,24 +287,9 @@ final class LanguageServer
     }
 
     /**
-     * Removes the caches of the analysis, which the server fills again, but not the compiled code of `psalm`
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-capabilities read-props
      */
-    public static function clearCache(Config $config): void
-    {
-        $cache_directory = $config->getCacheDirectory();
-
-        if ($cache_directory === null) {
-            return;
-        }
-
-        foreach (scandir($cache_directory) ?: [] as $name) {
-            if (!in_array($name, ['.', '..', Psalm::FILE_CACHE_SUBDIRECTORY], true)) {
-                Config::removeCacheDirectory($cache_directory . DIRECTORY_SEPARATOR . $name);
-            }
-        }
-    }
-
-    /** @param array<string,string|false|list<string|false>> $options */
     public static function createClientConfiguration(array $options, Config $config): ClientConfiguration
     {
         $clientConfiguration = new ClientConfiguration();

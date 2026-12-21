@@ -5,42 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Cli;
 
 use LanguageServerProtocol\MessageType;
-use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
 use Psalm\Internal\Cli\LanguageServer;
-use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\CliUtils;
-use Symfony\Component\Filesystem\Filesystem;
-
-use function file_put_contents;
-use function mkdir;
-use function sys_get_temp_dir;
-use function uniqid;
-
-use const DIRECTORY_SEPARATOR;
 
 final class LanguageServerOptionsTest extends TestCase
 {
-    private string $cache_directory;
-
-    #[Override]
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-server-cache-', true);
-    }
-
-    #[Override]
-    protected function tearDown(): void
-    {
-        (new Filesystem())->remove($this->cache_directory);
-
-        parent::tearDown();
-    }
-
     /**
      * @param list<string> $args
      */
@@ -111,24 +83,6 @@ final class LanguageServerOptionsTest extends TestCase
         $this->assertTrue(
             LanguageServer::createClientConfiguration(['show-diagnostic-warnings' => 'false'], $config)->hideWarnings,
         );
-    }
-
-    public function testTheCompiledCodeOfPsalmOutlivesTheCachesTheServerClears(): void
-    {
-        $config = $this->loadConfig();
-        $config->cache_directory = $this->cache_directory;
-        $compiled = $this->cache_directory . DIRECTORY_SEPARATOR . Psalm::FILE_CACHE_SUBDIRECTORY;
-        $storage = $this->cache_directory . DIRECTORY_SEPARATOR . 'file_cache';
-
-        foreach ([$compiled, $storage] as $directory) {
-            mkdir($directory . DIRECTORY_SEPARATOR . 'hash', 0777, true);
-            file_put_contents($directory . DIRECTORY_SEPARATOR . 'hash' . DIRECTORY_SEPARATOR . 'entry', '');
-        }
-
-        LanguageServer::clearCache($config);
-
-        $this->assertFileExists($compiled . DIRECTORY_SEPARATOR . 'hash' . DIRECTORY_SEPARATOR . 'entry');
-        $this->assertDirectoryDoesNotExist($storage);
     }
 
     private function loadConfig(): Config

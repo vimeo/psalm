@@ -116,8 +116,6 @@ require_once __DIR__ . '/../Mcp/ProcessGroup.php';
  */
 final class Psalm
 {
-    public const FILE_CACHE_SUBDIRECTORY = 'opcache';
-
     private const SHORT_OPTIONS = [
         'f:',
         'm',
@@ -685,9 +683,7 @@ final class Psalm
                 : $cache_directory,
         );
 
-        return $cache_directory === false
-            ? null
-            : $cache_directory . DIRECTORY_SEPARATOR . self::FILE_CACHE_SUBDIRECTORY;
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
     }
 
     /**
@@ -906,22 +902,23 @@ final class Psalm
     }
 
     /**
-     * @param non-empty-string $baseline_file
-     * @param array<string,array<string,array{o:int, s: list<string>}>> $current_baseline
      * @return array<string,array<string,array{o:int, s: list<string>}>>
      */
-    private static function updateBaseline(
-        array $options,
-        Config $config,
-        string $baseline_file,
-        array $current_baseline,
-    ): array {
-        $issue_baseline = ErrorBaseline::update(
-            new FileProvider,
-            $baseline_file,
-            self::getBaselineIssues($config),
-            $config->include_php_versions_in_error_baseline || isset($options['include-php-versions']),
-        );
+    private static function updateBaseline(array $options, Config $config, string $baseline_file): array
+    {
+        try {
+            $current_baseline = ErrorBaseline::read(new FileProvider, $baseline_file);
+            $issue_baseline = ErrorBaseline::update(
+                new FileProvider,
+                $baseline_file,
+                self::getBaselineIssues($config),
+                $config->include_php_versions_in_error_baseline || isset($options['include-php-versions']),
+            );
+        } catch (ConfigException $exception) {
+            fwrite(STDERR, 'Could not update the baseline: ' . $exception->getMessage()
+                . '. ' . ProjectBootstrap::getBaselineHint($baseline_file) . PHP_EOL);
+            exit(1);
+        }
 
         $total_fixed_issues = ErrorBaseline::countTotalIssues($current_baseline)
             - ErrorBaseline::countTotalIssues($issue_baseline);
@@ -1307,6 +1304,7 @@ final class Psalm
 
         $creates = isset($options['set-baseline']);
         $updates = isset($options['update-baseline']);
+        $baseline_file = $config->error_baseline ?? '';
 
         if ($paths_to_check !== null && ($creates || $updates)) {
             fwrite(
@@ -1317,7 +1315,7 @@ final class Psalm
             exit(1);
         }
 
-        if ($updates && !$config->error_baseline) {
+        if ($updates && $baseline_file === '') {
             fwrite(
                 STDERR,
                 'No baseline file is configured: create one with --set-baseline=psalm-baseline.xml' . PHP_EOL,
@@ -1325,11 +1323,11 @@ final class Psalm
             exit(1);
         }
 
-        if ($creates || !$config->error_baseline || (isset($options['ignore-baseline']) && !$updates)) {
+        if ($creates || $baseline_file === '' || (isset($options['ignore-baseline']) && !$updates)) {
             return [];
         }
 
-        return self::readBaselineFile($config->error_baseline, $updates ? 'update' : 'read');
+        return self::readBaselineFile($baseline_file, $updates ? 'update' : 'read');
     }
 
     /**
@@ -1348,16 +1346,18 @@ final class Psalm
         ?array $paths_to_check,
         array $issue_baseline,
     ): array {
+        $baseline_file = $config->error_baseline ?? '';
+
         if (isset($options['set-baseline'])) {
             $issue_baseline = self::generateBaseline($options, $config, $current_dir, $path_to_config);
-
-            if (!$issue_baseline && $config->error_baseline && !isset($options['ignore-baseline'])) {
-                $issue_baseline = self::readBaselineFile($config->error_baseline);
-            }
         }
 
-        if (isset($options['update-baseline']) && $config->error_baseline) {
-            $issue_baseline = self::updateBaseline($options, $config, $config->error_baseline, $issue_baseline);
+        if (isset($options['update-baseline'])) {
+            $issue_baseline = self::updateBaseline($options, $config, $baseline_file);
+        }
+
+        if (!$issue_baseline && $baseline_file !== '' && !isset($options['ignore-baseline'])) {
+            $issue_baseline = self::readBaselineFile($baseline_file);
         }
 
         if ($paths_to_check !== null) {

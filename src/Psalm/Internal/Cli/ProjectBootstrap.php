@@ -24,8 +24,9 @@ use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
 use function file_exists;
+use function in_array;
+use function is_numeric;
 use function is_string;
-use function preg_match;
 
 /**
  * The config, the providers and a configured ProjectAnalyzer, as `psalm` builds them from its options
@@ -46,12 +47,14 @@ final class ProjectBootstrap
         bool $run_taint_analysis,
         array $options,
     ): Config {
-        $error_level = $options['error-level'] ?? null;
+        $error_level = null;
 
-        if ($error_level !== null
-            && (!is_string($error_level) || preg_match('/^[1-8]\z/', $error_level) !== 1)
-        ) {
-            throw new ProjectBootstrapException('--error-level expects a number from 1 to 8');
+        if (isset($options['error-level'])) {
+            $error_level = is_numeric($options['error-level']) ? (int) $options['error-level'] : null;
+
+            if (!in_array($error_level, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
+                throw new ProjectBootstrapException('--error-level expects a number from 1 to 8');
+            }
         }
 
         $config = CliUtils::initializeConfig(
@@ -63,7 +66,7 @@ final class ProjectBootstrap
         );
 
         if ($error_level !== null) {
-            $config->level = (int) $error_level;
+            $config->level = $error_level;
         }
 
         CliUtils::initCachePhpVersion($options, $config);
@@ -171,7 +174,7 @@ final class ProjectBootstrap
     /**
      * What to do about a baseline that can't be read
      */
-    private static function getBaselineHint(string $baseline_file_path): string
+    public static function getBaselineHint(string $baseline_file_path): string
     {
         return (file_exists($baseline_file_path) ? 'Fix it, or create it again' : 'Create it')
             . ' with --set-baseline=' . $baseline_file_path;
