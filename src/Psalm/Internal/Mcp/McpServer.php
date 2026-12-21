@@ -582,8 +582,8 @@ final class McpServer
                 'name' => 'psalm_trace',
                 'title' => 'Trace taint issues',
                 'description' => 'Runs the taint analysis of the whole project and returns each security issue with'
-                    . ' every step from the source (such as `$_GET`) to the sink. Use it to find where to escape or'
-                    . ' validate the value.',
+                    . ' every step from the source (such as `$_GET`) to the sink, also those in the baseline.'
+                    . ' Use it to find where to escape or validate the value.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [

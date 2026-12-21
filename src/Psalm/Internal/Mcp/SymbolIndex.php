@@ -201,11 +201,21 @@ final class SymbolIndex
 
     /**
      * The methods, properties and constants of the objects of a type, also the inherited ones
+     *
+     * @param string $type a type, or its id, as psalm_inspect shows it
      */
     public function members(string $type, ?string $name): string
     {
+        // in an id, a template is `T:App\Repository as App\Model` and an enum case is `enum(App\Suit::Hearts)`, which
+        // can't be parsed: their members are those of the bound and of the enum
+        $parseable_type = (string) preg_replace(
+            ['/[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as /', '/\benum\(([^():]+)::[^()]+\)/'],
+            ['', '$1'],
+            self::normalize($type),
+        );
+
         try {
-            $union = Type::parseString(self::normalize($type));
+            $union = Type::parseString($parseable_type);
         } catch (TypeParseTreeException $e) {
             throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage(), 0, $e);
         }
@@ -453,6 +463,10 @@ final class SymbolIndex
     private function describeClass(ClassLikeStorage $class): string
     {
         $parent = $class->parent_class;
+
+        if ($parent !== null && $this->codebase->classlike_storage_provider->has($parent)) {
+            $parent = $this->getClass($parent)->name;
+        }
 
         return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
             . ($class->final && !$class->is_enum ? 'final ' : '') . self::getKind($class)
