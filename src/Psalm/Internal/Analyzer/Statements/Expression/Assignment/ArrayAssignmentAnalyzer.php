@@ -2896,6 +2896,29 @@ final class ArrayAssignmentAnalyzer
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
             self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
+
+            if ($root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
+                foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
+                    $statements_analyzer,
+                    $context,
+                    $root_var,
+                    $root_var_id,
+                ) as $alias_id => $_) {
+                    $item_id = $alias_id . implode('', $var_id_additions);
+                    $item_type = $context->vars_in_scope[$item_id] ?? null;
+
+                    self::removeAliasedOffsets($codebase, $context, $alias_id, $written_offsets);
+
+                    if ($item_type !== null) {
+                        InstancePropertyAssignmentAnalyzer::addTypeToPossibleAlias(
+                            $context,
+                            $item_id,
+                            $item_type,
+                            $assignment_type,
+                        );
+                    }
+                }
+            }
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
