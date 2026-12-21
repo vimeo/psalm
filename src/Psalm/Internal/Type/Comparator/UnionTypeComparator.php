@@ -309,15 +309,8 @@ final class UnionTypeComparator
         $failed_parts = [];
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
-        $has_type_variable_part = false;
-        if ($ignore_null || $ignore_false) {
-            foreach ($container_type_parts as $container_type_part) {
-                if ($container_type_part instanceof TTypeVariable) {
-                    $has_type_variable_part = true;
-                    break;
-                }
-            }
-        }
+        $has_type_variable_part = ($ignore_null || $ignore_false)
+            && self::hasTypeVariablePart($container_type_parts);
 
         // the caller reports a null or false of the input union itself, but not one only a part of it stands for
         // (`value-of<T>`, `T[K]`), so that one is compared
@@ -515,15 +508,9 @@ final class UnionTypeComparator
                         && $atomic_comparison_result->replacement_atomic_type
                         && isset($input_type->getAtomicTypes()[$input_type_part->getKey()])
                     ) {
-                        if (!$union_comparison_result->replacement_union_type) {
-                            $union_comparison_result->replacement_union_type = $input_type;
-                        }
-
-                        $replacement = $union_comparison_result->replacement_union_type->getBuilder();
+                        $replacement = ($union_comparison_result->replacement_union_type ?? $input_type)->getBuilder();
                         $replacement->removeType($input_type_part->getKey());
-                        $replacement->addType(
-                            $atomic_comparison_result->replacement_atomic_type,
-                        );
+                        $replacement->addType($atomic_comparison_result->replacement_atomic_type);
                         $union_comparison_result->replacement_union_type = $replacement->freeze();
                     }
                 }
@@ -685,6 +672,21 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * @param array<Atomic> $type_parts
+     * @psalm-pure
+     */
+    private static function hasTypeVariablePart(array $type_parts): bool
+    {
+        foreach ($type_parts as $type_part) {
+            if ($type_part instanceof TTypeVariable) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -789,6 +789,18 @@ trait UnionTrait
     }
 
     /**
+     * The types and aliases of a recursive union, null for another one
+     *
+     * @internal
+     * @return non-empty-list<Atomic>|null
+     * @psalm-mutation-free
+     */
+    public function getRecursiveParts(): ?array
+    {
+        return null;
+    }
+
+    /**
      * Whether the value holds no object: only scalars and arrays of them, not even a closure or an iterator
      *
      * @psalm-mutation-free
@@ -1887,7 +1899,7 @@ trait UnionTrait
             return false;
         }
 
-        $recursive = $this instanceof RecursiveUnion || $other_type instanceof RecursiveUnion;
+        $recursive = $this->getRecursiveParts() !== null || $other_type->getRecursiveParts() !== null;
 
         if ($recursive ? $this->getId() !== $other_type->getId() : count($this->types) !== count($other_type->types)) {
             return false;
@@ -1951,13 +1963,14 @@ trait UnionTrait
      */
     public function hasSameTypesAs(self $other): bool
     {
-        if ($this instanceof RecursiveUnion || $other instanceof RecursiveUnion) {
-            $other_parts = $other instanceof RecursiveUnion ? $other->getRecursiveParts() : null;
+        $parts = $this->getRecursiveParts();
+        $other_parts = $other->getRecursiveParts();
 
+        if ($parts !== null || $other_parts !== null) {
             // ids leave out the data-flow nodes of the types next to the aliases
             return $this->getId() === $other->getId()
-                && (!$this instanceof RecursiveUnion || $other_parts === null || array_all(
-                    $this->getRecursiveParts(),
+                && ($parts === null || $other_parts === null || array_all(
+                    $parts,
                     static fn(Atomic $part, int $i): bool => isset($other_parts[$i])
                         && $part->isSameAs($other_parts[$i]),
                 ));

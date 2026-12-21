@@ -4694,7 +4694,7 @@ class Reconciler
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getTaintsRemovedByCheck(Assertion $assertion, int $input_taints): int
     {
