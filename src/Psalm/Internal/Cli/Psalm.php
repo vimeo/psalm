@@ -30,6 +30,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
@@ -81,7 +82,6 @@ use function number_format;
 use function opcache_get_status;
 use function parse_url;
 use function preg_match;
-use function preg_replace;
 use function realpath;
 use function setlocale;
 use function sort;
@@ -1127,9 +1127,10 @@ final class Psalm
         // If Xdebug is enabled, restart without it
         $ini_handler->check();
 
-        // a commit is recognizable by its first 7 characters, e.g. dev-master@8f422cf
-        $psalm_version = (string) preg_replace('/@([0-9a-f]{7})[0-9a-f]{33}$/', '@$1', PSALM_VERSION);
-        $progress->write(PHP_EOL."Running on PHP ".PHP_VERSION.', Psalm '.$psalm_version.'.'.PHP_EOL.PHP_EOL);
+        $progress->write(
+            PHP_EOL . 'Running on PHP ' . PHP_VERSION . ', Psalm ' . VersionUtils::getShortPsalmVersion() . '.'
+            . PHP_EOL . PHP_EOL,
+        );
 
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);
