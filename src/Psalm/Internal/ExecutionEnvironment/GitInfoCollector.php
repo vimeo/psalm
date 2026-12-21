@@ -115,12 +115,16 @@ final class GitInfoCollector
 
         foreach ($remotesResult as $line) {
             // "origin<TAB>https://github.com/vimeo/psalm.git (fetch)"
-            if (preg_match('#^([^\t]+)\t(\S+) #', $line, $matches) !== 1) {
+            if (preg_match('#^([^\t]+)\t(.+) \((?:fetch|push)\)#', $line, $matches) !== 1) {
                 continue;
             }
 
-            // an ssh URL has a user, but no password
-            $url = (string) preg_replace('#^(?!ssh://)([\w+.-]+://)[^/]*@#i', '$1', $matches[2]);
+            // the user of an ssh URL is no secret, unlike the one of "https://<token>@github.com/"
+            $url = (string) preg_replace(
+                ['#^(ssh://[^/:@]*):[^/]*@#i', '#^(?!ssh://)([\w+.:-]+://)[^/]*@#i'],
+                ['$1@', '$1'],
+                $matches[2],
+            );
 
             // a remote is listed once to fetch and once to push
             $remotes[$matches[1] . ' ' . $url] ??= (new RemoteInfo())->setName($matches[1])->setUrl($url);

@@ -864,6 +864,20 @@ final class BuildInfoCollectorTest extends TestCase
             'APPVEYOR_REPO_BRANCH' => 'master',
             'APPVEYOR_PULL_REQUEST_NUMBER' => '42',
         ]];
+
+        yield 'CircleCI' => [[
+            'CIRCLECI' => 'true',
+            'CIRCLE_BUILD_NUM' => '77',
+            'CIRCLE_BRANCH' => 'pull/42',
+            'CIRCLE_PR_NUMBER' => '42',
+        ]];
+
+        yield 'Scrutinizer, for a project that is not on GitHub' => [[
+            'SCRUTINIZER' => 'true',
+            'SCRUTINIZER_BRANCH' => 'master',
+            'SCRUTINIZER_PROJECT' => 'b/psalm/example',
+            'SCRUTINIZER_PR_NUMBER' => '42',
+        ]];
     }
 
     /**
