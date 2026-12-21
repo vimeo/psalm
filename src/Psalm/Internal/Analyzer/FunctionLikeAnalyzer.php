@@ -2063,31 +2063,54 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * As taintOverriddenByRefParamsOut(), for the methods a class inherits, or has under the alias a trait gives them,
-     * that implement those of an interface: the analysis of their body doesn't know the interface.
+     * As taintOverriddenByRefParamsOut(), for what the analysis of the body of a method doesn't know it implements or
+     * overrides: the methods of the interfaces of a class inheriting it, and those of the alias a class using its trait
+     * gives it.
      */
-    public static function taintImplementedByRefParamsOut(Codebase $codebase, ClassLikeStorage $class_storage): void
-    {
+    public static function taintByRefParamsOutOfInheritedMethods(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): void {
         if (!$codebase->taint_flow_graph) {
             return;
         }
 
+        $overridden_methods = [];
+
         foreach ($class_storage->class_implements as $interface) {
             $interface_storage = $codebase->classlikes->getStorageFor($interface);
+            $overridden_methods[$interface] = array_keys($interface_storage->methods ?? []);
+        }
 
-            foreach ($interface_storage->methods ?? [] as $method_name => $interface_method_storage) {
-                if (!array_any(
-                    $interface_method_storage->params,
-                    static fn(FunctionLikeParameter $param): bool => $param->by_ref,
-                )) {
+        if ($class_storage->trait_alias_map !== []) {
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $overridden_methods[$parent_class] = array_keys($class_storage->trait_alias_map);
+            }
+        }
+
+        foreach ($overridden_methods as $ancestor => $method_names) {
+            foreach ($method_names as $method_name) {
+                $ancestor_method_id = new MethodIdentifier($ancestor, $method_name);
+                $overridden_method_id = $codebase->methods->getDeclaringMethodId($ancestor_method_id);
+
+                if ($overridden_method_id === null
+                    // the analysis of a method the class declares links it
+                    || isset($class_storage->methods[$method_name])
+                    || !isset($class_storage->overridden_method_ids[$method_name][$overridden_method_id->fq_class_name])
+                ) {
                     continue;
                 }
 
+                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
                 $method_id = new MethodIdentifier($class_storage->name, $method_name);
                 $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-                // the analysis of a method the class declares links it
-                if ($declaring_method_id === null || isset($class_storage->methods[$method_name])) {
+                if ($declaring_method_id === null
+                    || !array_any(
+                        $overridden_storage->params,
+                        static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                    )
+                ) {
                     continue;
                 }
 
@@ -2096,8 +2119,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $codebase->taint_flow_graph,
                     $codebase->methods->getStorage($declaring_method_id),
                     self::getCasedBodyMethodId($codebase, $method_id),
-                    $interface_method_storage,
-                    self::getCasedBodyMethodId($codebase, new MethodIdentifier($interface, $method_name)),
+                    $overridden_storage,
+                    self::getCasedBodyMethodId($codebase, $ancestor_method_id),
                 );
             }
         }

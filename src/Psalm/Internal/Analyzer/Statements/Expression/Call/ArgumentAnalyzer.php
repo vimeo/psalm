@@ -3820,7 +3820,7 @@ final class ArgumentAnalyzer
             // one the fixed parameter of that name, else the variadic one; one that may be any following the
             // position, each from it; any other the one at its position. The variadic parameter is keyed by
             // position, but never before its own index (see DataFlowNode::getParameterOffset()).
-            $dependent_offsets = [null];
+            $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
             if ($function_param->is_variadic && $dependent_storage) {
@@ -3855,11 +3855,6 @@ final class ArgumentAnalyzer
                 && $dependent_storage->location
             ) {
                 $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-                $offsets = [];
-
-                foreach ($dependent_offsets as $dependent_offset) {
-                    $offsets[] = $dependent_offset ?? $param_offset;
-                }
 
                 $call_specialized_overrides[$cased_body_method_id] = [
                     'cased_body_method_id' => $cased_body_method_id,
@@ -3868,7 +3863,7 @@ final class ArgumentAnalyzer
                         $dependent_method_id,
                     ),
                     'storage' => $dependent_storage,
-                    'offsets' => $offsets,
+                    'offsets' => $dependent_offsets,
                     'variadic_offset' => $dependent_variadic_offset,
                 ];
 
@@ -3891,7 +3886,7 @@ final class ArgumentAnalyzer
                     ? $dependent_storage->location
                     : null;
 
-            $get_new_sink = static fn(int $offset, ?FunctionLikeParameter $param): DataFlowNode => $dependent_storage
+            $get_new_sink = static fn(int $offset): DataFlowNode => $dependent_storage
                 && $specialization_location
                 ? DataFlowNode::getForMethodArgument(
                     FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id),
@@ -3908,7 +3903,7 @@ final class ArgumentAnalyzer
                     $dependent_classlike_storage->name . '::' . $cased_method_name,
                     $offset,
                     null,
-                    $param,
+                    null,
                 ) ?? DataFlowNode::getForCallableArg(
                     'inherited-method',
                     $dependent_classlike_storage->name . '::' . $cased_method_name,
@@ -3916,21 +3911,15 @@ final class ArgumentAnalyzer
                 );
 
             foreach ($dependent_offsets as $dependent_offset) {
-                $new_sink = $get_new_sink(
-                    $dependent_offset ?? $param_offset,
-                    $dependent_offset === null ? $function_param : null,
-                );
+                $new_sink = $get_new_sink($dependent_offset);
                 $new_sinks[$new_sink->id] = $new_sink;
 
                 // one of the arguments after the first of the variadic parameter of the override, see
                 // addVariadicArgumentPath()
-                if ($dependent_offset !== null
-                    && $dependent_variadic_offset !== null
-                    && $dependent_offset > $dependent_variadic_offset
-                ) {
+                if ($dependent_variadic_offset !== null && $dependent_offset > $dependent_variadic_offset) {
                     $variadic_paths[] = [
                         $new_sink,
-                        DataFlowNode::getForVariadicArguments($get_new_sink($dependent_variadic_offset, null)),
+                        DataFlowNode::getForVariadicArguments($get_new_sink($dependent_variadic_offset)),
                     ];
                 }
             }
@@ -3950,15 +3939,14 @@ final class ArgumentAnalyzer
             }
 
             foreach ($dependent_offsets as $dependent_offset) {
-                $offset = $dependent_offset
-                    ?? DataFlowNode::getParameterOffset($dependent_storage, $function_param, $param_offset);
-                $body_node = DataFlowNode::getForMethodArgument($cased_body_method_id, $offset, $dependent_storage);
-                $body_paths[] = [
-                    $get_new_sink($offset, null),
-                    $body_node,
-                ];
+                $body_node = DataFlowNode::getForMethodArgument(
+                    $cased_body_method_id,
+                    $dependent_offset,
+                    $dependent_storage,
+                );
+                $body_paths[] = [$get_new_sink($dependent_offset), $body_node];
 
-                if ($dependent_variadic_offset !== null && $offset > $dependent_variadic_offset) {
+                if ($dependent_variadic_offset !== null && $dependent_offset > $dependent_variadic_offset) {
                     $variadic_paths[] = [
                         $body_node,
                         DataFlowNode::getForVariadicArguments(DataFlowNode::getForMethodArgument(
@@ -3992,6 +3980,9 @@ final class ArgumentAnalyzer
             $taint_flow_graph->addNode($new_sink);
             $taint_flow_graph->addPath($dispatch_node, $new_sink, 'arg');
         }
+
+        // the dispatch may already lead to the body, of another class extending this one
+        $body_paths = array_filter($body_paths, static fn(array $path): bool => !isset($new_sinks[$path[1]->id]));
 
         foreach ([...$body_paths, ...$variadic_paths] as [$from_node, $to_node]) {
             $taint_flow_graph->addNode($to_node);

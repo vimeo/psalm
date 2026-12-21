@@ -13993,6 +13993,28 @@ final class TaintTest extends TestCase
 
                     (new OtherBase())->show("safe");',
             ],
+            'dontTaintAnotherParameterOfAnInheritedMethodNamedAsTheOneOfTheInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class Base {
+                        public static int $calls = 0;
+
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            self::$calls++;
+                            echo $html;
+                        }
+                    }
+
+                    final class SwappedShower extends Base implements Shower {}
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"], "safe");
+                    }',
+            ],
             'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
                 'code' => '<?php // --taint-analysis
                     trait Handles {
@@ -36187,6 +36209,29 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintByRefParamOfAnAliasedTraitMethodThroughAnAbstractParent' => [
+                'code' => '<?php // --taint-analysis
+                    abstract class Reader {
+                        abstract public function read(string &$out): void;
+                    }
+
+                    trait Fetches {
+                        public function fetch(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    final class FetchReader extends Reader {
+                        use Fetches { fetch as read; }
+                    }
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader->read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintByRefParamOfAnInheritedStaticMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
                 'code' => '<?php // --taint-analysis
                     interface Reader {
@@ -36470,6 +36515,24 @@ final class TaintTest extends TestCase
 
                     function show(Base $base): void {
                         $base->show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnImplementationAtThePositionOfTheArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $title;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"], "safe");
                     }',
                 'error_message' => 'TaintedHtml',
             ],
