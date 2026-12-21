@@ -4,18 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\LanguageServer\Server;
 
-use InvalidArgumentException;
 use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\FileEvent;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\LanguageServer;
-use Psalm\Internal\Provider\FileReferenceProvider;
 
-use function array_filter;
-use function array_map;
-use function in_array;
 use function is_array;
 use function is_object;
 use function realpath;
@@ -55,31 +50,23 @@ final class Workspace
             'workspace/didChangeWatchedFiles',
         );
 
-        $realFiles = array_filter(
-            array_map(function (FileEvent $change) {
-                try {
-                    return $this->server->uriToPath($change->uri);
-                } catch (InvalidArgumentException) {
-                    return null;
-                }
-            }, $changes),
-        );
-
-        $composerLockFile = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
-        if (in_array($composerLockFile, $realFiles, true)) {
-            $this->server->logInfo('Composer.lock file changed. Reloading codebase');
-            FileReferenceProvider::clearCache();
-            $this->server->queueFileAnalysisWithOpenedFiles();
-            return;
-        }
+        $composer_lock_file = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
 
         // the open files may use what the changed files declare
         $reanalyze = false;
         $changed_files = [];
         foreach ($changes as $change) {
+            if (!LanguageServer::isFileUri($change->uri)) {
+                continue;
+            }
+
             $file_path = $this->server->uriToPath($change->uri);
 
-            if ($composerLockFile === $file_path) {
+            if ($file_path === $composer_lock_file) {
+                $this->server->logInfo('Composer.lock file changed. Analyzing the open files again');
+                // not the references between files, which tell what to scan again for the other changes
+                $this->codebase->file_reference_provider->setAnalyzedMethods([]);
+                $reanalyze = true;
                 continue;
             }
 
@@ -90,13 +77,20 @@ final class Workspace
                 continue;
             }
 
+            $in_project = $this->codebase->config->isInProjectDirs($file_path);
+
             if ($change->type === FileChangeType::DELETED) {
+                // e.g. the generated files of a cache
+                if (!$in_project && !$this->codebase->file_storage_provider->has($file_path)) {
+                    continue;
+                }
+
                 $this->codebase->invalidateInformationForFile($file_path);
                 $reanalyze = true;
                 continue;
             }
 
-            if (!$this->codebase->config->isInProjectDirs($file_path)) {
+            if (!$in_project) {
                 continue;
             }
 

@@ -46,6 +46,7 @@ use Revolt\EventLoop;
 use Revolt\EventLoop\CallbackType;
 
 use function Amp\delay;
+use function array_column;
 use function array_map;
 use function array_slice;
 use function basename;
@@ -58,13 +59,17 @@ use function is_int;
 use function json_decode;
 use function json_encode;
 use function ltrim;
+use function mkdir;
 use function rand;
 use function range;
+use function realpath;
+use function rmdir;
 use function str_repeat;
 use function str_replace;
 use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
+use function uniqid;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -683,6 +688,186 @@ final class DiagnosticTest extends AsyncTestCase
 
         $this->assertSame([['b.php', 1], ['b.php', null]], $published);
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{FileChangeType::*, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerChangesWithComposerLock(): iterable
+    {
+        yield 'changed parent class' => [FileChangeType::CHANGED, ['a.php', 'c.php'], ['UndefinedMethod']];
+        yield 'deleted parent class' => [FileChangeType::DELETED, ['c.php'], ['MissingDependency', 'UnanalyzedCode']];
+    }
+
+    /**
+     * @param FileChangeType::* $type
+     * @param list<string> $analyzed_again
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerChangesWithComposerLock')]
+    public function testTheFilesChangedWithComposerLockAreReloaded(
+        int $type,
+        array $analyzed_again,
+        array $expected_issue_types,
+    ): void {
+        $base_dir = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-composer-lock');
+        $lock_file = $base_dir . DIRECTORY_SEPARATOR . 'composer.lock';
+        mkdir($base_dir);
+        file_put_contents($lock_file, '{}');
+        $this->codebase->config->base_dir = $base_dir;
+
+        $child = "\nabstract class Controller extends Base {}";
+        $user = "\nfunction f(Controller \$controller): void { \$controller->show(); }";
+        $this->file_provider->registerFile(self::filePath('c.php'), "<?php\necho 0;$user");
+
+        try {
+            $published = $this->publishedDiagnostics(
+                [
+                    $this->didOpen('a.php', 1, "\nabstract class Base { public function show(): void {} }"),
+                    $this->didOpen('b.php', 1, $child),
+                    $this->didOpen('c.php', 1, $user),
+                ],
+                3 + count($analyzed_again) + 2,
+                null,
+                $times,
+                issue_types: $issue_types,
+                disk: ['a.php' => "\nabstract class Base {}", 'b.php' => $child],
+                after_published: [
+                    $this->didClose('a.php'),
+                    $this->didClose('b.php'),
+                    [
+                        'method' => 'workspace/didChangeWatchedFiles',
+                        'params' => ['changes' => [
+                            [
+                                'uri' => 'file:///' . ltrim(str_replace('\\', '/', $lock_file), '/'),
+                                'type' => FileChangeType::CHANGED,
+                            ],
+                            ['uri' => self::fileUri('a.php'), 'type' => $type],
+                        ]],
+                    ],
+                ],
+                published_before: 3,
+                disk_deletes: $type === FileChangeType::DELETED ? ['a.php'] : [],
+            );
+        } finally {
+            unlink($lock_file);
+            rmdir($base_dir);
+        }
+
+        $this->assertSame(
+            ['a.php', 'b.php', ...$analyzed_again],
+            array_column(array_slice($published, 3), 0),
+        );
+        $this->assertSame($expected_issue_types, $issue_types['c.php'] ?? null);
+    }
+
+    public function testAChangeOfADocumentThatIsNotAFileKeepsTheOtherChanges(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+            [
+                'method' => 'workspace/didChangeWatchedFiles',
+                'params' => ['changes' => [
+                    ['uri' => 'untitled:Untitled-1', 'type' => FileChangeType::CHANGED],
+                    ['uri' => self::fileUri('a.php'), 'type' => FileChangeType::DELETED],
+                ]],
+            ],
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+
+        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    public function testADeletedFileThatPsalmDoesNotKnowReanalyzesNothing(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1),
+            [
+                'method' => 'workspace/didChangeWatchedFiles',
+                'params' => ['changes' => [
+                    [
+                        'uri' => str_replace('/src/', '/var/cache/', self::fileUri('container.php')),
+                        'type' => FileChangeType::DELETED,
+                    ],
+                ]],
+            ],
+        ], 1);
+
+        $this->assertSame([['b.php', 1]], $published);
+    }
+
+    public function testADeletedFileOutsideTheProjectThatPsalmKnowsReanalyzesTheOpenFiles(): void
+    {
+        $library_file = [
+            'uri' => str_replace('/src/', '/lib/', self::fileUri('a.php')),
+            'path' => str_replace(
+                DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR,
+                DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR,
+                self::filePath('a.php'),
+            ),
+        ];
+        $this->file_provider->registerFile($library_file['path'], '<?php class A {}');
+
+        $published = $this->publishedDiagnostics(
+            [
+                [
+                    'method' => 'textDocument/didOpen',
+                    'params' => ['textDocument' => [
+                        'uri' => $library_file['uri'],
+                        'languageId' => 'php',
+                        'version' => 1,
+                        'text' => '<?php class A {}',
+                    ]],
+                ],
+                $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+            ],
+            3,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                ['method' => 'textDocument/didClose', 'params' => ['textDocument' => ['uri' => $library_file['uri']]]],
+                [
+                    'method' => 'workspace/didChangeWatchedFiles',
+                    'params' => ['changes' => [
+                        ['uri' => $library_file['uri'], 'type' => FileChangeType::DELETED],
+                    ]],
+                ],
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    public function testAFileOpenedBeforeItIsOnDiskIsAnalyzedWithTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [
+                [
+                    'method' => 'textDocument/didOpen',
+                    'params' => ['textDocument' => [
+                        'uri' => self::fileUri('new.php'),
+                        'languageId' => 'php',
+                        'version' => 1,
+                        'text' => "<?php\nnew A();",
+                    ]],
+                ],
+                $this->didOpen('a.php', 1, "\nclass A {}"),
+            ],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk_creates: ['new.php' => "<?php\nnew A();"],
+            created_before: 2,
+            after_created: [$this->didSave('a.php', 2, '')],
+        );
+
+        $this->assertSame([['new.php', 1], ['a.php', 1], ['a.php', null], ['new.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['new.php'] ?? null);
     }
 
     /**
