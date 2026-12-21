@@ -162,6 +162,22 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testIntersectionWithSelfInATraitAsThrows(): void
+    {
+        $this->assertSame(
+            ['InvalidThrow 3: Class supplied for @throws NotThrowable&Countable does not implement Throwable'],
+            $this->analyzeThrows('<?php
+                trait CreatesItself {
+                    /** @throws self&Countable */
+                    public function create(): void {}
+                }
+
+                class NotThrowable {
+                    use CreatesItself;
+                }'),
+        );
+    }
+
     /**
      * The inherited `self` is the class of the method it is written on
      */
