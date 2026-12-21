@@ -21819,6 +21819,21 @@ final class TaintTest extends TestCase
                     [$printer, "show"]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfACallableStringOrANamedFunction' => [
+                'code' => '<?php
+                    final class A {
+                        public static function show(string $s): string {
+                            echo $s;
+                            return $s;
+                        }
+                    }
+
+                    function f(bool $b): void {
+                        $f = $b ? "A::show" : "trim";
+                        $f((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfACallableArrayNamingAnEmptyMethod' => [
                 'code' => '<?php
                     final class Printer {
@@ -22797,6 +22812,20 @@ final class TaintTest extends TestCase
                     $f = Closure::fromCallable("readline");
                     echo (string) $f();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'firstClassCallableOfASourceOrANamedFunction' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function source(string $s): string {
+                        return $s;
+                    }
+
+                    function f(bool $b): void {
+                        $f = $b ? source(...) : "trim";
+                        echo $f("a");
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'closureFromCallableOfABuiltinSink' => [
                 'code' => '<?php // --taint-analysis
