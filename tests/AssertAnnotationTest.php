@@ -4816,6 +4816,109 @@ final class AssertAnnotationTest extends TestCase
                         echo sprintf("%s %d", $data["foo"], $data["bar"]);
                     }',
             ],
+            'assertedShapeKeepsTheNarrowedTypeOfAKey' => [
+                'code' => '<?php
+                    /** @psalm-assert array<array<int, string|bool>> $rows */
+                    function assertRows(array $rows): void {}
+
+                    /** @param array{a: array<int, int|string>} $rows */
+                    function f(array $rows): string {
+                        assertRows($rows);
+
+                        return implode(",", array_map("strtoupper", $rows["a"]));
+                    }
+
+                    /** @return array{a: array<int, int|string>, b?: array<int, int|string>} */
+                    function getRows(): array {
+                        return ["a" => []];
+                    }
+
+                    $rows = getRows();
+                    assertRows($rows);',
+                'assertions' => [
+                    '$rows===' => 'array{a: array<int, string>, b?: array<int, string>}',
+                ],
+            ],
+            'assertedUnionInAShapeKeepsStatic' => [
+                'code' => '<?php
+                    /** @psalm-assert array{A|B} $pair */
+                    function assertAOrB(array $pair): void {}
+
+                    /** @psalm-assert array<int, A|B> $items */
+                    function assertAllAOrB(array $items): void {}
+
+                    class P {
+                        /** @param array{static} $pair */
+                        public function first(array $pair): static {
+                            assertAOrB($pair);
+
+                            return $pair[0];
+                        }
+
+                        /**
+                         * @param array<int, static> $items
+                         * @return array<int, static>
+                         */
+                        public function all(array $items): array {
+                            assertAllAOrB($items);
+
+                            return $items;
+                        }
+                    }
+                    class A extends P {}
+                    class B extends P {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedCallableOrObjectShapeInAShapeKeepsStatic' => [
+                'code' => '<?php
+                    /** @psalm-assert array{callable} $pair */
+                    function assertCallable(array $pair): void {}
+
+                    /** @psalm-assert array{object{a: int}} $pair */
+                    function assertHasA(array $pair): void {}
+
+                    class P {
+                        /** @param array{static} $pair */
+                        public function first(array $pair): static {
+                            assertCallable($pair);
+
+                            return $pair[0];
+                        }
+
+                        /** @param array{static} $pair */
+                        public function second(array $pair): static {
+                            assertHasA($pair);
+
+                            return $pair[0];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedIterableKeepsAnEqualValueType' => [
+                'code' => '<?php
+                    interface A {}
+                    interface I {}
+                    interface J {}
+                    interface K {}
+
+                    /** @psalm-assert iterable<J, A|K> $items */
+                    function assertItems(iterable $items): void {}
+
+                    /** @return iterable<I, A|K> */
+                    function getItems(): iterable {
+                        return [];
+                    }
+
+                    $items = getItems();
+                    assertItems($items);',
+                'assertions' => [
+                    '$items===' => 'iterable<I&J, A|K>',
+                ],
+            ],
             'assertListIsIterableOfStrings' => [
                 'code' => '<?php
                     /**
