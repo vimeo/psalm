@@ -98,18 +98,12 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        // Without properties, the type maps, cached ids and $checked already hold their defaults.
         if ($properties !== []) {
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            $this->literal_int_types = [];
-            $this->literal_string_types = [];
-            $this->literal_float_types = [];
-            $this->typed_class_strings = [];
+            // a new union is always unchecked, whatever $properties say
             $this->checked = false;
-            $this->id = null;
-            $this->exact_id = null;
         }
 
         $keyed_types = [];
@@ -144,8 +138,8 @@ trait UnionTrait
      * The properties that the constructor takes and that differ from their defaults, to make a union of the same
      * atomic types with the same flags.
      *
-     * Handing get_object_vars() to the constructor instead makes it assign every property dynamically, only to
-     * overwrite most of them again: the type maps, the cached ids and $checked are reset there.
+     * Don't hand get_object_vars() to the constructor instead: it would also copy the type maps and the cached ids,
+     * which the constructor does not reset.
      *
      * @return TProperties
      * @psalm-mutation-free
@@ -919,7 +913,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isNullable()) {
+            if ($type instanceof TTemplateParam && $type->canBeNull()) {
                 return true;
             }
         }
@@ -937,7 +931,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isFalsable()) {
+            if ($type instanceof TTemplateParam && $type->canBeFalse()) {
                 return true;
             }
         }
@@ -1215,6 +1209,20 @@ trait UnionTrait
         return isset($this->types['mixed'])
             && $this->types['mixed']::class === TMixed::class
             && !$this->types['mixed']->from_loop_isset
+            && count($this->types) === 1;
+    }
+
+    /**
+     * Whether the type is the `mixed` of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isMixedNumber(): bool
+    {
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
             && count($this->types) === 1;
     }
 
@@ -1865,6 +1873,10 @@ trait UnionTrait
             return false;
         }
 
+        if ($this->different || $other_type->different) {
+            return false;
+        }
+
         if ($ensure_parent_node_equality && $this->parent_nodes !== $other_type->parent_nodes) {
             // A value narrowed to a type that cannot carry taints only hides its parent nodes from
             // the taint graph (see Reconciler): its data flow is the same.
@@ -1877,10 +1889,6 @@ trait UnionTrait
             ) {
                 return false;
             }
-        }
-
-        if ($this->different || $other_type->different) {
-            return false;
         }
 
         $other_atomic_types = $other_type->types;
@@ -2135,13 +2143,8 @@ trait UnionTrait
             return $input_taints & ~TaintKind::BOOL_ONLY;
         }
 
-        // a plain string can't carry a NoSQL query (only arrays/objects can),
-        // so casting user input to string escapes the nosql taint
-        if ($atomic instanceof TString) {
-            return TaintKind::ARRAY_ONLY;
-        }
-
-        // neither can any other scalar, such as scalar or array-key
+        // a string or any other scalar (such as scalar or array-key) can't carry a NoSQL query (only arrays/objects
+        // can), so casting user input to string escapes the nosql taint
         if ($atomic instanceof Scalar) {
             return TaintKind::ARRAY_ONLY;
         }
@@ -2169,6 +2172,10 @@ trait UnionTrait
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
                 $taints_to_remove &= $property->getTaintsToRemove($input_taints);
+
+                if ($taints_to_remove === 0) {
+                    return 0;
+                }
             }
 
             if ($atomic->fallback_params !== null) {

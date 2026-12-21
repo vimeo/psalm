@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\UndefinedGlobalVariable;
@@ -30,7 +31,6 @@ use function count;
 use function in_array;
 use function is_array;
 use function spl_object_id;
-use function str_starts_with;
 
 /**
  * @internal
@@ -41,13 +41,13 @@ final class DoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
         $do_context->inside_loop = true;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->alter_code && $do_context->branch_point === null) {
             $do_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -71,7 +71,7 @@ final class DoAnalyzer
         IssueBuffer::startCollectingRaisedIssues();
 
         try {
-            $loop_result = LoopAnalyzer::analyze(
+            LoopAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->stmts,
                 WhileAnalyzer::getAndExpressions($stmt->cond),
@@ -95,10 +95,6 @@ final class DoAnalyzer
             $loop_issues,
             $loop_raised_issue_keys,
         );
-
-        if ($loop_result === false) {
-            return false;
-        }
 
         // because it's a do {} while, inner loop vars belong to the main context
         if (!$inner_loop_context) {
@@ -180,7 +176,7 @@ final class DoAnalyzer
                     $statements_analyzer,
                     [],
                     true,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                    new CodeLocation($statements_analyzer, $stmt->cond),
                 );
         }
 
@@ -204,7 +200,7 @@ final class DoAnalyzer
             foreach ($cond_clause->possibilities as $key => $_) {
                 if (!isset($negated_while_types[$key])
                     && !isset($inner_loop_context->assigned_var_ids[$key])
-                    && self::isItemOfMixedVar($key, $mixed_vars)
+                    && BranchWrites::isItemOfAny($key, $mixed_vars)
                 ) {
                     $context->remove($key);
                 }
@@ -259,23 +255,6 @@ final class DoAnalyzer
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
-
-        return null;
-    }
-
-    /**
-     * @param array<string, bool> $mixed_vars
-     * @psalm-pure
-     */
-    private static function isItemOfMixedVar(string $key, array $mixed_vars): bool
-    {
-        foreach ($mixed_vars as $mixed_var_id => $_) {
-            if (str_starts_with($key, $mixed_var_id . '[') || str_starts_with($key, $mixed_var_id . '->')) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -313,6 +292,9 @@ final class DoAnalyzer
 
         IssueBuffer::startRecording();
 
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('loop.body_passes');
+        }
         $statements_analyzer->analyze($stmt->stmts, $do_context);
         // the conditions and the next pass don't run right after what the body assigned
         $loop_scope->pass_assigned_types = [];

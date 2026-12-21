@@ -75,7 +75,6 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
-use function array_filter;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -1476,12 +1475,10 @@ final class FunctionLikeDocblockScanner
             $storage_param->type_location = $docblock_type_location;
         }
 
-        $params_without_docblock_type = array_filter(
+        $storage->has_undertyped_native_parameters = array_any(
             $storage->params,
             static fn(FunctionLikeParameter $p): bool => !$p->has_docblock_type && (!$p->type || $p->type->hasArray()),
         );
-
-        $storage->has_undertyped_native_parameters = $params_without_docblock_type !== [];
         $storage->unused_docblock_parameters = $unused_docblock_params;
     }
 
@@ -2496,7 +2493,11 @@ final class FunctionLikeDocblockScanner
                     try {
                         $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
                     } catch (DocblockParseException $e) {
-                        throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+                        throw new DocblockParseException(
+                            $type_string . ' is not a valid type: '.$e->getMessage(),
+                            0,
+                            $e,
+                        );
                     }
                     $type_string = CommentAnalyzer::sanitizeDocblockType($type_string);
 

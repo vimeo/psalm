@@ -8,6 +8,7 @@ use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
+use Psalm\Tests\TemporaryDirectory;
 use ReflectionClass;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
@@ -34,8 +35,6 @@ use function str_replace;
 use function strlen;
 use function substr_count;
 use function symlink;
-use function sys_get_temp_dir;
-use function tempnam;
 use function time;
 use function touch;
 use function unlink;
@@ -59,10 +58,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testVersionIsPrintedWithoutTheAutoloadersOfTheProject(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndVersion_');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{"require": {}}');
@@ -109,10 +105,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideThrowingAutoloaders')]
     public function testAProjectAutoloaderThatThrowsIsReported(string $boot): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndThrowingAutoloader_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/src', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndThrowingAutoloader_');
+        mkdir($project_dir . '/src');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{"autoload":{"files":["boot.php"]}}');
@@ -209,10 +203,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndExplain_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/vendor', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndExplain_');
+        mkdir($project_dir . '/vendor');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{');
@@ -378,10 +370,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testInitReportsMissingAutoloadDirectoriesWithoutCrashing(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndMissingAutoload_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndMissingAutoload_');
 
         try {
             file_put_contents(
@@ -407,10 +396,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testEmptyComposerJsonIsAValidProject(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndEmptyComposerJson_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndEmptyComposerJson_');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{}');
@@ -448,10 +434,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndCliPhpVersion_');
 
         try {
             mkdir($project_dir . '/src');
@@ -482,10 +465,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheScanCacheOfAnotherComposerPhpVersionIsNotReused(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndComposerPhpVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndComposerPhpVersion_');
 
         try {
             mkdir($project_dir . '/vendor');
@@ -520,10 +500,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     /** The statements of a file do not depend on the installed packages, what the storages hold can */
     public function testTheParserCacheIsReusedAfterTheLockFileChanges(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndLockFile_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndLockFile_');
 
         try {
             mkdir($project_dir . '/src');
@@ -584,10 +561,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('providerPluginDeclarations')]
     public function testTheStorageCachesFollowAChangeOfAPlugin(string $plugins, array $args): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPluginChange_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndPluginChange_');
 
         $visitor = static fn(string $hook_body): string => <<<PHP
             <?php
@@ -712,10 +686,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         string $config_path,
         string $root_from_config,
     ): void {
-        $work_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndRequiredPackage_');
-        assert($work_dir !== false);
-        unlink($work_dir);
-        mkdir($work_dir);
+        $work_dir = TemporaryDirectory::create('PsalmEndToEndRequiredPackage_');
 
         try {
             $package_dir = $work_dir . '/pkg';
@@ -777,10 +748,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideComposerPlatformChecks')]
     public function testThePlatformCheckOfTheProjectDoesNotStopPsalm(bool $check_triggers_an_error): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPlatformCheck_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/src', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndPlatformCheck_');
+        mkdir($project_dir . '/src');
         mkdir($project_dir . '/lib');
         mkdir($project_dir . '/inc');
 

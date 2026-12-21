@@ -9,11 +9,8 @@ use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\ClassLikeStorage;
 
-use function dirname;
 use function hash;
 use function strtolower;
-
-use const DIRECTORY_SEPARATOR;
 
 /**
  * @internal
@@ -25,28 +22,12 @@ final class ClassLikeStorageCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
-        $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
-
-        $dependent_files = [
-            $storage_dir . 'FileStorage.php',
-            $storage_dir . 'FunctionLikeStorage.php',
-            $storage_dir . 'ClassLikeStorage.php',
-            $storage_dir . 'MethodStorage.php',
-            $storage_dir . 'PropertyStorage.php',
-            $storage_dir . 'PropertyHookStorage.php',
-            $storage_dir . 'EnumCaseStorage.php',
-            $storage_dir . 'FunctionLikeParameter.php',
-        ];
-
-        // the scan records the string starts of the taint analysis only when it runs
-        $dependencies = [
-            $composerLock,
-            ...$config->getPluginCacheDependencies(),
-            (int) $config->run_taint_analysis,
-            ...Cache::hashFiles($dependent_files),
-        ];
-
-        $this->cache = new Cache($config, 'classlike_cache', $dependencies, $mode);
+        $this->cache = new Cache(
+            $config,
+            'classlike_cache',
+            FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
+            $mode,
+        );
     }
 
     public function consolidate(): void

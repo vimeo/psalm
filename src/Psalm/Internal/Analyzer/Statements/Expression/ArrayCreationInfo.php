@@ -21,6 +21,13 @@ final class ArrayCreationInfo
     public array $item_key_atomic_types = [];
 
     /**
+     * The key type of each item whose key is an expression, to report what is invalid in each of them
+     *
+     * @var list<Union>
+     */
+    public array $written_item_key_types = [];
+
+    /**
      * @var list<Atomic>
      */
     public array $item_value_atomic_types = [];
@@ -120,12 +127,15 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
-     * unknown key
+     * known, with the parent nodes of the arrays unpacked, whether some of their items end up at an
+     * unknown key, and the lowest key of their items in a command (see ShellCommandTaints), if bounded
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool, ?int}>
      */
     public array $unpacked_nodes = [];
+
+    /** Whether the array is the command of a call (see ShellCommandTaints) */
+    public bool $is_command = false;
 
     public bool $can_be_empty = true;
 

@@ -559,6 +559,22 @@ final class IssueSuppressionTest extends TestCase
         ]));
     }
 
+    public function testSuppressionOfAMethodDoesNotApplyToAPropertyBecauseOfAClosure(): void
+    {
+        $this->assertSame(['UndefinedDocblockClass', 'UnusedPsalmSuppress'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                final class A {
+                    /** @var list<Missing> */
+                    public array $items = [];
+
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    public function one(): int {
+                        return (fn(): int => 1)();
+                    }
+                }',
+        ]));
+    }
+
     public function testPluginAppendedClassSuppressionIsNotReportedAsUnused(): void
     {
         $this->analyzeWithPluginSuppression(

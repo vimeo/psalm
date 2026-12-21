@@ -34,19 +34,35 @@ final class FuncGetArgsTaints
      * The arguments of a call after the parameters of the function-like, and of the methods overriding it, that call
      * func_get_args() or the like
      *
+     * @param MethodIdentifier|string|null $function_id the method called, or the cased id of the function
      * @param array<int, PhpParser\Node\Arg> $args
      */
     public static function taintArguments(
         StatementsAnalyzer $statements_analyzer,
-        string $cased_body_id,
+        MethodIdentifier|string|null $function_id,
         FunctionLikeStorage $storage,
         array $args,
         ?CodeLocation $specialization_location,
-        ?MethodIdentifier $method_id = null,
     ): void {
         $graph = $args === [] ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         if ($graph === null) {
+            return;
+        }
+
+        $method_id = $function_id instanceof MethodIdentifier ? $function_id : null;
+        $overrides = $method_id !== null && $method_id->method_name !== '__construct'
+            ? self::getVariadicOverrides($statements_analyzer->codebase, $graph, $method_id, $args)
+            : [];
+
+        // almost no function-like calls func_get_args(): what follows isn't computed for the calls of the others
+        if (!$storage->variadic && $overrides === []) {
+            return;
+        }
+
+        $cased_body_id = self::getBodyId($statements_analyzer, $function_id);
+
+        if ($cased_body_id === null) {
             return;
         }
 
@@ -67,9 +83,7 @@ final class FuncGetArgsTaints
             );
         }
 
-        if ($method_id !== null && $method_id->method_name !== '__construct') {
-            self::taintArgumentsOfOverrides($statements_analyzer, $graph, $method_id, $args);
-        }
+        self::taintArgumentsOfOverrides($statements_analyzer, $graph, $overrides, $args);
     }
 
     /**
@@ -106,7 +120,7 @@ final class FuncGetArgsTaints
 
             $argument_node = DataFlowNode::getForAssignment(
                 'argument after the parameters of ' . $cased_body_id,
-                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                new CodeLocation($statements_analyzer, $arg->value),
             );
             $graph->addNode($extra_node);
             $graph->addNode($argument_node);
@@ -121,33 +135,16 @@ final class FuncGetArgsTaints
     /**
      * The overrides a virtual call may run (see ArgumentAnalyzer::getDispatchNode())
      *
+     * @param array<string, MethodStorage> $overrides see getVariadicOverrides()
      * @param array<int, PhpParser\Node\Arg> $args
      */
     private static function taintArgumentsOfOverrides(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $graph,
-        MethodIdentifier $method_id,
+        array $overrides,
         array $args,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
-        // a call naming its class (parent::, self::, A::) runs that method only
-        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)
-            || array_any(
-                $args,
-                static fn(PhpParser\Node\Arg $arg): bool
-                    => $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
-            )
-        ) {
-            return;
-        }
-
-        $overrides = $graph->getVariadicOverrides((string) $method_id);
-
-        if ($overrides === null) {
-            $overrides = self::getVariadicOverrides($codebase, $method_id);
-            $graph->addVariadicOverrides((string) $method_id, $overrides);
-        }
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($overrides as $cased_body_id => $storage) {
             $specialization_location = $storage->location
@@ -167,13 +164,36 @@ final class FuncGetArgsTaints
     }
 
     /**
-     * The methods calling func_get_args() or the like that may run instead of $method_id, by the id of their body
+     * The methods calling func_get_args() or the like that a call may run instead of $method_id, by the id of their
+     * body
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, MethodStorage>
-     * @psalm-capabilities read-props
      */
-    private static function getVariadicOverrides(Codebase $codebase, MethodIdentifier $method_id): array
-    {
+    private static function getVariadicOverrides(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        MethodIdentifier $method_id,
+        array $args,
+    ): array {
+        $overrides = $graph->getVariadicOverrides((string) $method_id);
+
+        // a call naming its class (parent::, self::, A::) runs that method only
+        if ($overrides === []
+            || !$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || array_any(
+                $args,
+                static fn(PhpParser\Node\Arg $arg): bool
+                    => $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
+            )
+        ) {
+            return [];
+        }
+
+        if ($overrides !== null) {
+            return $overrides;
+        }
+
         $overrides = [];
         $appearing_method_id = (string) $codebase->methods->getAppearingMethodId($method_id);
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
@@ -196,22 +216,23 @@ final class FuncGetArgsTaints
             }
         }
 
+        $graph->addVariadicOverrides((string) $method_id, $overrides);
+
         return $overrides;
     }
 
     /**
      * @psalm-capabilities read-props
      */
-    public static function getBodyId(
+    private static function getBodyId(
         StatementsAnalyzer $statements_analyzer,
         MethodIdentifier|string|null $function_id,
-        FunctionLikeStorage $storage,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
-
         if (!$function_id instanceof MethodIdentifier) {
-            return $storage->cased_name;
+            return $function_id;
         }
+
+        $codebase = $statements_analyzer->codebase;
 
         // a method only a provider or an annotation declares has no body
         return $codebase->methods->getDeclaringMethodId($function_id) === null
@@ -336,7 +357,7 @@ final class FuncGetArgsTaints
         ?MethodIdentifier $method_id,
     ): DataFlowNode {
         $declaring_method_id = $method_id
-            ? $statements_analyzer->getCodebase()->methods->getDeclaringMethodId($method_id)
+            ? $statements_analyzer->codebase->methods->getDeclaringMethodId($method_id)
             : null;
 
         if (!$method_id || !$declaring_method_id) {

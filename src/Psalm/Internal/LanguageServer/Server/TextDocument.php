@@ -737,7 +737,7 @@ final class TextDocument
             );
         }
 
-        if (empty($fixers)) {
+        if ($fixers === []) {
             return null;
         }
 

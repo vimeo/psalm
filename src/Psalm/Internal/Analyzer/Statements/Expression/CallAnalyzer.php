@@ -55,7 +55,6 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
 use Psalm\Storage\Assertion;
@@ -148,6 +147,7 @@ abstract class CallAnalyzer
      */
     public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 
+    /** @param FunctionLikeAnalyzer<*> $source */
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
         string $method_name,
@@ -565,7 +565,7 @@ abstract class CallAnalyzer
             }
 
             // a closure declared in another file captured none of the variables of this one
-            $storage = $statements_analyzer->getCodebase()->file_storage_provider
+            $storage = $statements_analyzer->codebase->file_storage_provider
                 ->get($statements_analyzer->getFilePath())
                 ->functions[$closure->callable_id] ?? null;
 
@@ -610,7 +610,7 @@ abstract class CallAnalyzer
         PhpParser\Node\Expr $callable,
         TKeyedArray|TClosure $callable_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callable_id = $callable_type instanceof TKeyedArray
             ? (string) CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable_type, $codebase)
             : $callable_type->callable_id ?? '';
@@ -692,7 +692,7 @@ abstract class CallAnalyzer
                         if ($atomic instanceof TObjectWithProperties) {
                             foreach ($atomic->properties as $held_name => $_) {
                                 $held_type = self::replacePropertyInCreationShape(
-                                    $statements_analyzer->getCodebase(),
+                                    $statements_analyzer->codebase,
                                     $held_type,
                                     (string) $held_name,
                                 );
@@ -706,7 +706,7 @@ abstract class CallAnalyzer
 
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $context->vars_in_scope[$var_id],
                     explode('->', $name, 2)[0],
                 );
@@ -774,7 +774,7 @@ abstract class CallAnalyzer
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$method_id) {
             return ArgumentsAnalyzer::analyze(
@@ -801,7 +801,7 @@ abstract class CallAnalyzer
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
 
-        $fq_class_name = strtolower($codebase->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $codebase->classlikes->getUnAliasedNameLc($fq_class_name);
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -855,7 +855,7 @@ abstract class CallAnalyzer
                 $context->mergeFunctionExceptions(
                     $method_storage,
                     $code_location,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
             }
         }
@@ -1190,58 +1190,57 @@ abstract class CallAnalyzer
                 && $declaring_class_storage !== $calling_class_storage
                 && $calling_class_storage->template_extended_params
             ) {
-                foreach ($calling_class_storage->template_extended_params as $class_name => $type_map) {
-                    foreach ($type_map as $template_name => $type) {
-                        if ($class_name === $declaring_class_storage->name) {
-                            $output_type = null;
+                $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
+                    ?? [];
 
-                            foreach ($type->getAtomicTypes() as $atomic_type) {
-                                if ($atomic_type instanceof TTemplateParam) {
-                                    $output_type_candidate = self::getGenericParamForOffset(
-                                        $atomic_type->defining_class,
-                                        $atomic_type->param_name,
-                                        $calling_class_storage->template_extended_params,
-                                        $class_template_params + $template_types,
-                                    );
-                                } else {
-                                    // the templates of the calling class in it are what the receiver bound them to, or
-                                    // else what they stand for
-                                    $output_type_candidate = new Union([$atomic_type]);
-                                    $receiver_result = new TemplateResult([], []);
+                foreach ($extended_params as $template_name => $type) {
+                    $output_type = null;
 
-                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
-                                        $receiver_result->lower_bounds[$template_type->param_name]
-                                            [$template_type->defining_class] = [new TemplateBound(
-                                                self::getGenericParamForOffset(
-                                                    $template_type->defining_class,
-                                                    $template_type->param_name,
-                                                    $calling_class_storage->template_extended_params,
-                                                    $class_template_params + $template_types
-                                                        + [$template_type->param_name => [
-                                                            $template_type->defining_class => $template_type->as,
-                                                        ]],
-                                                ),
-                                            )];
-                                    }
+                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                        if ($atomic_type instanceof TTemplateParam) {
+                            $output_type_candidate = self::getGenericParamForOffset(
+                                $atomic_type->defining_class,
+                                $atomic_type->param_name,
+                                $calling_class_storage->template_extended_params,
+                                $class_template_params + $template_types,
+                            );
+                        } else {
+                            // the templates of the calling class in it are what the receiver bound them to, or
+                            // else what they stand for
+                            $output_type_candidate = new Union([$atomic_type]);
+                            $receiver_result = new TemplateResult([], []);
 
-                                    if ($receiver_result->lower_bounds !== []) {
-                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
-                                            $output_type_candidate,
-                                            $receiver_result,
-                                            $codebase,
-                                        );
-                                    }
-                                }
-
-                                $output_type = Type::combineUnionTypes(
-                                    $output_type_candidate,
-                                    $output_type,
-                                );
+                            foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                $receiver_result->lower_bounds[$template_type->param_name]
+                                    [$template_type->defining_class] = [new TemplateBound(
+                                        self::getGenericParamForOffset(
+                                            $template_type->defining_class,
+                                            $template_type->param_name,
+                                            $calling_class_storage->template_extended_params,
+                                            $class_template_params + $template_types
+                                                + [$template_type->param_name => [
+                                                    $template_type->defining_class => $template_type->as,
+                                                ]],
+                                        ),
+                                    )];
                             }
 
-                            $template_types[$template_name][$declaring_class_storage->name] = $output_type;
+                            if ($receiver_result->lower_bounds !== []) {
+                                $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                    $output_type_candidate,
+                                    $receiver_result,
+                                    $codebase,
+                                );
+                            }
                         }
+
+                        $output_type = Type::combineUnionTypes(
+                            $output_type_candidate,
+                            $output_type,
+                        );
                     }
+
+                    $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
             } elseif ($declaring_class_storage->template_types) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
@@ -1421,7 +1420,7 @@ abstract class CallAnalyzer
             $function_id = $callable->name->toString();
 
             if (!$callable->name instanceof Name\FullyQualified) {
-                $functions = $statements_analyzer->getCodebase()->functions;
+                $functions = $statements_analyzer->codebase->functions;
                 $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
                     $function_id,
                     $statements_analyzer,
@@ -1549,7 +1548,7 @@ abstract class CallAnalyzer
         $cased_function_id = $function_id;
         $function_id = strtolower($function_id);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->functions->functionExists($statements_analyzer, $function_id)) {
             /** @var non-empty-lowercase-string */
@@ -2028,7 +2027,7 @@ abstract class CallAnalyzer
         Context $context,
         ?Union $return_type_candidate,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $event_dispatcher = $codebase->config->eventDispatcher;
 
         if (!$event_dispatcher->hasAfterMethodCallAnalysisHandlers()) {
@@ -2097,7 +2096,7 @@ abstract class CallAnalyzer
         TNamedObject|TTemplateParam|null $static_type,
         string|TNamedObject|TTemplateParam|null $context_static_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
@@ -2456,7 +2455,7 @@ abstract class CallAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ([true, false] as $if_true) {
             $assertions = $if_true ? $if_true_assertions : $if_false_assertions;
@@ -2511,7 +2510,7 @@ abstract class CallAnalyzer
     ): void {
         if ($asserted_type === null
             || UnionTypeComparator::canExpressionTypesBeIdentical(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $assertion_type,
                 $asserted_type,
             )
@@ -2522,7 +2521,7 @@ abstract class CallAnalyzer
         IssueBuffer::maybeAdd(
             new TypeDoesNotContainType(
                 $asserted_type->getId() . ' is not contained by ' . $assertion_type->getId(),
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
                 $asserted_type->getId() . ' ' . $assertion_type->getId(),
             ),
             $statements_analyzer->getSuppressedIssues(),
@@ -2920,7 +2919,7 @@ abstract class CallAnalyzer
                     if (isset($template_result->lower_bounds[$template_name][$defining_id])) {
                         $lower_bound_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                             $template_result->lower_bounds[$template_name][$defining_id],
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                         );
 
                         $upper_bound_type = $upper_bound->type;
@@ -2933,7 +2932,7 @@ abstract class CallAnalyzer
                         }
 
                         $is_contained_by = UnionTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $lower_bound_type,
                             $upper_bound_type,
                             false,
@@ -2948,13 +2947,13 @@ abstract class CallAnalyzer
                             // `@use` of the class gives the template
                             $storage = $source->getFunctionLikeStorage($statements_analyzer);
                             $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $storage,
                                 $context,
                                 $upper_bound_type,
                             );
                             $bound_lower_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $storage,
                                 $context,
                                 $lower_bound_type,
@@ -2967,7 +2966,7 @@ abstract class CallAnalyzer
                                 $lower_bound_type = $bound_lower_bound_type;
                                 $union_comparison_result = new TypeComparisonResult();
                                 $is_contained_by = UnionTypeComparator::isContainedBy(
-                                    $statements_analyzer->getCodebase(),
+                                    $statements_analyzer->codebase,
                                     $lower_bound_type,
                                     $upper_bound_type,
                                     false,
@@ -3047,7 +3046,7 @@ abstract class CallAnalyzer
 
                                 IssueBuffer::maybeAdd(
                                     UnionTypeComparator::canBeContainedBy(
-                                        $statements_analyzer->getCodebase(),
+                                        $statements_analyzer->codebase,
                                         $lower_bound_type,
                                         $upper_bound_type,
                                         true,
@@ -3072,8 +3071,8 @@ abstract class CallAnalyzer
         }
 
         // Attempt to identify invalid lower bounds
-        foreach ($template_result->lower_bounds as $template_name => $lower_bounds) {
-            foreach ($lower_bounds as $lower_bounds) {
+        foreach ($template_result->lower_bounds as $template_name => $lower_bounds_by_class) {
+            foreach ($lower_bounds_by_class as $lower_bounds) {
                 if (count($lower_bounds) > 1) {
                     $bounds_with_equality = array_filter(
                         $lower_bounds,
@@ -3089,15 +3088,15 @@ abstract class CallAnalyzer
                         static fn(TemplateBound $bound): Union => TypeVariableResolver::resolveForMessage(
                             TypeVariableTracker::resolveTypeVariables(
                                 $bound->type,
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                             ),
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                         ),
                         $bounds_with_equality,
                     );
 
                     $are_compatible = self::areEqualityBoundsCompatible(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $bounds_with_equality,
                         $equality_types,
                     );
@@ -3125,7 +3124,7 @@ abstract class CallAnalyzer
                                     $comparison_result = new TypeComparisonResult();
 
                                     if (!UnionTypeComparator::isContainedBy(
-                                        $statements_analyzer->getCodebase(),
+                                        $statements_analyzer->codebase,
                                         $lower_bound->type,
                                         $bound_with_equality->type,
                                         union_comparison_result: $comparison_result,
@@ -3275,42 +3274,29 @@ abstract class CallAnalyzer
         PhpParser\Node\Expr $name,
         Context $context,
     ): void {
-        $taint_flow_graph = $statements_analyzer->taint_flow_graph;
         $name_type = $statements_analyzer->node_data->getType($name);
-        $codebase = $statements_analyzer->getCodebase();
 
-        if (!$taint_flow_graph
+        if (!$statements_analyzer->taint_flow_graph
             || $name_type === null
             || $name_type->parent_nodes === []
             || !self::canBeMethodName($name_type)
-            || $codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
         ) {
             return;
         }
 
-        $sink = DataFlowNode::getForCallableArg(
-            'dynamic-method-call',
-            'variable-method-call',
-            0,
-            new CodeLocation($statements_analyzer->getSource(), $name),
-            TaintKind::INPUT_CALLABLE,
+        $statements_analyzer->addValueSink(
+            $stmt,
+            $context,
+            $name_type,
+            DataFlowNode::getForCallableArg(
+                'dynamic-method-call',
+                'variable-method-call',
+                0,
+                new CodeLocation($statements_analyzer, $name),
+                TaintKind::INPUT_CALLABLE,
+            ),
+            'call',
         );
-
-        $taint_flow_graph->addSink($sink);
-
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-        $taints = $added_taints & ~$removed_taints;
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($sink->setTaints($taints));
-        }
-
-        foreach ($name_type->parent_nodes as $parent_node) {
-            $taint_flow_graph->addPath($parent_node, $sink, 'call', $added_taints, $removed_taints);
-        }
     }
 
     /**

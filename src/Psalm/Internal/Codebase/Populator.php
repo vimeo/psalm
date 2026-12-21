@@ -263,8 +263,11 @@ final class Populator
             }
 
             foreach ($class_storage->properties as $property_storage) {
-                $property_storage->type = self::shareType($property_storage->type, $types);
-                $property_storage->signature_type = self::shareType($property_storage->signature_type, $types);
+                [$property_storage->type, $property_storage->signature_type] = self::shareTypes(
+                    $property_storage->type,
+                    $property_storage->signature_type,
+                    $types,
+                );
             }
         }
 
@@ -281,16 +284,45 @@ final class Populator
     private static function shareFunctionLikeTypes(FunctionLikeStorage $storage, array &$types): void
     {
         foreach ($storage->params as $param) {
-            $param->type = self::shareType($param->type, $types);
-            $param->signature_type = self::shareType($param->signature_type, $types);
+            [$param->type, $param->signature_type] = self::shareTypes($param->type, $param->signature_type, $types);
 
             if ($param->default_type instanceof Union) {
                 $param->default_type = self::shareType($param->default_type, $types);
             }
         }
 
-        $storage->return_type = self::shareType($storage->return_type, $types);
-        $storage->signature_return_type = self::shareType($storage->signature_return_type, $types);
+        [$storage->return_type, $storage->signature_return_type] = self::shareTypes(
+            $storage->return_type,
+            $storage->signature_return_type,
+            $types,
+        );
+    }
+
+    /**
+     * A declaration without a docblock type has the same instance as its type and signature type
+     *
+     * @param array<string, Union> $types
+     * @return array{?Union, ?Union}
+     */
+    private static function shareTypes(?Union $type, ?Union $signature_type, array &$types): array
+    {
+        $shared_type = self::shareType($type, $types);
+
+        return [$shared_type, $signature_type === $type ? $shared_type : self::shareType($signature_type, $types)];
+    }
+
+    /**
+     * A method without its own `@throws`, or with `{@inheritDoc}`, throws what the method it overrides throws
+     */
+    private static function inheritThrows(MethodStorage $method_storage, MethodStorage $overridden_storage): void
+    {
+        if ($overridden_storage->throws && (!$method_storage->throws || $method_storage->inheritdoc)) {
+            $method_storage->throws += $overridden_storage->throws;
+            $method_storage->throw_intersections += $overridden_storage->throw_intersections;
+            $method_storage->throws_alone += $overridden_storage->throws_alone;
+            $method_storage->inherited_throw_templates += $overridden_storage->throw_templates
+                + $overridden_storage->inherited_throw_templates;
+        }
     }
 
     /**
@@ -672,10 +704,22 @@ final class Populator
                     }
                 }
 
-                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters
+                // what the callbacks it passes to a call write
+                foreach ($callee_storage->param_property_mutations['this'] ?? [] as $name => $writes_property) {
+                    $existing = $method_storage->param_property_mutations['this'][$name] ?? null;
+                    $merged = $writes_property || $existing === true;
+
+                    if ($existing !== $merged) {
+                        $method_storage->param_property_mutations['this'][$name] = $merged;
+                        $changed = true;
+                    }
+                }
+
+                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters. A
+                // method of a property of `$this` is one of the caller's
                 foreach ($callee_storage->param_calls as $param_call) {
                     if ($param_call[0] === 'this'
-                        && !str_starts_with($param_call[1], '$')
+                        && (!str_starts_with($param_call[1], '$') || str_starts_with($param_call[1], '$this->'))
                         && !in_array($param_call, $method_storage->param_calls, true)
                     ) {
                         $method_storage->param_calls[] = $param_call;
@@ -1055,26 +1099,48 @@ final class Populator
             );
         }
 
+        // a classlike declaring __toString() implements Stringable without naming it: it gets the templates of
+        // Stringable as if it did, unless it already has them through a parent
+        if (!isset($storage->template_extended_params['Stringable'])) {
+            if (isset($storage->class_implements['stringable'])
+                && !isset($storage->direct_class_interfaces['stringable'])
+            ) {
+                $this->populateDataFromImplementedInterface(
+                    $storage,
+                    $storage_provider,
+                    $dependent_classlikes,
+                    'stringable',
+                );
+            } elseif (isset($storage->parent_interfaces['stringable'])
+                && !isset($storage->direct_interface_parents['stringable'])
+            ) {
+                $this->populateInterfaceDataFromParentInterface(
+                    $storage,
+                    $storage_provider,
+                    $dependent_classlikes,
+                    'stringable',
+                );
+            }
+        }
+
         if ($storage->location) {
             $file_path = $storage->location->file_path;
 
-            foreach ($storage->parent_interfaces as $parent_interface_lc) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $parent_interface_lc);
-            }
+            // a name may be a class_alias(): the file of the class-like it stands for is inherited from too
+            foreach ([
+                ...$storage->parent_interfaces,
+                ...array_keys($storage->parent_classes),
+                ...$storage->class_implements,
+                ...array_keys($storage->used_traits),
+            ] as $inherited_name) {
+                $inherited_name_lc = strtolower($inherited_name);
+                $this->file_reference_provider->addFileInheritanceToClass($file_path, $inherited_name_lc);
 
-            foreach ($storage->parent_classes as $parent_class_lc => $_) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $parent_class_lc);
-            }
+                $unaliased_name_lc = $this->classlikes->getUnAliasedNameLc($inherited_name_lc);
 
-            foreach ($storage->class_implements as $implemented_interface) {
-                $this->file_reference_provider->addFileInheritanceToClass(
-                    $file_path,
-                    strtolower($implemented_interface),
-                );
-            }
-
-            foreach ($storage->used_traits as $used_trait_lc => $_) {
-                $this->file_reference_provider->addFileInheritanceToClass($file_path, $used_trait_lc);
+                if ($unaliased_name_lc !== $inherited_name_lc) {
+                    $this->file_reference_provider->addFileInheritanceToClass($file_path, $unaliased_name_lc);
+                }
             }
         }
 
@@ -1189,7 +1255,7 @@ final class Populator
 
                         continue 2;
                     }
-                } while (!empty($dependencies));
+                } while ($dependencies !== []);
 
                 $dependency->populated = false;
                 unset($dependency->invalid_dependencies[$fq_classlike_name_lc]);
@@ -1349,11 +1415,7 @@ final class Populator
         $interface_method_implementers = [];
         foreach ($storage->class_implements as $interface) {
             try {
-                $implemented_interface = strtolower(
-                    $this->classlikes->getUnAliasedName(
-                        $interface,
-                    ),
-                );
+                $implemented_interface = $this->classlikes->getUnAliasedNameLc($interface);
                 $implemented_interface_storage = $storage_provider->get($implemented_interface);
             } catch (InvalidArgumentException) {
                 continue;
@@ -1409,17 +1471,7 @@ final class Populator
                         $interface_storage = $storage_provider->get($interface_fqcln);
 
                         if (isset($interface_storage->methods[$method_name])) {
-                            $interface_method_storage = $interface_storage->methods[$method_name];
-
-                            if ($interface_method_storage->throws
-                                && (!$method_storage->throws || $method_storage->inheritdoc)
-                            ) {
-                                $method_storage->throws += $interface_method_storage->throws;
-                                $method_storage->throw_intersections += $interface_method_storage->throw_intersections;
-                                $method_storage->throws_alone += $interface_method_storage->throws_alone;
-                                $method_storage->inherited_throw_templates += $interface_method_storage->throw_templates
-                                    + $interface_method_storage->inherited_throw_templates;
-                            }
+                            self::inheritThrows($method_storage, $interface_storage->methods[$method_name]);
                         }
                     }
                 }
@@ -1551,15 +1603,7 @@ final class Populator
                         continue;
                     }
 
-                    if ($declaring_method_storage->throws
-                        && (!$method_storage->throws || $method_storage->inheritdoc)
-                    ) {
-                        $method_storage->throws += $declaring_method_storage->throws;
-                        $method_storage->throw_intersections += $declaring_method_storage->throw_intersections;
-                        $method_storage->throws_alone += $declaring_method_storage->throws_alone;
-                        $method_storage->inherited_throw_templates += $declaring_method_storage->throw_templates
-                            + $declaring_method_storage->inherited_throw_templates;
-                    }
+                    self::inheritThrows($method_storage, $declaring_method_storage);
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that
                     // disallows named arguments is reported as MethodSignatureMismatch, as the parent allows them
@@ -1586,11 +1630,7 @@ final class Populator
         string $used_trait_lc,
     ): ?ClassLikeStorage {
         try {
-            $used_trait_lc = strtolower(
-                $this->classlikes->getUnAliasedName(
-                    $used_trait_lc,
-                ),
-            );
+            $used_trait_lc = $this->classlikes->getUnAliasedNameLc($used_trait_lc);
             $trait_storage = $storage_provider->get($used_trait_lc);
         } catch (InvalidArgumentException) {
             $this->progress->debug('Populator could not find dependency (' . __LINE__ . ")\n");
@@ -1739,11 +1779,7 @@ final class Populator
         array $dependent_classlikes,
         string $parent_storage_class,
     ): void {
-        $parent_storage_class = strtolower(
-            $this->classlikes->getUnAliasedName(
-                $parent_storage_class,
-            ),
-        );
+        $parent_storage_class = $this->classlikes->getUnAliasedNameLc($parent_storage_class);
 
         try {
             $parent_storage = $storage_provider->get($parent_storage_class);
@@ -1961,7 +1997,7 @@ final class Populator
                             continue;
                         }
 
-                        $mixin_name_lc = strtolower($this->classlikes->getUnAliasedName($mixin->value));
+                        $mixin_name_lc = $this->classlikes->getUnAliasedNameLc($mixin->value);
 
                         if (isset($visited[$mixin_name_lc])) {
                             continue;
@@ -2026,11 +2062,7 @@ final class Populator
         $new_parents[] = $interface_storage->name;
         foreach ($new_parents as $new_parent) {
             try {
-                $new_parent = strtolower(
-                    $this->classlikes->getUnAliasedName(
-                        $new_parent,
-                    ),
-                );
+                $new_parent = $this->classlikes->getUnAliasedNameLc($new_parent);
                 $new_parent_interface_storage = $storage_provider->get($new_parent);
             } catch (InvalidArgumentException) {
                 continue;
@@ -2087,7 +2119,7 @@ final class Populator
     private function resolveAliasesOfTemplatedParents(ClassLikeStorage $storage): void
     {
         foreach ($storage->template_extended_offsets ?? [] as $written_name_lc => $type_params) {
-            $name_lc = strtolower($this->classlikes->getUnAliasedName($written_name_lc));
+            $name_lc = $this->classlikes->getUnAliasedNameLc($written_name_lc);
 
             if ($name_lc === $written_name_lc) {
                 continue;
@@ -2219,11 +2251,7 @@ final class Populator
         $named_parent_interface_lc = $parent_interface_lc;
 
         try {
-            $parent_interface_lc = strtolower(
-                $this->classlikes->getUnAliasedName(
-                    $parent_interface_lc,
-                ),
-            );
+            $parent_interface_lc = $this->classlikes->getUnAliasedNameLc($parent_interface_lc);
             $parent_interface_storage = $storage_provider->get($parent_interface_lc);
         } catch (InvalidArgumentException) {
             $this->progress->debug('Populator could not find dependency (' . __LINE__ . ")\n");
@@ -2272,11 +2300,7 @@ final class Populator
         string $implemented_interface_lc,
     ): void {
         try {
-            $implemented_interface_lc = strtolower(
-                $this->classlikes->getUnAliasedName(
-                    $implemented_interface_lc,
-                ),
-            );
+            $implemented_interface_lc = $this->classlikes->getUnAliasedNameLc($implemented_interface_lc);
             $implemented_interface_storage = $storage_provider->get($implemented_interface_lc);
         } catch (InvalidArgumentException) {
             $this->progress->debug('Populator could not find dependency (' . __LINE__ . ")\n");
@@ -2312,6 +2336,8 @@ final class Populator
             $this->resolveTemplateBoundAliases($function_storage);
             $this->populateGeneratorPurity($function_storage, null);
         }
+
+        $this->registerDeclarationDependencies($storage);
 
         $file_path_lc = strtolower($storage->file_path);
 
@@ -2434,6 +2460,19 @@ final class Populator
         }
 
         $storage->populated = true;
+    }
+
+    /**
+     * @see FileStorage::$classlikes_used_in_declarations
+     */
+    private function registerDeclarationDependencies(FileStorage $storage): void
+    {
+        foreach ($storage->classlikes_used_in_declarations as $fq_class_name) {
+            $this->file_reference_provider->addFileInheritanceToClass(
+                $storage->file_path,
+                $this->classlikes->getUnAliasedNameLc($fq_class_name),
+            );
+        }
     }
 
     /**

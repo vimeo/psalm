@@ -13,11 +13,9 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_filter;
 use function assert;
@@ -109,18 +107,9 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                             break 2;
                         }
 
-                        if ($atomic_type instanceof TLiteralInt) {
-                            $arg_min_bounds[] = $atomic_type->value;
-                            $arg_max_bounds[] = $atomic_type->value;
-                        } elseif ($atomic_type instanceof TIntRange) {
-                            $arg_min_bounds[] = $atomic_type->min_bound;
-                            $arg_max_bounds[] = $atomic_type->max_bound;
-                        } elseif ($atomic_type::class === TInt::class) {
-                            $arg_min_bounds[] = null;
-                            $arg_max_bounds[] = null;
-                        } else {
-                            throw new UnexpectedValueException('Unexpected type');
-                        }
+                        $int_range = TIntRange::convertToIntRange($atomic_type);
+                        $arg_min_bounds[] = $int_range->min_bound;
+                        $arg_max_bounds[] = $int_range->max_bound;
                     }
 
                     assert($arg_min_bounds !== []);

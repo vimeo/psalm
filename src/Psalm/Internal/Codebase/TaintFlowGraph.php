@@ -889,17 +889,15 @@ final class TaintFlowGraph extends DataFlowGraph
      * analyses for the other classes too: a flow can take the paths any of them adds, as if other workers had
      * analyzed the other classes (see mergePath()).
      *
-     * @template T
-     * @param callable(): T $analyze
-     * @return T
+     * @param callable(): void $analyze
      */
-    public function analyzeTraitBody(callable $analyze): mixed
+    public function analyzeTraitBody(callable $analyze): void
     {
         $outer_replaced_paths = $this->replaced_paths;
         $this->replaced_paths = [];
 
         try {
-            return $analyze();
+            $analyze();
         } finally {
             $replaced_paths = $this->replaced_paths;
             $this->replaced_paths = $outer_replaced_paths;
@@ -1519,7 +1517,17 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase);
+        $method_ids = [];
+        foreach ($this->cli_output_sinks as $sink_method_ids) {
+            $method_ids += $sink_method_ids;
+        }
+        foreach ($this->cli_output_paths as $paths) {
+            foreach ($paths as $path_method_ids) {
+                $method_ids += $path_method_ids;
+            }
+        }
+
+        $cli_only_methods = CliOutput::getCliOnlyMethods($codebase, $method_ids);
         if ($cli_only_methods === []) {
             return;
         }
@@ -2158,6 +2166,15 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['keep_edges'],
             $data['replaced_paths'],
             $data['object_parameters'],
+            $data['output_streams'],
+            $data['string_starts'],
+            $data['database_statements'],
+            $data['url_hosts'],
+            $data['taint_validations'],
+            $data['taint_validations_of_calls'],
+            $data['canonical_paths'],
+            $data['empty_arrays'],
+            $data['empty_dispatches'],
         );
 
         $ids = [];
@@ -2297,7 +2314,6 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $forward_edges = [];
-        /** @var array<int, int> $ints */
         $ints = $data['edges'] === '' ? [] : unpack('V*', $data['edges']);
         $count = count($ints);
 
@@ -2349,7 +2365,6 @@ final class TaintFlowGraph extends DataFlowGraph
             return $rows;
         }
 
-        /** @var array<int, int> $id_indexes */
         $id_indexes = unpack('V*', $packed);
 
         foreach ($list as $index => $row) {

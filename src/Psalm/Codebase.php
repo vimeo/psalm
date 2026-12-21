@@ -94,14 +94,17 @@ use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_change_key_case;
 use function array_combine;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
+use function array_unique;
 use function array_values;
 use function count;
 use function defined;
@@ -421,6 +424,20 @@ final class Codebase
 
     private readonly ?ProjectCacheProvider $project_cache_provider;
 
+    /**
+     * The files deleted while a server runs: true until a reload scans again the files inheriting from them
+     *
+     * @var array<string, bool>
+     */
+    private array $deleted_files = [];
+
+    /**
+     * The class_alias() of the files forgotten since the last reload
+     *
+     * @var array<string, array<string, string>>
+     */
+    private array $removed_class_aliases = [];
+
     /** @internal */
     public function __construct(
         public Config $config,
@@ -454,8 +471,6 @@ final class Codebase
             $providers->file_reference_provider,
             $progress,
         );
-
-        $this->loadAnalyzer();
 
         $this->functions = new Functions($providers->file_storage_provider, $reflection);
 
@@ -747,6 +762,10 @@ final class Codebase
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
         // When scanning runs in forked worker processes, register new taints in the parent's single
         // authoritative registry so that every worker resolves a given taint name to the same bit. Workers
         // assign bits from independent counters, so without this two brand-new taints first seen by
@@ -754,10 +773,6 @@ final class Codebase
         // corrupting the merged storage and the taint findings built from it.
         if ($this->taint_registration_channel !== null) {
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
-        }
-
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
         if ($this->project_cache_provider === null) {
@@ -875,10 +890,6 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         $channel->send($taint_type);
         $response = $channel->receive();
         $this->taint_count = $response['count'];
@@ -1145,14 +1156,56 @@ final class Codebase
             }
         }
 
-        $referenced_files = $project_analyzer->getReferencedFilesFromDiff($diff_files, false);
+        // a deleted file that is created again has nothing left to compare its contents with
+        $created_again_files = [];
+        foreach ($candidate_files as $candidate_file_path) {
+            if (isset($this->deleted_files[$candidate_file_path])) {
+                unset($this->deleted_files[$candidate_file_path]);
+                $created_again_files[] = $candidate_file_path;
+            }
+        }
+
+        // nor has one that is back without being a candidate, when nothing told that it was created again
+        foreach ($this->deleted_files as $deleted_file_path => $deleted_since_last_reload) {
+            if (!$deleted_since_last_reload && $this->file_provider->fileExists($deleted_file_path)) {
+                unset($this->deleted_files[$deleted_file_path]);
+                $created_again_files[] = $deleted_file_path;
+            }
+        }
+        $diff_files = array_values(array_unique([...$diff_files, ...$created_again_files]));
+
+        // the files inheriting from a file deleted since the last reload are scanned again too
+        $deleted_files = array_keys($this->deleted_files, true, true);
+        $this->deleted_files = array_fill_keys(array_keys($this->deleted_files), false);
+
+        $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
 
         foreach ($diff_files as $diff_file_path) {
-            $this->invalidateInformationForFile($diff_file_path);
+            $this->removeInformationForFile($diff_file_path);
+        }
+
+        $removed_class_aliases = $this->removed_class_aliases;
+        $this->removed_class_aliases = [];
+        // the classes extending a name that a removed class_alias() gave: only their own `extends` resolved it
+        $class_alias_users = [];
+        foreach (array_keys(array_filter($removed_class_aliases)) as $file_path) {
+            $class_alias_users += array_fill_keys(
+                $this->file_reference_provider->getFilesInheritingFromFile($file_path),
+                true,
+            );
+        }
+
+        foreach ([...$deleted_files, ...$created_again_files] as $file_path) {
+            $this->file_reference_provider->forgetReferencesFromFile($file_path);
         }
 
         foreach ($referenced_files as $referenced_file_path) {
             if (in_array($referenced_file_path, $diff_files, true)) {
+                continue;
+            }
+
+            if (isset($this->deleted_files[$referenced_file_path])) {
+                unset($referenced_files[$referenced_file_path]);
                 continue;
             }
 
@@ -1163,8 +1216,19 @@ final class Codebase
                 $this->classlikes->removeClassLike($fq_classlike_name);
             }
 
+            // the cache has a class extending the name of a class_alias() with the class the name stood for
+            $scan_afresh = isset($class_alias_users[$referenced_file_path]);
+
+            if ($scan_afresh) {
+                $this->file_storage_provider->cache?->forget($referenced_file_path);
+
+                foreach ($file_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
+                    $this->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $referenced_file_path);
+                }
+            }
+
             $this->file_storage_provider->remove($referenced_file_path);
-            $this->scanner->removeFile($referenced_file_path);
+            $this->scanner->removeFile($referenced_file_path, $scan_afresh);
         }
 
         $referenced_files = array_combine($referenced_files, $referenced_files);
@@ -1187,6 +1251,23 @@ final class Codebase
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
 
         $this->scanner->scanFiles($this->classlikes);
+
+        // the classes inheriting through a class_alias() that is gone or new, and their users, are analysed again
+        $files_inherited_otherwise = [...$deleted_files, ...$created_again_files];
+        foreach ($removed_class_aliases as $file_path => $file_class_aliases) {
+            $new_file_class_aliases = $this->file_storage_provider->has($file_path)
+                ? $this->file_storage_provider->get($file_path)->classlike_aliases
+                : [];
+
+            if ($new_file_class_aliases !== $file_class_aliases) {
+                $files_inherited_otherwise[] = $file_path;
+            }
+        }
+        if ($files_inherited_otherwise !== []) {
+            $this->file_reference_provider->forgetAnalysisOfFiles(
+                $project_analyzer->getReferencedFilesFromDiff($files_inherited_otherwise),
+            );
+        }
 
         $this->file_reference_provider->updateReferenceCache($this, $referenced_files);
 
@@ -2056,9 +2137,20 @@ final class Codebase
     }
 
     /**
+     * Forgets what a deleted file declares. The next reloadFiles() scans again the files inheriting from it.
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function invalidateInformationForFile(string $file_path): void
+    {
+        $this->removeInformationForFile($file_path);
+        $this->deleted_files[$file_path] = true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
 
@@ -2080,6 +2172,29 @@ final class Codebase
             $this->classlike_storage_provider->remove($fq_classlike_name, $file_path);
             $this->classlikes->removeClassLike($fq_classlike_name);
         }
+
+        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+            $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
+        }
+
+        // a name that another file declares as well stays an alias, of the class-like that file names
+        if ($file_storage->classlike_aliases) {
+            $removed_names_lc = array_change_key_case($file_storage->classlike_aliases);
+
+            foreach (FileStorageProvider::getAll() as $other_file_storage) {
+                if ($other_file_storage === $file_storage) {
+                    continue;
+                }
+
+                foreach ($other_file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+                    if (isset($removed_names_lc[strtolower($alias_name)])) {
+                        $this->classlikes->addClassAlias($fq_classlike_name, $alias_name);
+                    }
+                }
+            }
+        }
+
+        $this->removed_class_aliases[$file_path] = $file_storage->classlike_aliases;
 
         $is_autoloaded = isset($this->autoloaded_files[$file_path]);
 
