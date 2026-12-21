@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -1317,7 +1318,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * Whether the path only goes through arrays, with keys that are literals or variables no parameter hides
+     * Whether the path only goes through arrays the closure copies, with keys that are literals or variables no
+     * parameter hides
      *
      * @param array<string, true> $param_var_ids
      * @psalm-capabilities read-props
@@ -1328,24 +1330,32 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         string $var_id,
         array $param_var_ids,
     ): bool {
-        $path = substr($var_id, strlen($array_var_id));
-        $offset = '\[(\'(?:[^\'\\\\]|\\\\.)*\'|-?\d+|\$\w+)\]';
-
-        if (!preg_match('/^(?:' . $offset . ')+$/s', $path)) {
+        // read when the closure is called
+        if (VariableFetchAnalyzer::isSuperGlobal($array_var_id)) {
             return false;
         }
 
-        preg_match_all('/' . $offset . '/s', $path, $matches);
-
-        foreach ($matches[1] as $i => $key) {
-            if (isset($param_var_ids[$key])
-                || !isset($context->vars_in_scope[$array_var_id])
+        while ($array_var_id !== $var_id) {
+            if (!isset($context->vars_in_scope[$array_var_id])
                 || !$context->vars_in_scope[$array_var_id]->isArray()
+                || !preg_match(
+                    '/^\[(\'(?:[^\'\\\\]|\\\\.)*\'|-?\d+|\$\w+)\]/s',
+                    substr($var_id, strlen($array_var_id)),
+                    $matches,
+                )
+                || isset($param_var_ids[$matches[1]])
             ) {
                 return false;
             }
 
-            $array_var_id .= $matches[0][$i];
+            $array_var_id .= $matches[0];
+
+            // the copy of an array shares the items bound by reference
+            if (isset($context->references_in_scope[$array_var_id])
+                || ($context->referenced_counts[$array_var_id] ?? 0) !== 0
+            ) {
+                return false;
+            }
         }
 
         return true;

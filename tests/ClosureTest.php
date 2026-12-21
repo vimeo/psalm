@@ -8580,6 +8580,64 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'narrowedOffsetOfASuperglobalIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param non-empty-string $k */
+                    function f(string $k): void {
+                        if (!isset($_GET[$k]) || !is_string($_GET[$k])) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $_GET[$k];
+
+                        $_GET[$k] = [];
+
+                        echo strlen($arrow());
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetBoundToAReferenceIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        $ref = &$m[$k];
+
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m[$k];
+
+                        $ref = null;
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetThatIsAReferenceIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k, ?string $x): void {
+                        $m[$k] = &$x;
+
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m[$k];
+
+                        $x = null;
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'narrowedMutablePropertyOfAnObjectInAnArrayIsNotKnownInAnArrowFunction' => [
                 'code' => '<?php
                     final class Box {
