@@ -1471,11 +1471,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if (isset($comments->tags['template-extends'])
-                || isset($comments->tags['extends'])
-                || isset($comments->tags['template-implements'])
-                || isset($comments->tags['implements'])
-            ) {
+            if (isset($comments->combined_tags['extends']) || isset($comments->combined_tags['implements'])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'You must use @use or @template-use to parameterize traits',
                     new CodeLocation($this->file_scanner, $node, null, true),

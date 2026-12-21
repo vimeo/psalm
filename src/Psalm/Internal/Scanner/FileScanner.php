@@ -201,6 +201,7 @@ class FileScanner implements FileSource
      *
      * @param PhpParser\Node $node a call of the function, or a string naming it
      * @param lowercase-string $name
+     * @psalm-capabilities read-props
      */
     private static function getArgument(
         PhpParser\Node $node,
