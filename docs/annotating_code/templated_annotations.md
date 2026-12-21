@@ -134,7 +134,7 @@ function f(Container $container, string $name): void {
 
 ## Template inheritance
 
-A class that extends a templated class gives the type arguments of its parent with `@extends` (or `@template-extends`). An argument can be a template of the child (`TypedList` below). Without the tag, Psalm reports [MissingTemplateParam](../running_psalm/issues/MissingTemplateParam.md) and each template of the parent stands for its constraint.
+A class that extends a templated class gives the type arguments of its parent with `@extends` (or `@template-extends`, `@phpstan-extends`, `@psalm-extends`). When a docblock has several for the same parent, `@psalm-extends` is used. `@psalm-implements` and `@psalm-use` do the same for `@implements` and `@use`. An argument can be a template of the child (`TypedList` below). Without the tag, Psalm reports [MissingTemplateParam](../running_psalm/issues/MissingTemplateParam.md) and each template of the parent stands for its constraint.
 
 ```php
 <?php
