@@ -2905,6 +2905,54 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The template with the part of its bound that can hold the key, or null if no part of it can
+     *
+     * @param string[] $suppressed_issues
+     */
+    private static function reconcileTemplateArrayAccess(
+        Assertion $assertion,
+        Codebase $codebase,
+        TTemplateParam $template,
+        array $suppressed_issues,
+        bool $inside_loop,
+        bool $int_key,
+    ): ?TTemplateParam {
+        $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+        $bound = $int_key
+            ? self::reconcileIntArrayAccess(
+                $assertion,
+                $codebase,
+                $template->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
+            )
+            : self::reconcileStringArrayAccess(
+                $assertion,
+                $codebase,
+                $template->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
+            );
+
+        if ($failed_reconciliation === Reconciler::RECONCILIATION_EMPTY) {
+            return null;
+        }
+
+        return self::boundHoldsOnlyTypesWithOffsets($codebase, $template, $int_key)
+            ? $template
+            : $template->replaceAs($bound);
+    }
+
+    /**
      * Whether every type of the bound of a template can have the offset, so that the template needs no narrowing
      */
     private static function boundHoldsOnlyTypesWithOffsets(
@@ -2924,7 +2972,6 @@ final class SimpleAssertionReconciler extends Reconciler
         return array_all(
             $bound_types,
             static fn(Atomic $bound): bool => $bound instanceof TMixed
-                || $bound instanceof TTemplateParam
                 || ($int_key
                     ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
                     : $bound->isArrayAccessibleWithStringKey($codebase)),
@@ -2993,25 +3040,17 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                // the template stays with the part of its bound that can hold the key
-                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-
-                $bound = self::reconcileStringArrayAccess(
+                $template = self::reconcileTemplateArrayAccess(
                     $assertion,
                     $codebase,
-                    $type->as,
-                    null,
-                    false,
-                    null,
+                    $type,
                     $suppressed_issues,
-                    $bound_failed_reconciliation,
                     $inside_loop,
+                    false,
                 );
 
-                if ($bound_failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY) {
-                    $array_types[] = self::boundHoldsOnlyTypesWithOffsets($codebase, $type, false)
-                        ? $type
-                        : $type->replaceAs($bound);
+                if ($template !== null) {
+                    $array_types[] = $template;
                 }
             }
         }
@@ -3088,25 +3127,17 @@ final class SimpleAssertionReconciler extends Reconciler
                     $array_types[] = $type;
                 }
             } elseif ($type instanceof TTemplateParam) {
-                // the template stays with the part of its bound that can hold the key
-                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-
-                $bound = self::reconcileIntArrayAccess(
+                $template = self::reconcileTemplateArrayAccess(
                     $assertion,
                     $codebase,
-                    $type->as,
-                    null,
-                    false,
-                    null,
+                    $type,
                     $suppressed_issues,
-                    $bound_failed_reconciliation,
                     $inside_loop,
+                    true,
                 );
 
-                if ($bound_failed_reconciliation !== Reconciler::RECONCILIATION_EMPTY) {
-                    $array_types[] = self::boundHoldsOnlyTypesWithOffsets($codebase, $type, true)
-                        ? $type
-                        : $type->replaceAs($bound);
+                if ($template !== null) {
+                    $array_types[] = $template;
                 }
             }
         }
