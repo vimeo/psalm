@@ -2605,7 +2605,6 @@
     </ImmutableDependency>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$intersection]]></code>
-      <code><![CDATA[!$intersection]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TConditional.php">
@@ -2629,7 +2628,6 @@
   </file>
   <file src="src/Psalm/Type/Atomic/TGenericObject.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$intersection]]></code>
       <code><![CDATA[!$intersection]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2780,7 +2778,6 @@
   </file>
   <file src="src/Psalm/Type/Atomic/TNamedObject.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$intersection]]></code>
       <code><![CDATA[$intersection]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2808,7 +2805,6 @@
     </ImpureMethodCall>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$intersection]]></code>
-      <code><![CDATA[!$intersection]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TPropertiesOf.php">
@@ -2827,11 +2823,6 @@
             $codebase,
         )]]></code>
     </ImpureMethodCall>
-  </file>
-  <file src="src/Psalm/Type/Atomic/TTemplateParam.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$intersection]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TTemplateParamClass.php">
     <ImmutableDependency>

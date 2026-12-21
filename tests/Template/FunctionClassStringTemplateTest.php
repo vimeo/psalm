@@ -1548,6 +1548,105 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return $t === $u || $t == $u;
                     }',
             ],
+            'identicalClassStringsOfTwoTemplatesAreOfBoth' => [
+                'code' => '<?php
+                    class Foo {
+                        public static function make(): void {}
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @template U of Foo
+                     */
+                    final class Pair {
+                        /**
+                         * @param class-string<T> $t
+                         * @param class-string<U> $u
+                         * @param list<class-string<U>> $list
+                         */
+                        public function __construct(public string $t, public string $u, public array $list) {}
+
+                        /** @return class-string<T> */
+                        public function identical(): string {
+                            $t = $this->t;
+                            $u = $this->u;
+                            if ($t === $u) {
+                                $t::make();
+                                return rand(0, 1) ? $t : $u;
+                            }
+                            throw new Exception();
+                        }
+
+                        /** @return class-string<U> */
+                        public function equal(): string {
+                            $t = $this->t;
+                            $u = $this->u;
+                            if ($t == $u) {
+                                return rand(0, 1) ? $t : $u;
+                            }
+                            throw new Exception();
+                        }
+
+                        /** @return class-string<T> */
+                        public function inArray(): string {
+                            $t = $this->t;
+                            if (in_array($t, $this->list, true)) {
+                                return $t;
+                            }
+                            throw new Exception();
+                        }
+
+                        /** @return class-string<T> */
+                        public function inSwitch(): string {
+                            $t = $this->t;
+                            switch ($t) {
+                                case $this->u:
+                                    return $t;
+                            }
+                            throw new Exception();
+                        }
+
+                        /** @return class-string<T> */
+                        public function isA(): string {
+                            $t = $this->t;
+                            if (is_a($t, $this->u, true)) {
+                                return $t;
+                            }
+                            throw new Exception();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalClassStringsOfTemplatesOfDifferentBoundsKeepTheMembersOfBoth' => [
+                'code' => '<?php
+                    class Foo {
+                        public static function make(): void {}
+                    }
+                    interface Bar {}
+
+                    /**
+                     * @template T of Foo
+                     * @template W of T
+                     * @template U of Bar
+                     * @param class-string<T> $t
+                     * @param class-string<W> $w
+                     * @param class-string<U> $u
+                     * @return class-string<Bar>
+                     */
+                    function f(string $t, string $w, string $u): string {
+                        if ($t === $u) {
+                            $t::make();
+                            return $t;
+                        }
+                        if ($w === $u) {
+                            $w::make();
+                            return $w;
+                        }
+                        throw new Exception();
+                    }',
+            ],
             'classStringOfATemplateBoundedByAnotherIsItsClassString' => [
                 'code' => '<?php
                     class Foo {}

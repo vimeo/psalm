@@ -12,7 +12,6 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Type\ClosedInheritanceToUnion;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\ParseError;
@@ -79,11 +78,10 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($codebase->alter_code) {
-            $codebase->classlikes->handleTemplateBoundsInMigration(
+            $codebase->classlikes->handleTemplatesInMigration(
                 $codebase,
                 $this,
                 $this->class->getDocComment(),
-                $class_storage->template_types ?? [],
                 null,
             );
         }
@@ -156,10 +154,8 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         $class_union = new Union([new TNamedObject($fq_interface_name)]);
         foreach ($class_storage->direct_interface_parents as $parent_interface) {
             $parent_storage = $codebase->classlikes->getStorageFor($parent_interface);
-            $inheritors = $parent_storage ? ClosedInheritanceToUnion::getInheritors($codebase, $parent_storage) : null;
-
-            if ($inheritors) {
-                if (!UnionTypeComparator::isContainedBy($codebase, $class_union, $inheritors)) {
+            if ($parent_storage && $parent_storage->inheritors) {
+                if (!UnionTypeComparator::isContainedBy($codebase, $class_union, $parent_storage->inheritors)) {
                     IssueBuffer::maybeAdd(
                         new InheritorViolation(
                             'Interface ' . $fq_interface_name . '

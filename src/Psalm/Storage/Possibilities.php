@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
@@ -66,6 +67,9 @@ final class Possibilities
                     $template_result,
                     $codebase,
                 );
+
+                // a template of a constructed object stands for the values given to it
+                $union = TypeVariableResolver::resolveTopLevel($union, $codebase);
 
                 foreach ($union->getAtomicTypes() as $atomic_type) {
                     $assertion = $assertion->setAtomicType($atomic_type);

@@ -197,9 +197,10 @@ trait HasIntersectionTrait
                 foreach ($template_type->getAtomicTypes() as $template_type_part) {
                     if ($template_type_part instanceof TNamedObject
                         || $template_type_part instanceof TTemplateParam
-                        || $template_type_part instanceof TIterable
-                        || $template_type_part instanceof TObjectWithProperties
-                        || $template_type_part instanceof TCallableObject
+                        || ($template_type->isSingleAtomic()
+                            && ($template_type_part instanceof TIterable
+                                || $template_type_part instanceof TObjectWithProperties
+                                || $template_type_part instanceof TCallableObject))
                     ) {
                         $new_types[$template_type_part->getKey()] = $template_type_part;
                     } elseif (!$template_type_part instanceof TObject
