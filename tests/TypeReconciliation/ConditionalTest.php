@@ -11754,6 +11754,19 @@ final class ConditionalTest extends TestCase
                 'error_levels' => ['MoreSpecificReturnType'],
                 'php_version' => '8.0',
             ],
+            'shapeWithMixedItemBoundToAGlobalInIfKeepsTheTypeOfTheGlobal' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            /** @var array{i: int} $c */
+                            global $c;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidGlobal', 'MixedReturnStatement'],
+            ],
             'shapeWithMixedItemBoundToAStaticVariableInIfKeepsTheTypeOfTheStaticVariable' => [
                 'code' => '<?php
                     /** @param array{i: mixed} $c */

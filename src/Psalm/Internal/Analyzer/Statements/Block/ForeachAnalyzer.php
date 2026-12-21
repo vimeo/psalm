@@ -882,7 +882,14 @@ final class ForeachAnalyzer
 
         $written_type = $written_type->setProperties(['by_ref' => false, 'parent_nodes' => []]);
 
-        $written_exprs = FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data);
+        $iterated_exprs = [];
+        $written_exprs = FormulaGenerator::getExprsWrittenAsAWhole(
+            $stmt->stmts,
+            false,
+            $statements_analyzer->node_data,
+            $iterated_exprs,
+        );
+        // iterating an item by reference adds no key to it
         $written_keys = self::getKeysWrittenToTheItem($written_exprs, substr($value_var_id, 1));
 
         $array_type = $context->vars_in_scope[$array_var_id];
@@ -895,7 +902,7 @@ final class ForeachAnalyzer
             && !self::mayWriteTheArrayOtherwise(
                 $statements_analyzer,
                 $stmt,
-                $written_exprs,
+                [...$written_exprs, ...$iterated_exprs],
                 $array_var_id,
                 $value_var_id,
                 $context,
@@ -1099,7 +1106,7 @@ final class ForeachAnalyzer
     ): bool {
         $array_root = self::getRootVariableName($stmt->expr);
 
-        if ($array_root === null) {
+        if ($array_root === null || $array_root === '') {
             return true;
         }
 
@@ -1132,13 +1139,16 @@ final class ForeachAnalyzer
             ): bool {
                 $root = is_string($target) ? substr($target, 1) : self::getRootVariableName($target);
 
-                return $root === null || $root === $array_root || ($is_reference && $root !== $value_var_name);
+                return $root === null
+                    || $root === $array_root
+                    || ($is_reference && $root !== '' && $root !== $value_var_name);
             },
         );
     }
 
     /**
-     * The name of the variable an expression is a part of (`$a` of `$a['k']->p`), null when it is not one with a name
+     * The name of the variable an expression is a part of (`$a` of `$a['k']->p`), null when it is not one with a name,
+     * and an empty string when it is part of no variable (`f()['k']`, `[1, 2]`)
      *
      * @psalm-capabilities read-props
      */
@@ -1156,7 +1166,11 @@ final class ForeachAnalyzer
             $expr = $expr->var;
         }
 
-        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name) ? $expr->name : null;
+        if (!$expr instanceof PhpParser\Node\Expr\Variable) {
+            return '';
+        }
+
+        return is_string($expr->name) ? $expr->name : null;
     }
 
     /**

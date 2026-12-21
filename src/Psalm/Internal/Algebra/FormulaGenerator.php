@@ -2465,9 +2465,9 @@ final class FormulaGenerator
             foreach ($node->vars as $var) {
                 $targets[] = $var;
             }
-        } elseif (($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null)
-            || $node instanceof PhpParser\Node\StaticVar
-        ) {
+        } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
+            $targets[] = $node->var;
+        } elseif ($node instanceof PhpParser\Node\StaticVar) {
             $targets[] = $node->var;
         }
 
