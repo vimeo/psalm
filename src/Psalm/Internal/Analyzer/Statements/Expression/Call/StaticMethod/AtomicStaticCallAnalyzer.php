@@ -1571,6 +1571,7 @@ final class AtomicStaticCallAnalyzer
             $called_fq_class_name,
             $class_storage,
             $closure,
+            $method_id,
         );
 
         $found_generic_params = ExistingAtomicStaticCallAnalyzer::collectClassTemplateParams(

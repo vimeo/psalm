@@ -1469,11 +1469,16 @@ final class TypeExpander
                     ? self::getGenericBound($static_class_type)
                     : $static_class_type;
 
-                // a template receiver is its bound with the other type arguments: `C` only stands for itself
+                // a template receiver is its bound with the other type arguments: `C` only stands for itself.
+                // `static<U>` keeps its type arguments on a receiver written without any, if its class has templates
                 if ($return_type instanceof TGenericObject
-                    && $generic_receiver instanceof TGenericObject
-                    && ($generic_receiver === $static_class_type
-                        || !self::haveSameTypeParams($return_type, $generic_receiver))
+                    && $generic_receiver instanceof TNamedObject
+                    && ($generic_receiver instanceof TGenericObject
+                        ? $generic_receiver === $static_class_type
+                            || !self::haveSameTypeParams($return_type, $generic_receiver)
+                        : $codebase->classlike_storage_provider->has($generic_receiver->value)
+                            && ($codebase->classlike_storage_provider->get($generic_receiver->value)
+                                ->template_types ?? []) !== [])
                 ) {
                     $receiver_storage = $codebase->classlike_storage_provider->has($generic_receiver->value)
                         ? $codebase->classlike_storage_provider->get($generic_receiver->value)

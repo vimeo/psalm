@@ -5033,6 +5033,86 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'staticOfAStaticMethodCalledThroughAnObjectHasNoTypeArgumentsOfTheObject' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class Box {
+                        /** @param T $v */
+                        final public function __construct(public object $v) {}
+
+                        /** @return static */
+                        public static function make(): static {
+                            /** @psalm-suppress UnsafeGenericInstantiation */
+                            return new static(new stdClass());
+                        }
+
+                        /** @return static */
+                        public function same(): static {
+                            return $this;
+                        }
+
+                        public function check(): void {
+                            $static = static::make();
+                            /** @psalm-check-type-exact $static = Box&static */;
+                            $this_static = $this::make();
+                            /** @psalm-check-type-exact $this_static = Box&static */;
+                        }
+                    }
+
+                    /**
+                     * @param Box<DateTime> $b
+                     * @param class-string<Box<DateTime>> $class
+                     */
+                    function build(Box $b, string $class): void {
+                        $through_class = $b::make();
+                        /** @psalm-check-type-exact $through_class = Box */;
+                        $through_arrow = $b->make();
+                        /** @psalm-check-type-exact $through_arrow = Box */;
+                        $through_class_string = $class::make();
+                        /** @psalm-check-type-exact $through_class_string = Box */;
+                        $callable = $b->make(...);
+                        /** @psalm-check-type-exact $callable = Closure():Box */;
+                        $same = $b->same();
+                        /** @psalm-check-type-exact $same = Box<DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticWithTypeArgumentsOfAStaticMethodCalledThroughAnObjectKeepsThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param list<T> $items */
+                        final public function __construct(public array $items) {}
+
+                        /**
+                         * @template U
+                         * @param list<U> $items
+                         * @return static<U>
+                         */
+                        public static function make(array $items): static {
+                            /** @psalm-suppress UnsafeGenericInstantiation */
+                            return new static($items);
+                        }
+                    }
+
+                    /** @extends Coll<int> */
+                    final class Ints extends Coll {}
+
+                    /** @param Coll<string> $typed */
+                    function build(Coll $typed, Coll $raw, Ints $ints): void {
+                        $from_typed = $typed::make([true]);
+                        /** @psalm-check-type-exact $from_typed = Coll<true> */;
+                        $from_raw = $raw->make([true]);
+                        /** @psalm-check-type-exact $from_raw = Coll<true> */;
+                        $from_ints = $ints::make([true]);
+                        /** @psalm-check-type-exact $from_ints = Ints */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.1',
+            ],
             'parentSelfAndStaticCallsReturnTheStaticTypeOfTheCallingClass' => [
                 'code' => '<?php
                     abstract class Core {

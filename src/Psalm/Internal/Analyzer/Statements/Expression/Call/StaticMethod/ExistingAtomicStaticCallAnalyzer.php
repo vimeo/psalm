@@ -792,6 +792,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $fq_class_name,
                 $class_storage,
                 $return_type_candidate,
+                $method_id,
             );
 
             $parent_class = $codebase->methods->getParentClassInSignature($method_id);
@@ -855,6 +856,7 @@ final class ExistingAtomicStaticCallAnalyzer
         string $fq_class_name,
         ClassLikeStorage $class_storage,
         Type\TypeNode $signature_type,
+        MethodIdentifier $method_id,
     ): array {
         $context_final = false;
 
@@ -887,6 +889,15 @@ final class ExistingAtomicStaticCallAnalyzer
                 : $context->self;
         } else {
             $static_type = $fq_class_name;
+        }
+
+        if ($static_type instanceof TNamedObject
+            && self::getMethodStorage(
+                $codebase,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+            )?->is_static
+        ) {
+            $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
         }
 
         return [

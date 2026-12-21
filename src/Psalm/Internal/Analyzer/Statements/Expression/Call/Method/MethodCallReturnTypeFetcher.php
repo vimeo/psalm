@@ -101,6 +101,37 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * What `static` stands for in a static method called on $receiver: the method has no instance, so it is the class
+     * of the receiver without its type arguments (`$b::make()` and `$b->make()` with `Box<DateTime> $b` are `Box`)
+     *
+     * @psalm-pure
+     */
+    public static function getStaticMethodReceiver(TNamedObject $receiver): TNamedObject
+    {
+        $extra_types = [];
+        foreach ($receiver->extra_types as $key => $member) {
+            if ($member instanceof TNamedObject) {
+                $member = self::getStaticMethodReceiver($member);
+                $key = $member->getKey();
+            }
+
+            $extra_types[$key] = $member;
+        }
+
+        if (!$receiver instanceof TGenericObject) {
+            return $receiver->setIntersectionTypes($extra_types);
+        }
+
+        return (new TNamedObject(
+            $receiver->value,
+            $receiver->is_static,
+            false,
+            $extra_types,
+            $receiver->from_docblock,
+        ))->setIsStatic($receiver->is_static, $receiver->is_static_resolved);
+    }
+
+    /**
      * The return type of a method with its templates bound and its `static` resolved to the receiver
      *
      * @param TNamedObject|TTemplateParam|null $static_type
@@ -188,6 +219,10 @@ final class MethodCallReturnTypeFetcher
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
         $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
+
+        if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->is_static) {
+            $static_type = self::getStaticMethodReceiver($static_type);
+        }
 
         if ($stmt->isFirstClassCallable()) {
             if ($method_storage) {
