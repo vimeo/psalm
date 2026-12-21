@@ -49,6 +49,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_column;
 use function array_count_values;
 use function array_diff;
 use function array_fill;
@@ -2923,6 +2924,33 @@ final class TaintTest extends TestCase
                 )),
             ),
         );
+    }
+
+    public function testAPropertyOfClassesThatExtendEachOtherIsTainted(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A extends B {
+                    public string $x = "";
+                }
+
+                class B extends A {}
+
+                function f(A $a, B $b): void {
+                    $b->x = (string) $_GET["x"];
+                    echo $a->x;
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $issues = array_column(IssueBuffer::getIssuesDataForFile('somefile.php'), 'line_from', 'type');
+
+        $this->assertSame(2, $issues['CircularReference'] ?? null);
+        $this->assertSame(10, $issues['TaintedHtml'] ?? null);
     }
 
     public function testAPrivatePropertyReadOnAChildIsThePropertyOfTheClassReadingIt(): void
