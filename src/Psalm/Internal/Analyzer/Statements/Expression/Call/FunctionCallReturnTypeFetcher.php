@@ -1921,13 +1921,10 @@ final class FunctionCallReturnTypeFetcher
         foreach ($args as $arg_index => $arg) {
             if ($arg->unpack) {
                 $given = $arg_index <= $i || ($param !== null && $param->is_variadic);
-            } elseif ($arg->name === null) {
-                $given = $arg_index === $i || ($param !== null && $param->is_variadic && $arg_index > $i);
             } elseif ($param === null) {
-                $given = false;
+                $given = $arg->name === null && $arg_index === $i;
             } else {
-                $given = $arg->name->name === $param->name
-                    || ($param->is_variadic && !self::hasParamNamed($params, $arg->name->name));
+                $given = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $arg_index) === $i;
             }
 
             if ($given) {
@@ -1936,21 +1933,6 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $indices;
-    }
-
-    /**
-     * @param array<int, FunctionLikeParameter> $params
-     * @psalm-mutation-free
-     */
-    private static function hasParamNamed(array $params, string $name): bool
-    {
-        foreach ($params as $param) {
-            if ($param->name === $name) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -115,7 +116,6 @@ use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
-use function end;
 use function implode;
 use function in_array;
 use function is_string;
@@ -1298,20 +1298,7 @@ final class ForeachAnalyzer
             }
 
             $params = $functions->getStorage($statements_analyzer, $function_id)->params;
-            $param = null;
-
-            if ($arg->name !== null) {
-                foreach ($params as $named_param) {
-                    if ($named_param->name === $arg->name->name && !$named_param->is_variadic) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            } else {
-                $param = $params[$position] ?? null;
-            }
-
-            $param ??= ($last = end($params)) !== false && $last->is_variadic ? $last : null;
+            $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $position);
 
             return $param === null || $param->by_ref;
         }
