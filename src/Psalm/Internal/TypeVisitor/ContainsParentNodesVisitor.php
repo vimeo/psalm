@@ -16,7 +16,7 @@ use Psalm\Type\Union;
 final class ContainsParentNodesVisitor extends TypeFinder
 {
     /**
-     * @psalm-external-mutation-free
+     * @psalm-pure
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
