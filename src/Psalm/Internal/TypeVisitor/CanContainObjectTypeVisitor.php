@@ -10,14 +10,11 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 use Psalm\Type\Union;
 
 /** @internal */
-final class CanContainObjectTypeVisitor extends TypeVisitor
+final class CanContainObjectTypeVisitor extends TypeFinder
 {
-    private bool $contains_object_type = false;
-
     /**
      * @psalm-mutation-free
      */
@@ -41,15 +38,9 @@ final class CanContainObjectTypeVisitor extends TypeVisitor
                 || $type->hasTraversableInterface($this->codebase)
                 || $type instanceof TMixed)
         )) {
-            $this->contains_object_type = true;
             return self::STOP_TRAVERSAL;
         }
 
         return null;
-    }
-
-    public function matches(): bool
-    {
-        return $this->contains_object_type;
     }
 }

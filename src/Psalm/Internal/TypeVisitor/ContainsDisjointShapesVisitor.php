@@ -7,15 +7,12 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 
 /**
  * @internal
  */
-final class ContainsDisjointShapesVisitor extends TypeVisitor
+final class ContainsDisjointShapesVisitor extends TypeFinder
 {
-    private bool $contains_disjoint_shapes = false;
-
     /**
      * @psalm-external-mutation-free
      */
@@ -23,15 +20,9 @@ final class ContainsDisjointShapesVisitor extends TypeVisitor
     protected function enterNode(TypeNode $type): ?int
     {
         if ($type instanceof TKeyedArray && $type->hasDisjointMembers()) {
-            $this->contains_disjoint_shapes = true;
             return self::STOP_TRAVERSAL;
         }
 
         return null;
-    }
-
-    public function matches(): bool
-    {
-        return $this->contains_disjoint_shapes;
     }
 }

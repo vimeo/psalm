@@ -12,15 +12,12 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 
 /**
  * @internal
  */
-final class ContainsLiteralVisitor extends TypeVisitor
+final class ContainsLiteralVisitor extends TypeFinder
 {
-    private bool $contains_literal = false;
-
     /**
      * @psalm-external-mutation-free
      */
@@ -33,20 +30,13 @@ final class ContainsLiteralVisitor extends TypeVisitor
             || $type instanceof TTrue
             || $type instanceof TFalse
         ) {
-            $this->contains_literal = true;
             return self::STOP_TRAVERSAL;
         }
 
         if ($type instanceof TArray && $type->isEmptyArray()) {
-            $this->contains_literal = true;
             return self::STOP_TRAVERSAL;
         }
 
         return null;
-    }
-
-    public function matches(): bool
-    {
-        return $this->contains_literal;
     }
 }

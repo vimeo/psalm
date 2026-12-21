@@ -3889,10 +3889,7 @@ final class LoopAnalyzer
             $object_type = $vars_at_end[$var_id] ?? $vars_at_start[$var_id] ?? null;
 
             if ($object_type !== null) {
-                $visitor = new ContainsTypeVariableVisitor();
-                $visitor->traverse($object_type);
-
-                if ($visitor->matches()) {
+                if ((new ContainsTypeVariableVisitor())->isIn($object_type)) {
                     return false;
                 }
             }

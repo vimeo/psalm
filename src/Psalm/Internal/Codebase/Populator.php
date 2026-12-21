@@ -337,10 +337,7 @@ final class Populator
 
         // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
         // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
-        $classlike_visitor = new ContainsClassLikeVisitor();
-        $classlike_visitor->traverseArray($type->getAtomicTypes());
-
-        if ($classlike_visitor->matches()) {
+        if ((new ContainsClassLikeVisitor())->isInAny($type->getAtomicTypes())) {
             return $type;
         }
 
@@ -2968,24 +2965,12 @@ final class Populator
 
             if ($storage->template_extended_params !== null) {
                 // localizing a type computed from templates takes a Codebase, which population has not
-                $template_expression_finder = new ContainsTemplateExpressionVisitor();
-                $template_expression_finder->traverse($type);
-
-                if ($template_expression_finder->matches()) {
+                if ((new ContainsTemplateExpressionVisitor())->isIn($type)) {
                     continue;
                 }
 
-                if ($template_result === null) {
-                    $lower_bounds = [];
+                $template_result ??= TemplateResult::fromExtendedParams($storage->template_extended_params);
 
-                    foreach ($storage->template_extended_params as $template_class => $type_map) {
-                        foreach ($type_map as $template_name => $extended_type) {
-                            $lower_bounds[$template_name][$template_class] = $extended_type;
-                        }
-                    }
-
-                    $template_result = new TemplateResult([], $lower_bounds);
-                }
 
                 $type = TemplateInferredTypeReplacer::replace($type, $template_result, null);
 
