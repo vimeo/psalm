@@ -3191,7 +3191,8 @@ final class AssertionReconciler extends Reconciler
 
     /**
      * Whether the type arguments `$child` gives its ancestor (`@extends Bag<string>`, or `Child<string>` of a
-     * `@template T` `@extends Bag<T>`) may be those of `$ancestor`
+     * `@template T` `@extends Bag<T>`) may be those of `$ancestor`. Only invariant ones can rule it out: a covariant
+     * `Bag<never>` is a `Bag<int>` and a `Bag<string>`, as a contravariant `Bag<int|string>` is.
      */
     private static function childMayHaveTypeArguments(
         Codebase $codebase,
@@ -3214,10 +3215,18 @@ final class AssertionReconciler extends Reconciler
             return true;
         }
 
-        $child_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $child, $ancestor);
+        $child_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $child,
+            $ancestor,
+            $covariant_offsets,
+            container_type_params_contravariant: $contravariant_offsets,
+        );
 
         foreach ($ancestor->type_params as $offset => $ancestor_param) {
             if (isset($child_params[$offset])
+                && !($covariant_offsets[$offset] ?? false)
+                && !($contravariant_offsets[$offset] ?? false)
                 && !Capabilities::isPurityType($ancestor_param)
                 && !UnionTypeComparator::canExpressionTypesBeIdentical(
                     $codebase,

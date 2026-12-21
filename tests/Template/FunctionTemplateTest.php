@@ -4116,6 +4116,44 @@ final class FunctionTemplateTest extends TestCase
                         throw new \\RuntimeException();
                     }',
             ],
+            'narrowNestedContravariantTypeArgumentToADisjointOne' => [
+                'code' => '<?php
+                    /** @template-contravariant V */
+                    interface Consumer {}
+
+                    /** @psalm-assert-if-true array{c: Consumer<string>} $x */
+                    function isOther(array $x): bool
+                    {
+                        return isset($x["c"]);
+                    }
+
+                    /** @param array{c: Consumer<int>} $x */
+                    function narrow(array $x): void
+                    {
+                        if (isOther($x)) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'narrowNestedCovariantTypeArgumentToADisjointOne' => [
+                'code' => '<?php
+                    /** @template-covariant V */
+                    interface Collection {}
+
+                    /** @psalm-assert-if-true array{c: Collection<string>} $x */
+                    function isOther(array $x): bool
+                    {
+                        return isset($x["c"]);
+                    }
+
+                    /** @param array{c: Collection<int>} $x */
+                    function narrow(array $x): void
+                    {
+                        if (isOther($x)) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'reconcileNarrowerTypeArgumentsOfTemplateBoundedByGenericInterface' => [
                 'code' => '<?php
                     /** @template V */
@@ -11052,6 +11090,26 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - Cannot resolve types for $x - docblock-defined type (T:fn-narrow as Animal)&Cat does not contain Dog',
+            ],
+            'narrowNestedInvariantTypeArgumentToADisjointOne' => [
+                'code' => '<?php
+                    /** @template V */
+                    interface Box {}
+
+                    /** @psalm-assert-if-true array{c: Box<string>} $x */
+                    function isOther(array $x): bool
+                    {
+                        return isset($x["c"]);
+                    }
+
+                    /** @param array{c: Box<int>} $x */
+                    function narrow(array $x): void
+                    {
+                        if (isOther($x)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'instanceofClassThatMayNotExistOfATemplateBoundedByAFinalGenericClass' => [
                 'code' => '<?php
