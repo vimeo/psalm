@@ -508,10 +508,12 @@ final class UnionTypeComparator
                         && $atomic_comparison_result->replacement_atomic_type
                         && isset($input_type->getAtomicTypes()[$input_type_part->getKey()])
                     ) {
-                        $replacement = ($union_comparison_result->replacement_union_type ?? $input_type)->getBuilder();
-                        $replacement->removeType($input_type_part->getKey());
-                        $replacement->addType($atomic_comparison_result->replacement_atomic_type);
-                        $union_comparison_result->replacement_union_type = $replacement->freeze();
+                        self::replaceInputPart(
+                            $union_comparison_result,
+                            $input_type,
+                            $input_type_part,
+                            $atomic_comparison_result->replacement_atomic_type,
+                        );
                     }
                 }
 
@@ -607,17 +609,7 @@ final class UnionTypeComparator
                 // whichever holds, the variables are bound by at least their
                 // reconciliation; an alternative that accepted the part
                 // outright leaves them unconstrained instead
-                [$lower_bounds, $upper_bounds] = self::mergeAlternativeBounds($alternative_bounds, $codebase);
-
-                $union_comparison_result->type_variable_lower_bounds = array_merge(
-                    $union_comparison_result->type_variable_lower_bounds,
-                    $lower_bounds,
-                );
-
-                $union_comparison_result->type_variable_upper_bounds = array_merge(
-                    $union_comparison_result->type_variable_upper_bounds,
-                    $upper_bounds,
-                );
+                self::addAlternativeBounds($union_comparison_result, $alternative_bounds, $codebase);
             } elseif (!$type_match_found
                 && $input_type_part instanceof TCallable
                 && self::isEachFormOfCallableContainedBy(
@@ -672,6 +664,46 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function replaceInputPart(
+        TypeComparisonResult $union_comparison_result,
+        Union $input_type,
+        Atomic $input_type_part,
+        Atomic $replacement_type,
+    ): void {
+        $replacement = ($union_comparison_result->replacement_union_type ?? $input_type)->getBuilder();
+        $replacement->removeType($input_type_part->getKey());
+        $replacement->addType($replacement_type);
+        $union_comparison_result->replacement_union_type = $replacement->freeze();
+    }
+
+    /**
+     * @param non-empty-list<array{
+     *     list<array{string, TemplateBound}>,
+     *     list<array{string, TemplateBound}>
+     * }> $alternative_bounds
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    private static function addAlternativeBounds(
+        TypeComparisonResult $union_comparison_result,
+        array $alternative_bounds,
+        Codebase $codebase,
+    ): void {
+        [$lower_bounds, $upper_bounds] = self::mergeAlternativeBounds($alternative_bounds, $codebase);
+
+        $union_comparison_result->type_variable_lower_bounds = array_merge(
+            $union_comparison_result->type_variable_lower_bounds,
+            $lower_bounds,
+        );
+
+        $union_comparison_result->type_variable_upper_bounds = array_merge(
+            $union_comparison_result->type_variable_upper_bounds,
+            $upper_bounds,
+        );
     }
 
     /**

@@ -1974,6 +1974,22 @@ final class TypeAnnotationTest extends TestCase
                     '$sizes===' => 'array<string, int<0, max>>',
                 ],
             ],
+            'mergeRecursiveTypeAliasContainingItselfUnderARequiredKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Node = array{value: int, next: Node} */
+                    abstract class Chain {
+                        /** @return Node */
+                        abstract public static function get(): array;
+                    }
+                    /** @param class-string<Chain> $chain */
+                    function merge(string $chain): array {
+                        $merged = array_merge_recursive($chain::get(), $chain::get());
+                        /** @psalm-check-type $merged = array<'next'|'value', int|non-empty-array<array-key, mixed>> */
+                        return $merged;
+                    }
+                    PHP,
+            ],
             'combineARecursiveTypeAliasWithEmptyAndOtherArrays' => [
                 'code' => <<<'PHP'
                     <?php

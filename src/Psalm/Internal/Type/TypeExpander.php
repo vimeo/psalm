@@ -185,7 +185,7 @@ final class TypeExpander
     }
 
     /**
-     * The types a recursive union stands for, one level deep (see Union::$recursive_parts)
+     * The types a recursive union stands for, one level deep (see RecursiveUnion)
      */
     public static function unfoldRecursive(Union $union): Union
     {

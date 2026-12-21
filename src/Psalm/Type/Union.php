@@ -56,6 +56,7 @@ use function ksort;
  *      parent_nodes?: array<string, DataFlowNode>,
  *      propagate_parent_nodes?: bool
  * }
+ * @psalm-inheritors RecursiveUnion
  * @api
  */
 class Union implements TypeNode
