@@ -60,9 +60,11 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
@@ -70,6 +72,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_diff;
@@ -1374,6 +1377,9 @@ final class FunctionLikeDocblockScanner
                 }
             }
 
+            // a tag replaces the type of the previous one
+            $storage_param->int_keyed_docblock_type = null;
+
             if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
                 /**
                  * @var TArray|TKeyedArray
@@ -1381,9 +1387,17 @@ final class FunctionLikeDocblockScanner
                 $array_type = $new_param_type->getArray();
 
                 if ($array_type instanceof TKeyedArray) {
+                    $key_type = $array_type->getGenericKeyType();
                     $new_param_type = $array_type->getGenericValueType();
                 } else {
-                    $new_param_type = $array_type->type_params[1];
+                    [$key_type, $new_param_type] = $array_type->type_params;
+                }
+
+                if (array_all(
+                    $key_type->getAtomicTypes(),
+                    static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
+                )) {
+                    $storage_param->int_keyed_docblock_type = $array_type->getId();
                 }
             }
 
