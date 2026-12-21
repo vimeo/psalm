@@ -496,8 +496,8 @@ final class Cache
                     return null;
                 }
 
-                /** @var array{1: int, 2: int} $lengths */
                 $lengths = unpack('V2', $prefix);
+                assert($lengths !== false);
                 $header_length = $lengths[1] + $lengths[2];
                 // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
                 // that declares more than the record has, or than the file still holds, is not read at all
@@ -757,8 +757,8 @@ final class Cache
                     return null;
                 }
 
-                /** @var array{1: int, 2: int, 3: int} $lengths */
                 $lengths = unpack('V3', $prefix);
+                assert($lengths !== false);
                 [1 => $hash_length, 2 => $key_length, 3 => $payload_length] = $lengths;
                 if (self::RECORD_PREFIX_LENGTH + $hash_length + $key_length + $payload_length
                     !== ($length ?? $stat['size'])

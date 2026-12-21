@@ -218,8 +218,8 @@ final class CommentAnalyzer
                             ),
                             $source,
                         );
-                    } catch (TypeParseTreeException) {
-                        throw new DocblockParseException($line_parts[0] . ' is not a valid type');
+                    } catch (TypeParseTreeException $e) {
+                        throw new DocblockParseException($line_parts[0] . ' is not a valid type', 0, $e);
                     }
 
                     $original_type = $line_parts[0];
@@ -265,6 +265,8 @@ final class CommentAnalyzer
                         ':' .
                         $comment->getStartLine() .
                         ')',
+                        0,
+                        $e,
                     );
                 }
 

@@ -22,8 +22,6 @@ use function count;
 use function implode;
 use function in_array;
 use function sort;
-use function str_starts_with;
-use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
@@ -69,10 +67,6 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if (str_starts_with($value, '\\')) {
-            $value = substr($value, 1);
-        }
-
         $this->type_params = $type_params;
         parent::__construct(
             $value,

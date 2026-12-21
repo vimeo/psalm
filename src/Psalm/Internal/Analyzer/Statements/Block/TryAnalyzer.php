@@ -62,7 +62,6 @@ final class TryAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_actions[$i] = ScopeAnalyzer::getControlActions(
                 $catch->stmts,
@@ -100,12 +99,11 @@ final class TryAnalyzer
         $try_scope->outer = $outer_try_scope;
         $try_scope->has_finally = $stmt->finally !== null;
 
-        /** @var int $catch_i */
         foreach ($stmt->catches as $catch_i => $catch) {
             foreach ($catch->types as $catch_type) {
-                $catch_class = strtolower($codebase->classlikes->getUnAliasedName(
+                $catch_class = $codebase->classlikes->getUnAliasedNameLc(
                     ClassLikeAnalyzer::getFQCLNFromNameObject($catch_type, $statements_analyzer->getAliases()),
-                ));
+                );
 
                 $try_scope->catch_classes[] = $catch_class;
                 $try_scope->catch_classes_by_catch[$catch_i][] = $catch_class;
@@ -160,9 +158,9 @@ final class TryAnalyzer
         );
 
         // the try body and each catch going on may leave a mixed variable with the value of another assignment
-        $mixed_assignment_offsets = in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true)
-            ? StatementsAnalyzer::getMixedAssignmentOffsets($context)
-            : [];
+        $mixed_assignment_offsets = $try_block_never_completes
+            ? []
+            : StatementsAnalyzer::getMixedAssignmentOffsets($context);
 
         $checks_of_try = [];
 
@@ -287,7 +285,6 @@ final class TryAnalyzer
         // what the catches throw runs the finally and leaves the try
         $try_scope->catch_classes = [];
 
-        /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_context = clone $original_context;
             $catch_context->has_returned = false;
@@ -681,11 +678,7 @@ final class TryAnalyzer
                 $finally_vars_possibly_in_scope += $catch_context->vars_possibly_in_scope;
             }
 
-            if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
-                }
-            }
+            $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
         if ($context->loop_scope
@@ -803,6 +796,14 @@ final class TryAnalyzer
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
                 }
+
+                // what the finally forgot by assigning its object, array or key isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $post_try_context,
+                    $context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
+                }
             }
         }
 
@@ -839,8 +840,7 @@ final class TryAnalyzer
             }
         }
 
-        $body_has_returned = !in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true);
-        $context->has_returned = ($body_has_returned && $all_catches_leave) || $finally_has_returned;
+        $context->has_returned = ($try_block_never_completes && $all_catches_leave) || $finally_has_returned;
 
         return null;
     }
