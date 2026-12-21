@@ -3177,12 +3177,28 @@ final class CapabilitiesTest extends TestCase
                     function write(array $a): int {
                         foreach ($a as &$item) {
                             $item["n"] = 1;
+                            $item = ["m" => 2];
+                            $item["n"] = 1;
                         }
                         unset($item);
                         $alias = &$a["x"];
                         $alias["n"] = 1;
                         unset($alias["m"]);
                         return count($a["x"]);
+                    }',
+            ],
+            'writingAStaticPropertyTwiceThroughAnAliasOnlyWritesGlobals' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            $alias = [];
+                            $alias["n"] = 1;
+                        }
                     }',
             ],
             'writingAnotherItemOfALocalArrayWithAnItemBoundToAByRefParameterIsPure' => [

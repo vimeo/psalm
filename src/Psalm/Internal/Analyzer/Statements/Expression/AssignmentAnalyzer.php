@@ -317,9 +317,102 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * What Context::$references_to_external_scope holds for a reference to $expr, null when it is a local variable
-     *
-     * @psalm-capabilities read-props
+     * What is written through a reference to a property, or to an item of one, has to be of the type of the property
+     */
+    private static function constrainReferenceToProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\AssignRef $stmt,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        bool $rhs_was_set,
+        bool $rhs_possibly_undefined,
+        Context $context,
+    ): void {
+        $property_fetch = $stmt->expr;
+        while ($property_fetch instanceof ArrayDimFetch) {
+            $property_fetch = $property_fetch->var;
+        }
+
+        if ($property_fetch instanceof PropertyFetch
+            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            $property_ids = [];
+            // only a write to a variable checks its reference constraint
+            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
+                ? self::getReferencedPropertyType(
+                    $statements_analyzer,
+                    $stmt->expr,
+                    $context,
+                    $property_ids,
+                )
+                : null;
+
+            if ($referenced_type === null) {
+                IssueBuffer::maybeAdd(
+                    new UnsupportedPropertyReferenceUsage(
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                $codebase = $statements_analyzer->codebase;
+
+                if ($stmt->expr instanceof ArrayDimFetch) {
+                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
+                }
+
+                // binding the reference needs to be able to write the property
+                foreach ($property_ids as $property_id) {
+                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
+                        ClassLikeAnalyzer::checkPropertyVisibility(
+                            $property_id,
+                            $context,
+                            $statements_analyzer,
+                            new CodeLocation($statements_analyzer, $stmt->expr),
+                            $statements_analyzer->getSuppressedIssues(),
+                            true,
+                            true,
+                        );
+                    }
+                }
+
+                // what is written through the reference is written to the property
+                if (!$referenced_type->hasMixed()) {
+                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
+                        $referenced_type,
+                        false,
+                        [$rhs_var_id],
+                        $referenced_type,
+                    );
+                }
+
+                // binding creates the item as null when it is not set (the reference's type only gets null above
+                // for an item known to be possibly unset, or of unknown key in a condition)
+                if ($stmt->expr instanceof ArrayDimFetch
+                    && ($rhs_possibly_undefined
+                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
+                ) {
+                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyInvalidPropertyAssignmentValue(
+                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
+                                    . ' but it is declared as ' . $referenced_type->getId(),
+                                new CodeLocation($statements_analyzer, $stmt),
+                                $property_ids[0] ?? $rhs_var_id,
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
+            // bound to what the other variable is bound to
+            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
+        }
+    }
+
+    /**
+     * What Context::$references_to_external_scope holds for a reference to $expr, null when it holds nothing
      */
     private static function isReferencedExprExternal(
         StatementsAnalyzer $statements_analyzer,
@@ -328,7 +421,7 @@ final class AssignmentAnalyzer
         Context $context,
     ): ?bool {
         // TODO handle items and properties differently so they are detected as unused if what holds them is unused?
-        if ($expr instanceof PropertyFetch || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+        if ($expr instanceof PropertyFetch) {
             return true;
         }
 
@@ -341,8 +434,6 @@ final class AssignmentAnalyzer
 
     /**
      * Whether writing an item of $container, an array or an object, writes more than local variables
-     *
-     * @psalm-capabilities read-props
      */
     public static function isItemExternal(
         StatementsAnalyzer $statements_analyzer,
@@ -376,7 +467,9 @@ final class AssignmentAnalyzer
 
         return !$container instanceof PhpParser\Node\Expr\Variable
             || !is_string($container->name)
-            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE
+            // bound to a static property
+            || str_contains($context->references_in_scope['$' . $container->name] ?? '', '::');
     }
 
     /**
@@ -2285,87 +2378,15 @@ final class AssignmentAnalyzer
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
-        $property_fetch = $stmt->expr;
-        while ($property_fetch instanceof ArrayDimFetch) {
-            $property_fetch = $property_fetch->var;
-        }
-
-        if ($property_fetch instanceof PropertyFetch
-            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
-            $property_ids = [];
-            // only a write to a variable checks its reference constraint
-            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
-                ? self::getReferencedPropertyType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                    $property_ids,
-                )
-                : null;
-
-            if ($referenced_type === null) {
-                IssueBuffer::maybeAdd(
-                    new UnsupportedPropertyReferenceUsage(
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                $codebase = $statements_analyzer->codebase;
-
-                if ($stmt->expr instanceof ArrayDimFetch) {
-                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
-                }
-
-                // binding the reference needs to be able to write the property
-                foreach ($property_ids as $property_id) {
-                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
-                        ClassLikeAnalyzer::checkPropertyVisibility(
-                            $property_id,
-                            $context,
-                            $statements_analyzer,
-                            new CodeLocation($statements_analyzer, $stmt->expr),
-                            $statements_analyzer->getSuppressedIssues(),
-                            true,
-                            true,
-                        );
-                    }
-                }
-
-                // what is written through the reference is written to the property
-                if (!$referenced_type->hasMixed()) {
-                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
-                        $referenced_type,
-                        false,
-                        [$rhs_var_id],
-                        $referenced_type,
-                    );
-                }
-
-                // binding creates the item as null when it is not set (the reference's type only gets null above
-                // for an item known to be possibly unset, or of unknown key in a condition)
-                if ($stmt->expr instanceof ArrayDimFetch
-                    && ($rhs_possibly_undefined
-                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
-                ) {
-                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
-                        IssueBuffer::maybeAdd(
-                            new PossiblyInvalidPropertyAssignmentValue(
-                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
-                                    . ' but it is declared as ' . $referenced_type->getId(),
-                                new CodeLocation($statements_analyzer, $stmt),
-                                $property_ids[0] ?? $rhs_var_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
-            }
-        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
-            // bound to what the other variable is bound to
-            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
-        }
+        self::constrainReferenceToProperty(
+            $statements_analyzer,
+            $stmt,
+            $lhs_var_id,
+            $rhs_var_id,
+            $rhs_was_set,
+            $rhs_possibly_undefined,
+            $context,
+        );
 
         unset($context->cond_referenced_var_ids[$lhs_var_id]);
         $context->assigned_var_ids[$lhs_var_id] = (int) $stmt->var->getAttribute('startFilePos');
