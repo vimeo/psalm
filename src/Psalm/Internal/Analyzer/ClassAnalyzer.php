@@ -1683,7 +1683,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $codebase,
                     $property_type,
                     $fq_class_name,
-                    $fq_class_name,
+                    // `static` has the templates of `$this`
+                    $property_storage->is_static
+                        ? $fq_class_name
+                        : self::getThisObjectType($storage, $fq_class_name, true),
                     $parent_fq_class_name,
                     true,
                     false,

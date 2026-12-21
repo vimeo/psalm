@@ -7823,6 +7823,32 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'callablePropertyTakingStaticAcceptsThisOfAGenericClass' => [
+                'code' => '<?php
+                    /** @template T of bool */
+                    class Request {
+                        /** @var list<callable(static): void> */
+                        protected array $callbacks = [];
+
+                        public function send(): void {
+                            foreach ($this->callbacks as $callback) {
+                                $callback($this);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template TChild of bool
+                     * @extends Request<TChild>
+                     */
+                    final class ChildRequest extends Request {
+                        public function sendAgain(): void {
+                            foreach ($this->callbacks as $callback) {
+                                $callback($this);
+                            }
+                        }
+                    }',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
