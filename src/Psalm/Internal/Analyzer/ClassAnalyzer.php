@@ -473,6 +473,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkUnimplementedAbstractMethods($class_context);
 
+        FunctionLikeAnalyzer::taintImplementedByRefParamsOut($codebase, $storage);
+
         AttributesAnalyzer::analyze(
             $this,
             $class_context,
