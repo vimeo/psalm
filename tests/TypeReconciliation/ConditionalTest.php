@@ -11903,7 +11903,7 @@ final class ConditionalTest extends TestCase
                         return $c["i"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
-                'error_levels' => ['InvalidGlobal', 'MixedReturnStatement'],
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'shapeWithMixedItemBoundToAStaticVariableInIfKeepsTheTypeOfTheStaticVariable' => [
                 'code' => '<?php
