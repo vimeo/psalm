@@ -426,6 +426,11 @@ final class UnionTypeComparator
                     }
 
                     $all_type_coerced_from_as_mixed = false;
+
+                    // without a result to fill, the other container parts cannot change anything
+                    if (!$union_comparison_result) {
+                        break;
+                    }
                 } elseif ($atomic_comparison_result && $atomic_comparison_result->mismatch_reasons !== []) {
                     $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
@@ -1350,7 +1355,7 @@ final class UnionTypeComparator
                 && self::isEachFormOfCallableContainedBy(
                     $codebase,
                     $input_type_part,
-                    self::getTypeParts($codebase, $container_type),
+                    $container_type_parts,
                     null,
                     false,
                     false,
@@ -1968,8 +1973,10 @@ final class UnionTypeComparator
 
         [$by_key, $parts] = $container_parts_by_key[$enum_cases];
 
-        if (isset($by_key[$input_type_part->getKey()])) {
-            $parts[] = $by_key[$input_type_part->getKey()];
+        $input_key = $input_type_part->getKey();
+
+        if (isset($by_key[$input_key])) {
+            $parts[] = $by_key[$input_key];
         }
 
         return $parts;

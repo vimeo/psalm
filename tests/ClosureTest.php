@@ -753,6 +753,32 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureParamTypedByOneReceiverOfAnEarlierLoopPassIsNotTypedForAnother' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(function ($q): void {
+                                if (is_string($q)) {
+                                    echo $q;
+                                }
+                            });
+                            $x = new B();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     /** @template T */
@@ -2242,6 +2268,100 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'emptyArrayCapturedByRefThenAssignedInTheEnclosingScope' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = [1];
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffset' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items[] = 1;
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenGivenAnOffsetReference' => [
+                'code' => '<?php
+                    function total(): int {
+                        $items = [];
+                        $y = 1;
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items["k"] = &$y;
+
+                        return $count();
+                    }',
+            ],
+            'emptyArrayCapturedByRefThenPassedByReference' => [
+                'code' => '<?php
+                    /** @param-out non-empty-list<int> $out */
+                    function fill(array &$out): void {
+                        $out = [1];
+                    }
+
+                    function total(): int {
+                        $items = [];
+                        $reset = [];
+                        $count = function () use (&$items, &$reset): int {
+                            if ($reset !== []) {
+                                echo "filled";
+                                $reset = [];
+                            }
+
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        fill($items);
+                        fill($reset);
+
+                        return $count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'emptyArrayCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = [];
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
+                    }',
+            ],
             'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
                 'code' => '<?php
                     function inspect(callable $run): string {
@@ -2737,6 +2857,21 @@ final class ClosureTest extends TestCase
                         $alias = 5;
 
                         return $get();
+                    }',
+            ],
+            'nullCapturedByRefThenWrittenThroughAnOffsetAlias' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = null;
+                        $c = function () use (&$x): void {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        };
+                        $holder = [];
+                        $holder["k"] = &$x;
+                        $holder["k"] = "str";
+                        $c();
                     }',
             ],
             'nullCapturedByRefThenAssignedAnArrayGivenMoreOffsets' => [
@@ -6515,6 +6650,36 @@ final class ClosureTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
+            'emptyArrayCapturedByRefThatNothingElseWrites' => [
+                'code' => '<?php
+                    function f(): void {
+                        $items = [];
+                        $get = function () use (&$items): void {
+                            if ($items !== []) {
+                                echo "set";
+                            }
+                        };
+                        $get();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyArrayCapturedByRefThenAssignedAScalar' => [
+                'code' => '<?php
+                    function f(): int {
+                        $items = [];
+                        $count = function () use (&$items): int {
+                            if ($items !== []) {
+                                return count($items);
+                            }
+
+                            return 0;
+                        };
+                        $items = "x";
+
+                        return $count();
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'nullCapturedByRefThenDecremented' => [
                 'code' => '<?php
                     function f(): void {
@@ -7618,6 +7783,67 @@ final class ClosureTest extends TestCase
                 'error_message' => 'MissingClosureParamType',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToTheNextLoopPass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(bool $flag): void {
+                        $x = new A();
+                        while ($flag) {
+                            $x->run(function ($q): void {
+                                $_ = $q;
+                            });
+                            $x = new B();
+                        }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToAnotherReceiverOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    function f(B|A $x): void {
+                        $x->run(function ($q): void {
+                            $_ = $q;
+                        });
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredClosureParamTypeDoesNotLeakToAnotherCalleeOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param Closure(int): void $c */
+                        public function run(Closure $c): void {}
+                    }
+
+                    final class B {
+                        public function run(Closure $c): void {}
+                    }
+
+                    /** @param Closure(Closure(int): void): void|Closure(Closure): void $f */
+                    function f(Closure $f): void {
+                        $f(function ($q): void {
+                            $_ = $q;
+                        });
+                    }',
+                'error_message' => 'MissingClosureParamType',
             ],
             'wrongArg' => [
                 'code' => '<?php

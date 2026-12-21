@@ -10,7 +10,11 @@ use Stringable;
 
 use function array_pop;
 use function explode;
+use function json_encode;
 use function strlen;
+
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+use const JSON_THROW_ON_ERROR;
 
 /**
  * @internal
@@ -61,7 +65,10 @@ final class Message implements Stringable
     public function __toString(): string
     {
 
-        $body = (string)$this->body;
+        // a source file, and so the docblocks and snippets sent from it, may not be UTF-8
+        $body = $this->body === null
+            ? ''
+            : json_encode($this->body, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         $contentLength = strlen($body);
         $this->headers['Content-Length'] = (string) $contentLength;
         $headers = '';

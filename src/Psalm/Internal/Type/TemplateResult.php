@@ -135,7 +135,8 @@ final class TemplateResult
 
     /**
      * `static` of a call in a trait on the class using it (see CallAnalyzer::isStaticOfTraitUser()), which is not a
-     * $static_class_type: the arguments are still checked with its type arguments
+     * $static_class_type: the arguments are still checked with its type arguments, and the conditional return types
+     * are decided with it, as the closures written in the trait take it for `static`
      */
     public ?TNamedObject $trait_user_static_type = null;
 
@@ -382,6 +383,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->trait_user_static_type = $result->trait_user_static_type;
         $instance->self_class = $result->self_class;
 
         return $instance;

@@ -66,7 +66,8 @@ final class ErrorHandler
     private static function setErrorReporting(): void
     {
         error_reporting(E_ALL);
-        ini_set('display_errors', '1');
+        // stdout carries the report, or the protocol of a server
+        ini_set('display_errors', 'stderr');
     }
 
     private static function installErrorHandler(): void

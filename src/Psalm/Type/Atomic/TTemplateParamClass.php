@@ -162,16 +162,4 @@ final class TTemplateParamClass extends TClassString
 
         return $this->param_name . '::class';
     }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private function getKind(): string
-    {
-        if ($this->is_interface) {
-            return 'interface-string';
-        }
-
-        return $this->is_enum ? 'enum-string' : 'class-string';
-    }
 }

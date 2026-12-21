@@ -2842,6 +2842,25 @@ final class ReferenceConstraintTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'referenceKeptByAnOverloadedMethodLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+
+                        /**
+                         * @psalm-overload (int $i): void
+                         * @psalm-overload (int $i, int $n): void
+                         */
+                        public function keep(int &$i, int $n = 0): void {
+                            $this->i = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+            ],
             'referenceKeptStillLimitsTheVariableAfterAnotherCall' => [
                 'code' => '<?php
                     final class A {
