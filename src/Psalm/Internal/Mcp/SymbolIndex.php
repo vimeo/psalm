@@ -202,11 +202,21 @@ final class SymbolIndex
 
     /**
      * The methods, properties and constants of the objects of a type, also the inherited ones
+     *
+     * @param string $type a type, or its id, as psalm_inspect shows it
      */
     public function members(string $type, ?string $name): string
     {
+        // in an id, a template is `T:App\Repository as App\Model` and an enum case is `enum(App\Suit::Hearts)`, which
+        // can't be parsed: their members are those of the bound and of the enum
+        $parseable_type = (string) preg_replace(
+            ['/[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as /', '/\benum\(([^():]+)::[^()]+\)/'],
+            ['', '$1'],
+            self::normalize($type),
+        );
+
         try {
-            $union = Type::parseString(self::normalize($type));
+            $union = Type::parseString($parseable_type);
         } catch (TypeParseTreeException $e) {
             throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage(), 0, $e);
         }
@@ -313,6 +323,10 @@ final class SymbolIndex
 
                 // a class shares the pseudo methods of its parents
                 foreach ($class->parent_classes as $parent_class) {
+                    if (!$this->codebase->classlike_storage_provider->has($parent_class)) {
+                        continue;
+                    }
+
                     $parent_storage = $this->getClass($parent_class);
 
                     if (($parent_storage->pseudo_methods[$method_name] ?? null) === $method
@@ -451,10 +465,14 @@ final class SymbolIndex
     {
         $parent = $class->parent_class;
 
+        if ($parent !== null && $this->codebase->classlike_storage_provider->has($parent)) {
+            $parent = $this->getClass($parent)->name;
+        }
+
         return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
             . ($class->final && !$class->is_enum ? 'final ' : '') . self::getKind($class)
             . $this->formatLocation($class->stmt_location, ', ') . ')'
-            . ($parent === null ? '' : ' extends ' . $this->getClass($parent)->name)
+            . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
     }
 
@@ -606,8 +624,12 @@ final class SymbolIndex
         };
     }
 
-    /** @psalm-pure */
-    private static function normalize(string $symbol): string
+    /**
+     * The name of a symbol without the `\` and the `()` it may be written with
+     *
+     * @psalm-pure
+     */
+    public static function normalize(string $symbol): string
     {
         return (string) preg_replace('/\(\)$/', '', ltrim(trim($symbol), '\\'));
     }
