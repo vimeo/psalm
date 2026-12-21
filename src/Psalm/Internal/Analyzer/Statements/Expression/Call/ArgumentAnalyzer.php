@@ -134,7 +134,11 @@ final class ArgumentAnalyzer
      */
     private const DEFERRED_CALLBACK_FUNCTIONS = [
         'header_register_callback',
-        'ob_start',
+        'ldap_set_rebind_proc',
+        'pcntl_signal',
+        'readline_callback_handler_install',
+        'readline_completion_function',
+        'session_set_save_handler',
         'set_error_handler',
         'set_exception_handler',
     ];
@@ -2786,18 +2790,17 @@ final class ArgumentAnalyzer
         MethodIdentifier $method_id,
         ?FunctionLikeStorage $method_storage,
     ): bool {
-        if (!$method_storage instanceof MethodStorage
-            || $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-        ) {
+        if (!$method_storage instanceof MethodStorage) {
             return false;
         }
 
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+        $adapted_visibility = $appearing_method_id
+            ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                ->trait_visibility_map[$appearing_method_id->method_name] ?? null
+            : null;
 
-        return $appearing_method_id === null
-            || ($codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
-                ->trait_visibility_map[$appearing_method_id->method_name] ?? ClassLikeAnalyzer::VISIBILITY_PRIVATE)
-                === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+        return ($adapted_visibility ?? $method_storage->visibility) === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 
     /**
