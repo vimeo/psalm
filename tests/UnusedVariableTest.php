@@ -4437,6 +4437,21 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
             ],
+            'assignmentAfterAClosureOnlyMakingAClosureOfCompactIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n = 1;
+                            echo get_class(compact(...));
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php
                     /** @param list<string> $list */
