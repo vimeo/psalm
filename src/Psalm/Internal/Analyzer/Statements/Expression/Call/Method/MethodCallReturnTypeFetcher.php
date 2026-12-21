@@ -696,12 +696,36 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * Adds the sources a call of the method returns into $method_call_node: its own, and those of the methods it
+     * implements or overrides
+     */
+    public static function taintUsingStorage(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        TaintFlowGraph $graph,
+        DataFlowNode $method_call_node,
+    ): void {
+        $input_taints = $codebase->getInputTaints();
+
+        FunctionCallReturnTypeFetcher::taintUsingStorage($method_storage, $graph, $method_call_node, $input_taints);
+
+        // adds to the taints of the source added above for the node
+        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
+            & ~($method_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0);
+
+        if ($taints !== 0) {
+            $graph->addSource($method_call_node->setTaints($taints));
+        }
+    }
+
+    /**
      * A method implementing or overriding a source is one too, unless it says what it returns itself or opts out with
      * `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply to the source.
      *
      * @psalm-capabilities read-props
      */
-    public static function getSourceTaintsOfOverride(
+    private static function getSourceTaintsOfOverride(
         Codebase $codebase,
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
@@ -1242,20 +1266,7 @@ final class MethodCallReturnTypeFetcher
             $method_storage->removed_taints,
         );
 
-        FunctionCallReturnTypeFetcher::taintUsingStorage(
-            $method_storage,
-            $taint_flow_graph,
-            $method_call_node,
-            $codebase->getInputTaints(),
-        );
-
-        // adds to the taints of the source taintUsingStorage() added for the node
-        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
-            & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
-
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($method_call_node->setTaints($taints));
-        }
+        self::taintUsingStorage($codebase, $method_id, $method_storage, $taint_flow_graph, $method_call_node);
 
         $return_type_candidate = TaintStore::taintCall(
             $statements_analyzer,
