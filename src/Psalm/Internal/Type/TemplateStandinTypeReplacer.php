@@ -13,6 +13,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\KeyedArrayComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\ConditionalTemplateVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
@@ -25,6 +26,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
@@ -1740,6 +1742,17 @@ final class TemplateStandinTypeReplacer
         Atomic $atomic_input_type,
         array &$matching_atomic_types,
     ): void {
+        // a map given for another array holds the classes of its bound and their objects
+        if ($atomic_input_type instanceof TClassStringMap
+            && !$base_type instanceof TClassStringMap
+            && ($key === 'array' || $key === 'iterable')
+        ) {
+            $atomic_input_type = new TArray([
+                ClassStringMapBoundReplacer::getKeyType($atomic_input_type),
+                ClassStringMapBoundReplacer::getValueType($atomic_input_type),
+            ]);
+        }
+
         $part_key = $atomic_input_type->getKey(false);
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
