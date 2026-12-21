@@ -25,11 +25,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
      */
     private static array $manipulators = [];
 
-    private ?int $typehint_start = null;
-
     private readonly int $typehint_area_start;
-
-    private ?int $typehint_end = null;
 
     private ?string $new_php_type = null;
 
@@ -69,11 +65,6 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         parent::__construct($stmt, $file_contents);
 
         $prop = $stmt->props[0];
-
-        if ($stmt->type) {
-            $this->typehint_start = (int)$stmt->type->getAttribute('startFilePos');
-            $this->typehint_end = (int)$stmt->type->getAttribute('endFilePos') + 1;
-        }
 
         $this->typehint_area_start = (int)$prop->getAttribute('startFilePos') - 1;
 
@@ -179,28 +170,10 @@ final class PropertyDocblockManipulator extends DocblockManipulator
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
             if ($manipulator->new_php_type) {
-                if ($manipulator->typehint_start && $manipulator->typehint_end) {
-                    $file_manipulations[$manipulator->typehint_start] = new FileManipulation(
-                        $manipulator->typehint_start,
-                        $manipulator->typehint_end,
-                        $manipulator->new_php_type,
-                    );
-                } else {
-                    $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
-                        $manipulator->typehint_area_start,
-                        $manipulator->typehint_area_start,
-                        ' ' . $manipulator->new_php_type,
-                    );
-                }
-            } elseif ($manipulator->new_php_type === ''
-                && $manipulator->new_phpdoc_type
-                && $manipulator->typehint_start
-                && $manipulator->typehint_end
-            ) {
-                $file_manipulations[$manipulator->typehint_start] = new FileManipulation(
-                    $manipulator->typehint_start,
-                    $manipulator->typehint_end,
-                    '',
+                $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
+                    $manipulator->typehint_area_start,
+                    $manipulator->typehint_area_start,
+                    ' ' . $manipulator->new_php_type,
                 );
             }
 
@@ -225,7 +198,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
      * The manipulators of a worker: those of a property are only made by the analysis of its own file
      *
      * @param array<string, array<int, self>> $manipulators
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addManipulators(array $manipulators): void
     {

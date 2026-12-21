@@ -53,7 +53,7 @@ abstract class DocblockManipulator
 
         if ($docblock) {
             $this->docblock_start = $docblock->getStartFilePos();
-            $docblock_end = $docblock->getEndFilePos() + 1;
+            $docblock_end = $this->docblock_start + strlen($docblock->getText());
             $this->docblock_end = $docblock_end + strspn($file_contents, " \t\r\n", $docblock_end);
         } else {
             $this->docblock_start = $stmt_start;
@@ -69,7 +69,7 @@ abstract class DocblockManipulator
 
     /**
      * @param string $annotation the tag to add, with its value if it has one
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-props
      */
     protected static function replacePurityTags(ParsedDocblock $parsed_docblock, string $annotation): void
     {

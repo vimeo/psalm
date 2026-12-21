@@ -173,6 +173,8 @@ final class ThrowsBlockAdditionTest extends FileManipulationTestCase
                 'output' => '<?php
                     /**
                      * @throws InvalidArgumentException
+                     *
+                     * @psalm-return 5
                      */
                     function foo(string $s): int {
                         if("" === $s) {

@@ -1323,8 +1323,6 @@
       <code><![CDATA[self::$manipulators]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$manipulator->new_php_return_type]]></code>
-      <code><![CDATA[$last_arg_position]]></code>
       <code><![CDATA[$manipulator->new_php_return_type]]></code>
       <code><![CDATA[$manipulator->new_phpdoc_return_type]]></code>
       <code><![CDATA[$manipulator->return_typehint_colon_start]]></code>
@@ -1346,11 +1344,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$manipulator->new_php_type]]></code>
       <code><![CDATA[$manipulator->new_php_type]]></code>
-      <code><![CDATA[$manipulator->new_phpdoc_type]]></code>
-      <code><![CDATA[$manipulator->typehint_end]]></code>
-      <code><![CDATA[$manipulator->typehint_end]]></code>
-      <code><![CDATA[$manipulator->typehint_start]]></code>
-      <code><![CDATA[$manipulator->typehint_start]]></code>
       <code><![CDATA[$preceding_semicolon_pos]]></code>
       <code><![CDATA[$this->new_phpdoc_type]]></code>
       <code><![CDATA[$this->new_psalm_type]]></code>
