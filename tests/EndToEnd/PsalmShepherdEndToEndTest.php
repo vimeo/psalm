@@ -330,7 +330,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
             self::githubActions(),
         );
 
-        $this->assertStringContainsString("return 'caf<Invalid UTF-8: 0xe9>';", $report);
+        $this->assertStringContainsString("return 'caf\\ufffd';", $report);
         // written after the report is sent
         $this->assertFileExists(self::$tmpDir . '/issues.json');
     }

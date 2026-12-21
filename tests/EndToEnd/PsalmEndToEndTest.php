@@ -992,7 +992,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $decoded = json_decode((string) file_get_contents($map), true, 512, JSON_THROW_ON_ERROR);
             $this->assertIsArray($decoded);
             $this->assertIsArray($decoded['references']);
-            $this->assertArrayHasKey('Caf<Invalid UTF-8: 0xe9>', $decoded['references']);
+            $this->assertArrayHasKey("Caf\u{FFFD}", $decoded['references']);
         } finally {
             @unlink($file);
             @unlink($map);
