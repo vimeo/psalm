@@ -466,6 +466,25 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString("function f(string \$x, string \$y = 'Psalm could not infer this type'): void", $stub);
     }
 
+    public function testConstantsThatReferToEachOtherGetThePlaceholder(): void
+    {
+        $stub = $this->getStub('<?php
+            class A { const X = B::Y; }
+            class B { const Y = A::X; }
+            function f(string $x = A::X): void {}', ['CircularReference', 'MissingClassConstType']);
+
+        self::assertStringContainsString("const X = 'Psalm could not infer this type';", $stub);
+        self::assertStringContainsString("function f(string \$x = 'Psalm could not infer this type'): void", $stub);
+    }
+
+    public function testADefaultBeforeARequiredParameterDoesNotMakeItOptional(): void
+    {
+        $stub = $this->getStub('<?php
+            function f(int $a = 1, int $b): void {}', ['DeprecatedSyntax']);
+
+        self::assertStringContainsString('function f(int $a, int $b): void', $stub);
+    }
+
     public function testAFunctionThatReturnsByReferenceKeepsIt(): void
     {
         $stub = $this->getStub('<?php

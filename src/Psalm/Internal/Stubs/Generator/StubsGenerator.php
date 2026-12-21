@@ -3,8 +3,11 @@
 namespace Psalm\Internal\Stubs\Generator;
 
 use Psalm\Codebase;
+use Psalm\Exception\CircularReferenceException;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -294,9 +297,13 @@ final class StubsGenerator
         $param_nodes = [];
 
         foreach ($method_storage->params as $param) {
-            $default_type = $param->is_optional && !$param->is_variadic
-                ? $param->resolveDefaultType($codebase->classlikes, null) ?? Type::getMixed()
-                : null;
+            $default_type = null;
+
+            if ($param->is_optional && !$param->is_variadic) {
+                $default_type = $param->default_type instanceof UnresolvedConstantComponent
+                    ? self::resolveConstant($codebase, $param->default_type)
+                    : $param->default_type ?? Type::getMixed();
+            }
 
             $param_nodes[] = new VirtualParam(
                 new VirtualVariable($param->name),
@@ -310,6 +317,18 @@ final class StubsGenerator
         }
 
         return $param_nodes;
+    }
+
+    /**
+     * The type of a constant expression, mixed when the constants it reads refer to each other
+     */
+    public static function resolveConstant(Codebase $codebase, UnresolvedConstantComponent $component): Union
+    {
+        try {
+            return new Union([ConstantTypeResolver::resolve($codebase->classlikes, $component)]);
+        } catch (CircularReferenceException) {
+            return Type::getMixed();
+        }
     }
 
     /**

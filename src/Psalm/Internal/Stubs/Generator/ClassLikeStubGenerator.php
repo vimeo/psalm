@@ -4,7 +4,6 @@ namespace Psalm\Internal\Stubs\Generator;
 
 use PhpParser;
 use Psalm\Codebase;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
@@ -25,7 +24,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
-use Psalm\Type\Union;
 
 use UnexpectedValueException;
 use function array_keys;
@@ -303,12 +301,7 @@ final class ClassLikeStubGenerator
             }
 
             if ($constant_storage->unresolved_node) {
-                $type = new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $constant_storage->unresolved_node
-                    )
-                ]);
+                $type = StubsGenerator::resolveConstant($codebase, $constant_storage->unresolved_node);
             } elseif ($constant_storage->type) {
                 $type = $constant_storage->type;
             } else {
