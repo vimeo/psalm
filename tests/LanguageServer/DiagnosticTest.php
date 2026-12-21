@@ -2528,6 +2528,9 @@ final class DiagnosticTest extends AsyncTestCase
         return self::pathUri(self::filePath($file_name));
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function pathUri(string $path): string
     {
         return 'file:///' . ltrim(str_replace('\\', '/', $path), '/');
