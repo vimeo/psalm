@@ -35875,6 +35875,26 @@ final class TaintTest extends TestCase
                     echo $value;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintKeptByTheSecondArgumentOfAByReferenceVariadic' => [
+                'code' => '<?php // --taint-analysis
+                    function keep(string &...$values): void {}
+
+                    $a = "a";
+                    $b = (string) $_GET["b"];
+                    keep($a, $b);
+                    echo $b;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptByANamedArgumentOfAByReferenceVariadic' => [
+                'code' => '<?php // --taint-analysis
+                    function keep(string &...$values): void {}
+
+                    $a = "a";
+                    $b = (string) $_GET["b"];
+                    keep($a, b: $b);
+                    echo $b;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintPropertyItemWrittenByAForeachByReference' => [
                 'code' => '<?php // --taint-analysis
                     final class Rows {
