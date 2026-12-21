@@ -3472,7 +3472,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $return_type,
                 $class_storage,
                 $original_fq_classlike_name,
-                strtolower($stmt->name->name),
+                $analyzed_method_id->method_name,
             );
 
             // the body of a method of a trait is shared by the classes using the trait, so it returns in either
@@ -3483,7 +3483,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 : $localized_return_type;
         }
 
-        $overridden_method_ids = $class_storage->overridden_method_ids[strtolower($stmt->name->name)] ?? [];
+        $overridden_method_ids = $class_storage->overridden_method_ids[$analyzed_method_id->method_name] ?? [];
 
         if (!$return_type
             && !$class_storage->is_interface

@@ -1693,6 +1693,39 @@ final class TraitTest extends TestCase
 
                     echo (new C())->read(1);',
             ],
+            'traitMethodKeptUnderAnAliasBesideARedeclaredMethodDoesNotImplementItsInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return array[] */
+                        public function sorted(?array $d = null);
+                    }
+
+                    trait T {
+                        /** @return array */
+                        abstract public function defs();
+
+                        /** {@inheritdoc} */
+                        public function sorted(?array $d = null) {
+                            return $d ?? $this->defs();
+                        }
+                    }
+
+                    final class Aliased implements I {
+                        use T {
+                            sorted as traitSorted;
+                        }
+
+                        public function defs() {
+                            return [];
+                        }
+
+                        public function sorted(?array $d = null) {
+                            return $this->traitSorted($d);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedReturnStatement'],
+            ],
             'traitConstructorKeptUnderAnAliasBesideTheConstructorOfTheClass' => [
                 'code' => '<?php
                     trait Init {
