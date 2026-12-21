@@ -10720,6 +10720,24 @@ final class TaintTest extends TestCase
                         });
                     }',
             ],
+            'noTaintPassedToTheSecondListenerOfAVariadicParameterOfAnotherSpecializedCall' => [
+                'code' => '<?php
+                    interface Events {
+                        /**
+                         * @param callable(string): void ...$listeners
+                         * @psalm-taint-specialize
+                         * @psalm-flow ($payload) -> $listeners()
+                         */
+                        public function dispatch(string $payload, callable ...$listeners): void;
+                    }
+
+                    function listen(Events $events): void {
+                        $events->dispatch((string) $_GET["bad"], function (string $payload): void {});
+                        $events->dispatch("safe", function (string $payload): void {}, function (string $payload): void {
+                            echo $payload;
+                        });
+                    }',
+            ],
             'noTaintReturnedByAnEscapingPregReplaceCallbackCallback' => [
                 'code' => '<?php
                     function render(string $template, string $value): string {
@@ -42420,6 +42438,42 @@ final class TaintTest extends TestCase
                         $events->dispatch((string) $_GET["bad"], function (string $payload): void {
                             echo $payload;
                         });
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheSecondListenerOfAVariadicParameterOfAFlowIntoACallable' => [
+                'code' => '<?php
+                    interface Events {
+                        /**
+                         * @param callable(string): void ...$listeners
+                         * @psalm-flow ($payload) -> $listeners()
+                         */
+                        public function dispatch(string $payload, callable ...$listeners): void;
+                    }
+
+                    function listen(Events $events): void {
+                        $events->dispatch(
+                            (string) $_GET["bad"],
+                            function (string $payload): void {},
+                            function (string $payload): void {
+                                echo $payload;
+                            },
+                        );
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheSecondCallableOfAVariadicParameterFlowingIntoTheReturn' => [
+                'code' => '<?php
+                    interface Lazy {
+                        /**
+                         * @param callable(): string ...$factories
+                         * @psalm-flow ($factories()) -> return
+                         */
+                        public function first(callable ...$factories): string;
+                    }
+
+                    function show(Lazy $lazy): void {
+                        echo $lazy->first(fn(): string => "safe", fn(): string => (string) $_GET["bad"]);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
