@@ -795,6 +795,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\UnsetAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover::class,
         \Psalm\Internal\Analyzer\TraitAnalyzer::class,
+        \Psalm\Internal\Analyzer\TraitMethodClassDependence::class,
         \Psalm\Internal\Analyzer\TypeAnalyzer::class,
         \Psalm\Internal\Analyzer\UnanalyzedCodeReferences::class,
         \Psalm\Internal\BaselineMatcher::class,
