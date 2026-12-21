@@ -218,6 +218,7 @@ final class ArrayAssignmentAnalyzer
         self::forgetWritesUnderAnotherItem($statements_analyzer, $context, $child_stmts);
 
         $write_below = null;
+        $written_offsets = [];
 
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
@@ -234,7 +235,18 @@ final class ArrayAssignmentAnalyzer
             $offset_already_existed,
             $by_reference,
             $write_below,
+            $written_offsets,
         );
+
+        if ($root_var_id !== null && $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch) {
+            self::addItemsToPossibleAliases(
+                $statements_analyzer,
+                $context,
+                $root_array_expr,
+                $root_var_id,
+                $written_offsets,
+            );
+        }
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
@@ -2727,6 +2739,8 @@ final class ArrayAssignmentAnalyzer
      * @param-out PhpParser\Node\Expr $child_stmt
      * @param (Closure(Union): ?Union)|null $write_below
      * @param-out (Closure(Union): ?Union)|null $write_below the write below the outermost key, for the item of one key
+     * @param list<array{string, Union}|null> $written_offsets empty
+     * @param-out list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
      */
     private static function analyzeNestedArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -2743,9 +2757,9 @@ final class ArrayAssignmentAnalyzer
         bool &$offset_already_existed,
         bool $by_reference,
         ?Closure &$write_below,
+        array &$written_offsets,
     ): void {
         $var_id_additions = [];
-        $written_offsets = [];
         $existing_offsets = [];
 
         $root_var = end($child_stmts)->var;
@@ -2942,25 +2956,14 @@ final class ArrayAssignmentAnalyzer
             $var_id_additions,
             $write_below,
         );
-
-        if ($root_var_id !== null && $root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
-            self::addItemsToPossibleAliases(
-                $statements_analyzer,
-                $context,
-                $root_var,
-                $root_var_id,
-                $var_id_additions,
-                $written_offsets,
-            );
-        }
     }
+
 
     /**
      * The property holding the written array may be one of an object another variable holds (`$other->p['k'] = 1`
      * where `$other` may be `$this`): its items on the way to the written one hold what they held or what they hold
      * after the write, and the others the write may overwrite aren't known any more
      *
-     * @param list<string> $var_id_additions
      * @param list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
      */
     private static function addItemsToPossibleAliases(
@@ -2968,7 +2971,6 @@ final class ArrayAssignmentAnalyzer
         Context $context,
         PhpParser\Node\Expr\PropertyFetch $root_var,
         string $root_var_id,
-        array $var_id_additions,
         array $written_offsets,
     ): void {
         foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
@@ -2983,13 +2985,13 @@ final class ArrayAssignmentAnalyzer
 
             $item = '';
 
-            foreach ($written_offsets as $depth => $written_offset) {
+            foreach ($written_offsets as $written_offset) {
                 // an appended item is a new one
                 if ($written_offset === null) {
                     break;
                 }
 
-                $item .= $var_id_additions[$depth] ?? '';
+                $item .= $written_offset[0];
                 $type_before_write = $types_before_write[$alias_id . $item] ?? null;
                 $written_type = $context->vars_in_scope[$root_var_id . $item] ?? null;
 
