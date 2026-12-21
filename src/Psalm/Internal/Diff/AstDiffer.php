@@ -6,6 +6,7 @@ namespace Psalm\Internal\Diff;
 
 use Closure;
 use Exception;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
 
 use function array_reverse;
@@ -80,13 +81,13 @@ abstract class AstDiffer
 
     /**
      * @param array<int, array<int, int>> $trace
-     * @param array<int, Stmt> $a
-     * @param array<int, Stmt> $b
-     * @param array<int, bool> $bc
+     * @param array<int, Stmt|string> $a
+     * @param array<int, Stmt|string> $b
+     * @param array<int, bool> $bc whether the body of each kept element of $a changed
      * @return list<DiffElem>
      * @psalm-pure
      */
-    protected static function extractDiff(array $trace, int $x, int $y, array $a, array $b, array $bc): array
+    public static function extractDiff(array $trace, int $x, int $y, array $a, array $b, array $bc = []): array
     {
         $result = [];
         for ($d = count($trace) - 1; $d >= 0; --$d) {
@@ -104,7 +105,7 @@ abstract class AstDiffer
 
             while ($x > $prevX && $y > $prevY) {
                 $result[] = new DiffElem(
-                    $bc[$x - 1] ? DiffElem::TYPE_KEEP_SIGNATURE : DiffElem::TYPE_KEEP,
+                    $bc[$x - 1] ?? false ? DiffElem::TYPE_KEEP_SIGNATURE : DiffElem::TYPE_KEEP,
                     $a[$x - 1],
                     $b[$y - 1],
                 );
@@ -128,5 +129,18 @@ abstract class AstDiffer
         }
 
         return array_reverse($result);
+    }
+
+    /**
+     * The start of the docblock of a node, or of the node without one, and its end
+     *
+     * @return array{int, int}
+     */
+    protected static function getRange(Node $node): array
+    {
+        return [
+            $node->getDocComment()?->getStartFilePos() ?? (int) $node->getAttribute('startFilePos'),
+            (int) $node->getAttribute('endFilePos'),
+        ];
     }
 }

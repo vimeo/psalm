@@ -1334,6 +1334,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',
@@ -3282,6 +3284,22 @@ final class UnusedCodeTest extends TestCase
                         return $f;
                     }',
             ],
+            'unusedNamedByReferenceVariadicFunctionCall' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function bar(string &...$strings): int
+                    {
+                        return count($strings);
+                    }
+
+                    function baz(): string
+                    {
+                        $f = "foo";
+                        bar(str: $f);
+
+                        return $f;
+                    }',
+            ],
             'functionCallUsedInThrow' => [
                 'code' => '<?php
                     /**
@@ -4473,6 +4491,18 @@ final class UnusedCodeTest extends TestCase
 
                     echo count(secrets([new Row(1, "a")]));',
                 'error_message' => 'UnusedProperty',
+                'php_version' => '8.0',
+            ],
+            'privatePropertyReadByVariableNameHasPotentialReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): mixed { return $this->$name; }
+                    }
+
+                    echo (string) (new A)->get("foo");',
+                'error_message' => 'Cannot find explicit references to private property A::$foo (but did find some potential references',
                 'php_version' => '8.0',
             ],
             'protectedPropertyOfAChildReadAsAColumnFromASiblingScopeIsUnused' => [

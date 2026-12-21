@@ -414,7 +414,7 @@ function array_key_exists($key, array $array) : bool
  *
  * @param array<TKey, TValue> ...$arrays
  *
- * @return array<TKey, TValue>
+ * @return (TKey is int ? list<TValue> : (TValue is list ? array<TKey, list<value-of<TValue>>> : array<TKey, TValue|non-empty-array<array-key, mixed>>))
  * @psalm-flow ($arrays) -> return
  */
 function array_merge_recursive(array ...$arrays)

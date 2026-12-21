@@ -11,9 +11,11 @@ use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Crash\CrashReport;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Plugin\EventHandler\AfterAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
+use Psalm\Plugin\Shepherd;
 use Psalm\Tests\Internal\Crash\Plugin\PluginCode;
 use Psalm\Tests\Internal\Crash\Plugin\ThrowingHandler;
 use Psalm\Tests\TestCase;
@@ -80,6 +82,30 @@ final class CrashReportTest extends TestCase
         CrashContext::recordHook($e, AfterCodebasePopulatedInterface::class, ThrowingHandler::class);
 
         $this->assertSame('Psalm crashed', (new CrashReport($e, null, [self::package()]))->getHeadline());
+    }
+
+    public function testAPluginInTheTraceOfAHookOfPsalmIsNotGuessed(): void
+    {
+        try {
+            PluginCode::call(static fn(): never => throw new LogicException('a hook of Psalm failed'));
+        } catch (LogicException $e) {
+            CrashContext::recordHook($e, RemoveTaintsInterface::class, HtmlFunctionTainter::class);
+        }
+
+        $this->assertSame('Psalm crashed', (new CrashReport($e, null, [self::package()]))->getHeadline());
+    }
+
+    public function testACrashOfShepherdIsReportedToPsalm(): void
+    {
+        $e = new LogicException('Shepherd failed');
+        CrashContext::recordHook($e, AfterAnalysisInterface::class, Shepherd::class);
+        $report = new CrashReport($e, null, [self::package()]);
+
+        $this->assertSame('Psalm crashed', $report->getHeadline());
+        $this->assertStringStartsWith(
+            'Report the bug to Psalm: https://github.com/vimeo/psalm/issues/new?',
+            $report->getReportLine(),
+        );
     }
 
     public function testACrashOutsideAHookIsProbablyInThePluginPackageOfItsFirstFrame(): void

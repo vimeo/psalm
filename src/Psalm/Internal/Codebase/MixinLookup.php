@@ -119,7 +119,7 @@ final class MixinLookup
         $scopes[] = $storage;
 
         foreach ($storage->used_traits as $trait_lc => $_) {
-            $trait_lc = strtolower($classlikes->getUnAliasedName($trait_lc));
+            $trait_lc = $classlikes->getUnAliasedNameLc($trait_lc);
 
             if (isset($seen_traits[$trait_lc])) {
                 continue;
@@ -162,7 +162,7 @@ final class MixinLookup
 
         // the members and mixins of the parent classes are the receiver's already
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
-            $parent_class_lc = strtolower($codebase->classlikes->getUnAliasedName($parent_class_lc));
+            $parent_class_lc = $codebase->classlikes->getUnAliasedNameLc($parent_class_lc);
 
             try {
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class_lc);
@@ -223,7 +223,7 @@ final class MixinLookup
                         continue;
                     }
 
-                    $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
+                    $mixin_name_lc = $codebase->classlikes->getUnAliasedNameLc($bound_mixin->value);
 
                     if (isset($ancestors[$mixin_name_lc])
                         || (isset($ancestors[$mixin_name_lc . '#bare']) && !$bound_mixin instanceof TGenericObject)

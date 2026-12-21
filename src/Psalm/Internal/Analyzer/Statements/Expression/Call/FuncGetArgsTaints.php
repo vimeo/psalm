@@ -52,7 +52,7 @@ final class FuncGetArgsTaints
 
         $method_id = $function_id instanceof MethodIdentifier ? $function_id : null;
         $overrides = $method_id !== null && $method_id->method_name !== '__construct'
-            ? self::getVariadicOverrides($statements_analyzer->getCodebase(), $graph, $method_id, $args)
+            ? self::getVariadicOverrides($statements_analyzer->codebase, $graph, $method_id, $args)
             : [];
 
         // almost no function-like calls func_get_args(): what follows isn't computed for the calls of the others
@@ -120,7 +120,7 @@ final class FuncGetArgsTaints
 
             $argument_node = DataFlowNode::getForAssignment(
                 'argument after the parameters of ' . $cased_body_id,
-                new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                new CodeLocation($statements_analyzer, $arg->value),
             );
             $graph->addNode($extra_node);
             $graph->addNode($argument_node);
@@ -144,7 +144,7 @@ final class FuncGetArgsTaints
         array $overrides,
         array $args,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($overrides as $cased_body_id => $storage) {
             $specialization_location = $storage->location
@@ -232,7 +232,7 @@ final class FuncGetArgsTaints
             return $function_id;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // a method only a provider or an annotation declares has no body
         return $codebase->methods->getDeclaringMethodId($function_id) === null
@@ -357,7 +357,7 @@ final class FuncGetArgsTaints
         ?MethodIdentifier $method_id,
     ): DataFlowNode {
         $declaring_method_id = $method_id
-            ? $statements_analyzer->getCodebase()->methods->getDeclaringMethodId($method_id)
+            ? $statements_analyzer->codebase->methods->getDeclaringMethodId($method_id)
             : null;
 
         if (!$method_id || !$declaring_method_id) {
