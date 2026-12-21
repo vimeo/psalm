@@ -131,6 +131,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -2764,6 +2765,42 @@ final class AssignmentAnalyzer
             $root_type = $context->vars_in_scope[$root_id] ?? $statements_analyzer->node_data->getType($root);
         } else {
             return;
+        }
+
+        // where the binding reaches the root, PHP turns the null of an item the offset is under into an array too,
+        // without a warning
+        for ($holder = $stmt->var; $holder instanceof ArrayDimFetch; $holder = $holder->var) {
+            $holder_id = ExpressionIdentifier::getExtendedVarId(
+                $holder,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $holder_type = $holder_id !== null ? $context->vars_in_scope[$holder_id] ?? null : null;
+
+            if ($holder_id === null
+                || $holder_type === null
+                || !$holder_type->isNullable()
+                || !array_all(
+                    $holder_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                        || $atomic instanceof TKeyedArray
+                        || $atomic instanceof TNull,
+                )
+            ) {
+                continue;
+            }
+
+            $array_type = $holder_type->getBuilder();
+            $array_type->removeType('null');
+
+            if ($array_type->isUnionEmpty()) {
+                $array_type = $array_type->addType(Type::getEmptyArrayAtomic())->freeze();
+            } else {
+                $array_type = Type::combineUnionTypes($array_type->freeze(), Type::getEmptyArray());
+            }
+
+            $context->vars_in_scope[$holder_id] = $array_type;
+            $context->removeVarFromConflictingClauses($holder_id, $array_type, $statements_analyzer);
         }
 
         if ($root_type === null || !$root_type->isNullable()) {
