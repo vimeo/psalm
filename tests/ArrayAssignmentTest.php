@@ -6523,6 +6523,62 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
             ],
+            'writeUnderTheCountOfAListMinusOneCheckedNotNegativeKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $last = count($rows) - 1;
+                        if ($last >= 0) {
+                            $rows[$last] = 1;
+                        }
+
+                        return $rows;
+                    }
+
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function g(array $rows): array {
+                        $last = count($rows) - 1;
+                        if ($last === -1) {
+                            return $rows;
+                        }
+                        $rows[$last] = 1;
+
+                        return $rows;
+                    }
+
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function h(array $rows): array {
+                        $key = count($rows) - 2;
+                        if ($key > -1) {
+                            $rows[$key] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheCountOfAListOfAPropertyMinusOneCheckedNotNegativeKeepsItAList' => [
+                'code' => '<?php
+                    final class Lines {
+                        /** @var list<list<string>> */
+                        public array $lines = [];
+
+                        public function close(): void {
+                            $last = count($this->lines) - 1;
+                            if ($last >= 0) {
+                                $this->lines[$last][] = "end";
+                            }
+                        }
+                    }',
+            ],
             'writeUnderTheCountOfAListMinusOneInALoopKeepsItAList' => [
                 'code' => '<?php
                     /**
@@ -8968,6 +9024,54 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeUnderAVariableHoldingTheCountMinusOneOfAListThatMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $last = count($rows) - 1;
+                        $rows[$last] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeUnderTheCountMinusOneCheckedNotNegativeOfAListThatShrankSince' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $last = count($rows) - 1;
+                        if ($last >= 0) {
+                            array_pop($rows);
+                            $rows[$last] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+            ],
+            'writeUnderTheCountMinusOneCheckedNotNegativeOfAnotherList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @param list<int> $other
+                     * @return list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $last = count($other) - 1;
+                        if ($last >= 0) {
+                            $rows[$last] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
             ],
             'writeUnderTheRecursiveCountOfAListMinusOne' => [
                 'code' => '<?php

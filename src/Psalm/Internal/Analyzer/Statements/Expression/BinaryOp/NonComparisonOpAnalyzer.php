@@ -171,7 +171,8 @@ final class NonComparisonOpAnalyzer
     }
 
     /**
-     * `count($list) - 1` is a key of the list when the list has that many items: writing under it keeps it a list
+     * `count($list) - 1` is a key of the list when it is not negative: writing under it keeps it a list, also after a
+     * check that it is not negative (`$last >= 0`)
      */
     private static function bindToCountedList(
         StatementsAnalyzer $statements_analyzer,
@@ -182,7 +183,6 @@ final class NonComparisonOpAnalyzer
         $key = $result_type->isSingleAtomic() ? $result_type->getSingleAtomic() : null;
 
         if (!$key instanceof TIntRange
-            || !$key->isPositiveOrZero()
             || !$stmt->right instanceof PhpParser\Node\Scalar\Int_
             || $stmt->right->value < 1
         ) {

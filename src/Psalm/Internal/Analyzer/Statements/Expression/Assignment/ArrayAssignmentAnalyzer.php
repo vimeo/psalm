@@ -3499,7 +3499,9 @@ final class ArrayAssignmentAnalyzer
 
         $key_atomic_type = $key_type->getSingleAtomic();
 
-        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_key === $list_var_id;
+        return $key_atomic_type instanceof TIntRange
+            && $key_atomic_type->dependent_list_key === $list_var_id
+            && $key_atomic_type->isPositiveOrZero();
     }
 
     /**
