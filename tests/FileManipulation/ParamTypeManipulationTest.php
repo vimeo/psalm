@@ -83,6 +83,27 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
             ],
+            'fixListDocblockTypeOfVariadicParam' => [
+                'input' => '<?php
+                    /**
+                     * @param list<string> $s the strings
+                     */
+                    function foo(string ...$s): string {
+                        return implode(",", $s);
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param string[] $s the strings
+                     *
+                     * @psalm-param array<string> $s
+                     */
+                    function foo(string ...$s): string {
+                        return implode(",", $s);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
             'fixNamespacedMismatchingDocblockParamsType70' => [
                 'input' => '<?php
                     namespace Foo\Bar {
