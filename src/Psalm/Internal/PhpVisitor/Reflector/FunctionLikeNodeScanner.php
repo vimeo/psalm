@@ -575,10 +575,13 @@ final class FunctionLikeNodeScanner
                 }
 
                 //no docblock type was provided for param but we have one for property
-                if ($var_comment_type) {
+                if ($var_comment !== null && $var_comment_type) {
                     $param_storage->type = $var_comment_type;
 
-                    if ($var_comment->type_start && $var_comment->type_end && $var_comment->line_number) {
+                    if ($var_comment->type_start !== null
+                        && $var_comment->type_end !== null
+                        && $var_comment->line_number !== null
+                    ) {
                         $param_storage->type_location = new DocblockTypeLocation(
                             $this->file_scanner,
                             $var_comment->type_start,

@@ -130,9 +130,66 @@ final class TypeIssueLocationTest extends TestCase
                     public function __construct(
                         /** @var Missing */
                         private $a,
+                        /** @var DateTime */
+                        private $default = null,
                     ) {}
                 }',
-            ['4 UndefinedDocblockClass: Missing'],
+            [
+                '4 UndefinedDocblockClass: Missing',
+                '6 InvalidParamDefault: DateTime',
+            ],
+        ];
+
+        yield 'unknown native type contradicted by the docblock' => [
+            '<?php
+                final class Known {}
+                final class A {
+                    public function __construct(
+                        /** @var Known */
+                        private Missing $a,
+                    ) {}
+                }
+                /** @param Known $a */
+                function f(Missing $a): void {}',
+            [
+                '5 MismatchingDocblockParamType: Known',
+                '5 MismatchingDocblockPropertyType: Known',
+                '6 UndefinedClass: Missing',
+                '9 MismatchingDocblockParamType: Known',
+                '10 UndefinedClass: Missing',
+            ],
+        ];
+
+        yield 'type of a promoted parameter with issues its docblock suppresses' => [
+            '<?php
+                final class A {
+                    public function __construct(
+                        /**
+                         * @var Missing
+                         * @psalm-suppress UndefinedDocblockClass
+                         */
+                        private $untyped,
+                        /**
+                         * @var list<Missing>
+                         * @psalm-suppress UndefinedDocblockClass
+                         */
+                        private array $typed,
+                        /** @psalm-suppress UndefinedClass */
+                        private Missing $native,
+                        /** @psalm-suppress MissingTypeArguments */
+                        private \DatePeriod $period,
+                        /**
+                         * @var Missing|int
+                         * @psalm-suppress UndefinedDocblockClass, UndefinedClass, MismatchingDocblockParamType, MismatchingDocblockPropertyType
+                         */
+                        private Missing $mismatch,
+                        /** @var Missing */
+                        private $reported,
+                        /** @psalm-suppress InvalidParamDefault */
+                        private int $default = "a",
+                    ) {}
+                }',
+            ['23 UndefinedDocblockClass: Missing'],
         ];
 
         yield '@param of a promoted parameter' => [

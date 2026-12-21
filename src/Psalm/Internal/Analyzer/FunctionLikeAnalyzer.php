@@ -98,6 +98,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -2088,15 +2089,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * @param array<string> $suppressed_issues
+     */
     private function checkParamDefault(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        FunctionLikeStorage $storage,
         FunctionLikeParameter $function_param,
         PhpParser\Node\Expr $default,
         Union $param_type,
         ?string $cased_method_id,
         int $offset,
+        array $suppressed_issues,
     ): void {
         $this->analyzeParamDefault($statements_analyzer, $default, $context, $function_param);
 
@@ -2132,7 +2136,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         . ' does not match the given type ' . $default_param_type->getId(),
                     $type_location,
                 ),
-                $storage->suppressed_issues,
+                $suppressed_issues,
             );
         }
 
@@ -2162,7 +2166,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($message !== null) {
             IssueBuffer::maybeAdd(
                 new InvalidParamDefault($message, $type_location),
-                $storage->suppressed_issues,
+                $suppressed_issues,
             );
         }
     }
@@ -2908,7 +2912,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $param->type,
                 '$' . $param->name . ' of ' . $name,
                 $param->type_location,
-                $this->getSuppressedIssues(),
+                $this->getSuppressedIssues()
+                    + (self::getPromotedProperty($codebase, $storage, $param)->suppressed_issues ?? []),
             );
         }
 
@@ -2924,6 +2929,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->getSuppressedIssues(),
             );
         }
+    }
+
+    private static function getPromotedProperty(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $param,
+    ): ?PropertyStorage {
+        return $param->promoted_property && $storage instanceof MethodStorage && $storage->defining_fqcln !== null
+            ? $codebase->classlike_storage_provider->get($storage->defining_fqcln)->properties[$param->name] ?? null
+            : null;
     }
 
     /**
@@ -2955,11 +2970,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $signature_type_location = $function_param->signature_type_location;
 
             // the property type a promoted parameter inherits is checked where it is written, the native type here
-            $inherited_type = $function_param->promoted_property
-                && $storage instanceof MethodStorage
-                && $storage->defining_fqcln !== null
-                && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)
-                    ->properties[$function_param->name]->inherited_type ?? false);
+            $promoted_property = self::getPromotedProperty($codebase, $storage, $function_param);
+            $inherited_type = $promoted_property->inherited_type ?? false;
+
+            // what the docblock of a promoted property suppresses is suppressed for its type
+            $type_suppressed_issues = $storage->suppressed_issues + ($promoted_property->suppressed_issues ?? []);
 
             // a docblock type inherited from an overridden method keeps the native types the override adds, which
             // are checked where the override declares them
@@ -3086,7 +3101,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $param_type,
                         $this,
                         $function_param->type_location,
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                         $context,
                     );
                 }
@@ -3121,7 +3136,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                                 "Could not resolve constant {$e->class_name}::{$e->const_name}",
                                 $function_param->type_location,
                             ),
-                            $storage->suppressed_issues,
+                            $type_suppressed_issues,
                         );
                     }
                 }
@@ -3150,7 +3165,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         && !(new TypeChecker(
                             $this,
                             $function_param->type_location,
-                            $storage->suppressed_issues,
+                            $type_suppressed_issues,
                             [],
                             false,
                             $function_param->type !== $own_param?->type,
@@ -3257,7 +3272,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     if ($codebase->shouldFixIssueType(
                         'MismatchingDocblockParamType',
                         $this->getFilePath(),
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                     )) {
                         $this->addOrUpdateParamType($project_analyzer, $function_param->name, $signature_type, true);
 
@@ -3270,14 +3285,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                                 '\', should be \'' . $signature_type->getId() . '\'',
                             $function_param->type_location,
                         ),
-                        $storage->suppressed_issues,
+                        $type_suppressed_issues,
                         true,
                     );
 
                     if ($signature_type->check(
                         $this,
-                        $function_param->type_location,
-                        $storage->suppressed_issues,
+                        $signature_type_location ?? $function_param->type_location,
+                        $type_suppressed_issues,
                         [],
                         false,
                     ) === false) {
@@ -3292,12 +3307,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->checkParamDefault(
                     $statements_analyzer,
                     $context,
-                    $storage,
                     $function_param,
                     $parser_param->default,
                     $param_type,
                     $cased_method_id,
                     $offset,
+                    $type_suppressed_issues,
                 );
             }
 
@@ -3340,7 +3355,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($signature_classes && (new Union($signature_classes))->check(
                     $this->source,
                     $function_param->signature_type_location,
-                    $this->suppressed_issues,
+                    $this->suppressed_issues + $type_suppressed_issues,
                     [],
                     false,
                 ) === false) {
