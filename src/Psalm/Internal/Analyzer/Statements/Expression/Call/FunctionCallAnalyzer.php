@@ -3669,7 +3669,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // on its arguments, which AssertionFinder no longer makes for a remembered call; a builtin without arguments
         // (`get_defined_vars()`, `func_get_args()`) reads the scope, which no argument tracks
         if ($stmt->getArgs() === []
-            || isset(self::ARGUMENT_ASSERTING_BUILTINS[$function_call_info->function_id])
+            || isset(self::ARGUMENT_ASSERTING_BUILTINS[strtolower($function_call_info->function_id)])
             || array_all($stmt_type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
         ) {
             return false;

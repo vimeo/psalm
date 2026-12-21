@@ -8515,6 +8515,16 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'builtinAssertingItsArgumentIsNotRememberedInAnotherCase' => [
+                'code' => '<?php
+                    function check(string $text): void {
+                        if (StrLen($text) === 3) {
+                            /** @psalm-check-type-exact $text = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'rememberedCallKeepsWhatAConditionToldAboutItsArguments' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
