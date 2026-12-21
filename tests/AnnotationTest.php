@@ -2421,6 +2421,19 @@ final class AnnotationTest extends TestCase
                      */
                     function strings(string ...$s): void {
                         echo implode(",", $s);
+                    }
+
+                    interface I {
+                        /**
+                         * @param list<string> $s
+                         * @psalm-suppress MismatchingDocblockParamType
+                         */
+                        public function strings(string ...$s): void;
+                    }
+                    final class InheritsTheDocblock implements I {
+                        public function strings(string ...$s): void {
+                            echo implode(",", $s);
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5563,6 +5576,16 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
                     . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithWrongValues' => [
+                'code' => '<?php
+                    /** @param list<int> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'has wrong type \'int\', should be \'string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
