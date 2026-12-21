@@ -402,10 +402,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd(
-                $docblock_issue,
-                $docblock_issue instanceof MismatchingDocblockParamType ? $storage->suppressed_issues : [],
-            );
+            IssueBuffer::maybeAdd($docblock_issue);
         }
 
         $this->checkOverloadsAgainstSignature($storage);
@@ -3318,6 +3315,33 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     continue;
                 }
+            }
+
+            // an argument passed by name has its name as key
+            if ($function_param->int_keyed_docblock_type !== null
+                && !$inherits_docblock_type
+                && $storage->allowsNamedArguments()
+                && $codebase->analysis_php_version_id >= 8_00_00
+            ) {
+                if ($codebase->shouldFixIssueType(
+                    'MismatchingDocblockParamType',
+                    $this->getFilePath(),
+                    $type_suppressed_issues,
+                )) {
+                    $this->addOrUpdateParamType($project_analyzer, $function_param->name, $var_type, true);
+
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new MismatchingDocblockParamType(
+                        'Parameter ' . $function_param_id . ' has wrong type \''
+                            . $function_param->int_keyed_docblock_type . '\', should be \'' . $var_type->getId() . '\'',
+                        $function_param->type_location,
+                    ),
+                    $type_suppressed_issues,
+                    true,
+                );
             }
 
             if ($parser_param && $parser_param->default) {

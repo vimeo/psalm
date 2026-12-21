@@ -37,7 +37,6 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\PossiblyInvalidDocblockTag;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
@@ -1378,6 +1377,9 @@ final class FunctionLikeDocblockScanner
                 }
             }
 
+            // a tag replaces the type of the previous one
+            $storage_param->int_keyed_docblock_type = null;
+
             if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
                 /**
                  * @var TArray|TKeyedArray
@@ -1385,25 +1387,17 @@ final class FunctionLikeDocblockScanner
                 $array_type = $new_param_type->getArray();
 
                 if ($array_type instanceof TKeyedArray) {
-                    $documented_key_type = $array_type->getGenericKeyType();
+                    $key_type = $array_type->getGenericKeyType();
                     $new_param_type = $array_type->getGenericValueType();
                 } else {
-                    [$documented_key_type, $new_param_type] = $array_type->type_params;
+                    [$key_type, $new_param_type] = $array_type->type_params;
                 }
 
-                // an argument passed by name has its name as key
-                if ($codebase->analysis_php_version_id >= 8_00_00
-                    && $storage->allowsNamedArguments()
-                    && array_all(
-                        $documented_key_type->getAtomicTypes(),
-                        static fn(Atomic $key_type): bool => $key_type instanceof TInt,
-                    )
-                ) {
-                    $storage->docblock_issues[] = new MismatchingDocblockParamType(
-                        'Parameter $' . $param_name . ' has wrong type \'' . $array_type->getId()
-                            . '\', should be \'array<array-key, ' . $new_param_type->getId() . '>\'',
-                        $docblock_type_location,
-                    );
+                if (array_all(
+                    $key_type->getAtomicTypes(),
+                    static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
+                )) {
+                    $storage_param->int_keyed_docblock_type = $array_type->getId();
                 }
             }
 
