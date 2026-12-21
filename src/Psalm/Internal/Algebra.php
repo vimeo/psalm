@@ -379,8 +379,11 @@ final class Algebra
         if ($clause_count > 2 && $clause_count <= self::MAX_FORMULA_CLAUSES) {
             $clauses = array_values($simplified_clauses);
 
-            // two clauses only have a resolvent if each has a single possibility for a variable they share
+            // two clauses only have a resolvent if each has a single possibility for a variable they share. Nothing
+            // is left of the resolvent of two clauses on one variable: such a clause, of which a `match` or `switch`
+            // makes one per arm, is only resolved with those on several variables
             $indexes_by_var_id = [];
+            $several_variables_indexes_by_var_id = [];
 
             foreach ($clauses as $i => $clause) {
                 if (!$clause->reconcilable || $clause->wedge) {
@@ -390,6 +393,10 @@ final class Algebra
                 foreach ($clause->possibilities as $var_id => $possibilities) {
                     if (count($possibilities) === 1) {
                         $indexes_by_var_id[$var_id][] = $i;
+
+                        if (count($clause->possibilities) > 1) {
+                            $several_variables_indexes_by_var_id[$var_id][] = $i;
+                        }
                     }
                 }
             }
@@ -399,11 +406,14 @@ final class Algebra
                     continue;
                 }
 
+                $candidates_by_var_id = count($clause_a->possibilities) > 1
+                    ? $indexes_by_var_id
+                    : $several_variables_indexes_by_var_id;
                 $other_indexes = [];
 
                 foreach ($clause_a->possibilities as $var_id => $possibilities) {
                     if (count($possibilities) === 1) {
-                        foreach ($indexes_by_var_id[$var_id] as $k) {
+                        foreach ($candidates_by_var_id[$var_id] ?? [] as $k) {
                             if ($k > $i) {
                                 $other_indexes[$k] = true;
                             }
