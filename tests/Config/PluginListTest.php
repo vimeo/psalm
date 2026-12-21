@@ -98,6 +98,23 @@ final class PluginListTest extends TestCase
     }
 
     #[Test]
+    public function pluginsPresentInPackageLockAndConfigAreTheSameHoweverTheirClassIsWritten(): void
+    {
+        $this->config->shouldReceive('getPluginClasses')->once()->withNoArgs()->andReturns([
+            ['class' => '\A\b\c', 'config' => null],
+        ]);
+
+        $this->composer_lock->shouldReceive('getPlugins')->once()->withNoArgs()->andReturns([
+            'vendor/package' => 'a\b\c',
+        ]);
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertSame(['\A\b\c' => 'vendor/package'], $plugin_list->getEnabled());
+        $this->assertSame([], $plugin_list->getAvailable());
+    }
+
+    #[Test]
     public function canFindPluginClassByClassName(): void
     {
         $plugin_list = new PluginList($this->config_file, $this->composer_lock);
