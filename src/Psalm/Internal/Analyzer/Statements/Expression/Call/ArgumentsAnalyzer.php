@@ -418,7 +418,8 @@ final class ArgumentsAnalyzer
         ?string $method_id,
         Context $context,
     ): ?bool {
-        if (!$function_params
+        if ($function_params === null
+            || $function_params === []
             || count($args) < 2
             || !in_array($method_id, ['array_push', 'array_unshift', 'array_splice'], true)
         ) {
@@ -3234,12 +3235,13 @@ final class ArgumentsAnalyzer
                 $param_offset = $param_offsets[$argument_offset];
 
                 // the arguments before may pass fewer values than this offset counts
-                for ($i = 0; $i < min($param_offset, $function_param_count); $i++) {
-                    if (!$param_offsets_known[$argument_offset]
-                        && !$function_params[$i]->is_variadic
-                        && in_array($function_params[$i]->name, $unpacked_names ?? [], true)
-                    ) {
-                        $arg_function_params[$argument_offset][$i] = $function_params[$i];
+                if (!$param_offsets_known[$argument_offset]) {
+                    foreach (array_slice($function_params, 0, $param_offset, true) as $i => $function_param) {
+                        if (!$function_param->is_variadic
+                            && in_array($function_param->name, $unpacked_names ?? [], true)
+                        ) {
+                            $arg_function_params[$argument_offset][$i] = $function_param;
+                        }
                     }
                 }
 
@@ -3943,6 +3945,9 @@ final class ArgumentsAnalyzer
 
         if ($arg->unpack) {
             // the parameter takes a value of the array
+            $input_type = $input_type
+                ? ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $input_type)
+                : null;
             $input_type = $input_type?->isSingleAtomic()
                 ? ArrayType::infer($input_type->getSingleAtomic())?->value
                 : null;
@@ -3995,6 +4000,7 @@ final class ArgumentsAnalyzer
      * @param non-empty-array<int, FunctionLikeParameter> $passed_params the parameters it may pass, by offset
      * @param array<int, Union> $out_types what the call leaves in those by reference, by offset
      * @param int|null $first_offset the offset of the parameter its first value passes, null when unknown
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getUnpackedTypeAfterCall(
         Codebase $codebase,
@@ -4003,6 +4009,8 @@ final class ArgumentsAnalyzer
         array $out_types,
         ?int $first_offset,
     ): Union {
+        $unpacked_type = ArrayAnalyzer::getUnpackedType($codebase, $unpacked_type);
+
         if (!$unpacked_type->isSingleAtomic()) {
             return $unpacked_type;
         }
@@ -4010,32 +4018,41 @@ final class ArgumentsAnalyzer
         $array_type = $unpacked_type->getSingleAtomic();
 
         // a value that may pass any of the parameters holds what it did, or what the call left in one of them
-        $widen = static function (Union $value_type) use ($codebase, $out_types): Union {
-            foreach ($out_types as $out_type) {
-                $value_type = Type::combineUnionTypes($value_type, $out_type, $codebase);
-            }
+        $any_out_type = null;
 
-            return $value_type;
-        };
+        foreach ($out_types as $out_type) {
+            $any_out_type = Type::combineUnionTypes($any_out_type, $out_type, $codebase);
+        }
 
         if ($array_type instanceof TKeyedArray) {
             $properties = [];
+            $param_offsets_by_name = [];
+            $variadic_offset = null;
+
+            foreach ($passed_params as $offset => $passed_param) {
+                if ($passed_param->is_variadic) {
+                    $variadic_offset = $offset;
+                } else {
+                    $param_offsets_by_name[$passed_param->name] = $offset;
+                }
+            }
 
             foreach ($array_type->properties as $key => $property) {
                 $param_offset = null;
 
                 if (is_string($key)) {
-                    foreach ($passed_params as $offset => $passed_param) {
-                        if ($passed_param->name === $key) {
-                            $param_offset = $offset;
-                        }
-                    }
+                    $param_offset = $param_offsets_by_name[$key] ?? $variadic_offset;
                 } elseif ($array_type->is_list && $first_offset !== null) {
                     $param_offset = $first_offset + $key;
+
+                    // the variadic parameter takes all the values left
+                    if ($variadic_offset !== null && $param_offset > $variadic_offset) {
+                        $param_offset = $variadic_offset;
+                    }
                 }
 
-                $properties[$key] = $param_offset === null || ($passed_params[$param_offset] ?? null)?->is_variadic
-                    ? $widen($property)
+                $properties[$key] = $param_offset === null
+                    ? Type::combineUnionTypes($property, $any_out_type, $codebase)
                     : ($out_types[$param_offset] ?? $property)->setPossiblyUndefined(
                         $property->possibly_undefined,
                         $property->possibly_undefined_from_try,
@@ -4047,13 +4064,16 @@ final class ArgumentsAnalyzer
                 null,
                 $array_type->fallback_params === null
                     ? null
-                    : [$array_type->fallback_params[0], $widen($array_type->fallback_params[1])],
+                    : [
+                        $array_type->fallback_params[0],
+                        Type::combineUnionTypes($array_type->fallback_params[1], $any_out_type, $codebase),
+                    ],
                 $array_type->is_list,
             );
         } elseif ($array_type instanceof TArray) {
             $array_type = $array_type->setTypeParams([
                 $array_type->type_params[0],
-                $widen($array_type->type_params[1]),
+                Type::combineUnionTypes($array_type->type_params[1], $any_out_type, $codebase),
             ]);
         }
 
