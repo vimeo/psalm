@@ -777,6 +777,23 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'toStringOfAnInterfaceImplicitlyStringableInheritsTheStringableSignature' => [
+                'code' => '<?php
+                    interface Named {
+                        public function __toString();
+                    }
+
+                    interface ExplicitlyNamed extends Stringable {
+                        public function __toString();
+                    }
+
+                    function name(Named $n): string {
+                        return $n->__toString();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'narrowerNativeReturnTypeWinsOverInheritedDocblockWithStringable' => [
                 'code' => '<?php
                     abstract class A {
@@ -871,7 +888,7 @@ final class ReturnTypeTest extends TestCase
                     }
 
                     $s = (new B())->render();',
-                'assertions' => ['$s===' => 'Stringable'],
+                'assertions' => ['$s===' => 'Stringable[impure]'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],

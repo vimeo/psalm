@@ -10477,6 +10477,17 @@ final class TypeAlgebraTest extends TestCase
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
+            'noValueIsLeftWhereTheNegationOfAnAlwaysTrueConditionHolds' => [
+                'code' => '<?php
+                    function f(int|string|null $x, bool $y): void {
+                        if (!((!is_int($x) && !$y) || (!is_int($x) && $y) || is_int($x))) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
             'truthyNullableIntContradictsItsNegationInASwitchCase' => [
                 'code' => '<?php
                     function f(?int $x): void {

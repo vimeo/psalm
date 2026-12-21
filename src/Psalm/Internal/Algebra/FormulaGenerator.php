@@ -843,7 +843,15 @@ final class FormulaGenerator
             $clauses = array_map(
                 static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
                     ? $clause
-                    : $clause->addPossibilities($receiver_id, [(string) $null => $null]),
+                    : new Clause(
+                        [...$clause->possibilities, $receiver_id => [(string) $null => $null]],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        $clause->reconcilable,
+                        $clause->generated,
+                        $clause->redefined_vars,
+                    ),
                 $clauses,
             );
         }

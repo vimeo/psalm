@@ -637,6 +637,16 @@ When `false`, Psalm will not consider issue at lower level than `errorLevel` as 
 
 When `false`, Psalm will not report `ParamNameMismatch` issues in your code anymore. This does not replace the use of individual `@no-named-arguments` to prevent external access to a library's method or to reduce the type to a `list` when using variadics
 
+#### allowInternalNamedArgumentCalls
+
+```xml
+<psalm
+  allowInternalNamedArgumentCalls="[bool]"
+>
+```
+
+When `false`, Psalm reports `NamedArgumentNotAllowed` for calls with named arguments to `@internal` functions and methods, and no longer reports `ParamNameMismatch` for them. Defaults to `true`.
+
 #### triggerErrorExits
 
 ```xml
