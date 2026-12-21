@@ -1179,6 +1179,22 @@ final class CompletionTest extends TestCase
                 implodeA|;',
             ['implodeAll'],
         ];
+        yield 'the current namespace, whose function an import hides' => [
+            '<?php
+                namespace Bar { function implodeAll(): void {} }
+                namespace Bar {
+                    use function Other\implodeAll;
+                    implodeA|; }',
+            ['\Bar\implodeAll'],
+        ];
+        yield 'the current namespace, whose sub-namespace an import hides' => [
+            '<?php
+                namespace Bar\Strings { function implodeAll(): void {} }
+                namespace Bar {
+                    use Other\Strings;
+                    Strings\implodeA|; }',
+            ['\Bar\Strings\implodeAll'],
+        ];
         yield 'the uses of the second namespace of the file' => [
             '<?php
                 namespace App\Utils { function implodeAll(): void {} }

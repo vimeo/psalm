@@ -3296,8 +3296,20 @@ final class Codebase
             $in_namespace_map = false;
             foreach ($namespace_map as $namespace_name => $namespace_alias) {
                 if (str_starts_with($function_lowercase, $namespace_name . '\\')) {
-                    $function_name = ($namespace_alias === '' ? '' : $namespace_alias . '\\')
-                        . substr($function_name, strlen($namespace_name) + 1);
+                    $relative_name = substr($function_name, strlen($namespace_name) + 1);
+
+                    if ($namespace_alias === '') {
+                        $first_part = strtolower(explode('\\', $relative_name)[0]);
+
+                        // an import takes the name from the current namespace
+                        if (isset(
+                            (str_contains($relative_name, '\\') ? $aliases->uses : $aliases->functions)[$first_part],
+                        )) {
+                            break;
+                        }
+                    }
+
+                    $function_name = ($namespace_alias === '' ? '' : $namespace_alias . '\\') . $relative_name;
                     $in_namespace_map = true;
                     break;
                 }
