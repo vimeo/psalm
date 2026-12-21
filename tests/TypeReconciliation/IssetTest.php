@@ -25,7 +25,7 @@ final class IssetTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
-    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteOnce(): void
+    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteAsWithoutIsset(): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -54,7 +54,10 @@ final class IssetTest extends TestCase
         }
 
         self::assertSame(
-            ['10: Cannot access array value on mixed variable $args[\'data\'][$id]'],
+            [
+                '10: Cannot access array value on mixed variable $args[\'data\'][$id]',
+                '10: Cannot access array value on mixed variable $args[\'data\'][$id][\'value\']',
+            ],
             $issues,
         );
     }
@@ -1377,6 +1380,17 @@ final class IssetTest extends TestCase
 
                         public function offsetOfAProperty(): string {
                             return is_string($this->p["k"] ?? null) ? $this->p["k"] : "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'notIssetOfANestedOffsetKeepsAnItemThatMayBeMixed' => [
+                'code' => '<?php
+                    function f(array $args, string $id): void {
+                        $args = array_merge(["data" => []], $args);
+                        if (!isset($args["data"][$id]["value"])) {
+                            echo is_array($args["data"][$id]) ? "array" : "other";
                         }
                     }',
                 'assertions' => [],
@@ -5932,6 +5946,16 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16',
+            ],
+            'notIssetOfANestedOffsetKeepsTheInvalidAlternativeOfItsArray' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: int}}|int $a */
+                    function f($a): void {
+                        if (!isset($a["x"]["y"])) {
+                            echo count($a["x"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
             ],
             'issetOfAKeyWithAQuoteThatAShapeAlwaysHasIsRedundant' => [
                 'code' => <<<'PHP'
