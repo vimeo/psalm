@@ -17,6 +17,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
@@ -25,10 +26,12 @@ use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -39,6 +42,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 
 use function array_map;
@@ -870,6 +874,58 @@ final class AlgebraTest extends TestCase
                 ['$a' => [(new IsType(new TInt()))->getNegation()], '$b' => [new IsIsset()]],
             ],
             ['$a is int', '$b is isset'],
+        ];
+
+        yield 'null removes what null is not' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                [
+                    '$a' => [
+                        new Truthy(),
+                        new NonEmpty(),
+                        new IsIsset(),
+                        new IsEqualIsset(),
+                        new IsType(new TInt()),
+                        new IsType(new TNamedObject('Foo')),
+                    ],
+                    '$b' => [new Truthy()],
+                ],
+            ],
+            ['$a is null', '$b'],
+        ];
+
+        yield 'null keeps what null may be' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new Falsy(), new IsNotType(new TInt())], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '((!$a) || ($a is not int)) || ($b)'],
+        ];
+
+        yield 'not set removes what null is not' => [
+            [
+                ['$a' => [new IsNotIsset()]],
+                ['$a' => [new Truthy(), new IsNotType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['$a is not isset', '$b'],
+        ];
+
+        foreach ([new Truthy(), new NonEmpty(), new IsIsset(), new IsEqualIsset()] as $assertion) {
+            yield $assertion . ' removes null and not set' => [
+                [
+                    ['$a' => [$assertion]],
+                    ['$a' => [new IsType(new TNull()), new IsNotIsset()], '$b' => [new Falsy()]],
+                ],
+                [self::clauseStrings([self::clause(['$a' => [$assertion]], 1)])[0], '!$b'],
+            ];
+        }
+
+        yield 'falsy keeps null' => [
+            [
+                ['$a' => [new Falsy()]],
+                ['$a' => [new IsType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['!$a', '($a is null) || ($b)'],
         ];
 
         yield 'identical removes its negation' => [
