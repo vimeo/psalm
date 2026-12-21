@@ -71,9 +71,9 @@ final class MissingTypeArgumentsChecker extends TypeVisitor
             IssueBuffer::maybeAdd(
                 new MissingTypeArguments(
                     'The type of ' . $subject . ' names ' . $storage->name . ' without its type arguments '
-                        . implode(', ', $template_names) . ': write them in the docblock, or '
+                        . implode(', ', $template_names) . ': write them in the docblock, or use '
                         . $storage->name . '<' . implode(', ', array_fill(0, $required_param_count, '*')) . '>'
-                        . ' if they can be anything',
+                        . ' to leave the type arguments unspecified',
                     $code_location,
                 ),
                 $suppressed_issues,

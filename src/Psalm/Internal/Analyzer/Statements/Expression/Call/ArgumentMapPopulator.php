@@ -120,7 +120,7 @@ final class ArgumentMapPopulator
 
         $argument_start_position = $opening_paren_position + 1;
         $argument_number = 0;
-        while (!empty($commas)) {
+        while ($commas !== []) {
             $comma = reset($commas);
             array_shift($commas);
 

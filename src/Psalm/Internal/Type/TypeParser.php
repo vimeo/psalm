@@ -986,9 +986,7 @@ final class TypeParser
             );
         }
 
-        if (in_array($generic_type, ['Closure', '\\Closure', 'pure-Closure', 'impure-Closure'], true)
-            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable', 'callable-object'], true)
-        ) {
+        if (isset(ParseTreeCreator::CALLABLE_KEYWORDS[$generic_type])) {
             // `Closure[purity]` / `callable[purity]` without a parameter list
             if ($parse_tree->children !== [] || count($purity_trees) !== 1) {
                 throw new TypeParseTreeException(
@@ -2079,10 +2077,7 @@ final class TypeParser
             return false;
         }
 
-        $visitor = new ContainsUnresolvedReferenceVisitor();
-        $visitor->traverseArray([$array, $shape]);
-
-        return !$visitor->matches();
+        return !(new ContainsUnresolvedReferenceVisitor())->isInAny([$array, $shape]);
     }
 
     /**

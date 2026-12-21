@@ -9,7 +9,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\MutableTypeVisitor;
-use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
@@ -34,19 +33,19 @@ final class FromDocblockSetter extends MutableTypeVisitor
      */
     public static function markResources(Union $type): Union
     {
-        $mutable_type = $type->getBuilder();
-        (new self(true, TResource::class))->traverse($mutable_type);
+        (new self(true, TResource::class))->traverse($type);
 
-        return $mutable_type->freeze();
+        return $type;
     }
 
     /**
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {
-        if (!$type instanceof Atomic && !$type instanceof Union && !$type instanceof MutableUnion) {
+        if (!$type instanceof Atomic && !$type instanceof Union) {
             return null;
         }
         if ($this->only_atomic_class !== null && !$type instanceof $this->only_atomic_class) {
@@ -55,9 +54,7 @@ final class FromDocblockSetter extends MutableTypeVisitor
         if ($type->from_docblock === $this->from_docblock) {
             return null;
         }
-        if ($type instanceof MutableUnion) {
-            $type->from_docblock = true;
-        } elseif ($type instanceof Union) {
+        if ($type instanceof Union) {
             $type = $type->setProperties(['from_docblock' => $this->from_docblock]);
         } else {
             $type = $type->setFromDocblock($this->from_docblock);

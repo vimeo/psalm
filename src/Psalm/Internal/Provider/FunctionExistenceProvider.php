@@ -49,14 +49,11 @@ final class FunctionExistenceProvider
     }
 
     /**
-     * @param lowercase-string $function_id
      * @param Closure(FunctionExistenceProviderEvent): ?bool $c
      */
     public function registerClosure(string $function_id, Closure $c): void
     {
-        self::$handlers[$function_id][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'FunctionExistence')
-            : $c;
+        self::$handlers[strtolower($function_id)][] = Perf\Collector::wrap($c, 'FunctionExistence');
     }
 
     /**

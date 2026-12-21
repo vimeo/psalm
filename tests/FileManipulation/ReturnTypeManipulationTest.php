@@ -346,6 +346,72 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'fixInvalidReturnTypeDeclaredAsAnIntersectionOrNull82' => [
+                'input' => '<?php
+                    function foo(): (Countable&Traversable)|null {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'removeInvalidReturnTypeAfterAComment70' => [
+                'input' => '<?php
+                    function foo() /* cool : beans */ : int {
+                        return rand(0, 1) ? "hello" : 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return int|string
+                     *
+                     * @psalm-return \'hello\'|5
+                     */
+                    function foo() /* cool : beans */  {
+                        return rand(0, 1) ? "hello" : 5;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'removeInvalidReturnTypeAfterACommentWithAParenthesis74' => [
+                'input' => '<?php
+                    function foo(
+                        string $s // the name (or the id)
+                    ): int {
+                        return rand(0, 1) ? $s : 5;
+                    }
+
+                    function bar(/* the (old) name */): int {
+                        return rand(0, 1) ? "hello" : 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return int|string
+                     *
+                     * @psalm-return 5|string
+                     */
+                    function foo(
+                        string $s // the name (or the id)
+                    ) {
+                        return rand(0, 1) ? $s : 5;
+                    }
+
+                    /**
+                     * @return int|string
+                     *
+                     * @psalm-return \'hello\'|5
+                     */
+                    function bar(/* the (old) name */) {
+                        return rand(0, 1) ? "hello" : 5;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
             'fixMismatchingDocblockReturnType70' => [
                 'input' => '<?php
                     /**

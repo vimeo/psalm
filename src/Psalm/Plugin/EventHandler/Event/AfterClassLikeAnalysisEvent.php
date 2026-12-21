@@ -17,8 +17,6 @@ use Psalm\Storage\ClassLikeStorage;
 final class AfterClassLikeAnalysisEvent
 {
     /**
-     * Called after a statement has been checked
-     *
      * @param FileManipulation[]   $file_replacements
      * @internal
      * @psalm-mutation-free

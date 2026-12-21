@@ -333,6 +333,12 @@ final class TaintFlowResolution
      */
     private array $sink_taints = [];
 
+    /** The taints of user input (Codebase::getInputTaints()) */
+    private readonly int $input_taints;
+
+    /** The taints of user input with their shadows (see TaintShadows) */
+    private readonly int $input_taints_and_shadows;
+
     /** @var array<string, int> */
     private array $path_type_ids = [];
 
@@ -670,6 +676,14 @@ final class TaintFlowResolution
      */
     private array $flows = [];
 
+    /**
+     * The sinks of entries to apply to the calls entering them (see addEntrySink()), in order: list of [entry, sink id,
+     * state, caller link, kept taints to replay for the calls standing for others, for every call, added taints]
+     *
+     * @var list<array{int, string, int, int, int, int, int}>
+     */
+    private array $sink_replays = [];
+
     /** @var list<int> */
     private array $queue = [];
 
@@ -711,6 +725,14 @@ final class TaintFlowResolution
      * @var array<int, string>
      */
     private array $entry_functions = [];
+
+    /**
+     * Specialized call entry, not a filter of one => true if the function-like whose body it enters is impure (see
+     * $impure_functions)
+     *
+     * @var array<int, true>
+     */
+    private array $impure_entries = [];
 
     /**
      * Entry => what it is: ENTRY_CALL or ENTRY_CONVERGENCE
@@ -1169,6 +1191,9 @@ final class TaintFlowResolution
         foreach ($sinks as $id => $row) {
             $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
         }
+
+        $this->input_taints = $codebase->getInputTaints();
+        $this->input_taints_and_shadows = $this->input_taints | TaintShadows::of($this->input_taints);
     }
 
     public function resolve(Progress $progress): void
@@ -2860,7 +2885,7 @@ final class TaintFlowResolution
             }
 
             if (($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id))
-                && isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])
+                && isset($this->impure_entries[$this->entry_bases[$context]])
             ) {
                 // What the call of an impure function-like leaves in a property or a global variable, the call
                 // making it may read, as the property of an object it made: the flow goes on from it in the context
@@ -2987,7 +3012,7 @@ final class TaintFlowResolution
                 $this->state_added[$state],
             );
 
-            if (isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])) {
+            if (isset($this->impure_entries[$this->entry_bases[$context]])) {
                 // what one call gives an impure function-like, another call may return: the flow also leaves
                 // through all its call sites (see reachCallSites())
                 $this->leaveCalls($state, $id, self::LEAVE_THROUGH_CALL_SITES);
@@ -3011,7 +3036,8 @@ final class TaintFlowResolution
         $kept = $this->state_kept[$state];
         $added = $this->state_added[$state];
 
-        $input_taints = $this->codebase->getInputTaints();
+        $input_taints = $this->input_taints;
+        $not_input_added = ~($this->input_taints_and_shadows | TaintKind::ENCODED_INPUT);
 
         $destinations = $this->walk_edges[$from_id];
 
@@ -3025,7 +3051,7 @@ final class TaintFlowResolution
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
             if ((($kept | $added) & $input_taints) === 0) {
-                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
+                $path_added &= $not_input_added;
             }
 
             $next_kept = $kept;
@@ -3566,7 +3592,7 @@ final class TaintFlowResolution
     private function getLeavingContext(int $context): int
     {
         return $this->isOutsideOfCalls($context)
-            || isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])
+            || isset($this->impure_entries[$this->entry_bases[$context]])
             ? -1
             : $context;
     }
@@ -3675,7 +3701,12 @@ final class TaintFlowResolution
         $this->entry_roots[$entry] = count($this->state_nodes);
 
         if ($kind === self::ENTRY_CALL) {
-            $this->entry_functions[$entry] = DataFlowNode::getFunctionLikeOfArgument($id) ?? $id;
+            $function_id = DataFlowNode::getFunctionLikeOfArgument($id) ?? $id;
+            $this->entry_functions[$entry] = $function_id;
+
+            if (isset($this->impure_functions[DataFlowNode::getMethodOfBody($function_id)])) {
+                $this->impure_entries[$entry] = true;
+            }
         }
 
         $this->reach(
@@ -3940,7 +3971,6 @@ final class TaintFlowResolution
      */
     private function getCallerStates(int $entry): array
     {
-        /** @var array<int, int> $states */
         $states = unpack('V*', $this->entry_caller_states[$entry]);
 
         return $states;
@@ -4809,8 +4839,7 @@ final class TaintFlowResolution
      */
     private function getTaintsAddedTo(int $taints, int $added): int
     {
-        $input_taints = $this->codebase->getInputTaints();
-        $input_taints |= TaintShadows::of($input_taints);
+        $input_taints = $this->input_taints_and_shadows;
 
         // a walk decoding hexadecimal digits adds ENCODED_INPUT with what they decode to
         if (($taints & $added & TaintKind::ENCODED_INPUT) !== 0) {
@@ -4916,20 +4945,35 @@ final class TaintFlowResolution
             $this->entry_unshared_sinks[$entry][$sink_key] = true;
         }
 
-        // in the order of the calls, as the first to report a finding decides its trace
-        foreach ($this->getCallerStates($entry) as $caller) {
-            $taints = $shared_kept === 0
-                ? 0
-                : ($this->state_keys[$caller] >> 32 === 0
-                    && ($this->state_added[$caller] & ~($this->entry_sink_caller_taints[$entry][$caller] ?? 0)) !== 0
-                    ? $this->getSinkCallerTaints($entry, $caller)
-                    : $this->entry_sink_callers[$entry][$caller] ?? 0);
-            $caller_kept = ($shared_kept & $taints) | $unshared_kept;
+        // Breadth first: an entry records the sink with the calls of the first flow reaching it (see getLink()), and
+        // depth first, those would be a path through most of the entries of functions calling each other.
+        $this->sink_replays[] = [$entry, $sink_id, $state, $link, $shared_kept, $unshared_kept, $new_added];
 
-            if ($caller_kept !== 0 || $new_added !== 0) {
-                $this->addSinkThroughCaller($entry, $sink_id, $state, $link, $caller_kept, $new_added, $caller);
+        if (count($this->sink_replays) > 1) {
+            return;
+        }
+
+        for ($i = 0; isset($this->sink_replays[$i]); $i++) {
+            [$entry, $sink_id, $state, $link, $shared_kept, $unshared_kept, $new_added] = $this->sink_replays[$i];
+
+            // in the order of the calls, as the first to report a finding decides its trace
+            foreach ($this->getCallerStates($entry) as $caller) {
+                $taints = $shared_kept === 0
+                    ? 0
+                    : ($this->state_keys[$caller] >> 32 === 0
+                        && ($this->state_added[$caller]
+                            & ~($this->entry_sink_caller_taints[$entry][$caller] ?? 0)) !== 0
+                        ? $this->getSinkCallerTaints($entry, $caller)
+                        : $this->entry_sink_callers[$entry][$caller] ?? 0);
+                $caller_kept = ($shared_kept & $taints) | $unshared_kept;
+
+                if ($caller_kept !== 0 || $new_added !== 0) {
+                    $this->addSinkThroughCaller($entry, $sink_id, $state, $link, $caller_kept, $new_added, $caller);
+                }
             }
         }
+
+        $this->sink_replays = [];
     }
 
     /**
@@ -5064,7 +5108,7 @@ final class TaintFlowResolution
         $new_context = false;
 
         // the flows of the walk of an impure function-like go on in the context of each call (see leaveCalls())
-        if (isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$convergence]] ?? ''])) {
+        if (isset($this->impure_entries[$this->entry_bases[$convergence]])) {
             $caller_context = $this->getLeavingContext((($this->state_keys[$caller] >> 32) - 1));
             $new_context = !isset($this->entry_caller_contexts[$convergence][$caller_context]);
 
@@ -5144,7 +5188,6 @@ final class TaintFlowResolution
 
         // so do the flows of its walk entering other convergences
         if ($this->entry_taint_dependents[$convergence] !== '') {
-            /** @var array<int, int> $dependents */
             $dependents = unpack('V*', $this->entry_taint_dependents[$convergence]);
 
             for ($i = 1, $count = count($dependents); $i < $count; $i += 2) {
@@ -5369,7 +5412,6 @@ final class TaintFlowResolution
                         $taint,
                         $predecessor,
                         $path_type === -1 ? [] : [$this->path_types[$path_type]],
-                        null,
                     );
             }
 
@@ -6044,7 +6086,6 @@ final class TaintFlowResolution
     private function findTaintCaller(int $entry, int $taint, int $time): ?int
     {
         // each taint of an entry is given by one of them
-        /** @var array<int, int> $taint_callers */
         $taint_callers = unpack('q*', $this->entry_taint_callers[$entry]);
 
         for ($i = 1, $count = count($taint_callers); $i < $count; $i += 3) {
