@@ -142,9 +142,6 @@ final class FilterUtils
         INPUT_ENV => '$_ENV',
     ];
 
-    /** @var array<int, array<int, array{flags: list<int>, options: array<string, Union>}>> by analysed PHP version */
-    private static array $filters = [];
-
     /**
      * @psalm-mutation-free
      */
@@ -2082,12 +2079,6 @@ final class FilterUtils
 
     /** @return array<int, array{flags: list<int>, options: array<string, Union>}> */
     public static function getFilters(Codebase $codebase): array
-    {
-        return self::$filters[$codebase->analysis_php_version_id] ??= self::buildFilters($codebase);
-    }
-
-    /** @return array<int, array{flags: list<int>, options: array<string, Union>}> */
-    private static function buildFilters(Codebase $codebase): array
     {
         $general_filter_flags = array(
             FILTER_REQUIRE_SCALAR,
