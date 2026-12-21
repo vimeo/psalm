@@ -110,7 +110,7 @@ final class TaintStore
 
         $key = null;
         if ($flow->store_key !== null) {
-            $key = self::getParamOffset($storage, $flow->store_key);
+            $key = $storage->getParamOffset($flow->store_key);
             if ($key === null) {
                 return;
             }
@@ -120,7 +120,7 @@ final class TaintStore
             // `Store::$data[$key] -> $callback()`: what the callables given to the parameter are called with
             $callable_param = null;
             if ($flow->callable_param !== null) {
-                $callable_param = self::getParamOffset($storage, $flow->callable_param);
+                $callable_param = $storage->getParamOffset($flow->callable_param);
                 if ($callable_param === null) {
                     return;
                 }
@@ -143,7 +143,7 @@ final class TaintStore
         foreach ($flow->sources as $source_param) {
             // what the callables given to the parameter return
             $is_callable = str_ends_with($source_param, '()');
-            $offset = self::getParamOffset($storage, $is_callable ? substr($source_param, 0, -2) : $source_param);
+            $offset = $storage->getParamOffset($is_callable ? substr($source_param, 0, -2) : $source_param);
             if ($offset === null) {
                 continue;
             }
@@ -595,12 +595,7 @@ final class TaintStore
 
             $offset = $index;
             if ($arg->name !== null) {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === $arg->name->name) {
-                        $offset = $i;
-                    }
-                }
+                $offset = $storage->getParamOffset($arg->name->name);
 
                 if ($offset === null) {
                     return null;
@@ -613,20 +608,6 @@ final class TaintStore
         }
 
         return $by_param;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public static function getParamOffset(FunctionLikeStorage $storage, string $param_name): ?int
-    {
-        foreach ($storage->params as $i => $param_storage) {
-            if ($param_storage->name === $param_name) {
-                return $i;
-            }
-        }
-
-        return null;
     }
 
     /**

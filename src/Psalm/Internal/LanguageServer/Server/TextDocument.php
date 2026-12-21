@@ -78,8 +78,7 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->removeTemporaryFileChanges($file_path);
-        $this->codebase->file_provider->openFile($file_path);
-        $this->codebase->file_provider->setOpenContents($file_path, $textDocument->text);
+        $this->codebase->file_provider->openFile($file_path, $textDocument->text);
 
         $this->server->queueOpenFileAnalysis($file_path, $textDocument->uri, $textDocument->version);
     }
@@ -168,6 +167,24 @@ final class TextDocument
     }
 
     /**
+     * The path of the file that a request is about, null if the request gets no answer: its setting is off, or the
+     * document is not a file of the project
+     */
+    private function getRequestedFile(TextDocumentIdentifier $textDocument, string $method, ?bool $provided): ?string
+    {
+        if (!$provided || !LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
+        $this->server->logDebug('textDocument/' . $method);
+
+        $file_path = $this->server->uriToPath($textDocument->uri);
+
+        //This currently doesnt work right with out of project files
+        return $this->codebase->config->isInProjectDirs($file_path) ? $file_path : null;
+    }
+
+    /**
      * The goto definition request is sent from the client to the server to resolve the definition location of a symbol
      * at a given text document position.
      *
@@ -176,22 +193,12 @@ final class TextDocument
      */
     public function definition(TextDocumentIdentifier $textDocument, Position $position): ?Location
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideDefinition) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/definition',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'definition',
+            $this->server->client->clientConfiguration->provideDefinition,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -217,10 +224,7 @@ final class TextDocument
 
         return new Location(
             $this->server->pathToUri($code_location->file_path),
-            new Range(
-                new Position($code_location->getLineNumber() - 1, $code_location->getColumn() - 1),
-                new Position($code_location->getEndLineNumber() - 1, $code_location->getEndColumn() - 1),
-            ),
+            self::getRange($code_location),
         );
     }
 
@@ -233,22 +237,12 @@ final class TextDocument
      */
     public function hover(TextDocumentIdentifier $textDocument, Position $position): ?Hover
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideHover) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/hover',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'hover',
+            $this->server->client->clientConfiguration->provideHover,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -294,22 +288,12 @@ final class TextDocument
      */
     public function completion(TextDocumentIdentifier $textDocument, Position $position): ?CompletionList
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideCompletion) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/completion',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'completion',
+            $this->server->client->clientConfiguration->provideCompletion,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -362,22 +346,12 @@ final class TextDocument
      */
     public function signatureHelp(TextDocumentIdentifier $textDocument, Position $position): ?SignatureHelp
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideSignatureHelp) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/signatureHelp',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'signatureHelp',
+            $this->server->client->clientConfiguration->provideSignatureHelp,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -441,21 +415,12 @@ final class TextDocument
      */
     public function documentSymbol(TextDocumentIdentifier $textDocument): ?array
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideDocumentSymbols) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/documentSymbol',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'documentSymbol',
+            $this->server->client->clientConfiguration->provideDocumentSymbols,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -691,22 +656,12 @@ final class TextDocument
      */
     public function codeAction(TextDocumentIdentifier $textDocument, CodeActionContext $context): ?array
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideCodeActions) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/codeAction',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'codeAction',
+            $this->server->client->clientConfiguration->provideCodeActions,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //Don't report code actions for files we arent watching
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 

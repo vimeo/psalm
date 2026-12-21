@@ -737,7 +737,9 @@ final class EventDispatcher
         $added_taints = 0;
         foreach ($this->add_call_taints_checks as $handler) {
             try {
-                $added_taints |= $handler::addCallTaints($event);
+                $added_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'addCallTaints'], $event, $handler, 'AddCallTaints')
+                    : $handler::addCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AddCallTaintsInterface::class, $handler);
                 throw $e;
@@ -747,7 +749,9 @@ final class EventDispatcher
         $removed_taints = 0;
         foreach ($this->remove_call_taints_checks as $handler) {
             try {
-                $removed_taints |= $handler::removeCallTaints($event);
+                $removed_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'removeCallTaints'], $event, $handler, 'RemoveCallTaints')
+                    : $handler::removeCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, RemoveCallTaintsInterface::class, $handler);
                 throw $e;

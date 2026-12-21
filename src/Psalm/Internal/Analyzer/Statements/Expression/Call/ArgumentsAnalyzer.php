@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
@@ -28,7 +29,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
@@ -3186,23 +3186,13 @@ final class ArgumentsAnalyzer
 
         if (count($function_params) > count($args) && !$has_packed_var) {
             for ($i = count($args), $iMax = count($function_params); $i < $iMax; $i++) {
-                if ($function_params[$i]->default_type
-                    && $function_params[$i]->type
-                    && $function_params[$i]->type->hasTemplate()
-                ) {
-                    if ($function_params[$i]->default_type instanceof Union) {
-                        $default_type = $function_params[$i]->default_type;
-                    } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $function_params[$i]->default_type,
-                            $statements_analyzer,
-                        );
+                if ($function_params[$i]->type?->hasTemplate()) {
+                    $default_type = $function_params[$i]->resolveDefaultType(
+                        $codebase->classlikes,
+                        $statements_analyzer,
+                    );
 
-                        $default_type = new Union([$default_type_atomic]);
-                    }
-
-                    if ($default_type->hasLiteralValue()) {
+                    if ($default_type?->hasLiteralValue()) {
                         ArgumentAnalyzer::checkArgumentMatches(
                             $statements_analyzer,
                             $cased_method_id,
@@ -4232,8 +4222,9 @@ final class ArgumentsAnalyzer
                 && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
             ) {
-                $out_node = self::getByRefParamOutNode(
-                    $codebase,
+                $out_nodes = self::getByRefParamOutNodes(
+                    $statements_analyzer,
+                    $arg->value,
                     $cased_method_id ?? $method_id,
                     $method_identifier,
                     $function_storage,
@@ -4242,15 +4233,17 @@ final class ArgumentsAnalyzer
                     $specialize_taint ? $call_location : null,
                 );
 
-                $graph->addNode($out_node);
+                foreach ($out_nodes as $out_node) {
+                    $graph->addNode($out_node);
+                }
 
                 // the value passed may still be there after a call of a function-like whose body isn't
                 // analyzed: one without a body, or out of the project files
                 $out_type_holds_value = self::hasAnalyzedBody($codebase, $method_identifier, $function_storage);
 
                 $by_ref_out_type = $out_type_holds_value
-                    ? $by_ref_out_type->setParentNodes([$out_node->id => $out_node])
-                    : $by_ref_out_type->addParentNodes([$out_node->id => $out_node]);
+                    ? $by_ref_out_type->setParentNodes($out_nodes)
+                    : $by_ref_out_type->addParentNodes($out_nodes);
             }
 
             // a builtin filling this parameter with data given to other ones (preg_match(), ...)
@@ -4640,33 +4633,73 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The node of what the function-like called leaves in a by-reference parameter: that of the
-     * method in the class it appears in, specialized to the call like its arguments and return.
+     * The nodes of what the function-like called leaves in a by-reference parameter: that of the
+     * method in the class it appears in, specialized to the call like its arguments and return, or
+     * that of its body analyzed for the class of the object (see InheritedMethodTaints). The overrides
+     * the call may run instead leave theirs to the former (see
+     * FunctionLikeAnalyzer::taintOverriddenByRefParamsOut()).
      *
-     * @psalm-capabilities read-props
+     * @return non-empty-array<string, DataFlowNode>
      */
-    private static function getByRefParamOutNode(
-        Codebase $codebase,
+    private static function getByRefParamOutNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
         string $cased_function_id,
         ?MethodIdentifier $method_id,
         FunctionLikeStorage $storage,
         FunctionLikeParameter $param,
         int $argument_offset,
         ?CodeLocation $specialization_location,
-    ): DataFlowNode {
+    ): array {
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = null;
+        $is_final = false;
+
         if ($method_id !== null) {
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
             $cased_function_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
-            $storage = $codebase->methods->getStorage(
-                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
-            );
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+            $is_final = $storage->final;
         }
 
-        return DataFlowNode::getForMethodArgumentOut(
+        $get_out_node = static fn(): DataFlowNode => DataFlowNode::getForMethodArgumentOut(
             $cased_function_id,
             DataFlowNode::getParameterOffset($storage, $param, $argument_offset),
             $storage,
             $specialization_location,
         );
+        $out_node = $get_out_node();
+
+        if ($method_id === null || $declaring_method_id === null) {
+            return [$out_node->id => $out_node];
+        }
+
+        // like the argument (see ArgumentAnalyzer::processTaintedness())
+        /** @var string|null $body_class set by StaticCallAnalyzer */
+        $body_class = $expr->getAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE);
+        $body_suffix = $body_class === null
+            ? null
+            : InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id);
+        $body_suffix ??= InheritedMethodTaints::getBodySuffix(
+            $statements_analyzer,
+            $method_id->fq_class_name,
+            $declaring_method_id,
+        );
+
+        if ($body_suffix === null) {
+            return [$out_node->id => $out_node];
+        }
+
+        $body_out_node = InheritedMethodTaints::withMethodSuffix($declaring_method_id, $body_suffix, $get_out_node);
+
+        if ($is_final
+            || $expr->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true
+            || $codebase->classlike_storage_provider->get($method_id->fq_class_name)->final
+        ) {
+            return [$body_out_node->id => $body_out_node];
+        }
+
+        return [$body_out_node->id => $body_out_node, $out_node->id => $out_node];
     }
 
     /**
@@ -5429,23 +5462,11 @@ final class ArgumentsAnalyzer
                     continue;
                 }
 
-                if ($param->type
-                    && $param->default_type
-                    && !$param->is_variadic
-                    && $template_result
-                ) {
-                    if ($param->default_type instanceof Union) {
-                        $default_type = $param->default_type;
-                    } else {
-                        $default_type_atomic = ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $param->default_type,
-                            $statements_analyzer,
-                        );
+                $default_type = $param->type && !$param->is_variadic && $template_result
+                    ? $param->resolveDefaultType($codebase->classlikes, $statements_analyzer)
+                    : null;
 
-                        $default_type = new Union([$default_type_atomic]);
-                    }
-
+                if ($param->type && $default_type && $template_result) {
                     // a default that is one of the own atomic types of the parameter (`null` for `T|null`) says
                     // nothing about a template that an argument bound already, and that has no default of its own
                     // to fall back to
