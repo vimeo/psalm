@@ -190,12 +190,7 @@ final class DatabaseTaints
             }
 
             if (str_starts_with($word, '$')) {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === substr($word, 1)) {
-                        $offset = $i;
-                    }
-                }
+                $offset = $storage->getParamOffset(substr($word, 1));
 
                 if ($offset === null) {
                     return '@psalm-database-' . $kind . ' names ' . $word . ', which is not a parameter';
