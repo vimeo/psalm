@@ -12,7 +12,6 @@ use Psalm\Internal\Composer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_filter;
-use function array_keys;
 use function array_merge;
 use function array_sum;
 use function array_unique;
@@ -28,9 +27,9 @@ use function is_array;
 use function is_dir;
 use function is_string;
 use function json_decode;
-use function ksort;
 use function ltrim;
 use function max;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function sort;
@@ -143,31 +142,22 @@ final class Creator
             $issues_at_level[$issue_level][$issue_type] += 100 / $counted_types;
         }
 
-        foreach ($issues_at_level as $level => $issues) {
-            ksort($issues);
+        $max_level = 0;
 
-            // remove any issues where < 0.1% of expressions are affected
+        foreach ($issues_at_level as $level => $issues) {
+            // ignore any issues where < 0.1% of expressions are affected
             $filtered_issues = array_filter(
                 $issues,
                 static fn($amount): bool => $amount > 0.1,
             );
 
             if (array_sum($filtered_issues) > 0.5) {
-                $issues_at_level[$level] = $filtered_issues;
-            } else {
-                unset($issues_at_level[$level]);
+                $max_level = max($max_level, $level);
             }
         }
 
-        if (!$issues_at_level) {
-            return 1;
-        }
-
-        if (count($issues_at_level) === 1) {
-            return array_keys($issues_at_level)[0] + 1;
-        }
-
-        return max(...array_keys($issues_at_level)) + 1;
+        // 8 is the most lenient level, although an issue can have it as its error level
+        return min($max_level + 1, 8);
     }
 
     /**
