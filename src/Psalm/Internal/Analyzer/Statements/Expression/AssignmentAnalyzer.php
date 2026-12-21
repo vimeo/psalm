@@ -1130,8 +1130,8 @@ final class AssignmentAnalyzer
 
     /**
      * Another object may be the one whose property is assigned (`$other` may be `$this`): a clause about its property
-     * holds afterwards only if it holds for the assigned value too, which filterClauses() keeps. Their types are left
-     * as they are.
+     * holds afterwards only if it holds for the assigned value too, which filterClauses() keeps. Their types get the
+     * assigned one in InstancePropertyAssignmentAnalyzer.
      */
     private static function removeClausesOfPossibleAliases(
         Context $context,
@@ -1142,9 +1142,7 @@ final class AssignmentAnalyzer
     ): void {
         $suffix = '->' . $property_name;
         $alias_ids = [];
-
-        $codebase = $statements_analyzer->codebase;
-        $assigned_object_type = $context->vars_in_scope[substr($assigned_var_id, 0, -strlen($suffix))] ?? null;
+        $assigned_object_id = substr($assigned_var_id, 0, -strlen($suffix));
 
         foreach ($context->clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $_) {
@@ -1152,17 +1150,13 @@ final class AssignmentAnalyzer
                     continue;
                 }
 
-                $object_type = $context->vars_in_scope[substr($var_id, 0, -strlen($suffix))] ?? null;
-
                 // an object that can't be the assigned one has its own property
-                if ($object_type !== null
-                    && $assigned_object_type !== null
-                    && !UnionTypeComparator::canExpressionTypesBeIdentical(
-                        $codebase,
-                        $object_type,
-                        $assigned_object_type,
-                    )
-                ) {
+                if (!InstancePropertyAssignmentAnalyzer::mayBeTheSameObject(
+                    $statements_analyzer->codebase,
+                    $context,
+                    substr($var_id, 0, -strlen($suffix)),
+                    $assigned_object_id,
+                )) {
                     continue;
                 }
 

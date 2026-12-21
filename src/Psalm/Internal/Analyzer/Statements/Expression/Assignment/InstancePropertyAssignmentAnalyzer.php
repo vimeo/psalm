@@ -95,7 +95,11 @@ use function count;
 use function explode;
 use function implode;
 use function str_ends_with;
+use function str_starts_with;
+use function strlen;
+use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -231,6 +235,18 @@ final class InstancePropertyAssignmentAnalyzer
             if ($assigned_var_id !== null) {
                 $context->forgetNarrowedShapeProperty($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id);
+
+                if ($stmt->name instanceof PhpParser\Node\Identifier) {
+                    self::addAssignedTypeToPossibleAliases(
+                        $statements_analyzer,
+                        $context,
+                        $assigned_var_id,
+                        $stmt->name->name,
+                        $assignment_value,
+                        $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                        $direct_assignment,
+                    );
+                }
             }
         }
 
@@ -707,6 +723,127 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Another object may be the one whose property is assigned (`$other` may be `$this`): its property holds what it
+     * held or the assigned value, and nothing is known any more of what is under it
+     *
+     * @param bool $assigns_property false when only an item of the property is written
+     */
+    private static function addAssignedTypeToPossibleAliases(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $assigned_var_id,
+        string $property_name,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assigned_type,
+        bool $assigns_property,
+    ): void {
+        $suffix = '->' . $property_name;
+        $suffix_length = strlen($suffix);
+        $assigned_object_id = substr($assigned_var_id, 0, -$suffix_length);
+        $alias_ids = [];
+
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            $position = strpos($var_id, $suffix);
+
+            while ($position !== false) {
+                $end = $position + $suffix_length;
+
+                if (($var_id[$end] ?? '[') === '[' || $var_id[$end] === '-') {
+                    $alias_ids[substr($var_id, 0, $end)] = substr($var_id, 0, $position);
+                }
+
+                $position = strpos($var_id, $suffix, $end);
+            }
+        }
+
+        unset($alias_ids[$assigned_var_id]);
+
+        if ($alias_ids === []) {
+            return;
+        }
+
+        // `$b->p = $a->p` leaves `$a->p` as it is, even when both are the same object
+        $value_id = $assignment_value === null
+            ? null
+            : ExpressionIdentifier::getExtendedVarId($assignment_value, $context->self, $statements_analyzer);
+
+        foreach ($alias_ids as $alias_id => $object_id) {
+            if ($alias_id === $value_id
+                // an object is taken not to hold itself (`$a->next->next = null` leaves `$a->next` as it is)
+                || str_starts_with($assigned_object_id, $object_id . '->')
+                || str_starts_with($object_id, $assigned_object_id . '->')
+                || !self::mayBeTheSameObject($statements_analyzer->codebase, $context, $object_id, $assigned_object_id)
+            ) {
+                continue;
+            }
+
+            $existing_type = $context->vars_in_scope[$alias_id] ?? null;
+
+            if ($assigns_property) {
+                $context->removeDescendents(
+                    $alias_id,
+                    $existing_type ?? $assigned_type,
+                    $assigned_type,
+                    $statements_analyzer,
+                );
+            } else {
+                $context->removeVarFromConflictingClauses($alias_id);
+            }
+
+            if ($existing_type === null) {
+                continue;
+            }
+
+            $new_type = Type::combineUnionTypes($existing_type, $assigned_type, $statements_analyzer->codebase);
+
+            if ($new_type->getId() === $existing_type->getId()) {
+                continue;
+            }
+
+            if ($assigned_type->hasMixed() || $context->inside_loop) {
+                // a read gives the declared type, which the values the next iterations assign fit too
+                $context->remove($alias_id, false);
+            } else {
+                $context->vars_in_scope[$alias_id] = $new_type->setParentNodes($existing_type->parent_nodes);
+            }
+
+            $context->possibly_assigned_var_ids[$alias_id] = true;
+        }
+    }
+
+    /**
+     * Whether two variables or properties may hold the same object, as far as their types and freshness tell
+     */
+    public static function mayBeTheSameObject(
+        Codebase $codebase,
+        Context $context,
+        string $first_id,
+        string $second_id,
+    ): bool {
+        // the object a constructor creates is not one it is given
+        if (($first_id === '$this') !== ($second_id === '$this')
+            && $context->calling_method_id !== null
+            && str_ends_with($context->calling_method_id, '::__construct')
+        ) {
+            return false;
+        }
+
+        $first_type = $context->vars_in_scope[$first_id] ?? null;
+        $second_type = $context->vars_in_scope[$second_id] ?? null;
+
+        // nothing else holds a fresh object
+        if (($first_id !== '$this' && $first_type?->reference_free)
+            || ($second_id !== '$this' && $second_type?->reference_free)
+        ) {
+            return false;
+        }
+
+        return $first_type === null
+            || $second_type === null
+            || UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $first_type, $second_type);
     }
 
     /**
