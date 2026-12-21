@@ -124,7 +124,6 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
-use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
@@ -619,12 +618,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-
-        // no member depends on the value of another one
-        while ($statements_analyzer->analyze($member_stmts, $class_context, $global_context) === false) {
-            $member_stmts = array_slice($statements_analyzer->unanalyzed_statements, 1);
-        }
+        $this->analyzeMemberStatements($member_stmts, $class_context, $global_context);
 
         CliOutput::checkCliOnlyInstancesClass(
             $storage,
@@ -2952,7 +2946,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\Stmt\Property $stmt,
         Context $context,
     ): void {
-        self::analyzePropertyHooks($source, $stmt->props[0]->name->name, $stmt->hooks, $context);
+        $this->analyzePropertyHooks($source, $stmt->props[0]->name->name, $stmt->hooks, $context);
 
         foreach ($stmt->props as $i => $prop) {
             $property_name = $prop->name->name;
@@ -3070,7 +3064,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
     }
 
-    private static function analyzePromotedPropertyHooks(
+    private function analyzePromotedPropertyHooks(
         SourceAnalyzer $source,
         PhpParser\Node\Stmt\ClassMethod $stmt,
         Context $class_context,
@@ -3081,7 +3075,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         foreach ($stmt->params as $param) {
             if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
-                self::analyzePropertyHooks($source, $param->var->name, $param->hooks, $class_context);
+                $this->analyzePropertyHooks($source, $param->var->name, $param->hooks, $class_context);
             }
         }
     }
@@ -3092,7 +3086,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      *
      * @param array<PhpParser\Node\PropertyHook> $hooks
      */
-    private static function analyzePropertyHooks(
+    private function analyzePropertyHooks(
         SourceAnalyzer $source,
         string $property_name,
         array $hooks,
@@ -3101,6 +3095,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$hooks) {
             return;
         }
+
+        $declaring_storage = $this->getCodebase()->classlike_storage_provider->get((string) $source->getFQCLN());
+        $property_storage = $declaring_storage->properties[$property_name] ?? null;
+        $added_suppressions = $property_storage === null ? [] : array_diff_key(
+            self::getSuppressedIssuesOfProperty($property_storage, $declaring_storage, $this->storage, $this),
+            $source->getSuppressedIssues(),
+        );
+        $source->addSuppressedIssues($added_suppressions);
 
         foreach ($hooks as $hook) {
             $hook_name = $hook->name->toLowerString();
@@ -3157,6 +3159,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             ClosureAnalyzer::analyzeExpression($statements_analyzer, $closure, clone $class_context);
         }
+
+        $source->removeSuppressedIssues($added_suppressions);
     }
 
     private static function addOrUpdatePropertyType(
@@ -3220,7 +3224,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     ): ?MethodAnalyzer {
         $config = Config::getInstance();
 
-        self::analyzePromotedPropertyHooks($source, $stmt, $class_context);
+        $this->analyzePromotedPropertyHooks($source, $stmt, $class_context);
 
         if ($stmt->stmts === null && !$stmt->isAbstract()) {
             IssueBuffer::maybeAdd(

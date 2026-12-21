@@ -1294,6 +1294,55 @@ final class IssueSuppressionTest extends TestCase
                         public $second = 2, $third = 3;
                     }',
             ],
+            'valuesOfTheMembersAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedConstant, InvalidPropertyAssignmentValue */
+                    final class A {
+                        const FIRST = MISSING;
+                        public int $second = "two";
+                    }',
+            ],
+            'valueOfAConstantAtInterfaceLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedConstant */
+                    interface A {
+                        const FIRST = MISSING;
+                    }',
+            ],
+            'propertyHooksAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType, InvalidReturnStatement */
+                    final class A {
+                        public int $foo {
+                            get => "five";
+                        }
+
+                        public function __construct(
+                            public int $bar {
+                                get => "six";
+                            },
+                        ) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHooksAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType, InvalidReturnStatement */
+                    trait T {
+                        public int $foo {
+                            get => "five";
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'missingPropertyTypeAtClassLevelOfATrait' => [
                 'code' => '<?php
                     /** @psalm-suppress MissingPropertyType */
@@ -1552,6 +1601,26 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress MissingParamType */
                     function foo($s = Foo::BAR) : void {}',
                 'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAClassEndsWithItsMembers' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class A {
+                        const FIRST = 1;
+                        public int $second = 2;
+                        public int $third {
+                            get => 3;
+                        }
+                    }
+
+                    final class B {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'suppressUnusedSuppressionByItselfIsNotSuppressed' => [
                 'code' => '<?php
