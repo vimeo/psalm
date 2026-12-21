@@ -770,6 +770,12 @@ final class NewAnalyzer extends CallAnalyzer
         $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
 
         if ($statements_analyzer->codebase->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,
@@ -2402,7 +2408,7 @@ final class NewAnalyzer extends CallAnalyzer
      * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
      *
      * @param array<string, true> $unconstrainable
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
     private static function removeConstrainableTemplates(
         array &$unconstrainable,
