@@ -8,16 +8,13 @@ use Override;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 use Psalm\Type\Union;
 
 /**
  * @internal
  */
-final class ContainsParentNodesVisitor extends TypeVisitor
+final class ContainsParentNodesVisitor extends TypeFinder
 {
-    private bool $matches = false;
-
     /**
      * @psalm-external-mutation-free
      */
@@ -34,8 +31,6 @@ final class ContainsParentNodesVisitor extends TypeVisitor
             // what an alias names holds no data flow
             || ($recursive_parts !== null && self::anyMatches($recursive_parts))
         ) {
-            $this->matches = true;
-
             return self::STOP_TRAVERSAL;
         }
 
@@ -53,11 +48,11 @@ final class ContainsParentNodesVisitor extends TypeVisitor
         $visitor = new self();
 
         foreach ($types as $type) {
-            if (!$type instanceof TTypeAlias) {
-                $visitor->traverse($type);
+            if (!$type instanceof TTypeAlias && $visitor->isIn($type)) {
+                return true;
             }
         }
 
-        return $visitor->matches;
+        return false;
     }
 }

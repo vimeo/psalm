@@ -19,9 +19,7 @@ use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\ConstFetch;
-use PhpParser\Node\Expr\Eval_;
 use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Expr\Include_;
 use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
@@ -51,6 +49,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -65,7 +64,6 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function class_exists;
-use function count;
 use function get_defined_constants;
 use function in_array;
 use function interface_exists;
@@ -406,11 +404,7 @@ final class ConstantFlags
             return true;
         }
 
-        if (($node instanceof Variable && !is_string($node->name))
-            || $node instanceof Eval_
-            || $node instanceof Include_
-            || ($node instanceof FuncCall && self::writesTheScope($node))
-        ) {
+        if (ExpressionIdentifier::mayWriteAnyVariable($node)) {
             return false;
         }
 
@@ -464,22 +458,6 @@ final class ConstantFlags
         }
 
         return true;
-    }
-
-    /**
-     * Whether the call may set variables of the scope it is in: `extract()`, and before PHP 8 `parse_str()` and
-     * `mb_parse_str()` without a result. They can't be called dynamically.
-     */
-    private static function writesTheScope(FuncCall $call): bool
-    {
-        if (!$call->name instanceof Name || $call->isFirstClassCallable()) {
-            return false;
-        }
-
-        $function_id = strtolower($call->name->getLast());
-
-        return $function_id === 'extract'
-            || (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($call->getArgs()) < 2);
     }
 
     /**

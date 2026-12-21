@@ -595,10 +595,7 @@ final class TypeExpander
         string|TNamedObject $static_class_type,
         bool $final,
     ): Union {
-        $static_visitor = new ContainsStaticVisitor(with_class_constants: $final);
-        $static_visitor->traverse($type);
-
-        return $static_visitor->matches()
+        return (new ContainsStaticVisitor(with_class_constants: $final))->isIn($type)
             ? self::expandUnion($codebase, $type, null, $static_class_type, null, true, false, $final)
             : $type;
     }
@@ -759,10 +756,7 @@ final class TypeExpander
                 continue;
             }
 
-            $static_visitor = new ContainsStaticVisitor(true, true);
-            $static_visitor->traverseArray($types);
-
-            if ($static_visitor->matches()) {
+            if ((new ContainsStaticVisitor(true, true))->isInAny($types)) {
                 return true;
             }
 

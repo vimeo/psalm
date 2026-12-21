@@ -796,6 +796,42 @@ final class IssueSuppressionTest extends TestCase
                         }
                     }',
             ],
+            'arrayOffsetBeyondTheMaximumAtStatementLevel' => [
+                'code' => '<?php
+                    function f(): void {
+                        /** @psalm-suppress InvalidArrayOffset */
+                        $_a = [9223372036854775807 => 1, 2];
+                    }',
+            ],
+            'staticVariableDefaultAtStatementLevel' => [
+                'code' => '<?php
+                    function f(): void {
+                        /**
+                         * @var int $a
+                         * @psalm-suppress ReferenceConstraintViolation
+                         */
+                        static $a = "a";
+                    }',
+            ],
+            'continueOutsideOfALoopInASwitchAtFunctionLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress ContinueOutsideLoop */
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 2:
+                                echo "two";
+                                continue 2;
+                        }
+                    }',
+            ],
+            'undefinedScopeThisClassAtStatementLevel' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-scope-this Missing
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    echo "a";',
+            ],
             'undefinedClassOneLineInFile' => [
                 'code' => '<?php
                     /**
@@ -866,6 +902,243 @@ final class IssueSuppressionTest extends TestCase
                         public function func(): void {}
                     }
                 ',
+            ],
+            'namedArgumentsMismatchAtMethodLevel' => [
+                'code' => '<?php
+                    interface A {
+                        public function f(int $x): void;
+                    }
+
+                    final class B implements A {
+                        /**
+                         * @no-named-arguments
+                         * @psalm-suppress MethodSignatureMismatch
+                         */
+                        public function f(int $x): void {}
+                    }',
+            ],
+            'returnTypeOfAConstructorAtMethodLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress MethodSignatureMustOmitReturnType */
+                        public function __construct(): void {}
+                    }',
+            ],
+            'docblockIssuesAtFunctionLevel' => [
+                'code' => '<?php
+                    /**
+                     * @param string[] $bar
+                     * @psalm-suppress InvalidDocblockParamName
+                     */
+                    function f(array $barb): void {}
+
+                    /**
+                     * @return array<
+                     * @psalm-suppress InvalidDocblock
+                     */
+                    function g(): array { return []; }
+
+                    /** @psalm-suppress InvalidDocblock */
+                    final class A {
+                        /** @var array< */
+                        public array $a = [];
+                    }
+
+                    trait T {
+                        /**
+                         * @return array<
+                         * @psalm-suppress InvalidDocblock
+                         */
+                        abstract public function h(): array;
+                    }
+
+                    final class B {
+                        use T;
+
+                        public function h(): array { return []; }
+                    }
+
+                    trait U {
+                        /** @return array< */
+                        abstract public function h(): array;
+                    }
+
+                    /** @psalm-suppress InvalidDocblock */
+                    final class C {
+                        use U;
+
+                        public function h(): array { return []; }
+                    }',
+            ],
+            'invalidOverrideAtMethodAndClassLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress InvalidOverride */
+                        #[Override]
+                        public function f(): void {}
+                    }
+
+                    /** @psalm-suppress InvalidOverride */
+                    final class B {
+                        #[Override]
+                        public function f(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'interfaceImplementationsAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidTraversableImplementation, MissingTemplateParam */
+                    final class A implements Traversable {}
+
+                    /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
+                    final class B implements Throwable {}',
+            ],
+            'enumInterfaceImplementedByAClassAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
+                    final class A implements UnitEnum {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'constantNamedClassAtClassAndConstantLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress ReservedWord */
+                    final class A {
+                        public const CLASS = 1;
+                    }
+
+                    final class B {
+                        /** @psalm-suppress ReservedWord */
+                        public const CLASS = 1;
+                    }',
+            ],
+            'enumIssuesAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum NotBacked {
+                        case A = 1;
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WithoutValue: int {
+                        case A;
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WrongType: int {
+                        case A = "a";
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WrongUnknownType: string {
+                        case A = PHP_VERSION_ID;
+                    }
+
+                    /** @psalm-suppress DuplicateEnumCaseValue */
+                    enum Duplicated: int {
+                        case A = 1;
+                        case B = 1;
+                    }
+
+                    /** @psalm-suppress CircularReference */
+                    enum Circular: int {
+                        case A = Limits::MIN + 1;
+                    }
+
+                    final class Limits {
+                        public const MIN = Circular::A->value;
+                    }
+
+                    /** @psalm-suppress NoEnumProperties */
+                    enum WithProperty {
+                        case A;
+                        public int $a = 1;
+                    }
+
+                    enum WithSuppressedProperty {
+                        case A;
+                        /** @psalm-suppress NoEnumProperties */
+                        public int $a = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'forbiddenEnumMethodsAtMethodLevel' => [
+                'code' => '<?php
+                    enum A: int {
+                        case One = 1;
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public function __get(string $_name): void {}
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public static function cases(): array { return []; }
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public static function from(int $_value): self { return self::One; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyOverridesAtPropertyAndClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public int $access = 1;
+                        public int $set = 1;
+                        final public int $final = 1;
+                    }
+
+                    final class OnProperties extends A {
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        protected int $access = 1;
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        public protected(set) int $set = 1;
+                        /** @psalm-suppress OverriddenFinalProperty */
+                        public int $final = 1;
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess, OverriddenFinalProperty */
+                    final class OnClass extends A {
+                        protected int $access = 1;
+                        public protected(set) int $set = 1;
+                        public int $final = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'implicitSetVisibilityOfAReadonlyPropertyAtPropertyLevel' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public public(set) readonly int $x) {}
+                    }
+
+                    final class B extends A {
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        public readonly int $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readonlyPropertyDefaultAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress InvalidPropertyAssignment */
+                        public readonly int $x = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'missingPropertyTypeAtPropertyLevel' => [
                 'code' => '<?php

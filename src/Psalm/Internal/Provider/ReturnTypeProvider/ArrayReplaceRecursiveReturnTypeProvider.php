@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -139,7 +140,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
         if ($replaced === null) {
             $result = $value_type;
-        } elseif (self::isNonEmpty($unpacked)) {
+        } elseif (ArrayType::isNonEmpty($unpacked)) {
             $result = self::replaceArrays($replaced, $value_type, $codebase);
         } else {
             $result = $replaced;
@@ -251,7 +252,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             // neither array is a shape, so both have generic params (empty arrays are handled above)
             assert($fallback !== null);
 
-            return self::isNonEmpty($replaced) || self::isNonEmpty($replacement)
+            return ArrayType::isNonEmpty($replaced) || ArrayType::isNonEmpty($replacement)
                 ? new TNonEmptyArray($fallback)
                 : new TArray($fallback);
         }
@@ -268,6 +269,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * The keys an array is known to have, and the key and value types of its others (null if it has no others)
      *
      * @return array{array<array-key, Union>, ?array{Union, Union}}
+     * @psalm-capabilities read-props
      */
     private static function getShape(Atomic $array): array
     {
@@ -426,18 +428,13 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
     /**
      * @return array{Union, Union}
+     * @psalm-capabilities read-props
      */
     private static function getGenericParams(Atomic $array): array
     {
-        if ($array instanceof TKeyedArray) {
-            return [$array->getGenericKeyType(), $array->getGenericValueType()];
-        }
+        $inferred = ArrayType::infer($array);
 
-        if ($array instanceof TArray) {
-            return $array->type_params;
-        }
-
-        return [Type::getArrayKey(), Type::getMixed()];
+        return $inferred ? [$inferred->key, $inferred->value] : [Type::getArrayKey(), Type::getMixed()];
     }
 
     /**
@@ -446,13 +443,5 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
     private static function isEmptyArray(Atomic $array): bool
     {
         return $array instanceof TArray && $array->isEmptyArray();
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function isNonEmpty(Atomic $array): bool
-    {
-        return $array instanceof TNonEmptyArray || ($array instanceof TKeyedArray && $array->isNonEmpty());
     }
 }

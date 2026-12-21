@@ -672,8 +672,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $construct_class_storage,
             $codebase->config,
         );
-        $ancestor_class_storage = $construct_class_storage;
-        while (true) {
+        foreach ([$construct_class_storage->name, ...$construct_class_storage->parent_classes] as $class_name) {
+            $ancestor_class_storage = $codebase->classlike_storage_provider->get($class_name);
+
+            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
+                break;
+            }
+
             foreach ($ancestor_class_storage->properties as $property_name => $property_storage) {
                 $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                 if (!$property_storage->is_static
@@ -686,18 +691,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                             'initialized' => true,
                         ]);
                 }
-            }
-
-            if ($ancestor_class_storage->parent_class === null) {
-                break;
-            }
-
-            $ancestor_class_storage = $codebase->classlike_storage_provider->get(
-                $ancestor_class_storage->parent_class,
-            );
-
-            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
-                break;
             }
         }
     }
@@ -863,8 +856,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // the return of the body the call runs, keyed like the nodes of its parameters: that of the class the
         // method is analyzed as one of, not the class the call names, which may inherit it
-        $get_return_node = null;
-
         if (!$method_storage) {
             $method_source = DataFlowNode::getForCallableReturn($cased_method_id);
         } else {
@@ -879,19 +870,15 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id)
                 : null;
 
-            $get_return_node = static fn(?CodeLocation $location, int $taints = 0): DataFlowNode
-                => InheritedMethodTaints::withMethodSuffix(
-                    $declaring_method_id ?? $method_id,
-                    $body_suffix,
-                    static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
-                        $cased_body_method_id,
-                        $method_storage,
-                        $location,
-                        $taints,
-                    ),
-                );
-
-            $method_source = $get_return_node($specialization_location);
+            $method_source = InheritedMethodTaints::withMethodSuffix(
+                $declaring_method_id ?? $method_id,
+                $body_suffix,
+                static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
+                    $cased_body_method_id,
+                    $method_storage,
+                    $specialization_location,
+                ),
+            );
         }
 
         $graph->addNode($method_source);
@@ -975,29 +962,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        // as for the methods of objects (see MethodCallReturnTypeFetcher)
-        $taint_source_types = 0;
-        if ($method_storage && $get_return_node) {
-            $taint_source_types = $method_storage->taint_source_types
-                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
-        }
-
-        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
-            $method_node = $get_return_node(
-                null,
-                $taint_source_types
-                    & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
-            );
-
-            $taint_flow_graph->addSource($method_node);
-        }
-
         if ($method_storage) {
-            FunctionCallReturnTypeFetcher::addReturnKeySources(
+            MethodCallReturnTypeFetcher::taintUsingStorage(
+                $codebase,
+                $method_id,
                 $method_storage,
                 $taint_flow_graph,
                 $method_source,
-                $codebase->getInputTaints(),
             );
 
             FunctionCallReturnTypeFetcher::taintUsingFlows(

@@ -3620,7 +3620,7 @@ final class ArgumentAnalyzer
             : $argument_offset;
 
         // [offset, name, whether it may be any following parameter, element]
-        $arguments = [[$param_offset, $function_param->is_variadic ? $argument_name : null, false, null]];
+        $arguments = [[$param_offset, $argument_name, false, null]];
 
         if ($unpacked_argument_offset !== null && $function_param->is_variadic) {
             $unpacked_type = $statements_analyzer->node_data->getType($expr);
@@ -3689,9 +3689,9 @@ final class ArgumentAnalyzer
 
     /**
      * The nodes that the call of the method at $call_location, giving the parameter at $param_offset (or the one of
-     * the name $variadic_argument_name, which the variadic parameter takes), goes through to the overrides of the
-     * classes extending it that may run: one shared by the calls for the overrides whose body is shared, and the
-     * parameters of this call's specialization of the overrides specialized by call.
+     * the name $argument_name, if the argument has one), goes through to the overrides of the classes extending it
+     * that may run: one shared by the calls for the overrides whose body is shared, and the parameters of this call's
+     * specialization of the overrides specialized by call.
      *
      * @return list<DataFlowNode>
      */
@@ -3702,7 +3702,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         int $param_offset,
         bool $specialize_taint,
-        ?string $variadic_argument_name,
+        ?string $argument_name,
         bool $any_following,
         CodeLocation $call_location,
     ): array {
@@ -3716,7 +3716,7 @@ final class ArgumentAnalyzer
             $cased_method_id,
             $param_offset,
             $specialize_taint,
-            $variadic_argument_name,
+            $argument_name,
             $any_following,
         );
 
@@ -3736,7 +3736,7 @@ final class ArgumentAnalyzer
                 $function_param,
                 $param_offset,
                 $specialize_taint,
-                $variadic_argument_name,
+                $argument_name,
                 $any_following,
             ));
 
@@ -3792,11 +3792,12 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         int $param_offset,
         bool $specialize_taint,
-        ?string $variadic_argument_name,
+        ?string $argument_name,
         bool $any_following,
     ): ?array {
         $new_sinks = [];
         $variadic_paths = [];
+        $body_paths = [];
         $call_specialized_overrides = [];
 
         $cased_method_name = explode('::', $cased_method_id)[1];
@@ -3815,15 +3816,15 @@ final class ArgumentAnalyzer
             $is_override = $dependent_appearing_method_id !== null
                 && (string) $dependent_appearing_method_id !== (string) $appearing_method_id;
 
-            // An argument of a variadic parameter binds to the parameters of the override that take it: a named
-            // one the fixed parameter of that name, else the variadic one; one that may be any following the
-            // position, each from it; any other the one at its position. The variadic parameter is keyed by
-            // position, but never before its own index (see DataFlowNode::getParameterOffset()).
-            $dependent_offsets = [null];
+            // An argument binds to the parameters of the override that take it: a named one the fixed parameter of
+            // that name, else the variadic one; one that may be any following the position, each from it; any
+            // other the one at its position. The variadic parameter is keyed by position, but never before its own
+            // index (see DataFlowNode::getParameterOffset()).
+            $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
-            if ($function_param->is_variadic && $dependent_storage) {
-                $dependent_offsets = $variadic_argument_name === null && !$any_following ? [$param_offset] : [];
+            if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
+                $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
                     if ($dependent_param->is_variadic) {
@@ -3834,10 +3835,14 @@ final class ArgumentAnalyzer
                         }
                     } elseif ($any_following
                         ? $i >= $param_offset
-                        : $dependent_param->name === $variadic_argument_name
+                        : $dependent_param->name === $argument_name
                     ) {
                         $dependent_offsets[] = $i;
                     }
+                }
+
+                if ($dependent_offsets === [] && !$function_param->is_variadic) {
+                    $dependent_offsets[] = $param_offset;
                 }
             }
 
@@ -3854,11 +3859,6 @@ final class ArgumentAnalyzer
                 && $dependent_storage->location
             ) {
                 $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-                $offsets = [];
-
-                foreach ($dependent_offsets as $dependent_offset) {
-                    $offsets[] = $dependent_offset ?? $param_offset;
-                }
 
                 $call_specialized_overrides[$cased_body_method_id] = [
                     'cased_body_method_id' => $cased_body_method_id,
@@ -3867,7 +3867,7 @@ final class ArgumentAnalyzer
                         $dependent_method_id,
                     ),
                     'storage' => $dependent_storage,
-                    'offsets' => $offsets,
+                    'offsets' => $dependent_offsets,
                     'variadic_offset' => $dependent_variadic_offset,
                 ];
 
@@ -3890,7 +3890,7 @@ final class ArgumentAnalyzer
                     ? $dependent_storage->location
                     : null;
 
-            $get_new_sink = static fn(int $offset, ?FunctionLikeParameter $param): DataFlowNode => $dependent_storage
+            $get_new_sink = static fn(int $offset): DataFlowNode => $dependent_storage
                 && $specialization_location
                 ? DataFlowNode::getForMethodArgument(
                     FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id),
@@ -3907,7 +3907,7 @@ final class ArgumentAnalyzer
                     $dependent_classlike_storage->name . '::' . $cased_method_name,
                     $offset,
                     null,
-                    $param,
+                    null,
                 ) ?? DataFlowNode::getForCallableArg(
                     'inherited-method',
                     $dependent_classlike_storage->name . '::' . $cased_method_name,
@@ -3915,21 +3915,49 @@ final class ArgumentAnalyzer
                 );
 
             foreach ($dependent_offsets as $dependent_offset) {
-                $new_sink = $get_new_sink(
-                    $dependent_offset ?? $param_offset,
-                    $dependent_offset === null ? $function_param : null,
-                );
+                $new_sink = $get_new_sink($dependent_offset);
                 $new_sinks[$new_sink->id] = $new_sink;
 
                 // one of the arguments after the first of the variadic parameter of the override, see
                 // addVariadicArgumentPath()
-                if ($dependent_offset !== null
-                    && $dependent_variadic_offset !== null
-                    && $dependent_offset > $dependent_variadic_offset
-                ) {
+                if ($dependent_variadic_offset !== null && $dependent_offset > $dependent_variadic_offset) {
                     $variadic_paths[] = [
                         $new_sink,
-                        DataFlowNode::getForVariadicArguments($get_new_sink($dependent_variadic_offset, null)),
+                        DataFlowNode::getForVariadicArguments($get_new_sink($dependent_variadic_offset)),
+                    ];
+                }
+            }
+
+            if (!$is_override || !$dependent_storage || $specialization_location) {
+                continue;
+            }
+
+            // the body of a method the class inherits, or aliases, has parameters of its own, which a call on the
+            // class links to these (see processTaintedness())
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (strtolower($cased_body_method_id)
+                === strtolower($dependent_classlike_storage->name . '::' . $cased_method_name)
+            ) {
+                continue;
+            }
+
+            foreach ($dependent_offsets as $dependent_offset) {
+                $body_node = DataFlowNode::getForMethodArgument(
+                    $cased_body_method_id,
+                    $dependent_offset,
+                    $dependent_storage,
+                );
+                $body_paths[] = [$get_new_sink($dependent_offset), $body_node];
+
+                if ($dependent_variadic_offset !== null && $dependent_offset > $dependent_variadic_offset) {
+                    $variadic_paths[] = [
+                        $body_node,
+                        DataFlowNode::getForVariadicArguments(DataFlowNode::getForMethodArgument(
+                            $cased_body_method_id,
+                            $dependent_variadic_offset,
+                            $dependent_storage,
+                        )),
                     ];
                 }
             }
@@ -3957,9 +3985,12 @@ final class ArgumentAnalyzer
             $taint_flow_graph->addPath($dispatch_node, $new_sink, 'arg');
         }
 
-        foreach ($variadic_paths as [$new_sink, $variadic_node]) {
-            $taint_flow_graph->addNode($variadic_node);
-            $taint_flow_graph->addPath($new_sink, $variadic_node, 'arg');
+        // the dispatch may already lead to the body, of another class extending this one
+        $body_paths = array_filter($body_paths, static fn(array $path): bool => !isset($new_sinks[$path[1]->id]));
+
+        foreach ([...$body_paths, ...$variadic_paths] as [$from_node, $to_node]) {
+            $taint_flow_graph->addNode($to_node);
+            $taint_flow_graph->addPath($from_node, $to_node, 'arg');
         }
 
         return $call_specialized_overrides;

@@ -141,7 +141,10 @@ final class Context
     /**
      * Set of references to variables in another scope. These references will be marked as used if they are assigned to.
      *
-     * @var array<string, true>
+     * A reference to an item of an array is always one of them. The value is false when that array is local: writing
+     * the reference is then a local write.
+     *
+     * @var array<string, bool>
      */
     public array $references_to_external_scope = [];
 
@@ -814,6 +817,12 @@ final class Context
         Context $confusing_scope_context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
+        foreach ($this->references_to_external_scope as $reference_id => $_) {
+            if ($confusing_scope_context->references_to_external_scope[$reference_id] ?? false) {
+                $this->references_to_external_scope[$reference_id] = true;
+            }
+        }
+
         $references = $confusing_scope_context->references_in_scope
             + $confusing_scope_context->references_to_external_scope;
         foreach ($references as $reference_id => $_) {

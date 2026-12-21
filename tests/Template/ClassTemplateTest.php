@@ -1300,6 +1300,56 @@ final class ClassTemplateTest extends TestCase
                     }
                 ',
             ],
+            'psalmExtendsImplementsAndUseWinOverPhpstanOnes' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T */
+                        abstract public function fromClass();
+                    }
+
+                    /** @template T */
+                    interface Contract
+                    {
+                        /** @return T */
+                        public function fromInterface();
+                    }
+
+                    /** @template T */
+                    trait Helper
+                    {
+                        /** @return T */
+                        abstract public function fromTrait();
+                    }
+
+                    /**
+                     * @psalm-extends Base<int>
+                     * @phpstan-extends Base<string>
+                     * @psalm-implements Contract<int>
+                     * @phpstan-implements Contract<string>
+                     */
+                    abstract class Child extends Base implements Contract
+                    {
+                        /**
+                         * @psalm-use Helper<int>
+                         * @phpstan-use Helper<string>
+                         */
+                        use Helper;
+                    }
+
+                    function test(Child $child): void
+                    {
+                        $from_class = $child->fromClass();
+                        $from_interface = $child->fromInterface();
+                        $from_trait = $child->fromTrait();
+                        /** @psalm-check-type-exact $from_class = int */
+                        /** @psalm-check-type-exact $from_interface = int */
+                        /** @psalm-check-type-exact $from_trait = int */
+                        echo $from_class + $from_interface + $from_trait;
+                    }
+                ',
+            ],
             'cachingIterator' => [
                 'code' => '<?php
 

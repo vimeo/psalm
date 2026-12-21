@@ -71,6 +71,14 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $may_keep_reference = false;
 
     /**
+     * The type the docblock gives to the whole array of a variadic parameter, if it only has int keys
+     * (`@param list<string> $args`)
+     *
+     * @internal
+     */
+    public ?string $int_keyed_docblock_type = null;
+
+    /**
      * @var list<AttributeStorage>
      */
     public array $attributes = [];
