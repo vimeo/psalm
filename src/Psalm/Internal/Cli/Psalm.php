@@ -1323,7 +1323,15 @@ final class Psalm
             exit(1);
         }
 
-        if ($creates || $baseline_file === '' || (isset($options['ignore-baseline']) && !$updates)) {
+        // --set-baseline doesn't read the baseline it writes, but --update-baseline can update another one
+        $updates_another = $updates
+            && is_string($options['set-baseline'] ?? null)
+            && $options['set-baseline'] !== $baseline_file;
+
+        if (($creates && !$updates_another)
+            || $baseline_file === ''
+            || (isset($options['ignore-baseline']) && !$updates)
+        ) {
             return [];
         }
 

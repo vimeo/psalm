@@ -31,6 +31,7 @@ use function preg_replace;
 use function realpath;
 use function sort;
 use function str_contains;
+use function str_repeat;
 use function str_replace;
 use function strlen;
 use function substr_count;
@@ -1681,26 +1682,21 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testUpdateBaselineCountsTheFixedIssuesOfTheConfiguredBaselineWhenAnotherOneIsSet(): void
     {
-        $baseline = '<?xml version="1.0" encoding="UTF-8"?>' . PHP_EOL . '<files><file src="src/Gone.php">'
-            . '<UndefinedClass><code><![CDATA[Gone]]></code></UndefinedClass></file></files>';
         $this->runPsalmInit(1);
-        file_put_contents(self::$tmpDir . '/configured.xml', $baseline);
 
-        $args = ['--no-cache', '--use-baseline=configured.xml', '--set-baseline=new.xml', '--update-baseline'];
-        $process = $this->runPsalmInTheProject($args);
+        foreach (['new.xml' => 1, 'configured.xml' => 2] as $baseline => $count) {
+            file_put_contents(
+                self::$tmpDir . '/' . $baseline,
+                '<?xml version="1.0"?><files><file src="src/Gone.php"><UndefinedClass>'
+                    . str_repeat('<code>Missing</code>', $count) . '</UndefinedClass></file></files>',
+            );
+        }
 
-        $this->assertStringContainsString('Baseline updated: 1 fixed issue removed', $process->getErrorOutput());
-
-        // new.xml exists now, but not the baseline to update
-        unlink(self::$tmpDir . '/configured.xml');
-        $process = $this->runPsalmInTheProject($args);
-
-        $this->assertSame(1, $process->getExitCode());
-        $this->assertStringContainsString(
-            'Could not update the baseline: configured.xml does not exist or is not readable',
-            $process->getErrorOutput(),
+        $process = $this->runPsalmInTheProject(
+            ['--no-cache', '--use-baseline=configured.xml', '--set-baseline=new.xml', '--update-baseline'],
         );
-        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+
+        $this->assertStringContainsString('Baseline updated: 2 fixed issues removed', $process->getErrorOutput());
     }
 
     public function testARunOfSomeFilesLeavesTheBaselineEntriesOfIssuesOnlyAFullRunReports(): void
@@ -2203,6 +2199,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'a missing baseline' => [['--use-baseline=a.xml'], 'Could not read the baseline: '];
         yield 'an update of a missing baseline' => [
             ['--use-baseline=a.xml', '--update-baseline'],
+            'Could not update the baseline: ',
+        ];
+        yield 'an update of a missing baseline when creating another one' => [
+            ['--use-baseline=a.xml', '--set-baseline=b.xml', '--update-baseline'],
             'Could not update the baseline: ',
         ];
         yield 'an update without a baseline' => [['--update-baseline'], 'No baseline file is configured'];
