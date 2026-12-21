@@ -312,6 +312,10 @@ final class SymbolIndex
 
                 // a class shares the pseudo methods of its parents
                 foreach ($class->parent_classes as $parent_class) {
+                    if (!$this->codebase->classlike_storage_provider->has($parent_class)) {
+                        continue;
+                    }
+
                     $parent_storage = $this->getClass($parent_class);
 
                     if (($parent_storage->pseudo_methods[$method_name] ?? null) === $method
@@ -453,7 +457,7 @@ final class SymbolIndex
         return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
             . ($class->final && !$class->is_enum ? 'final ' : '') . self::getKind($class)
             . $this->formatLocation($class->stmt_location, ', ') . ')'
-            . ($parent === null ? '' : ' extends ' . $this->getClass($parent)->name)
+            . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
     }
 
@@ -615,8 +619,12 @@ final class SymbolIndex
         };
     }
 
-    /** @psalm-pure */
-    private static function normalize(string $symbol): string
+    /**
+     * The name of a symbol without the `\` and the `()` it may be written with
+     *
+     * @psalm-pure
+     */
+    public static function normalize(string $symbol): string
     {
         return (string) preg_replace('/\(\)$/', '', ltrim(trim($symbol), '\\'));
     }
