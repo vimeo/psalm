@@ -24711,6 +24711,40 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedShell',
             ],
+            'taintOfAnArgumentAfterTheFirstOneReachesAVariadicImplementationCalledThroughTheInterface' => [
+                'code' => '<?php
+                    interface Printer {
+                        public function show(string $a, string $b): void;
+                    }
+
+                    class Page implements Printer {
+                        public function show(string ...$in): void {
+                            echo implode("", $in);
+                        }
+                    }
+
+                    function f(Printer $p): void {
+                        $p->show("safe", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfALaterArgumentReachesAVariadicOverrideOfAParentWithFixedParameters' => [
+                'code' => '<?php
+                    class Base {
+                        public function show(string $a, string $b, string $c): void {}
+                    }
+
+                    class Page extends Base {
+                        public function show(string $a, string ...$in): void {
+                            echo implode("", $in);
+                        }
+                    }
+
+                    function f(Base $p): void {
+                        $p->show("safe", "safe", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfAnArgumentAfterTheFirstOneReachesTheVariadicOfAParentCall' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */

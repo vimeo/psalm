@@ -3823,13 +3823,17 @@ final class ArgumentAnalyzer
             $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
+            foreach ($dependent_storage->params ?? [] as $i => $dependent_param) {
+                if ($dependent_param->is_variadic) {
+                    $dependent_variadic_offset = $i;
+                }
+            }
+
             if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
                 $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
                     if ($dependent_param->is_variadic) {
-                        $dependent_variadic_offset = $i;
-
                         if ($any_following || $dependent_offsets === []) {
                             $dependent_offsets[] = max($param_offset, $i);
                         }
