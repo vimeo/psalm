@@ -58,8 +58,8 @@ use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_fill_keys;
-use function array_filter;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -278,9 +278,12 @@ final class FunctionLikeNodeScanner
                     $storage->probably_fluent = true;
                 }
 
-                // the body only proves what the method returns if no override can replace it
+                // the body only proves what the method returns if no override can replace it; a `void` or `never`
+                // method can't return `$this`
                 if (!$storage->is_static
                     && ($storage->final || $storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                    && !($stmt->returnType instanceof PhpParser\Node\Identifier
+                        && in_array($stmt->returnType->toLowerString(), ['void', 'never'], true))
                     && ThisReturnVisitor::returnsOnlyThis($stmt->stmts)
                 ) {
                     $storage->returns_this = true;
@@ -519,7 +522,7 @@ final class FunctionLikeNodeScanner
 
         if ($classlike_storage && $method_name_lc === '__construct') {
             foreach ($stmt->getParams() as $param) {
-                if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                if (!$param->isPromoted() || !$param->var instanceof PhpParser\Node\Expr\Variable) {
                     continue;
                 }
 
@@ -630,6 +633,17 @@ final class FunctionLikeNodeScanner
                     $property_id,
                 );
 
+                PropertyHookResolver::resolve(
+                    $param->hooks,
+                    $property_storage,
+                    $classlike_storage,
+                    $this->codebase,
+                    $this->file_scanner,
+                    $this->file_storage,
+                    $this->aliases,
+                    $param_location,
+                );
+
                 if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
                     $classlike_storage->inheritable_property_ids[$param_storage->name] = $property_id;
                 }
@@ -679,10 +693,7 @@ final class FunctionLikeNodeScanner
                     $storage->no_discard = true;
                 }
 
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $storage->deprecated = true;
                 }
 
@@ -913,10 +924,7 @@ final class FunctionLikeNodeScanner
         }
 
         foreach ($property_storage->attributes as $attribute) {
-            if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                || $attribute->fq_class_name === 'Deprecated'
-            ) {
+            if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                 $property_storage->deprecated = true;
             }
 
@@ -1622,10 +1630,10 @@ final class FunctionLikeNodeScanner
 
             $storage->is_static = $stmt->isStatic();
             $storage->abstract = $stmt->isAbstract();
-            $storage->has_empty_body = $stmt->stmts !== null && array_filter(
+            $storage->has_empty_body = $stmt->stmts !== null && array_all(
                 $stmt->stmts,
-                static fn(PhpParser\Node\Stmt $s): bool => !$s instanceof PhpParser\Node\Stmt\Nop,
-            ) === [];
+                static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
+            );
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1772,7 +1780,7 @@ final class FunctionLikeNodeScanner
             $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
             // the docblock of a promoted parameter is its property's, see start()
-            if ($param->flags === 0) {
+            if (!$param->isPromoted()) {
                 $param_storage->taint_source_types = $this->getTaintSources($param, $storage, false) ?? 0;
             }
 

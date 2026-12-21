@@ -16,6 +16,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\ParseTree;
 use Psalm\Internal\Type\ParseTree\GenericTree;
 use Psalm\Internal\Type\ParseTree\MethodParamTree;
@@ -41,7 +42,6 @@ use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -359,12 +359,7 @@ final class PseudoMethodParser
             $statements[0]->stmts[0]->setDocComment(
                 new Doc(
                     $doc_comment->getText(),
-                    $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    DocblockParser::getTagLineNumber($comment, $offset),
                     $node_doc_comment->getStartFilePos(),
                 ),
             );

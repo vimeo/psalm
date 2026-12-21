@@ -134,7 +134,7 @@ final class ClassStatementsDiffer extends AstDiffer
                 $member_ids[] = $name_lc . '::' . $method_name;
                 if ($method_name === '__construct') {
                     foreach ($stmt->getParams() as $param) {
-                        if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                        if (!$param->isPromoted() || !$param->var instanceof PhpParser\Node\Expr\Variable) {
                             continue;
                         }
                         if (!is_string($param->var->name)) {

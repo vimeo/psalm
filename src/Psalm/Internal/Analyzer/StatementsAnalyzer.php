@@ -52,6 +52,7 @@ use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -90,6 +91,7 @@ use function array_column;
 use function array_combine;
 use function array_keys;
 use function array_map;
+use function array_replace;
 use function array_search;
 use function array_slice;
 use function array_values;
@@ -1025,11 +1027,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            foreach ($tags['psalm-suppress'] ?? [] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
-                    $suppressed_issues[$offset + $issue_offset] = $issue_type;
-                }
-            }
+            $suppressed_issues = array_replace(
+                $suppressed_issues,
+                DocblockParser::getSuppressedIssues($tags['psalm-suppress'] ?? []),
+            );
         }
 
         return $suppressed_issues;
