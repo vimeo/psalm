@@ -54,6 +54,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
@@ -834,13 +835,7 @@ final class ExpressionAnalyzer
         PhpParser\Node $node,
     ): array {
         $codebase = $statements_analyzer->codebase;
-        $new_issues = [];
-
-        foreach ($suppressed as $offset => $suppress_entry) {
-            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
-                $new_issues[$issue_offset + $offset] = $issue_type;
-            }
-        }
+        $new_issues = DocblockParser::getSuppressedIssues($suppressed);
 
         IssueBuffer::addUnusedDocblockSuppressions($codebase, $statements_analyzer->getFilePath(), $new_issues);
 
