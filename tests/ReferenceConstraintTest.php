@@ -1629,6 +1629,21 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableNextToACallOfAFunctionNamedParseStrHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function parse_str(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): int {
+                        static $value = 1;
+                        \App\parse_str("x");
+
+                        return $value;
+                    }',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {

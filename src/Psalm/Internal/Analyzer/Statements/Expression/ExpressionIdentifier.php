@@ -541,7 +541,7 @@ final class ExpressionIdentifier
             return false;
         }
 
-        $function_id = strtolower($node->name->getLast());
+        $function_id = strtolower($node->name->name);
 
         return $function_id === 'extract'
             || (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($node->getArgs()) < 2);
