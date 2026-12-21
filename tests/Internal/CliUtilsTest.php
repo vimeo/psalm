@@ -23,7 +23,6 @@ use function getenv;
 use function putenv;
 use function realpath;
 use function rmdir;
-use function str_replace;
 use function stream_isatty;
 use function unlink;
 
@@ -532,10 +531,7 @@ final class CliUtilsTest extends TestCase
                 file_put_contents($project . '/composer.json', $composer_json);
             }
 
-            self::assertSame(
-                str_replace('%project%', $project . DIRECTORY_SEPARATOR, $expected),
-                CliUtils::makeAbsolute(CliUtils::getVendorDir($project), $project),
-            );
+            self::assertSame($expected, CliUtils::getVendorDir($project));
         } finally {
             putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : "COMPOSER_VENDOR_DIR=$saved");
             @unlink($project . '/composer.json');
@@ -551,15 +547,15 @@ final class CliUtilsTest extends TestCase
     {
         $config = static fn(string $vendor_dir): string => '{"config": {"vendor-dir": "' . $vendor_dir . '"}}';
 
-        yield 'default' => ['{}', false, '%project%vendor'];
-        yield 'no composer.json' => [null, false, '%project%vendor'];
-        yield 'relative vendor-dir' => [$config('lib'), false, '%project%lib'];
+        yield 'default' => ['{}', false, 'vendor'];
+        yield 'no composer.json' => [null, false, 'vendor'];
+        yield 'relative vendor-dir' => [$config('lib'), false, 'lib'];
         yield 'absolute vendor-dir' => [$config('/deps/vendor'), false, '/deps/vendor'];
         yield 'vendor-dir on a drive' => [$config('C:/deps/vendor'), false, 'C:/deps/vendor'];
-        yield 'relative variable' => [$config('lib'), 'deps', '%project%deps'];
+        yield 'relative variable' => [$config('lib'), 'deps', 'deps'];
         yield 'absolute variable' => ['{}', '/deps/vendor', '/deps/vendor'];
         yield 'absolute variable without composer.json' => [null, '/deps/vendor', '/deps/vendor'];
-        yield 'empty variable' => [$config('lib'), '', '%project%lib'];
+        yield 'empty variable' => [$config('lib'), '', 'lib'];
     }
 
     /**

@@ -58,6 +58,7 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -4479,7 +4480,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     {
         $work_dir = TemporaryDirectory::create('PsalmVendorDirPlugins_');
         mkdir($work_dir . '/deps/composer', 0777, true);
-        mkdir($work_dir . '/proj');
+        mkdir($work_dir . '/proj/build', 0777, true);
         file_put_contents(
             $work_dir . '/deps/composer/installed.json',
             self::providerLibraryPlugins()['installedPackageDeclaringAPlugin'][0]['vendor/composer/installed.json'],
@@ -4489,9 +4490,14 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
         try {
             $plugins = [];
-            foreach ([$work_dir . '/deps', '../deps'] as $vendor_dir) {
+            foreach ([
+                [$work_dir . '/deps', '/proj'],
+                ['../deps', '/proj'],
+                // relative to composer.json, not to the config file
+                ['../deps', '/proj/build'],
+            ] as [$vendor_dir, $config_dir]) {
                 putenv('COMPOSER_VENDOR_DIR=' . $vendor_dir);
-                $config = Config::loadFromXML($work_dir . '/proj', '<?xml version="1.0"?><psalm></psalm>');
+                $config = Config::loadFromXML($work_dir . $config_dir, '<?xml version="1.0"?><psalm></psalm>');
                 $plugins[] = array_map(
                     static fn(array $plugin): string => $plugin['class'],
                     $config->getPluginClasses(),
@@ -4502,7 +4508,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             Config::removeCacheDirectory($work_dir);
         }
 
-        $this->assertSame([['Webmozart\Assert\PsalmPlugin'], ['Webmozart\Assert\PsalmPlugin']], $plugins);
+        $this->assertSame(array_fill(0, 3, ['Webmozart\Assert\PsalmPlugin']), $plugins);
     }
 
     /** On Windows, an absolute path starts with a drive */

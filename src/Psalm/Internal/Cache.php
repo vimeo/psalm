@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
-use Amp\Serialization\SerializationException;
 use Amp\Serialization\Serializer;
 use DirectoryIterator;
 use Generator;
@@ -44,7 +43,6 @@ use function hash_init;
 use function hash_update;
 use function ini_get;
 use function intdiv;
-use function is_array;
 use function is_dir;
 use function is_file;
 use function iterator_to_array;
@@ -91,8 +89,9 @@ use const LOCK_UN;
 final class Cache
 {
     /** Changing the format of the records or the consolidated files requires changing this. */
-    private const LAYOUT_VERSION = '4';
+    private const LAYOUT_VERSION = '5';
     private const RECORD_PREFIX_LENGTH = 28;
+    private const DIGEST_LENGTH = 16;
     private const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';
     private const DICTIONARY_SAMPLES = 14;
@@ -212,7 +211,8 @@ final class Cache
     }
 
     /**
-     * Without an index that can be read, the consolidated entries are absent until consolidate() replaces it
+     * The index is <xxh128 of the rest, 16 bytes><serialized index>. The consolidated entries of a damaged one are
+     * absent until consolidate() replaces it.
      */
     private function readConsolidatedIndex(): void
     {
@@ -228,22 +228,19 @@ final class Cache
             return;
         }
 
-        try {
-            /**
-             * @var array{
-             *     string,
-             *     array<array-key, array{string, int, int}>,
-             *     array{string, string, int}|null,
-             * }|scalar|null $index igbinary returns null or false for what it can't read
-             */
-            $index = self::quietly(fn(): mixed => $this->serializer->unserialize($index));
-        } catch (SerializationException) {
-            return;
-        }
-        if (!is_array($index)) {
+        $serialized = substr($index, self::DIGEST_LENGTH);
+        if (hash('xxh128', $serialized, true) !== substr($index, 0, self::DIGEST_LENGTH)) {
             return;
         }
 
+        /**
+         * @var array{
+         *     string,
+         *     array<array-key, array{string, int, int}>,
+         *     array{string, string, int}|null,
+         * } $index
+         */
+        $index = $this->serializer->unserialize($serialized);
         [$data_file, $entries, $dictionary] = $index;
         $this->consolidated_path = $this->dir . $data_file;
         // Records compressed with a dictionary that is not the one they were made with are not readable:
@@ -390,13 +387,14 @@ final class Cache
         fclose($out);
 
         $index_path = $this->dir . self::CONSOLIDATED_INDEX;
+        $serialized = $this->serializer->serialize([$data_file, $entries, $dictionary]);
         Assert::notFalse(file_put_contents(
             $index_path . '.new',
-            $this->serializer->serialize([$data_file, $entries, $dictionary]),
+            hash('xxh128', $serialized, true) . $serialized,
         ));
         Assert::true(rename($index_path . '.new', $index_path));
 
-        // the previous data file, and those an index that can't be read left
+        // the previous data file, and the one of a damaged index
         foreach (new DirectoryIterator($this->dir) as $f) {
             $name = $f->getFilename();
             if ($name !== $data_file

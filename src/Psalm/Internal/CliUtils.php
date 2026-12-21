@@ -446,7 +446,7 @@ final class CliUtils
     }
 
     /**
-     * The vendor directory of the project as Composer is told it, so an absolute path or one from $current_dir
+     * The vendor directory of the project: an absolute path, or one relative to $current_dir
      *
      * @psalm-suppress MixedAssignment
      */
