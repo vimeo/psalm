@@ -7803,6 +7803,26 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'returnedCallGivingThisHasTheTypeArgumentsOfTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @return $this */
+                        public function touch(): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<T|U>
+                         * @return self<T|U>
+                         */
+                        public function add($item): self {
+                            return $this->touch();
+                        }
+                    }',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
@@ -9155,6 +9175,33 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:36',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'returnedThisKeepsTheTemplatesACallSwappedDespiteTheSelfOutType' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst
+                     * @template TSecond
+                     */
+                    final class Pair {
+                        /**
+                         * @psalm-self-out self<TSecond, TFirst>
+                         * @return $this
+                         */
+                        public function swap(): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-self-out self<TFirst, TSecond>
+                         * @return self<TFirst, TSecond>
+                         */
+                        public function swapped(): self {
+                            $this->swap();
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
                 'error_levels' => ['InvalidReturnType'],
             ],
             'restrictTemplateInputWithTClassBadInput' => [
