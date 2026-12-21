@@ -521,7 +521,7 @@ function var_export($value, bool $return = false) {}
 
 /**
  * @param mixed $value
- * @param mixed $values
+ * @param list<mixed> $values
  * @return string
  *
  * @psalm-taint-specialize

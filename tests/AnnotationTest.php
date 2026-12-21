@@ -2366,7 +2366,14 @@ final class AnnotationTest extends TestCase
                         echo count($s);
                     }
                     /** @method void lists(list<string> ...$s) */
-                    interface WithMagicMethod {}',
+                    interface WithMagicMethod {}
+                    /**
+                     * @param list<string> $s
+                     * @psalm-param array<string> $s
+                     */
+                    function replacedList(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -5532,6 +5539,19 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
                     . ' - Parameter $s has wrong type \'array{0: int, 1?: string}\', should be \'array<array-key, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationReplacingAnother' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string> $s
+                     * @psalm-param list<string> $s
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
