@@ -555,11 +555,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 foreach ($stmt->props as $prop) {
                     if ($storage->is_enum) {
-                        IssueBuffer::maybeAdd(new NoEnumProperties(
-                            'Enums cannot have properties',
-                            new CodeLocation($this, $prop),
-                            $fq_class_name,
-                        ));
+                        IssueBuffer::maybeAdd(
+                            new NoEnumProperties(
+                                'Enums cannot have properties',
+                                new CodeLocation($this, $prop),
+                                $fq_class_name,
+                            ),
+                            ($storage->properties[$prop->name->name]->suppressed_issues ?? [])
+                                + $storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
+                        );
                         continue;
                     }
 
@@ -625,6 +630,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 new CodeLocation($this, $this->class),
                                 $this->fq_class_name,
                             ),
+                            ($storage->constants[$const->name->name]->suppressed_issues ?? [])
+                                + $storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
                         );
                     }
 
@@ -1336,6 +1344,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $access_issue_found = false;
 
                 if (isset($storage->overridden_property_ids[$property_name])) {
+                    $suppressed_issues = self::getSuppressedIssuesOfProperty(
+                        $property_storage,
+                        $property_class_storage,
+                        $storage,
+                        $statements_source,
+                    );
+
                     foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
                         [$guide_class_name] = explode('::$', $overridden_property_id);
                         $guide_class_storage = $codebase->classlike_storage_provider->get($guide_class_name);
@@ -1364,6 +1379,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                         . $guide_class_name . '::$' . $property_name,
                                     $property_storage->location,
                                 ),
+                                $suppressed_issues,
                             );
                         } elseif ($property_storage->set_visibility > $guide_property_storage->set_visibility
                             && $property_storage->location
@@ -1380,6 +1396,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                         . '(set))',
                                     $property_storage->location,
                                 ),
+                                $suppressed_issues,
                             );
                         } elseif ($guide_property_storage->readonly_public_set
                             && $property_storage->native_readonly
@@ -1398,6 +1415,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                         . '::$' . $property_name . ' (public(set))',
                                     $property_storage->location,
                                 ),
+                                $suppressed_issues,
                             );
                         }
 
@@ -1461,6 +1479,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     $property_storage->location,
                                     $guide_class_name . '::$' . $property_name,
                                 ),
+                                $suppressed_issues,
                             );
                         }
 
@@ -3086,7 +3105,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
                 ) {
                     foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
-                        IssueBuffer::maybeAdd($docblock_issue);
+                        IssueBuffer::maybeAdd(
+                            $docblock_issue,
+                            $declaring_method_storage->suppressed_issues
+                                + $class_storage->suppressed_issues
+                                + $this->getSuppressedIssues(),
+                        );
                     }
                 }
 
@@ -3691,6 +3715,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $code_location,
                         $fq_class_name,
                     ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
             }
 
@@ -3706,6 +3731,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $code_location,
                         $fq_class_name,
                     ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
             }
 
@@ -3720,6 +3746,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $code_location,
                         $fq_class_name,
                     ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
                 );
             }
 
@@ -4076,6 +4103,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     private function checkEnum(): void
     {
         $storage = $this->storage;
+        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
 
         $seen_values = [];
         foreach ($storage->enum_cases as $case_name => $case_storage) {
@@ -4087,6 +4115,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Enum case ' . $storage->name . '::' . $case_name . ' contains a circular reference',
                         $case_storage->stmt_location,
                     ),
+                    $suppressed_issues,
                 );
 
                 continue;
@@ -4101,6 +4130,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $case_storage->stmt_location,
                         $storage->name,
                     ),
+                    $suppressed_issues,
                 );
             } elseif ($case_value === null
                 && $storage->enum_type !== null
@@ -4113,6 +4143,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $case_storage->stmt_location,
                             $storage->name,
                         ),
+                        $suppressed_issues,
                     );
                 }
             } elseif ($case_value === null
@@ -4127,6 +4158,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $case_storage->stmt_location,
                         $storage->name,
                     ),
+                    $suppressed_issues,
                 );
             } elseif ($case_value !== null) {
                 if (($case_value instanceof TLiteralInt && $storage->enum_type === 'string')
@@ -4138,6 +4170,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $case_storage->stmt_location,
                             $storage->name,
                         ),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -4150,6 +4183,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $case_storage->stmt_location,
                             $storage->name,
                         ),
+                        $suppressed_issues,
                     );
                 } else {
                     $seen_values[] = $case_value->value;

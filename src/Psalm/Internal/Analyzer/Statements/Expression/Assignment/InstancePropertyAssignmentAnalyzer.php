@@ -1183,6 +1183,7 @@ final class InstancePropertyAssignmentAnalyzer
                                 . ' cannot have a default',
                             new CodeLocation($statements_analyzer, $prop->default),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
 
@@ -1447,28 +1448,34 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($statements_analyzer->taint_flow_graph
             && $stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            && ($declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
-                $property_id,
-                false,
-                $statements_analyzer,
-            )) !== null
-            && $declaring_property_class !== $class_storage->name
+            && ($shared_property_node = self::getInheritedStaticPropertyNode($codebase, $property_id)) !== null
         ) {
-            $declaring_property_node = DataFlowNode::getForPropertyFetch(
-                $declaring_property_class . '::$' . $stmt->name,
-            );
-
-            $graph->addNode($declaring_property_node);
+            $graph->addNode($shared_property_node);
+            $statements_analyzer->taint_flow_graph->addSharedState($shared_property_node);
 
             $graph->addPath(
                 $property_node,
-                $declaring_property_node,
+                $shared_property_node,
                 'property-assignment',
                 $added_taints,
                 $removed_taints,
             );
         }
+    }
+
+    /**
+     * The node of the static property of a parent class that $property_id names: a class that doesn't declare the
+     * property again shares it with the class it inherits it from
+     */
+    public static function getInheritedStaticPropertyNode(Codebase $codebase, string $property_id): ?DataFlowNode
+    {
+        $separator = (int) strpos($property_id, '::$');
+        $fq_class_name = substr($property_id, 0, $separator);
+        $appearing_class = $codebase->properties->getAppearingClassForProperty($property_id);
+
+        return $appearing_class === null || strtolower($appearing_class) === strtolower($fq_class_name)
+            ? null
+            : DataFlowNode::getForPropertyFetch($appearing_class . substr($property_id, $separator));
     }
 
     /**

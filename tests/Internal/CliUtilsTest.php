@@ -519,6 +519,45 @@ final class CliUtilsTest extends TestCase
         }
     }
 
+    #[DataProvider('provideVendorDirs')]
+    public function testVendorDir(?string $composer_json, string|false $variable, string $expected): void
+    {
+        $project = TemporaryDirectory::create('PsalmVendorDir_');
+        $saved = getenv('COMPOSER_VENDOR_DIR');
+        putenv($variable === false ? 'COMPOSER_VENDOR_DIR' : "COMPOSER_VENDOR_DIR=$variable");
+
+        try {
+            if ($composer_json !== null) {
+                file_put_contents($project . '/composer.json', $composer_json);
+            }
+
+            self::assertSame($expected, CliUtils::getVendorDir($project));
+        } finally {
+            putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : "COMPOSER_VENDOR_DIR=$saved");
+            @unlink($project . '/composer.json');
+            rmdir($project);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{?string, string|false, string}>
+     * @psalm-pure
+     */
+    public static function provideVendorDirs(): iterable
+    {
+        $config = static fn(string $vendor_dir): string => '{"config": {"vendor-dir": "' . $vendor_dir . '"}}';
+
+        yield 'default' => ['{}', false, 'vendor'];
+        yield 'no composer.json' => [null, false, 'vendor'];
+        yield 'relative vendor-dir' => [$config('lib'), false, 'lib'];
+        yield 'absolute vendor-dir' => [$config('/deps/vendor'), false, '/deps/vendor'];
+        yield 'vendor-dir on a drive' => [$config('C:/deps/vendor'), false, 'C:/deps/vendor'];
+        yield 'relative variable' => [$config('lib'), 'deps', 'deps'];
+        yield 'absolute variable' => ['{}', '/deps/vendor', '/deps/vendor'];
+        yield 'absolute variable without composer.json' => [null, '/deps/vendor', '/deps/vendor'];
+        yield 'empty variable' => [$config('lib'), '', 'lib'];
+    }
+
     /**
      * Runs $test with a clean color/agent environment plus $env, then restores the previous one.
      *

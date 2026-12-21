@@ -2423,7 +2423,7 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-pure
      */
     private static function reconcileHasArrayKey(
         Union $existing_var_type,
