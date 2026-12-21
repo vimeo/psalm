@@ -1715,7 +1715,7 @@ final class ArrayAccessTest extends TestCase
                 '17 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a T:fn-template as int' . $expecting,
                 '19 PossiblyInvalidArrayOffset: Cannot access value on variable $s[0] using a int offset, '
                     . 'expecting 0',
-                '22 PossiblyInvalidArrayOffset: Cannot access value on variable $s[$i] using a int<-3, max> offset, '
+                '22 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a int<-3, max> offset, '
                     . 'expecting int<-2, max>',
                 '25 InvalidArrayOffset: ' . $cannot_access . 'a int<2, max>' . $expecting,
                 '25 ' . $mixed_argument,
@@ -7061,7 +7061,7 @@ final class ArrayAccessTest extends TestCase
                         return $result;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
-                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-my_to_array as'
+                    . ' - Cannot access value on variable $result using an offset of type Tk:fn-my_to_array as'
                     . ' mixed, which may be anything',
             ],
             'keyOfAnotherArrayKeyedByATemplateAsAnArrayOffset' => [
@@ -7081,7 +7081,7 @@ final class ArrayAccessTest extends TestCase
                         return $r;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29'
-                    . ' - Cannot access value on variable $r[$first] using an offset of type K:fn-f as mixed,'
+                    . ' - Cannot access value on variable $r using an offset of type K:fn-f as mixed,'
                     . ' which may be anything',
                 'error_levels' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
@@ -7104,7 +7104,7 @@ final class ArrayAccessTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
-                    . ' - Cannot access value on variable $a[$k] using an offset of type L:fn-f as mixed,'
+                    . ' - Cannot access value on variable $a using an offset of type L:fn-f as mixed,'
                     . ' which may be anything',
                 'error_levels' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
@@ -7129,7 +7129,7 @@ final class ArrayAccessTest extends TestCase
                         return $result;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33'
-                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-merge as'
+                    . ' - Cannot access value on variable $result using an offset of type Tk:fn-merge as'
                     . ' mixed, which may be anything',
                 'error_levels' => [],
                 'php_version' => '8.0',
