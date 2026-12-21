@@ -2791,7 +2791,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {
-                        $constructor_analyzer = $trait_method_analyzer;
+                        // a constructor the class has under an alias is not its constructor
+                        $constructor_analyzer = $trait_method_analyzer?->name_in_class === null
+                            ? $trait_method_analyzer
+                            : null;
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                     $this->analyzeTraitUse(
@@ -3108,7 +3111,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
-            if ((string) $actual_method_id !== (string) $declaring_method_id) {
+            $alias = (string) $actual_method_id !== (string) $declaring_method_id
+                ? FunctionLikeAnalyzer::getAliasOfTraitMethod($class_storage, $actual_method_id)
+                : null;
+
+            if ($alias !== null) {
+                // the class has the method only under an alias: analyse it as that method of the class
+                $method_analyzer->name_in_class = $alias;
+                $analyzed_method_id = $method_analyzer->getMethodId($class_context->self);
+            } elseif ((string) $actual_method_id !== (string) $declaring_method_id) {
                 // the method is an abstract trait method
 
                 $declaring_method_storage = $method_analyzer->getFunctionLikeStorage();
