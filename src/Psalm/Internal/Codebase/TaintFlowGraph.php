@@ -2787,11 +2787,24 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private function reportHardcodedSecrets(array $sinks, Codebase $codebase): void
     {
+        // the body of a trait is analyzed for each class using it
+        $reported = [];
+
         foreach ($sinks as $sink_id => $sink) {
+            $sink_key = DataFlowNode::withoutTraitUser($sink_id);
             $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
             $found = $this->getSecretSearch($codebase)->find($sink_id, $option === null ? [] : ["'" . $option . "'"]);
 
             foreach ($found as [$label, $location, $trail]) {
+                $found_key = $label . ' ' . $location->file_path . ':' . $location->raw_file_start
+                    . '-' . $location->raw_file_end;
+
+                if (($reported[$sink_key][$found_key] ?? $sink_id) !== $sink_id) {
+                    continue;
+                }
+
+                $reported[$sink_key][$found_key] = $sink_id;
+
                 $this->reportTaintedFlow(
                     $this->getFlowOfFound($label, $location, $trail, $sink_id),
                     $sink,

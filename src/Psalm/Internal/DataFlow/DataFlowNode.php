@@ -16,12 +16,13 @@ use Stringable;
 
 use function array_any;
 use function count;
+use function hash;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_replace;
 use function str_contains;
 use function str_ends_with;
-use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -104,9 +105,9 @@ final class DataFlowNode implements Stringable
     private const STACK_TRACE = 'stack trace of ';
 
     /**
-     * In the suffix of the ids of the nodes at the locations of the body of a trait, followed by the class using it
+     * The start of the suffixes of getTraitUserSuffix()
      */
-    public const TRAIT_USER = ' used by ';
+    private const TRAIT_USER = ' used by ';
 
     /**
      * @psalm-mutation-free
@@ -962,22 +963,26 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * The id of a node at a location of the body of a trait without the suffix of the class using the trait, followed
-     * by that suffix, null if $id is the id of another node
+     * The suffix of the ids of the nodes at the locations of the body of a trait analyzed for $class, which uses it:
+     * short, as there are many
      *
-     * @return array{string, string}|null
      * @psalm-pure
      */
-    public static function splitTraitUser(string $id): ?array
+    public static function getTraitUserSuffix(string $class): string
     {
-        if (!str_contains($id, self::TRAIT_USER)
-            // the offset the suffix follows
-            || preg_match('/(?<=\d)(?:' . self::TRAIT_USER . '[\w\\\\\x80-\xff]+)+/', $id, $matches) !== 1
-        ) {
-            return null;
-        }
+        return self::TRAIT_USER . hash('crc32b', $class);
+    }
 
-        return [str_replace($matches[0], '', $id), $matches[0]];
+    /**
+     * $id without the suffixes of getTraitUserSuffix(): the same for all the classes using a trait
+     *
+     * @psalm-pure
+     */
+    public static function withoutTraitUser(string $id): string
+    {
+        return str_contains($id, self::TRAIT_USER)
+            ? (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id)
+            : $id;
     }
 
     /**

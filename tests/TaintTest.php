@@ -5405,25 +5405,33 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The body of a trait is analyzed for each class using it, but has each issue once
+     * The body of a trait is analyzed for each class using it, but each flow of its code is reported once
      */
     public function testTaintsOfATraitAreReportedOnce(): void
     {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
             trait Prints {
-                public function own(): void { echo $_GET["own"]; }
-                public function show(string $v): void { echo $v; }
-                public function exec(string $v): void { shell_exec($v); }
+                public function own(): void { shell_exec((string) $_GET["own"]); }
+                public function read(): string { return (string) $_GET["read"]; }
+                public function sign(string $v): string { return hash_hmac("sha256", $v, "written key"); }
+                /** @psalm-taint-specialize */
+                public function run(string $v): void { shell_exec($v); }
             }
 
             final class A { use Prints; }
             final class B { use Prints; }
 
-            (new A())->show((string) $_GET["a"]);
-            (new B())->show((string) $_GET["b"]);
-            (new B())->exec((string) $_GET["b"]);');
+            /** @psalm-taint-specialize */
+            function run(string $v): void { shell_exec($v); }
+            run((new A())->read());
+            run((new B())->read());
+
+            (new A())->run((string) $_GET["a"]);
+            (new B())->run((string) $_GET["b"]);
+            (new B())->run((string) $_GET["c"]);');
         $this->project_analyzer->trackTaintedInputs();
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -5437,11 +5445,15 @@ final class TaintTest extends TestCase
         sort($taint_issues);
 
         self::assertSame([
-            'TaintedHtml on line 3',
-            'TaintedHtml on line 4',
-            'TaintedShell on line 5',
-            'TaintedTextWithQuotes on line 3',
-            'TaintedTextWithQuotes on line 4',
+            'TaintedHardcodedSecret on line 5',
+            // the function run()
+            'TaintedShell on line 14',
+            // own()
+            'TaintedShell on line 3',
+            // the method run(), given $_GET["a"], $_GET["b"] and $_GET["c"]
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
         ], $taint_issues);
     }
 
