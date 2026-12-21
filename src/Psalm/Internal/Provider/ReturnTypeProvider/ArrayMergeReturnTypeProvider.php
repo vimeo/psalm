@@ -458,10 +458,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
-                                    $inner_value_types = array_merge(
-                                        $inner_value_types,
-                                        array_values($type->getAtomicTypes()),
-                                    );
+                                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                                        $inner_value_types[] = $atomic_type;
+                                    }
                                 } else {
                                     $generic_properties[] = $type;
                                     $appends_items = true;
