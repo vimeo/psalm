@@ -4954,8 +4954,15 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $functions->return_type_provider->registerClosure('makeValue', static fn(): Union => Type::getString());
         $functions->existence_provider->registerClosure('makeValue', static fn(): bool => true);
 
-        $this->assertTrue($functions->return_type_provider->has('makeValue'));
-        $this->assertTrue($functions->existence_provider->has('makeValue'));
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // only the existence provider knows the function
+        $this->addFile($file_path, '<?php $value = makeValue();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('string', $context->vars_in_scope['$value']->getId());
     }
 
     public function testPluginFixesTheIssueItDeclaresWhenAskedTo(): void

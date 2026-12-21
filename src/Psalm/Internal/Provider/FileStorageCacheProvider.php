@@ -58,6 +58,9 @@ final class FileStorageCacheProvider
             $storage_dir . 'AttributeStorage.php',
             $storage_dir . 'AttributeArg.php',
             $storage_dir . 'Possibilities.php',
+            $storage_dir . 'Assertion.php',
+            $storage_dir . 'CustomMetadataTrait.php',
+            $storage_dir . 'UnserializeMemoryUsageSuppressionTrait.php',
         ];
 
         // the scan records the string starts of the taint analysis only when it runs
