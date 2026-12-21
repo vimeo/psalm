@@ -151,6 +151,22 @@ final class FileReferenceTest extends TestCase
         );
     }
 
+    public function testAnEnumCaseIsReferencedThroughTheAliasOfItsEnum(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $expected = ['4:22:Suit::Hearts', '5:22:SuitAlias::Hearts'];
+
+        $this->testReferenceLocationsThroughInheritingClasses(
+            '<?php
+                enum Suit { case Hearts; }
+                class_alias(Suit::class, "SuitAlias");
+                $a = Suit::Hearts;
+                $b = SuitAlias::Hearts;',
+            ['Suit::Hearts' => $expected, 'SuitAlias::Hearts' => $expected],
+        );
+    }
+
     public function testReferenceLocationsAreRemovedWithTheirSourceNode(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -1197,6 +1213,21 @@ final class FileReferenceTest extends TestCase
                     'A::C' => ['6:26:A::C', '7:26:B::C'],
                     'B::C' => ['6:26:A::C', '7:26:B::C'],
                     'D::C' => ['8:26:D::C'],
+                ],
+            ],
+            'constantOfANativeInterface' => [
+                '<?php
+                    class A extends DateTime {}
+                    echo DateTimeInterface::ATOM;
+                    echo DateTime::ATOM;
+                    echo A::ATOM;',
+                [
+                    'DateTimeInterface::ATOM' => [
+                        '3:26:DateTimeInterface::ATOM',
+                        '4:26:DateTime::ATOM',
+                        '5:26:A::ATOM',
+                    ],
+                    'DateTime::ATOM' => ['4:26:DateTime::ATOM', '5:26:A::ATOM'],
                 ],
             ],
             'constantUsedOutsideMethods' => [

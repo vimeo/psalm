@@ -1606,7 +1606,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1680,26 +1680,30 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $const_name] = explode('::', $const_id);
 
-        $declaration = ($this->classlikes->getStorageFor($fq_class_name)->constants[$const_name] ?? null)?->location;
+        $class_storage = $this->classlikes->getStorageFor($fq_class_name);
+        $class_name_lc = strtolower($class_storage->name ?? $fq_class_name);
+        // null for a constant of a native class
+        $declaration = ($class_storage->constants[$const_name] ?? null)?->location;
 
-        if ($declaration === null) {
-            return $this->code_use_graph->getReferenceLocations(
-                CodeUseGraph::classConstantNode(strtolower($fq_class_name), $const_name),
-            );
-        }
-
-        $locations = [];
+        $locations = $this->code_use_graph->getReferenceLocations(
+            CodeUseGraph::classConstantNode($class_name_lc, $const_name),
+        );
 
         // a use is recorded on the class it names, which may only inherit the constant
         foreach ($this->classlike_storage_provider->getAll() as $storage) {
-            if (($storage->constants[$const_name] ?? null)?->location === $declaration) {
+            if (isset($storage->constants[$const_name])
+                && $storage->constants[$const_name]->location === $declaration
+                && ($declaration !== null
+                    || isset($storage->parent_classes[$class_name_lc])
+                    || isset($storage->class_implements[$class_name_lc]))
+            ) {
                 $locations += $this->code_use_graph->getReferenceLocations(
                     CodeUseGraph::classConstantNode(strtolower($storage->name), $const_name),
                 );
@@ -3186,28 +3190,7 @@ final class Codebase
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $aliases = null;
-
-        foreach ($file_storage->classlikes_in_file as $fq_class_name => $_) {
-            try {
-                $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-            } catch (Exception) {
-                continue;
-            }
-
-            if (!$class_storage->stmt_location) {
-                continue;
-            }
-
-            if ($offset > $class_storage->stmt_location->raw_file_start
-                && $offset < $class_storage->stmt_location->raw_file_end
-            ) {
-                $aliases = $class_storage->aliases;
-                break;
-            }
-        }
-
-        $aliases ??= Functions::getNamespaceAliases($file_storage, $offset) ?? $file_storage->aliases;
+        $aliases = Functions::getNamespaceAliases($file_storage, $offset) ?? $file_storage->aliases;
 
         foreach ($matching_classlike_names as $fq_class_name) {
             $extra_edits = [];
@@ -3298,7 +3281,7 @@ final class Codebase
                 if (str_starts_with($function_lowercase, $namespace_name . '\\')) {
                     $relative_name = substr($function_name, strlen($namespace_name) + 1);
 
-                    if ($namespace_alias === '') {
+                    if ($aliases !== null && $namespace_alias === '') {
                         $first_part = strtolower(explode('\\', $relative_name)[0]);
 
                         // an import takes the name from the current namespace
