@@ -427,6 +427,37 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
     }
 
+    public function testAnInvalidComposerJsonAboveTheConfigIsReportedWithoutACrash(): void
+    {
+        $work_dir = TemporaryDirectory::create('PsalmEndToEndInvalidComposerJson_');
+        $project_dir = $work_dir . '/proj';
+
+        try {
+            mkdir($project_dir . '/src', 0777, true);
+            file_put_contents($work_dir . '/composer.json', '{');
+            file_put_contents($project_dir . '/src/a.php', "<?php\necho 1;\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm><projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($work_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        $this->assertStringNotContainsString('crashed', $output);
+        $this->assertStringContainsString('Invalid composer.json at ', $output);
+        $this->assertStringContainsString('Syntax error', $output);
+        $this->assertSame(1, $analysis->getExitCode(), $output);
+    }
+
     public function testEmptyComposerJsonIsAValidProject(): void
     {
         $project_dir = TemporaryDirectory::create('PsalmEndToEndEmptyComposerJson_');

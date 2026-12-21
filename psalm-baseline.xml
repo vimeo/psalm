@@ -73,9 +73,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config.php">
-    <ComplexMethod>
-      <code><![CDATA[fromXmlAndPaths]]></code>
-    </ComplexMethod>
     <ImplicitToStringCast>
       <code><![CDATA[$config_xml['errorLevel']]]></code>
     </ImplicitToStringCast>
