@@ -1785,15 +1785,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private static function dispatchBeforeStatementAnalysis(
@@ -1810,15 +1805,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private function parseStatementDocblock(

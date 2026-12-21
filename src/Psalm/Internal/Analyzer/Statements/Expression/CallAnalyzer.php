@@ -2034,8 +2034,6 @@ abstract class CallAnalyzer
             return $return_type_candidate;
         }
 
-        $file_manipulations = [];
-
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
@@ -2051,17 +2049,13 @@ abstract class CallAnalyzer
                 $context,
                 $statements_analyzer,
                 $codebase,
-                $file_manipulations,
+                [],
                 $return_type_candidate,
             );
 
             $event_dispatcher->dispatchAfterMethodCallAnalysis($event);
-            $file_manipulations = $event->getFileReplacements();
+            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
             $return_type_candidate = $event->getReturnTypeCandidate();
-        }
-
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
         }
 
         return $return_type_candidate;

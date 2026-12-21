@@ -244,21 +244,17 @@ final class FunctionCallReturnTypeFetcher
                                 $stmt,
                                 $function_id,
                                 $context,
-                                $statements_analyzer->getSource(),
+                                $statements_analyzer,
                                 $codebase,
                                 $return_type,
                                 [],
                             );
 
                             $config->eventDispatcher->dispatchAfterFunctionCallAnalysis($event);
-                            $file_manipulations = $event->getFileReplacements();
-
-                            if ($file_manipulations) {
-                                FileManipulationBuffer::add(
-                                    $statements_analyzer->getFilePath(),
-                                    $file_manipulations,
-                                );
-                            }
+                            FileManipulationBuffer::add(
+                                $statements_analyzer->getFilePath(),
+                                $event->getFileReplacements(),
+                            );
                         }
 
                         $return_type = $return_type->setByRef($function_storage->returns_by_ref);
