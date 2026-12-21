@@ -47,6 +47,81 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
+    public function testListIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of array
+                 * @param T $a
+                 */
+                function isList(array $a): void {
+                    if (array_is_list($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of iterable|int
+                 * @param T $a
+                 */
+                function isIterable($a): void {
+                    if (is_iterable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of array|int
+                 * @param T $a
+                 */
+                function isCountable($a): void {
+                    if (is_countable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isCountableUnbounded($t): void {
+                    if (is_countable($t)) {
+                        /** @psalm-trace $t */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isTraversable($t): void {
+                    if ($t instanceof Traversable) {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                '$a: T:fn-islist as list<mixed>',
+                '$a: T:fn-isiterable as iterable<mixed, mixed>',
+                '$a: T:fn-iscountable as array<array-key, mixed>',
+                '$t: T:fn-iscountableunbounded as Countable|array<array-key, mixed>',
+                '$t: T:fn-istraversable as Traversable',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testTemplateOfAStringBoundTakesTheClassesOfTheGetClassOfAUnionApart(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -234,6 +309,36 @@ final class FunctionTemplateTest extends TestCase
                         }
 
                         return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'countableThenIteratorChecksOfAnIterableOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param iterable<T> $iterable
+                     */
+                    function is_empty(iterable $iterable): bool {
+                        if (is_countable($iterable)) {
+                            /** @psalm-check-type-exact $iterable = (Traversable<mixed, T>&Countable)|array<array-key, T> */;
+
+                            return count($iterable) === 0;
+                        }
+
+                        if ($iterable instanceof Iterator) {
+                            /** @psalm-check-type-exact $iterable = Iterator<mixed, T> */;
+                            $iterable->rewind();
+
+                            return !$iterable->valid();
+                        }
+
+                        foreach ($iterable as $_) {
+                            return false;
+                        }
+
+                        return true;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
