@@ -238,15 +238,13 @@ final class ArrayAssignmentAnalyzer
             $written_offsets,
         );
 
-        if ($root_var_id !== null && $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch) {
-            self::addItemsToPossibleAliases(
-                $statements_analyzer,
-                $context,
-                $root_array_expr,
-                $root_var_id,
-                $written_offsets,
-            );
-        }
+        self::addItemsToPossibleAliases(
+            $statements_analyzer,
+            $context,
+            $root_array_expr,
+            $root_var_id,
+            $written_offsets,
+        );
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
@@ -315,34 +313,14 @@ final class ArrayAssignmentAnalyzer
 
                 self::trackPropertyElementImpurity($statements_analyzer, $root_array_expr, $context);
             } else {
-                assert(!$root_array_expr->name instanceof PhpParser\Node\Identifier);
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->name, $context) === false) {
+                if (!self::assignPropertyOfUnknownName(
+                    $statements_analyzer,
+                    $root_array_expr,
+                    $root_var_id,
+                    $root_type,
+                    $context,
+                )) {
                     return false;
-                }
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
-                    return false;
-                }
-
-                $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
-
-                if ($object_type !== null) {
-                    // the node of the array after the assignment (see taintArrayAssignment())
-                    $array_node = DataFlowNode::getForAssignment(
-                        $root_var_id ?? 'assignment',
-                        new CodeLocation($statements_analyzer, $root_array_expr),
-                    );
-
-                    DynamicPropertyTaints::taintAssignment(
-                        $statements_analyzer,
-                        $root_array_expr,
-                        $root_array_expr->name,
-                        $object_type,
-                        null,
-                        $root_type->addParentNodes([$array_node->id => $array_node]),
-                        $context,
-                    );
                 }
             }
         } elseif ($assigns_root_property
@@ -2958,6 +2936,48 @@ final class ArrayAssignmentAnalyzer
         );
     }
 
+    /**
+     * `$object->{$name}['k'] = 1`
+     */
+    private static function assignPropertyOfUnknownName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $root_array_expr,
+        ?string $root_var_id,
+        Union $root_type,
+        Context $context,
+    ): bool {
+        assert(!$root_array_expr->name instanceof PhpParser\Node\Identifier);
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->name, $context) === false) {
+            return false;
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
+            return false;
+        }
+
+        $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
+
+        if ($object_type !== null) {
+            // the node of the array after the assignment (see taintArrayAssignment())
+            $array_node = DataFlowNode::getForAssignment(
+                $root_var_id ?? 'assignment',
+                new CodeLocation($statements_analyzer, $root_array_expr),
+            );
+
+            DynamicPropertyTaints::taintAssignment(
+                $statements_analyzer,
+                $root_array_expr,
+                $root_array_expr->name,
+                $object_type,
+                null,
+                $root_type->addParentNodes([$array_node->id => $array_node]),
+                $context,
+            );
+        }
+
+        return true;
+    }
 
     /**
      * The property holding the written array may be one of an object another variable holds (`$other->p['k'] = 1`
@@ -2969,10 +2989,14 @@ final class ArrayAssignmentAnalyzer
     private static function addItemsToPossibleAliases(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\Expr\PropertyFetch $root_var,
-        string $root_var_id,
+        PhpParser\Node\Expr $root_var,
+        ?string $root_var_id,
         array $written_offsets,
     ): void {
+        if ($root_var_id === null || !$root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
+            return;
+        }
+
         foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
             $statements_analyzer,
             $context,
