@@ -3595,6 +3595,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
+        $codebase->classlikes->handleTemplatesInMigration(
+            $codebase,
+            $this,
+            $this->function->getDocComment(),
+            $context->calling_method_id,
+        );
+
         if ($storage->return_type
             && $storage->return_type_location
             && $storage->return_type_location !== $storage->signature_return_type_location

@@ -1574,6 +1574,11 @@ final class AtomicTypeComparator
         Atomic $other,
         bool $allow_interface_equality,
     ): bool {
+        if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
+            $template = $template->getTemplateParam();
+            $other = $other->getTemplateParam();
+        }
+
         if (!$template instanceof TTemplateParam) {
             return false;
         }

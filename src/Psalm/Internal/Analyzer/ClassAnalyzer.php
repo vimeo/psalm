@@ -326,6 +326,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
 
+        if ($codebase->alter_code) {
+            $codebase->classlikes->handleTemplatesInMigration(
+                $codebase,
+                $this,
+                $class->getDocComment(),
+                null,
+            );
+        }
+
         if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
             if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
                 $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];
@@ -2761,6 +2770,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_node->getStartFilePos(),
                 $trait_node->getEndFilePos(),
             );
+
+            if ($codebase->alter_code) {
+                $codebase->classlikes->handleTemplatesInMigration(
+                    $codebase,
+                    $trait_analyzer,
+                    $trait_node->getDocComment(),
+                    null,
+                );
+            }
 
             foreach ($trait_node->stmts as $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
