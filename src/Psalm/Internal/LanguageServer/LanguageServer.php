@@ -16,7 +16,6 @@ use Amp\Sync\Mutex;
 use Fiber;
 use InvalidArgumentException;
 use LanguageServerProtocol\ClientCapabilities;
-use LanguageServerProtocol\ClientInfo;
 use LanguageServerProtocol\CodeDescription;
 use LanguageServerProtocol\CompletionOptions;
 use LanguageServerProtocol\Diagnostic;
@@ -45,7 +44,6 @@ use Psalm\Internal\Cli\ProjectBootstrapException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\Fork\Snapshot;
-use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
 use Psalm\Internal\LanguageServer\Server\Workspace as ServerWorkspace;
 use Psalm\Internal\Mcp\Session;
@@ -65,15 +63,12 @@ use Symfony\Component\Filesystem\Path;
 use Throwable;
 
 use function array_column;
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
-use function array_reduce;
 use function array_shift;
 use function array_unshift;
-use function array_values;
 use function cli_set_process_title;
 use function explode;
 use function fwrite;
@@ -89,9 +84,10 @@ use function json_encode;
 use function max;
 use function min;
 use function parse_url;
+use function preg_match;
+use function rawurldecode;
 use function rawurlencode;
 use function realpath;
-use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function stream_set_blocking;
@@ -102,7 +98,6 @@ use function substr;
 use function substr_count;
 use function trim;
 use function uniqid;
-use function urldecode;
 
 use const JSON_PRETTY_PRINT;
 use const PHP_EOL;
@@ -127,13 +122,9 @@ final class LanguageServer extends Dispatcher
      */
     public ?ServerWorkspace $workspace = null;
 
-    public ?ClientInfo $clientInfo = null;
-
     public LanguageClient $client;
 
     public ?ClientCapabilities $clientCapabilities = null;
-
-    public ?string $trace = null;
 
     /**
      * The timer of the debounced analysis
@@ -156,8 +147,19 @@ final class LanguageServer extends Dispatcher
      */
     private array $skippedChanges = [];
 
+    /**
+     * The URI the client gave each document it opened or changed: it may differ from the one made from the path, e.g.
+     * for a project opened through a symbolic link, and the client takes another URI for another document
+     *
+     * @var array<string, string>
+     */
+    private array $document_uris = [];
+
     /** The findUnusedVariables setting that the cached results of the methods are for, null before one is applied */
     private ?bool $appliedFindUnusedVariables = null;
+
+    /** Whether the next analysis drops the cached results of the methods */
+    private bool $analyzeAllMethods = false;
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
@@ -212,16 +214,7 @@ final class LanguageServer extends Dispatcher
             },
         );
 
-        $this->protocolReader->on(
-            'readMessageGroup',
-            static function (): void {
-                //$this->verboseLog('Received message group');
-                //$this->doAnalysis();
-            },
-        );
-
         $this->client = new LanguageClient($protocolReader, $protocolWriter, $this, $clientConfiguration);
-
 
         $this->logInfo("Psalm Language Server ".PSALM_VERSION." has started.");
     }
@@ -308,25 +301,16 @@ final class LanguageServer extends Dispatcher
 
         CliUtils::initCachePhpVersion([], $config);
 
-        if ($inMemory) {
-            $providers = new Providers(
-                new FileProvider,
-                new ParserCacheProvider($config, CacheMode::Memory),
-                new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
-                new InMemoryProjectCacheProvider,
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider,
-                new ParserCacheProvider($config),
-                new FileStorageCacheProvider($config, Composer::getLockFile($base_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir)),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir)),
-                new ProjectCacheProvider(),
-            );
-        }
+        $cache_mode = $inMemory ? CacheMode::Memory : CacheMode::Persistent;
+        $lock_file = Composer::getLockFile($base_dir);
+        $providers = new Providers(
+            new FileProvider,
+            new ParserCacheProvider($config, $cache_mode),
+            new FileStorageCacheProvider($config, $lock_file, $cache_mode),
+            new ClassLikeStorageCacheProvider($config, $lock_file, $cache_mode),
+            new FileReferenceCacheProvider($config, $lock_file, $cache_mode),
+            new ProjectCacheProvider($cache_mode),
+        );
 
         $codebase = new Codebase(
             $config,
@@ -361,66 +345,48 @@ final class LanguageServer extends Dispatcher
 
         @cli_set_process_title('Psalm ' . PSALM_VERSION . ' - PHP Language Server');
 
-        if (!$clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
+        $address = $clientConfiguration->TCPServerAddress;
+        if ($address === null || $address === '') {
+            // Use STDIO
+            $input = STDIN;
+            $output = STDOUT;
+        } elseif ($clientConfiguration->TCPServerMode) {
+            // Run a TCP Server
+            $tcpServer = @stream_socket_server('tcp://' . $address, $errno, $errstr);
+            if ($tcpServer === false) {
+                fwrite(STDERR, "Could not listen on $address. Error $errno\n$errstr" . PHP_EOL);
+                exit(1);
+            }
+            fwrite(STDOUT, "Server listening on $address\n");
+
+            // we only accept one connection: the server exits when it closes
+            $socket = stream_socket_accept($tcpServer, -1);
+            if ($socket === false) {
+                return;
+            }
+            $input = $output = $socket;
+            fwrite(STDOUT, "Connection accepted\n");
+        } else {
             // Connect to a TCP server
-            $socket = @stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $socket = @stream_socket_client('tcp://' . $address, $errno, $errstr);
             if ($socket === false) {
                 fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr" . PHP_EOL);
                 exit(1);
             }
-            stream_set_blocking($socket, false);
-            new self(
-                new ProtocolStreamReader($socket),
-                new ProtocolStreamWriter($socket),
-                $project_analyzer,
-                $codebase,
-                $clientConfiguration,
-                $progress,
-                $path_mapper,
-            );
-            EventLoop::run();
-        } elseif ($clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
-            // Run a TCP Server
-            $tcpServer = @stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
-            if ($tcpServer === false) {
-                fwrite(
-                    STDERR,
-                    "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr" . PHP_EOL,
-                );
-                exit(1);
-            }
-            fwrite(STDOUT, "Server listening on {$clientConfiguration->TCPServerAddress}\n");
-
-            while ($socket = stream_socket_accept($tcpServer, -1)) {
-                fwrite(STDOUT, "Connection accepted\n");
-                stream_set_blocking($socket, false);
-                //we only accept one connection.
-                //An exit notification will terminate the server
-                new LanguageServer(
-                    new ProtocolStreamReader($socket),
-                    new ProtocolStreamWriter($socket),
-                    $project_analyzer,
-                    $codebase,
-                    $clientConfiguration,
-                    $progress,
-                    $path_mapper,
-                );
-                EventLoop::run();
-            }
-        } else {
-            // Use STDIO
-            stream_set_blocking(STDIN, false);
-            new LanguageServer(
-                new ProtocolStreamReader(STDIN),
-                new ProtocolStreamWriter(STDOUT),
-                $project_analyzer,
-                $codebase,
-                $clientConfiguration,
-                $progress,
-                $path_mapper,
-            );
-            EventLoop::run();
+            $input = $output = $socket;
         }
+
+        stream_set_blocking($input, false);
+        new self(
+            new ProtocolStreamReader($input),
+            new ProtocolStreamWriter($output),
+            $project_analyzer,
+            $codebase,
+            $clientConfiguration,
+            $progress,
+            $path_mapper,
+        );
+        EventLoop::run();
     }
 
     /**
@@ -429,23 +395,19 @@ final class LanguageServer extends Dispatcher
      * @param ClientCapabilities $capabilities The capabilities provided by the client (editor)
      * Is null if the process has not been started by another process. If the parent process is
      * not alive then the server should exit (see exit notification) its process.
-     * @param ClientInfo|null $clientInfo Information about the client
-     * @param string|null $trace The initial trace setting. If omitted trace is disabled ('off').
+     * @param string|null $rootUri The root of the workspace
      * @param string|null $workDoneToken The token to be used to report progress during init.
-     * @param mixed $initializationOptions settings, as the psalm section of the client configuration takes them
+     * @param array|object|null $initializationOptions settings, as the psalm section of the client configuration takes
+     * them
      * @psalm-return InitializeResult
      */
     public function initialize(
         ClientCapabilities $capabilities,
-        ?ClientInfo $clientInfo = null,
         ?string $rootUri = null,
-        ?string $trace = null,
         ?string $workDoneToken = null,
         mixed $initializationOptions = null,
     ): InitializeResult {
-        $this->clientInfo = $clientInfo;
         $this->clientCapabilities = $capabilities;
-        $this->trace = $trace;
 
         $this->client->applySettings(match (true) {
             is_object($initializationOptions) && isset($initializationOptions->psalm)
@@ -456,7 +418,7 @@ final class LanguageServer extends Dispatcher
         });
 
         if ($rootUri !== null) {
-            $this->path_mapper->configureClientRoot($this->getPathPart($rootUri));
+            $this->path_mapper->configureClientRoot($this->getClientPath($rootUri));
         }
 
         $progress = $this->client->makeProgress($workDoneToken ?? uniqid('tkn', true));
@@ -688,6 +650,7 @@ final class LanguageServer extends Dispatcher
      */
     public function changeDocument(string $file_path, string $uri, string $text, ?int $version): void
     {
+        $this->document_uris[$file_path] = $uri;
         $line_limit = $this->project_analyzer->onchange_line_limit;
 
         if ($line_limit === 0 || ($line_limit !== null && substr_count($text, "\n") > $line_limit)) {
@@ -805,6 +768,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
+        $this->document_uris[$file_path] = $uri;
         $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
     }
 
@@ -827,21 +791,15 @@ final class LanguageServer extends Dispatcher
      */
     public function queueFileAnalysisWithOpenedFiles(array $files = []): void
     {
-        /** @var array<string, string> $opened */
-        $opened = array_reduce(
-            $this->project_analyzer->getCodebase()->file_provider->getOpenFilesPath(),
-            function (array $opened, string $file_path) {
-                $opened[$file_path] = $this->pathToUri($file_path);
-                return $opened;
-            },
-            $files,
-        );
+        foreach ($this->codebase->file_provider->getOpenFilesPath() as $file_path) {
+            $files[$file_path] ??= $this->pathToUri($file_path);
+        }
 
         foreach ($this->skippedChanges as $file_path => ['uri' => $uri]) {
             $this->addPendingAnalysis([$file_path => $uri], $this->applySkippedChange($file_path));
         }
 
-        $this->doVersionedAnalysis($opened);
+        $this->doVersionedAnalysis($files);
     }
 
     /**
@@ -995,14 +953,14 @@ final class LanguageServer extends Dispatcher
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
             $this->applyFindUnusedVariables();
+            if ($this->analyzeAllMethods) {
+                $this->analyzeAllMethods = false;
+                $this->codebase->file_reference_provider->setAnalyzedMethods([]);
+            }
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
                 $force,
-            );
-
-            $this->codebase->analyzer->addFilesToAnalyze(
-                array_combine(array_keys($files), array_keys($files)),
             );
 
             $this->logDebug("Reloading Files");
@@ -1022,6 +980,17 @@ final class LanguageServer extends Dispatcher
             // the pages of the small values that the analysis freed, see initialize()
             gc_mem_caches();
         }
+    }
+
+    /**
+     * Makes the next analysis analyze every method of its files. One that runs now records the methods it analyzed
+     * when it ends, so their cached results are dropped after it.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function analyzeAllMethods(): void
+    {
+        $this->analyzeAllMethods = true;
     }
 
     /**
@@ -1061,98 +1030,77 @@ final class LanguageServer extends Dispatcher
             'versions' => $versions,
         ]);
 
-        //Copy variable here to be able to process it
+        // each analysis consumes the baseline from its start
         $issue_baseline = $this->issue_baseline;
 
         $data = IssueBuffer::clear();
-        $config = $this->project_analyzer->getCodebase()->config;
+        $config = $this->codebase->config;
         foreach ($files as $file_path => $uri) {
             //Dont report errors in files we are not watching
             if (!$config->isInProjectDirs($file_path)) {
                 continue;
             }
-            $diagnostics = array_map(
-                function (IssueData $issue_data): Diagnostic {
-                    //$check_name = $issue->check_name;
-                    $description = '[' . $issue_data->type . '] ' . $issue_data->message;
-                    $severity = $issue_data->severity;
 
-                    $start_line = max($issue_data->line_from, 1);
-                    $end_line = $issue_data->line_to;
-                    $start_column = $issue_data->column_from;
-                    $end_column = $issue_data->column_to;
-                    // Language server has 0 based lines and columns, phan has 1-based lines and columns.
-                    $range = new Range(
-                        new Position($start_line - 1, $start_column - 1),
-                        new Position($end_line - 1, $end_column - 1),
+            $diagnostics = [];
+            foreach ($data[$file_path] ?? [] as $issue_data) {
+                $is_info = $issue_data->severity === IssueData::SEVERITY_INFO;
+                // an info takes its share of the baseline too
+                if (BaselineMatcher::consume(
+                    $config,
+                    $issue_baseline,
+                    $issue_data->file_name,
+                    $issue_data->type,
+                    $issue_data->selected_text,
+                )) {
+                    $is_info = true;
+                }
+
+                if (!$is_info || !$this->client->clientConfiguration->hideWarnings) {
+                    $diagnostics[] = $this->createDiagnostic(
+                        $issue_data,
+                        $is_info ? DiagnosticSeverity::WARNING : DiagnosticSeverity::ERROR,
                     );
-                    $diagnostic_severity = match ($severity) {
-                        IssueData::SEVERITY_INFO => DiagnosticSeverity::WARNING,
-                        default => DiagnosticSeverity::ERROR,
-                    };
-                    $diagnostic = new Diagnostic(
-                        $description,
-                        $range,
-                        null,
-                        $diagnostic_severity,
-                        'psalm',
-                    );
+                }
+            }
 
-                    $diagnostic->data = [
-                        'type' => $issue_data->type,
-                        'snippet' => $issue_data->snippet,
-                        'line_from' => $issue_data->line_from,
-                        'line_to' => $issue_data->line_to,
-                    ];
-
-                    $diagnostic->code = $issue_data->shortcode;
-
-                    /**
-                     * Client supports a codeDescription property
-                     *
-                     * @since LSP 3.16.0
-                     */
-                    if ($this->clientCapabilities->textDocument->publishDiagnostics->codeDescriptionSupport ?? false) {
-                        $diagnostic->codeDescription = new CodeDescription($issue_data->link);
-                    }
-
-                    return self::omitNullProperties($diagnostic);
-                },
-                array_filter(
-                    array_map(static function (IssueData $issue_data) use (&$issue_baseline, $config): IssueData {
-                        if (BaselineMatcher::consume(
-                            $config,
-                            $issue_baseline,
-                            $issue_data->file_name,
-                            $issue_data->type,
-                            $issue_data->selected_text,
-                        )) {
-                            // the issues of the methods that are not analyzed again are those the cache holds
-                            $issue_data = clone $issue_data;
-                            $issue_data->severity = IssueData::SEVERITY_INFO;
-                        }
-
-                        return $issue_data;
-                    }, $data[$file_path] ?? []),
-                    function (IssueData $issue_data) {
-                        //Hide Warnings
-                        if ($issue_data->severity === IssueData::SEVERITY_INFO &&
-                            $this->client->clientConfiguration->hideWarnings
-                        ) {
-                            return false;
-                        }
-
-                        return true;
-                    },
-                ),
-            );
-
-            $this->client->textDocument->publishDiagnostics(
-                $uri,
-                array_values($diagnostics),
-                $versions[$file_path] ?? null,
-            );
+            $this->client->textDocument->publishDiagnostics($uri, $diagnostics, $versions[$file_path] ?? null);
         }
+    }
+
+    /**
+     * @param DiagnosticSeverity::* $severity
+     */
+    private function createDiagnostic(IssueData $issue_data, int $severity): Diagnostic
+    {
+        $diagnostic = new Diagnostic(
+            '[' . $issue_data->type . '] ' . $issue_data->message,
+            // Language server has 0 based lines and columns, phan has 1-based lines and columns.
+            new Range(
+                new Position(max($issue_data->line_from, 1) - 1, $issue_data->column_from - 1),
+                new Position($issue_data->line_to - 1, $issue_data->column_to - 1),
+            ),
+            $issue_data->shortcode,
+            $severity,
+            'psalm',
+        );
+
+        $diagnostic->data = [
+            'type' => $issue_data->type,
+            'snippet' => $issue_data->snippet,
+            'line_from' => $issue_data->line_from,
+            'line_to' => $issue_data->line_to,
+        ];
+
+        /**
+         * Client supports a codeDescription property
+         *
+         * @since LSP 3.16.0
+         */
+        if ($this->clientCapabilities->textDocument->publishDiagnostics->codeDescriptionSupport ?? false) {
+            $diagnostic->codeDescription = new CodeDescription($issue_data->link);
+        }
+
+        return self::omitNullProperties($diagnostic);
     }
 
     /**
@@ -1291,16 +1239,14 @@ final class LanguageServer extends Dispatcher
      * except this is meant for parsing by the client to present status updates in a UI.
      *
      * @param string $status The log message to send to the client. Should not contain colons `:`.
-     * @param string|null $additional_info This is additional info that the client
-     *                                       can use as part of the display message.
      */
-    private function clientStatus(string $status, ?string $additional_info = null): void
+    private function clientStatus(string $status): void
     {
         try {
             $this->client->event(
                 new LogMessage(
                     MessageType::INFO,
-                    $status . (!empty($additional_info) ? ': ' . $additional_info : ''),
+                    $status,
                 ),
             );
         } catch (Throwable) {
@@ -1309,10 +1255,15 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Transforms an absolute file path into a URI as used by the language server protocol.
+     * Transforms an absolute file path into a URI as used by the language server protocol: the one the client gave, if
+     * it opened the file.
      */
     public function pathToUri(string $filepath): string
     {
+        if (isset($this->document_uris[$filepath])) {
+            return $this->document_uris[$filepath];
+        }
+
         $filepath = str_replace('\\', '/', $filepath);
 
         $filepath = $this->path_mapper->mapServerToClient($oldpath = $filepath);
@@ -1351,16 +1302,10 @@ final class LanguageServer extends Dispatcher
      */
     public function uriToPath(string $uri): string
     {
-        $filepath = urldecode($this->getPathPart($uri));
-
-        if (str_contains($filepath, ':')) {
-            if ($filepath[0] === '/') {
-                $filepath = substr($filepath, 1);
-            }
+        $filepath = $this->path_mapper->mapClientToServer($oldpath = $this->getClientPath($uri));
+        if (preg_match('/^[a-z]:/i', $filepath)) {
             $filepath = str_replace('/', '\\', $filepath);
         }
-
-        $filepath = $this->path_mapper->mapClientToServer($oldpath = $filepath);
         $this->logDebug('Translated URI to path', ['from' => $oldpath, 'to' => $filepath]);
 
         $realpath = realpath($filepath);
@@ -1372,15 +1317,19 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * The path that a file URI names for the client, with `/` separators: `C:/project` for `file:///C%3A/project`
+     *
      * @psalm-pure
      */
-    private function getPathPart(string $uri): string
+    private function getClientPath(string $uri): string
     {
         $path = parse_url($uri, PHP_URL_PATH);
         if (!self::isFileUri($uri) || !is_string($path)) {
             throw new InvalidArgumentException("Not a valid file URI: $uri");
         }
-        return $path;
+        $path = rawurldecode($path);
+
+        return preg_match('~^/[a-z]:~i', $path) ? substr($path, 1) : $path;
     }
 
     // the methods below forward special paths
