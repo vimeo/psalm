@@ -9,6 +9,7 @@
  * changes compared to <base-ref>, puts back src/, stubs/ and dictionaries/ of <base-ref>, and runs each of those
  * cases alone. The ones that pass are written to $GITHUB_STEP_SUMMARY (stdout without it) and annotated as
  * warnings: a case for a bug fix or a feature should fail there, while one guarding an edge case may pass on both.
+ * A case that fails or errors there, for instance because it uses an API the pull request adds, isn't listed.
  *
  * It leaves the checkout changed and always exits 0, unless it is called wrongly.
  */
@@ -172,9 +173,14 @@ foreach (array_slice($selected, 0, $max_cases) as $case) {
     $suite = @$document->load($log) ? $document->getElementsByTagName('testsuite')->item(0) : null;
     $count = static fn(string $attribute): int => (int) $suite?->getAttribute($attribute);
 
-    if ($count('tests') === 0 || $count('errors') > 0 || $count('skipped') > 0) {
+    // an issue a valid case doesn't expect, or a crash, is an error rather than a failure
+    if ($count('failures') > 0 || $count('errors') > 0) {
+        continue;
+    }
+
+    if ($count('tests') === 0 || $count('skipped') > 0) {
         $not_run[] = $case;
-    } elseif ($count('failures') === 0) {
+    } else {
         $passing[] = $case;
     }
 }
@@ -199,8 +205,7 @@ if ($passing === []) {
 }
 
 if ($not_run !== []) {
-    $markdown .= "\nDidn't run on the base branch (an error, such as a use of an API the pull request adds,"
-        . " a skip, or no such case):\n\n";
+    $markdown .= "\nDidn't run on the base branch (skipped, or no such case):\n\n";
     foreach ($not_run as $case) {
         $markdown .= '- ' . $describe($case) . "\n";
     }
