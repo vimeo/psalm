@@ -14476,6 +14476,40 @@ final class TaintTest extends TestCase
                         $mapper->find($id);
                     }',
             ],
+            'dontTaintAMethodNamedAsAPrivateOneOfItsParentThroughACallOfThePrivateOne' => [
+                'code' => '<?php
+                    class A {
+                        private function m(string $x): void { strlen($x); }
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { echo $x; }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    (new A())->run();
+                    (new B())->go();',
+            ],
+            'dontTaintAMethodNamedAsATraitMethodMadePrivateInItsParent' => [
+                'code' => '<?php
+                    trait T {
+                        public function m(string $x): void { strlen($x); }
+                    }
+
+                    class A {
+                        use T { m as private; }
+
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        public function m(string $x): void { echo $x; }
+                    }
+
+                    (new A())->run();
+                    (new B())->m("safe");',
+            ],
             'dontTaintAnInheritedMethodThroughAnInterfaceTheSubclassOverridingItImplements' => [
                 'code' => '<?php // --taint-analysis
                     interface Shower {
@@ -22385,6 +22419,55 @@ final class TaintTest extends TestCase
                     function show(Shower $shower): void { $shower->show(...pair()); }
 
                     show(new EchoShower());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'parentCallTaintsADeclaredSinkOfAMethodWhoseBodyIsAnalyzedForTheSubclass' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-taint-sink html $x */
+                        public function m(string $x): void { $this->log($x); }
+                        protected function log(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        protected function log(string $x): void { strlen($x); }
+                        public function go(): void { parent::m((string) $_GET["a"]); }
+                    }
+
+                    (new B())->go();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'lateStaticCallOfAPrivateMethodTaintsTheMethodOfASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(): void { static::m((string) $_GET["a"]); }
+                        private static function m(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        public static function m(string $x): void { echo $x; }
+                    }
+
+                    B::run();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callOfAPrivateTraitMethodMadePublicTaintsAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        private function m(string $x): void { strlen($x); }
+                    }
+
+                    class A {
+                        use T { m as public; }
+                    }
+
+                    class B extends A {
+                        public function m(string $x): void { echo $x; }
+                    }
+
+                    function f(A $a): void { $a->m((string) $_GET["a"]); }
+
+                    f(new B());',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedElementIsASink' => [

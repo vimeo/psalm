@@ -3597,47 +3597,36 @@ final class ArgumentsAnalyzer
                     // the sinks of the values of an array parameter are on each call's own argument (see
                     // ArgumentAnalyzer::addArgumentArraySinks())
                     if ($sinks) {
-                        if (!$function_storage) {
-                            // Mirror the value-node keying in ArgumentAnalyzer::processTaintedness:
-                            // when the caller has no storage, resolve it from the cased method id so
-                            // the sink is keyed by the declared parameter index (via $function_param),
-                            // and only a genuinely storage-less callable falls back to getForCallableArg().
-                            $sink = ($in_call_map
-                                ? null
-                                : DataFlowNode::getForMethodArgumentById(
-                                    $codebase->methods,
-                                    $cased_method_id,
-                                    $param_offset,
-                                    $code_location,
-                                    $function_param,
-                                ))
-                                ?? DataFlowNode::getForCallableArg(
-                                    $in_call_map
-                                        ? 'builtin'
-                                        : ($method_id instanceof MethodIdentifier
-                                            ? 'magic-method'
-                                            : 'callable-object'),
-                                    $cased_method_id,
-                                    $param_offset,
-                                    $code_location,
-                                    $sinks,
-                                );
-                        } else {
-                            $sink = DataFlowNode::getForMethodArgument(
-                                $cased_method_id,
-                                DataFlowNode::getParameterOffset(
-                                    $function_storage,
-                                    $function_param,
-                                    $param_offset,
-                                ),
-                                $function_storage,
-                                $specialize_taint ? $code_location : null,
-                            );
+                        $sink = ArgumentAnalyzer::getParameterNode(
+                            $statements_analyzer,
+                            $cased_method_id,
+                            $method_id instanceof MethodIdentifier ? $method_id : null,
+                            $function_storage,
+                            $function_param,
+                            $param_offset,
+                            $args[$argument_offset]->value,
+                            $in_call_map,
+                            $specialize_taint ? $code_location : null,
+                        );
 
+                        if (!$sink) {
+                            $sink = DataFlowNode::getForCallableArg(
+                                $in_call_map
+                                    ? 'builtin'
+                                    : ($method_id instanceof MethodIdentifier
+                                        ? 'magic-method'
+                                        : 'callable-object'),
+                                $cased_method_id,
+                                $param_offset,
+                                $code_location,
+                                $sinks,
+                            );
+                        } elseif ($function_storage
+                            && $specialize_taint
+                            && isset($format_removed_taints[$argument_offset])
+                        ) {
                             // the node is this call's own: what its format prints of this argument only
-                            if ($specialize_taint && isset($format_removed_taints[$argument_offset])) {
-                                $sink = $sink->setTaints($sink->taints & ~$format_removed_taints[$argument_offset]);
-                            }
+                            $sink = $sink->setTaints($sink->taints & ~$format_removed_taints[$argument_offset]);
                         }
 
                         $statements_analyzer->taint_flow_graph->addSink($sink);
