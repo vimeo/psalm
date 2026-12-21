@@ -841,6 +841,98 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'addMissingParamTypeAfterTheAttributes' => [
+                'input' => '<?php
+                    class C {
+                        public function foo(#[SensitiveParameter] $bar, #[SensitiveParameter] &$baz) : void {
+                            echo $bar;
+                            $baz .= " me";
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo("hi", $a);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @psalm-param \'hi\' $bar
+                         * @psalm-param \'hello\' $baz
+                         */
+                        public function foo(#[SensitiveParameter] string $bar, #[SensitiveParameter] string &$baz) : void {
+                            echo $bar;
+                            $baz .= " me";
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo("hi", $a);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'addMissingParamTypeNextToACommentWithAnAmpersandOrAnEllipsis' => [
+                'input' => '<?php
+                    class C {
+                        public function foo(/* read & write */ &$bar) : void {
+                            $bar .= " me";
+                        }
+
+                        public function baz(/* a & b */ ... /* the ... rest */ $rest) : void {
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo($a);
+                    (new C)->baz("hi");',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @psalm-param \'hello\' $bar
+                         */
+                        public function foo(/* read & write */ string &$bar) : void {
+                            $bar .= " me";
+                        }
+
+                        /**
+                         * @psalm-param \'hi\' $rest
+                         */
+                        public function baz(/* a & b */ string ... /* the ... rest */ $rest) : void {
+                        }
+                    }
+
+                    $a = "hello";
+                    (new C)->foo($a);
+                    (new C)->baz("hi");',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'addMissingParamAndReturnTypesWithTheDocblockOfTheParam' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($bar) {
+                            return 5;
+                        }
+                    }
+
+                    (new C)->foo("hello");',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @psalm-param \'hello\' $bar
+                         *
+                         * @psalm-return 5
+                         */
+                        public function foo(string $bar): int {
+                            return 5;
+                        }
+                    }
+
+                    (new C)->foo("hello");',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
             'NamespacedParamNeeded' => [
                 'input' => '<?php
                     class C {
