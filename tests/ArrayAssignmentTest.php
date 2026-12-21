@@ -8167,6 +8167,30 @@ final class ArrayAssignmentTest extends TestCase
                     '$nested===' => 'array{rows: list<array{closed: bool, title: string}>}',
                 ],
             ],
+            'nestedWriteInALoopUnderTheLastKeyOfAPropertyKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Sections {
+                        /** @var list<array{closed: bool, title: string}> */
+                        public array $rows = [];
+
+                        /** @param list<string> $lines */
+                        public function read(array $lines): void {
+                            $this->rows = [];
+                            foreach ($lines as $line) {
+                                if ($line === "---") {
+                                    $last = array_key_last($this->rows);
+                                    if ($last !== null) {
+                                        $this->rows[$last]["closed"] = true;
+                                    }
+                                    continue;
+                                }
+                                $this->rows[] = ["title" => $line, "closed" => false];
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'writeUnderAKeyThatCannotBeLeavesTheArrayAsItIs' => [
                 'code' => <<<'PHP'
                     <?php

@@ -565,7 +565,7 @@ final class ArrayAssignmentAnalyzer
                 : null;
             $key_type = $key_var_id !== null ? $context->vars_in_scope[$key_var_id] ?? null : null;
 
-            if ($key_type !== null && $key_type->isNever() && !$key_type->possibly_undefined) {
+            if ($key_type?->isNever()) {
                 return true;
             }
         }
