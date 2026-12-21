@@ -16,9 +16,11 @@ use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
 use function getenv;
+use function hash;
 use function implode;
 use function in_array;
 use function ini_get;
+use function ini_get_all;
 use function intdiv;
 use function is_dir;
 use function is_int;
@@ -28,11 +30,14 @@ use function mkdir;
 use function preg_quote;
 use function preg_replace;
 use function putenv;
+use function serialize;
 use function strlen;
 use function strtolower;
 use function trim;
 use function uniqid;
 
+use const DIRECTORY_SEPARATOR;
+use const INI_SYSTEM;
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
 
@@ -171,7 +176,7 @@ final class PsalmRestarter extends XdebugHandler
      */
     private static function toBytes(string $value): int
     {
-        if (strlen($value) === 0) {
+        if ($value === '') {
             return 0;
         }
 
@@ -241,10 +246,14 @@ final class PsalmRestarter extends XdebugHandler
         if (PHP_OS_FAMILY !== 'Windows') {
             $file_cache = self::getOpcacheSetting('file_cache');
 
-            if ($file_cache === '' && $this->file_cache_directory !== null
-                && self::isUsableDirectory($this->file_cache_directory)
-            ) {
-                $file_cache = $this->file_cache_directory;
+            if ($file_cache === '' && $this->file_cache_directory !== null) {
+                // opcache evaluates function_exists() of a built-in function, and ini_get() of a setting that only
+                // php.ini or -d can change, when it compiles a file. On PHP 8.2 and 8.3 the file cache then gives
+                // a later run with other such settings (disable_functions, ...) the results of the first one
+                $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . self::hashSystemSettings();
+                if (self::isUsableDirectory($directory)) {
+                    $file_cache = $directory;
+                }
             }
 
             // XdebugHandler only keeps a file cache set in a php.ini file. Without validate_timestamps, a file cache
@@ -304,6 +313,27 @@ final class PsalmRestarter extends XdebugHandler
     private static function canUseHugePages(string $os_family, ?string $pool_size, ?string $pool_overcommit): bool
     {
         return $os_family === 'Linux' && $pool_size === '0' && $pool_overcommit === '0';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hashSystemSettings(): string
+    {
+        $all_settings = ini_get_all(null, true);
+        if ($all_settings === false) {
+            return '';
+        }
+
+        /** @var array<string, array{local_value: ?string, access: int}> $all_settings */
+        $settings = [];
+        foreach ($all_settings as $name => $setting) {
+            if ($setting['access'] === INI_SYSTEM) {
+                $settings[$name] = $setting['local_value'];
+            }
+        }
+
+        return hash('xxh128', serialize($settings));
     }
 
     private static function isUsableDirectory(string $path): bool
@@ -381,7 +411,7 @@ final class PsalmRestarter extends XdebugHandler
 
             $settings[$ini_name] = $keeps_current_value
                 ? self::getOpcacheSetting($ini_name)
-                : $to_change[$ini_name] ?? $required_value;
+                : $required_value;
         }
 
         return $settings;

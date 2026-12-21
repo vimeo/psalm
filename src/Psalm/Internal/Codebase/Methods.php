@@ -126,7 +126,7 @@ final class Methods
 
         $old_method_id = null;
 
-        $fq_class_name = strtolower($this->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $this->classlikes->getUnAliasedNameLc($fq_class_name);
 
         try {
             $class_storage = $this->classlike_storage_provider->get($fq_class_name);
@@ -151,10 +151,6 @@ final class Methods
             $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
         }
 
-        if ($declaring_method_id !== null && $calling_method_id === strtolower((string) $declaring_method_id)) {
-            return true;
-        }
-
         // the references below are edges of the code use graph
         $record_edges = $codebase->code_use_graph->recordsEdges();
 
@@ -174,6 +170,12 @@ final class Methods
 
         if ($declaring_method_id !== null) {
             if (!$record_edges) {
+                return true;
+            }
+
+            $declaring_method_id_lc = strtolower((string) $declaring_method_id);
+
+            if ($calling_method_id === $declaring_method_id_lc) {
                 return true;
             }
 
@@ -216,12 +218,12 @@ final class Methods
                         $inheriting_storage = $this->classlike_storage_provider->get($source_fq_class_name);
                     } catch (InvalidArgumentException) {
                         // a deleted file broke the chain: the called method is still the declaring one
-                        $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+                        $referenced_method_ids[$declaring_method_id_lc] = true;
                         break;
                     }
                 }
             } else {
-                $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+                $referenced_method_ids[$declaring_method_id_lc] = true;
             }
 
             foreach ($referenced_method_ids as $referenced_method_id => $_) {
@@ -1409,7 +1411,7 @@ final class Methods
         try {
             $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
         } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage());
+            throw new UnexpectedValueException($e->getMessage(), 0, $e);
         }
 
         $method_name = $method_id->method_name;

@@ -46,11 +46,13 @@ use Revolt\EventLoop;
 use Revolt\EventLoop\CallbackType;
 
 use function Amp\delay;
+use function array_column;
 use function array_map;
 use function array_slice;
 use function basename;
 use function count;
 use function defined;
+use function dirname;
 use function file_put_contents;
 use function getcwd;
 use function hrtime;
@@ -58,13 +60,18 @@ use function is_int;
 use function json_decode;
 use function json_encode;
 use function ltrim;
+use function mkdir;
 use function rand;
 use function range;
+use function realpath;
+use function rmdir;
+use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
+use function uniqid;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -186,6 +193,53 @@ final class DiagnosticTest extends AsyncTestCase
 
         $this->assertStringContainsString('"hoverProvider":true', $result);
         $this->assertStringNotContainsString('null', $result);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerClientRoots(): iterable
+    {
+        yield 'encoded space' => ['file:///home/me/my%20project', 'file:///home/me/my%20project/a.php'];
+        yield 'plus sign' => ['file:///home/me/c++', 'file:///home/me/c%2B%2B/a.php'];
+        yield 'Windows' => ['file:///c%3A/my%20project', 'file:///c:/my%20project/a.php'];
+        yield 'Windows with a trailing slash' => ['file:///C:/project/', 'file:///C:/project/a.php'];
+    }
+
+    #[DataProvider('providerClientRoots')]
+    public function testTheRootOfTheClientIsMappedToTheServer(string $root_uri, string $file_uri): void
+    {
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(),
+            new Progress,
+            new PathMapper('/not/on/this/machine'),
+        );
+        $server->initialize(new ClientCapabilities(), rootUri: $root_uri);
+
+        $this->assertSame('/not/on/this/machine/a.php', $server->uriToPath($file_uri));
+        $this->assertSame($file_uri, $server->pathToUri('/not/on/this/machine/a.php'));
+    }
+
+    public function testThePathOfAFileUri(): void
+    {
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(),
+            new Progress,
+            new PathMapper('/', '/'),
+        );
+
+        $this->assertSame('/not/on/this/machine/c++/a.php', $server->uriToPath('file:///not/on/this/machine/c++/a.php'));
+        // no drive letter
+        $this->assertSame('/not/on/this/machine/a:b.php', $server->uriToPath('file:///not/on/this/machine/a%3Ab.php'));
+        $this->assertSame('C:\\not\\here\\a.php', $server->uriToPath('file:///C%3A/not/here/a.php'));
     }
 
     public function testADiagnosticHasNoNullField(): void
@@ -538,6 +592,41 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertFalse($this->file_reference_cache->getFileMapCache());
     }
 
+    public function testASavePublishesTheDiagnosticsUnderTheUriTheClientOpened(): void
+    {
+        $open = $this->didOpen('a.php', 1);
+        $save = $this->didSave('a.php', 2, '');
+        // another spelling of a.php
+        $uri = str_replace('a.php', '%61.php', self::fileUri('a.php'));
+        /** @psalm-suppress MixedArrayAssignment */
+        $open['params']['textDocument']['uri'] = $uri;
+        /** @psalm-suppress MixedArrayAssignment */
+        $save['params']['textDocument']['uri'] = $uri;
+
+        $published = $this->publishedDiagnostics([$open], 2, after_published: [$save], published_before: 1);
+
+        $this->assertSame([['%61.php', 1], ['%61.php', null]], $published);
+    }
+
+    public function testAHoverOverADocblockThatIsNotUtf8IsAnswered(): void
+    {
+        $this->publishedDiagnostics(
+            [
+                $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+                $this->didOpen('b.php', 1, "\n(new A)->foo();"),
+                $this->request(1, 'textDocument/hover', 'b.php', ['line' => 2, 'character' => 10]),
+            ],
+            2,
+            responses: $responses,
+            disk: ['a.php' => "\nclass A\n{\n    /** Pr\xE9pare */\n    public function foo(): void {}\n}"],
+        );
+
+        $this->assertStringContainsString(
+            'Pr\ufffdpare',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+    }
+
     public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
     {
         $published = $this->publishedDiagnostics(
@@ -678,11 +767,731 @@ final class DiagnosticTest extends AsyncTestCase
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"], after_published: [
             $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
-        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+        ], published_before: 1, disk_deletes: ['a.php']);
 
         $this->assertSame([['b.php', 1], ['b.php', null]], $published);
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{FileChangeType::*, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerChangesWithComposerLock(): iterable
+    {
+        yield 'changed parent class' => [FileChangeType::CHANGED, ['a.php', 'c.php'], ['UndefinedMethod']];
+        yield 'deleted parent class' => [FileChangeType::DELETED, ['c.php'], ['MissingDependency', 'UnanalyzedCode']];
+    }
+
+    /**
+     * @param FileChangeType::* $type
+     * @param list<string> $analyzed_again
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerChangesWithComposerLock')]
+    public function testTheFilesChangedWithComposerLockAreReloaded(
+        int $type,
+        array $analyzed_again,
+        array $expected_issue_types,
+    ): void {
+        $lock_file = $this->createComposerLock();
+
+        $child = "\nabstract class Controller extends Base {}";
+        $user = "\nfunction f(Controller \$controller): void { \$controller->show(); }";
+        $this->file_provider->registerFile(self::filePath('c.php'), "<?php\necho 0;$user");
+
+        try {
+            $published = $this->publishedDiagnostics(
+                [
+                    $this->didOpen('a.php', 1, "\nabstract class Base { public function show(): void {} }"),
+                    $this->didOpen('b.php', 1, $child),
+                    $this->didOpen('c.php', 1, $user),
+                ],
+                3 + count($analyzed_again) + 2,
+                null,
+                $times,
+                issue_types: $issue_types,
+                disk: ['a.php' => "\nabstract class Base {}", 'b.php' => $child],
+                after_published: [
+                    $this->didClose('a.php'),
+                    $this->didClose('b.php'),
+                    [
+                        'method' => 'workspace/didChangeWatchedFiles',
+                        'params' => ['changes' => [
+                            ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED],
+                            ['uri' => self::fileUri('a.php'), 'type' => $type],
+                        ]],
+                    ],
+                ],
+                published_before: 3,
+                disk_deletes: $type === FileChangeType::DELETED ? ['a.php'] : [],
+            );
+        } finally {
+            unlink($lock_file);
+            rmdir(dirname($lock_file));
+        }
+
+        $this->assertSame(
+            ['a.php', 'b.php', ...$analyzed_again],
+            array_column(array_slice($published, 3), 0),
+        );
+        $this->assertSame($expected_issue_types, $issue_types['c.php'] ?? null);
+    }
+
+    public function testAChangeOfADocumentThatIsNotAFileKeepsTheOtherChanges(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"], after_published: [
+            [
+                'method' => 'workspace/didChangeWatchedFiles',
+                'params' => ['changes' => [
+                    ['uri' => 'untitled:Untitled-1', 'type' => FileChangeType::CHANGED],
+                    ['uri' => self::fileUri('a.php'), 'type' => FileChangeType::DELETED],
+                ]],
+            ],
+        ], published_before: 1, disk_deletes: ['a.php']);
+
+        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    public function testADeletedFileThatPsalmDoesNotKnowReanalyzesNothing(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1),
+            [
+                'method' => 'workspace/didChangeWatchedFiles',
+                'params' => ['changes' => [
+                    [
+                        'uri' => str_replace('/src/', '/var/cache/', self::fileUri('container.php')),
+                        'type' => FileChangeType::DELETED,
+                    ],
+                ]],
+            ],
+        ], 1);
+
+        $this->assertSame([['b.php', 1]], $published);
+    }
+
+    /**
+     * @return iterable<string, array{bool, list<FileChangeType::*>, bool, list<array{string, ?int}>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerDeletedLibraryFiles(): iterable
+    {
+        $analyzed_again = [['b.php', 1], ['library.php', null], ['b.php', null]];
+        yield 'deleted' => [true, [FileChangeType::DELETED], false, $analyzed_again, ['UndefinedClass']];
+        yield 'back on disk' => [
+            false,
+            [FileChangeType::DELETED, FileChangeType::CREATED],
+            false,
+            [['b.php', 1], ['library.php', null]],
+            [],
+        ];
+        yield 'back on disk, with composer.lock' => [
+            false,
+            [FileChangeType::DELETED, FileChangeType::CREATED],
+            true,
+            $analyzed_again,
+            [],
+        ];
+    }
+
+    /**
+     * @param list<FileChangeType::*> $types
+     * @param list<array{string, ?int}> $expected
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerDeletedLibraryFiles')]
+    public function testAKnownFileOutsideTheProjectIsForgottenOnlyIfItIsGone(
+        bool $deleted,
+        array $types,
+        bool $with_composer_lock,
+        array $expected,
+        array $expected_issue_types,
+    ): void {
+        $lock_file = $this->createComposerLock();
+        $path = dirname($lock_file) . DIRECTORY_SEPARATOR . 'library.php';
+        $uri = self::pathUri($path);
+        $this->file_provider->registerFile($path, '<?php class A {}');
+
+        $changes = array_map(static fn(int $type): array => ['uri' => $uri, 'type' => $type], $types);
+        if ($with_composer_lock) {
+            $changes[] = ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED];
+        }
+
+        try {
+            $published = $this->publishedDiagnostics(
+                [
+                    [
+                        'method' => 'textDocument/didOpen',
+                        'params' => ['textDocument' => [
+                            'uri' => $uri,
+                            'languageId' => 'php',
+                            'version' => 1,
+                            'text' => '<?php class A {}',
+                        ]],
+                    ],
+                    $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+                ],
+                count($expected),
+                null,
+                $times,
+                issue_types: $issue_types,
+                after_published: [
+                    ['method' => 'textDocument/didClose', 'params' => ['textDocument' => ['uri' => $uri]]],
+                    ['method' => 'workspace/didChangeWatchedFiles', 'params' => ['changes' => $changes]],
+                ],
+                published_before: 1,
+                disk_deletes: $deleted ? [$path] : [],
+            );
+        } finally {
+            unlink($lock_file);
+            rmdir(dirname($lock_file));
+        }
+
+        $this->assertSame($expected, $published);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerAnalysisDuringAChangeOfComposerLock(): iterable
+    {
+        yield 'no analysis runs' => [false];
+        yield 'an analysis runs' => [true];
+    }
+
+    #[DataProvider('providerAnalysisDuringAChangeOfComposerLock')]
+    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(bool $during_analysis): void
+    {
+        $lock_file = $this->createComposerLock();
+        $installed = dirname($lock_file) . DIRECTORY_SEPARATOR . 'installed.php';
+        $require = "require_once '" . str_replace('\\', '/', $installed) . "';";
+
+        try {
+            $this->publishedDiagnostics(
+                [
+                    $this->didOpen('a.php', 1),
+                    $this->didOpen('b.php', 1, "\nclass B { public function f(): void { $require } }"),
+                ],
+                $during_analysis ? 6 : 4,
+                null,
+                $times,
+                issue_types: $issue_types,
+                after_published: [
+                    ...($during_analysis ? [$this->didSave('a.php', 2, '')] : []),
+                    [
+                        'method' => 'workspace/didChangeWatchedFiles',
+                        'params' => ['changes' => [
+                            ['uri' => self::pathUri($installed), 'type' => FileChangeType::CREATED],
+                            ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED],
+                        ]],
+                    ],
+                ],
+                published_before: 2,
+                disk_writes: [$installed => '<?php'],
+            );
+        } finally {
+            unlink($lock_file);
+            @unlink($installed);
+            rmdir(dirname($lock_file));
+        }
+
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerNewFiles(): iterable
+    {
+        yield 'told to be created' => [false];
+        yield 'another file is saved' => [true];
+    }
+
+    #[DataProvider('providerNewFiles')]
+    public function testAFileOpenedBeforeItIsOnDiskIsAnalyzedOnceItIs(bool $save_another): void
+    {
+        $published = $this->publishedDiagnostics(
+            [
+                [
+                    'method' => 'textDocument/didOpen',
+                    'params' => ['textDocument' => [
+                        'uri' => self::fileUri('new.php'),
+                        'languageId' => 'php',
+                        'version' => 1,
+                        'text' => "<?php\nnew A();",
+                    ]],
+                ],
+                $this->didOpen('a.php', 1),
+            ],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk_creates: ['new.php' => "<?php\nnew A();"],
+            created_before: 2,
+            after_created: $save_another ? [$this->didSave('a.php', 2, '')] : null,
+        );
+
+        $this->assertSame([['new.php', 1], ['a.php', 1]], array_slice($published, 0, 2));
+        $this->assertSame(['UndefinedClass'], $issue_types['new.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerDeletedFilesOfInheritedCode(): iterable
+    {
+        yield 'trait of the parent class, called by a method' => [
+            "\ntrait Helpers { protected function show(): void {} }",
+            "\nabstract class Controller { use Helpers; }",
+            "\nfinal class PostController extends Controller { public function index(): void { \$this->show(); } }",
+            ['UndefinedMethod'],
+        ];
+        yield 'trait of the trait of the parent class' => [
+            "\ntrait Outer { use Inner; }",
+            "\ntrait Inner { public function show(): void {} }\nabstract class Framework { use Outer; }",
+            "\nfunction f(Framework \$framework): void { \$framework->show(); }",
+            ['UndefinedMethod'],
+        ];
+        yield 'parent class of the parent class' => [
+            "\nabstract class Base { public function show(): void {} }",
+            "\nabstract class Controller extends Base {}",
+            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
+            ['MissingDependency', 'UnanalyzedCode'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerDeletedFilesOfInheritedCode')]
+    public function testADeletedFileIsNoLongerInheritedThroughAClosedFile(
+        string $deleted,
+        string $closed,
+        string $open,
+        array $expected_issue_types,
+    ): void {
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $deleted),
+                $this->didOpen('b.php', 1, $closed),
+                $this->didOpen('c.php', 1, $open),
+            ],
+            6,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $deleted, 'b.php' => $closed],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+            ],
+            published_before: 3,
+            disk_deletes: ['a.php'],
+        );
+
+        $this->assertSame(
+            [['a.php', 1], ['b.php', 1], ['c.php', 1], ['a.php', null], ['b.php', null], ['c.php', null]],
+            $published,
+        );
+        $this->assertSame($expected_issue_types, $issue_types['c.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerDeletedFilesCreatedAgain(): iterable
+    {
+        yield 'trait of the parent class' => [
+            "\ntrait Helpers { protected function show(): void {} }",
+            "\nabstract class Controller { use Helpers; }",
+            "\nfinal class PostController extends Controller { public function index(): void { \$this->show(); } }",
+        ];
+        yield 'class alias of the trait of the parent class' => [
+            "\ntrait Helpers { public function show(): void {} }\nclass_alias(Helpers::class, 'HelpersAlias');",
+            "\nabstract class Controller { use HelpersAlias; }",
+            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
+        ];
+    }
+
+    #[DataProvider('providerDeletedFilesCreatedAgain')]
+    public function testADeletedFileCreatedAgainIsInheritedAgainThroughAClosedFile(
+        string $deleted,
+        string $closed,
+        string $open,
+    ): void {
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $deleted),
+                $this->didOpen('b.php', 1, $closed),
+                $this->didOpen('c.php', 1, $open),
+            ],
+            8,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $deleted, 'b.php' => $closed],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+            ],
+            published_before: 3,
+            disk_deletes: ['a.php'],
+            // the contents the server last read
+            disk_creates: ['a.php' => "<?php\necho 1;" . $deleted],
+            created_before: 6,
+        );
+
+        $this->assertSame(
+            [
+                ['a.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                ['c.php', null],
+                ['a.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['c.php'] ?? null);
+    }
+
+    public function testADeletedFileThatIsBackWithoutBeingReportedIsScannedAgainWithTheFileItInheritsFrom(): void
+    {
+        $trait = "\ntrait Helpers { protected function show(): void {} }";
+        $class = "\nabstract class Controller { use Helpers; }";
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $trait),
+                $this->didOpen('b.php', 1, $class),
+                $this->didOpen(
+                    'c.php',
+                    1,
+                    "\nfinal class PostController extends Controller {"
+                        . " public function index(): void { \$this->show(); } }",
+                ),
+            ],
+            8,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $trait, 'b.php' => $class],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('b.php', FileChangeType::DELETED),
+            ],
+            published_before: 3,
+            disk_deletes: ['b.php'],
+            // b.php is back, and only the change of a.php is reported
+            disk_creates: ['b.php' => "<?php\necho 1;" . $class, 'a.php' => "<?php\necho 2;" . $trait],
+            created_before: 6,
+            after_created: [$this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+        );
+
+        $this->assertSame(
+            [
+                ['a.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                ['c.php', null],
+                ['a.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['c.php'] ?? null);
+    }
+
+    public function testAMethodPutBackInAnAliasedTraitIsInheritedAgainThroughAClosedFile(): void
+    {
+        $alias = "\nclass_alias(Helpers::class, 'HelpersAlias');";
+        $trait = "\ntrait Helpers { protected function show(): void {} }" . $alias;
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $trait),
+                $this->didOpen('b.php', 1, "\nabstract class Controller { use HelpersAlias; }"),
+                $this->didOpen(
+                    'c.php',
+                    1,
+                    "\nfinal class PostController extends Controller {"
+                        . " public function index(): void { \$this->show(); } }",
+                ),
+            ],
+            9,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: [
+                'a.php' => "\ntrait Helpers { protected function other(): void {} }" . $alias,
+                'b.php' => "\nabstract class Controller { use HelpersAlias; }",
+            ],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+            ],
+            published_before: 3,
+            disk_creates: ['a.php' => "<?php\necho 1;" . $trait],
+            created_before: 7,
+        );
+
+        $this->assertSame(
+            [
+                ['a.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                ['a.php', null],
+                ['c.php', null],
+                ['a.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['c.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, bool, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassAliasesOfAnotherFileThanTheAliasedClass(): iterable
+    {
+        $cases = [
+            'a trait' => [
+                "\ntrait Helpers { protected function show(): void {} }",
+                "\nclass_alias(Helpers::class, 'HelpersAlias');",
+                "\nabstract class Controller { use HelpersAlias; }",
+                "\nfinal class PostController extends Controller { public function index(): void { \$this->show(); } }",
+                ['UndefinedMethod'],
+            ],
+            'a parent class' => [
+                "\nabstract class Base { public function show(): void {} }",
+                "\nclass_alias(Base::class, 'BaseAlias');",
+                "\nabstract class Controller extends BaseAlias {}",
+                "\nfunction f(Controller \$controller): void { \$controller->show(); }",
+                ['MissingDependency', 'UnanalyzedCode'],
+            ],
+        ];
+
+        foreach ($cases as $name => [$declaration, $alias, $closed, $open, $expected_issue_types]) {
+            yield "class alias of $name removed" => [$declaration, $alias, $closed, $open, false, $expected_issue_types];
+            yield "file of the class alias of $name deleted" => [
+                $declaration,
+                $alias,
+                $closed,
+                $open,
+                true,
+                $expected_issue_types,
+            ];
+        }
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerClassAliasesOfAnotherFileThanTheAliasedClass')]
+    public function testAClassAliasGoneFromItsOwnFileIsForgottenThroughAClosedFile(
+        string $declaration,
+        string $alias,
+        string $closed,
+        string $open,
+        bool $delete,
+        array $expected_issue_types,
+    ): void {
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+        $this->file_provider->registerFile(self::filePath('d.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('d.php', 1, $declaration),
+                $this->didOpen('a.php', 1, $alias),
+                $this->didOpen('b.php', 1, $closed),
+                $this->didOpen('c.php', 1, $open),
+            ],
+            $delete ? 8 : 9,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['b.php' => $closed],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('a.php', $delete ? FileChangeType::DELETED : FileChangeType::CHANGED),
+            ],
+            published_before: 4,
+            disk_deletes: $delete ? ['a.php'] : [],
+        );
+
+        $this->assertSame(
+            [
+                ['d.php', 1],
+                ['a.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                // the file that no longer declares the alias is still there
+                ...($delete ? [] : [['a.php', null]]),
+                ['d.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame($expected_issue_types, $issue_types['c.php'] ?? null);
+    }
+
+    public function testAClassAliasRemovedFromOneOfTheFilesDeclaringItStays(): void
+    {
+        $alias = "\nclass_alias(InnerTrait::class, 'AliasTrait');";
+        $this->file_provider->registerFile(self::filePath('d.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('d.php', 1, "\ntrait InnerTrait { public function show(): void {} }" . $alias),
+                $this->didOpen('a.php', 1, $alias),
+                $this->didOpen('b.php', 1, "\nfinal class Page { use AliasTrait; }\n(new Page())->show();"),
+            ],
+            7,
+            null,
+            $times,
+            issue_types: $issue_types,
+            after_published: [$this->didClose('a.php'), $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+            published_before: 3,
+        );
+
+        $this->assertSame(
+            [
+                ['d.php', 1],
+                ['a.php', 1],
+                ['b.php', 1],
+                ['a.php', null],
+                ['a.php', null],
+                ['d.php', null],
+                ['b.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerMethodsRemovedFromClassesAliasedInAnotherFile(): iterable
+    {
+        yield 'method removed from a trait aliased in another file' => [
+            "\ntrait Helpers { protected function show(): void {} }",
+            "\ntrait Helpers { protected function other(): void {} }",
+            "\nclass_alias(Helpers::class, 'HelpersAlias');",
+            "\nabstract class Controller { use HelpersAlias; }",
+            "\nfinal class PostController extends Controller { public function index(): void { \$this->show(); } }",
+        ];
+        yield 'method removed from a parent class aliased in another file' => [
+            "\nabstract class Base { public function show(): void {} }",
+            "\nabstract class Base { public function other(): void {} }",
+            "\nclass_alias(Base::class, 'BaseAlias');",
+            "\nabstract class Controller extends BaseAlias {}",
+            "\nfunction f(Controller \$controller): void { \$controller->show(); }",
+        ];
+    }
+
+    #[DataProvider('providerMethodsRemovedFromClassesAliasedInAnotherFile')]
+    public function testAMethodRemovedFromAClassAliasedInAnotherFileIsNoLongerInheritedThroughAClosedFile(
+        string $declaration,
+        string $changed_declaration,
+        string $alias,
+        string $closed,
+        string $open,
+    ): void {
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+        $this->file_provider->registerFile(self::filePath('d.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $declaration),
+                $this->didOpen('d.php', 1, $alias),
+                $this->didOpen('b.php', 1, $closed),
+                $this->didOpen('c.php', 1, $open),
+            ],
+            9,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $changed_declaration, 'b.php' => $closed],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+            ],
+            published_before: 4,
+        );
+
+        $this->assertSame(
+            [
+                ['a.php', 1],
+                ['d.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                ['a.php', null],
+                ['d.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame(['UndefinedMethod'], $issue_types['c.php'] ?? null);
+    }
+
+    public function testAClassAliasRemovedFromAClosedFileIsForgotten(): void
+    {
+        $trait = "\ntrait InnerTrait { public function show(): void {} }";
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $trait . "\nclass_alias(InnerTrait::class, 'AliasTrait');"),
+                $this->didOpen('b.php', 1, "\nfinal class Page { use AliasTrait; }\n(new Page())->show();"),
+            ],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $trait],
+            after_published: [$this->didClose('a.php'), $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+            published_before: 2,
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedMethod', 'UndefinedTrait'], $issue_types['b.php'] ?? null);
     }
 
     /**
@@ -1224,6 +2033,46 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertTrue($clientConfiguration->provideHover);
     }
 
+    public function testSettingsThatAreAnEmptyListAreIgnored(): void
+    {
+        $clientConfiguration = new ClientConfiguration(logLevel: MessageType::ERROR);
+        $clientConfiguration->onChangeDebounceMs = 100;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+        $errors = [];
+        $write->on('message', static function (Message $message) use (&$errors): void {
+            if ($message->body instanceof Notification && $message->body->method === 'window/logMessage') {
+                $errors[] = json_encode($message->body->params, JSON_THROW_ON_ERROR);
+            }
+        });
+        $server = new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities());
+
+        $read->write(new Message(MessageBody::parseArray(
+            ['method' => 'workspace/didChangeConfiguration', 'params' => ['settings' => []]],
+        )));
+        self::waitForUnexpectedEvents(0.5);
+
+        $this->assertSame([], $errors);
+    }
+
+    public function testInitializationOptionsThatAreAnEmptyListAreIgnored(): void
+    {
+        $this->assertStringContainsString(
+            '"hoverProvider":true',
+            $this->initializeServer($this->generateInitializeRequest([]), new ClientConfiguration()),
+        );
+    }
+
     public function testALineLimitOfZeroSetAtRuntimeSkipsEveryChange(): void
     {
         $published = $this->publishedDiagnostics([
@@ -1604,6 +2453,10 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<string, list<int>> $severities the severities of the last publication of each file
      * @param array<string, mixed>|null $initialization_options those of the initialize request
      * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
+     * @param list<string> $disk_deletes the files, or their paths outside src/, deleted from disk before $after_published is sent
+     * @param array<string, string> $disk_creates the contents of the files written to disk, and reported as created,
+     *                                            when $created_before publications arrived
+     * @param list<array<string, mixed>>|null $after_created sent then, instead of reporting the files as created
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -1619,6 +2472,10 @@ final class DiagnosticTest extends AsyncTestCase
         ?array &$severities = null,
         array $disk_writes = [],
         ?array $initialization_options = null,
+        array $disk_deletes = [],
+        array $disk_creates = [],
+        int $created_before = 0,
+        ?array $after_created = null,
     ): array {
         $times = [];
         $responses = [];
@@ -1661,9 +2518,11 @@ final class DiagnosticTest extends AsyncTestCase
 
         $published = [];
         $all_published = new DeferredFuture;
+        $file_provider = $this->file_provider;
         $write->on(
             'message',
             static function (Message $message) use (
+                $file_provider,
                 &$published,
                 &$times,
                 &$responses,
@@ -1675,6 +2534,10 @@ final class DiagnosticTest extends AsyncTestCase
                 $after_published,
                 $published_before,
                 $disk_writes,
+                $disk_deletes,
+                $disk_creates,
+                $created_before,
+                $after_created,
             ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
@@ -1702,7 +2565,29 @@ final class DiagnosticTest extends AsyncTestCase
                     foreach ($disk_writes as $path => $contents) {
                         file_put_contents($path, $contents);
                     }
+                    foreach ($disk_deletes as $file_name) {
+                        $file_provider->deleteFile(
+                            str_contains($file_name, DIRECTORY_SEPARATOR) ? $file_name : self::filePath($file_name),
+                        );
+                    }
                     foreach ($after_published as $notification) {
+                        $read->write(new Message(MessageBody::parseArray($notification)));
+                    }
+                }
+                if (count($published) === $created_before) {
+                    foreach ($disk_creates as $file_name => $contents) {
+                        $file_provider->registerFile(self::filePath($file_name), $contents);
+                        if ($after_created !== null) {
+                            continue;
+                        }
+                        $read->write(new Message(MessageBody::parseArray([
+                            'method' => 'workspace/didChangeWatchedFiles',
+                            'params' => ['changes' => [
+                                ['uri' => self::fileUri($file_name), 'type' => FileChangeType::CREATED],
+                            ]],
+                        ])));
+                    }
+                    foreach ($after_created ?? [] as $notification) {
                         $read->write(new Message(MessageBody::parseArray($notification)));
                     }
                 }
@@ -1762,7 +2647,29 @@ final class DiagnosticTest extends AsyncTestCase
 
     private static function fileUri(string $file_name): string
     {
-        return 'file:///' . ltrim(str_replace('\\', '/', self::filePath($file_name)), '/');
+        return self::pathUri(self::filePath($file_name));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function pathUri(string $path): string
+    {
+        return 'file:///' . ltrim(str_replace('\\', '/', $path), '/');
+    }
+
+    /**
+     * Creates a composer.lock in a directory of its own, outside the project, and makes it that of the project
+     */
+    private function createComposerLock(): string
+    {
+        $base_dir = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-composer-lock');
+        $lock_file = $base_dir . DIRECTORY_SEPARATOR . 'composer.lock';
+        mkdir($base_dir);
+        file_put_contents($lock_file, '{}');
+        $this->codebase->config->base_dir = $base_dir;
+
+        return $lock_file;
     }
 
     /**

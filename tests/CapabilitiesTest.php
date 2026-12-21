@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
 
 use function array_filter;
 use function array_map;
@@ -96,6 +97,24 @@ final class CapabilitiesTest extends TestCase
                         #[Override]
                         public function put(string $value): void {
                             self::$values[] = $value;
+                        }
+                    }',
+            ],
+            'unannotatedOverrideOfAContractWithoutWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        /** @var list<string> */
+                        public static array $lines = [];
+
+                        #[Override]
+                        public function write(string $line): void {
+                            self::$lines[] = $line;
+                            echo $line;
                         }
                     }',
             ],
@@ -1766,6 +1785,25 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'voidFunctionReturningAfterACallThatMayNotReturnMayBePure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return void|never
+                     */
+                    function stop(bool $b) {
+                        if ($b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function withBareReturn(bool $b): void {
+                        stop($b);
+
+                        return;
+                    }',
+            ],
             'explicitCapabilitiesOnOverriddenGetter' => [
                 'code' => '<?php
                     interface HasItems {
@@ -2610,6 +2648,19 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'aFreshStdClassMayBeWritten' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): stdClass {
+                        $o = new stdClass();
+                        $o->a = 1;
+                        $alias = $o;
+                        $alias->b = 2;
+                        $o->inner = new stdClass();
+                        $o->inner->c = 3;
+                        return $o;
+                    }',
+            ],
             'freshObjectsMayBeWrittenOutsideOfClasses' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -3002,6 +3053,22 @@ final class CapabilitiesTest extends TestCase
                             throw new MyException($i);
                         }
                         return $i;
+                    }',
+            ],
+            'writeCachesInAClosureTypeAndBesideAnAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|write-caches */
+                    final class Repo {
+                        /** @psalm-capabilities write-caches, Storage */
+                        public function save(): void {}
+
+                        /**
+                         * @psalm-capabilities write-caches
+                         * @param Closure[write-caches](): int $f
+                         */
+                        public function call(Closure $f): int {
+                            return $f();
+                        }
                     }',
             ],
             'capabilitiesAlias' => [
@@ -5911,6 +5978,17 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
             ],
+            'mutationFreeFunctionCannotCallAWriteCachesClosure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     * @param Closure[write-caches](): int $f
+                     */
+                    function caller(Closure $f): int {
+                        return $f();
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
@@ -5984,6 +6062,15 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'aStdClassPassedInCannotBeWrittenInAMutationFreeFunction' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function fill(stdClass $o): stdClass {
+                        $o->a = 1;
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is read-props but property assignment requires write-props',
             ],
             'functionWithoutWriteCachesCannotWriteProperties' => [
                 'code' => '<?php
@@ -9273,6 +9360,50 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImmutableDependency',
+            ],
+            'unannotatedOverrideTakingAReferenceStillNeedsWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string &$line): void;
+                    }
+
+                    final class ClearingSink implements Sink {
+                        #[Override]
+                        public function write(string &$line): void {
+                            $line = "";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|write-this-props|write-props|read-globals|write-globals|io|time, but ClearingSink::write additionally requires write-refs',
+            ],
+            'annotatedOverrideMayNotAddWriteRefs' => [
+                'code' => '<?php
+                    interface Outlet {
+                        /** @psalm-capabilities read-props */
+                        public function put(string $line): void;
+                    }
+
+                    final class RefOutlet implements Outlet {
+                        /** @psalm-capabilities read-props|write-refs */
+                        #[Override]
+                        public function put(string $line): void {}
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Outlet::put is read-props, but RefOutlet::put additionally requires write-refs',
+            ],
+            'unannotatedOverrideOfAContractLackingMoreThanWriteRefsIsReported' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|io */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        #[Override]
+                        public function write(string $line): void {
+                            echo $line;
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|io, but FileSink::write additionally requires write-this-props|write-props|read-globals|write-globals|write-refs|time',
             ],
             'cloneWhoseCloneMethodStoresTheCopyIsNotFresh' => [
                 'code' => '<?php
@@ -14631,6 +14762,16 @@ final class CapabilitiesTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEveryCapabilityNameIsAType(): void
+    {
+        foreach (Capabilities::NAMES as $name => $capabilities) {
+            $type = Type::parseString($name);
+
+            $this->assertTrue(Capabilities::isPurityType($type), $name);
+            $this->assertSame($capabilities, Capabilities::fromType($type), $name);
+        }
     }
 
     public function testCapabilityNamesDenoteOneCapabilityEach(): void

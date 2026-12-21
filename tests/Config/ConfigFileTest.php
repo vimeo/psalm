@@ -90,10 +90,70 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
             <psalm
                 name="bar"
             >
-                <plugins><pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/></plugins>
+                <plugins>
+                    <pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/>
+                </plugins>
             </psalm>',
             $file_contents,
         ));
+    }
+
+    #[Test]
+    public function addPutsANewPluginsNodeOnLinesOfItsOwn(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm
+    errorLevel="1"
+    xmlns="https://getpsalm.org/schema/config"
+>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('a\b\c');
+        $config_file->addPlugin('d\e\f');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm
+    errorLevel="1"
+    xmlns="https://getpsalm.org/schema/config"
+>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+    <plugins>
+        <pluginClass class="a\b\c"/>
+        <pluginClass class="d\e\f"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
+    public function addIndentsAsTheConfigDoes(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            "<?xml version=\"1.0\"?>\n<psalm>\n\t<plugins>\n\t\t<pluginClass class=\"a\\b\\c\"/>\n\t</plugins>\n</psalm>\n",
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('d\e\f');
+
+        $this->assertSame(
+            "<?xml version=\"1.0\"?>\n<psalm>\n\t<plugins>\n\t\t<pluginClass class=\"a\\b\\c\"/>\n"
+                . "\t\t<pluginClass xmlns=\"" . Config::CONFIG_NAMESPACE . "\" class=\"d\\e\\f\"/>\n\t</plugins>\n</psalm>\n",
+            file_get_contents($this->file_path),
+        );
     }
 
     #[Test]
@@ -183,6 +243,172 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
         $this->assertXmlStringEqualsXmlString(
             $noPlugins,
             $file_contents,
+        );
+    }
+
+    #[Test]
+    public function removeLeavesNoEmptyLineBehind(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+    <plugins>
+        <pluginClass class="a\b\c"/>
+        <pluginClass class="d\e\f"/>
+    </plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->removePlugin('a\b\c');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+    <plugins>
+        <pluginClass class="d\e\f"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+
+        $config_file->removePlugin('d\e\f');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
+    public function removeKeepsThePluginsGivenByFileName(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <plugin filename="plugin.php"/>
+        <pluginClass class="a\b\c"/>
+    </plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->removePlugin('a\b\c');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <plugin filename="plugin.php"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
+    public function removeKillsEveryEntryOfThePluginHoweverItIsWritten(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <pluginClass class="A\B\C"/>
+        <pluginClass class="d\e\f"/>
+        <pluginClass class="\a\b\c"/>
+        <pluginClass class="a\b\c"/>
+    </plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->removePlugin('a\b\c');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <pluginClass class="d\e\f"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
+        );
+    }
+
+    #[Test]
+    public function addAndRemoveGiveBackTheConfig(): void
+    {
+        $config = '<?xml version="1.0"?>
+<!-- the config of the project -->
+<psalm errorLevel="1">
+  <projectFiles>
+    <directory name="app"/>
+  </projectFiles>
+</psalm>
+';
+        file_put_contents($this->file_path, $config);
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('a\b\c');
+        $config_file->addPlugin('d\e\f');
+        $config_file->removePlugin('a\b\c');
+        $config_file->removePlugin('d\e\f');
+
+        $this->assertSame($config, file_get_contents($this->file_path));
+    }
+
+    #[Test]
+    public function addIndentsInAnEmptyPluginsNode(): void
+    {
+        file_put_contents(
+            $this->file_path,
+            '<?xml version="1.0"?>
+<psalm>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+    <plugins></plugins>
+</psalm>
+',
+        );
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('a\b\c');
+
+        $this->assertSame(
+            '<?xml version="1.0"?>
+<psalm>
+    <projectFiles>
+        <directory name="app"/>
+    </projectFiles>
+    <plugins>
+        <pluginClass xmlns="' . Config::CONFIG_NAMESPACE . '" class="a\b\c"/>
+    </plugins>
+</psalm>
+',
+            file_get_contents($this->file_path),
         );
     }
 

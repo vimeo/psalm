@@ -10,6 +10,7 @@ use PhpParser\ConstExprEvaluator;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -39,6 +40,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedShiftRight;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use ReflectionClass;
 use ReflectionFunction;
@@ -97,6 +99,50 @@ final class ExpressionResolver
 
     /** How many calls of getUnresolvedClassConstExpr() are running, one in another */
     private static int $nesting = 0;
+
+    /**
+     * The constants of PHP and its extensions, which don't change while Psalm runs
+     *
+     * @var array<string, mixed>|null
+     */
+    private static ?array $predefined_constants = null;
+
+    /**
+     * A constant expression is resolved where it is read: the file declaring it depends on the classes whose
+     * constants it reads
+     */
+    public static function registerConstantExpressionDependencies(
+        Expr $expr,
+        Aliases $aliases,
+        FileStorage $file_storage,
+    ): void {
+        if (self::hasNoSubExpression($expr)) {
+            return;
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf($expr, Expr\ClassConstFetch::class) as $fetch) {
+            if (!$fetch->class instanceof PhpParser\Node\Name
+                || $fetch->class->isSpecialClassName()
+                || ($fetch->name instanceof PhpParser\Node\Identifier && strtolower($fetch->name->name) === 'class')
+            ) {
+                continue;
+            }
+
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $aliases);
+            $file_storage->classlikes_used_in_declarations[strtolower($fq_class_name)] = $fq_class_name;
+        }
+    }
+
+    /**
+     * Most defaults and constant values are a literal or a constant, which a search of the expression can skip
+     *
+     * @psalm-pure
+     */
+    public static function hasNoSubExpression(Expr $expr): bool
+    {
+        return ($expr instanceof PhpParser\Node\Scalar && !$expr instanceof PhpParser\Node\Scalar\InterpolatedString)
+            || $expr instanceof ConstFetch;
+    }
 
     /**
      * @return UnresolvedConstantComponent|null null if the expression can't be expressed
@@ -617,13 +663,13 @@ final class ExpressionResolver
             && isset($function->getArgs()[0])
             && $function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
         ) {
-            $predefined_constants = get_defined_constants(true);
-            if (isset($predefined_constants['user'])) {
-                unset($predefined_constants['user']);
+            if (self::$predefined_constants === null) {
+                $constants_by_extension = get_defined_constants(true);
+                unset($constants_by_extension['user']);
+                self::$predefined_constants = array_merge(...array_values($constants_by_extension));
             }
-            $predefined_constants = array_merge(...array_values($predefined_constants));
 
-            return isset($predefined_constants[$function->getArgs()[0]->value->value]);
+            return isset(self::$predefined_constants[$function->getArgs()[0]->value->value]);
         }
 
         return null;
