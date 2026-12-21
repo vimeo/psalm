@@ -4945,8 +4945,8 @@ final class TaintFlowResolution
             $this->entry_unshared_sinks[$entry][$sink_key] = true;
         }
 
-        // Breadth first: an entry records the sink with the calls of the first flow reaching it (see getLink()), and depth
-        // first, those would be a path through most of the entries of functions calling each other.
+        // Breadth first: an entry records the sink with the calls of the first flow reaching it (see getLink()), and
+        // depth first, those would be a path through most of the entries of functions calling each other.
         $this->sink_replays[] = [$entry, $sink_id, $state, $link, $shared_kept, $unshared_kept, $new_added];
 
         if (count($this->sink_replays) > 1) {
