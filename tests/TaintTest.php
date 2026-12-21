@@ -9560,6 +9560,14 @@ final class TaintTest extends TestCase
                     shell_exec($g((string) $_GET["a"]));',
                 'php_version' => '8.1',
             ],
+            'callableOfABuiltinEscapingWhatItsFlowReturns' => [
+                'code' => '<?php // --taint-analysis
+                    $hex = bin2hex(...);
+                    echo $hex((string) $_GET["a"]);
+                    $query = http_build_query(...);
+                    echo $query(["a" => (string) $_GET["a"]]);',
+                'php_version' => '8.1',
+            ],
             'callableWithAFlowReturnsOnlyTheTaintsItsReturnTypeCanHold' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-flow ($s) -> return */
@@ -21649,6 +21657,90 @@ final class TaintTest extends TestCase
                     $decode = Closure::fromCallable("base64_decode");
                     echo $decode($encode((string) $_GET["a"]));',
                 'error_message' => 'TaintedHtml',
+            ],
+            'callableDecodingTheHexadecimalDigitsOfACallable' => [
+                'code' => '<?php // --taint-analysis
+                    $encode = bin2hex(...);
+                    $decode = hex2bin(...);
+                    echo (string) $decode($encode((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'callableOfABuiltinWithAFlowItDoesNotEscape' => [
+                'code' => '<?php // --taint-analysis
+                    $query = http_build_query(...);
+                    echo $query(["a" => "b"], (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAStaticMethodOverridingASource' => [
+                'code' => '<?php // --taint-analysis
+                    class Request {
+                        /** @psalm-taint-source input */
+                        public static function get(): string { return ""; }
+
+                        /** @psalm-taint-source input */
+                        public function read(): string { return ""; }
+                    }
+
+                    final class PostRequest extends Request {
+                        public static function get(): string { return ""; }
+
+                        public function read(): string { return ""; }
+                    }
+
+                    function show(): void {
+                        $f = PostRequest::get(...);
+                        echo $f();
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAMethodOverridingASource' => [
+                'code' => '<?php // --taint-analysis
+                    class Request {
+                        /** @psalm-taint-source input */
+                        public static function get(): string { return ""; }
+
+                        /** @psalm-taint-source input */
+                        public function read(): string { return ""; }
+                    }
+
+                    final class PostRequest extends Request {
+                        public static function get(): string { return ""; }
+
+                        public function read(): string { return ""; }
+                    }
+
+                    function show(): void {
+                        $f = (new PostRequest())->read(...);
+                        echo $f();
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'callableOverridingASourcePassedToAFunction' => [
+                'code' => '<?php // --taint-analysis
+                    class Request {
+                        /** @psalm-taint-source input */
+                        public static function get(): string { return ""; }
+
+                        /** @psalm-taint-source input */
+                        public function read(): string { return ""; }
+                    }
+
+                    final class PostRequest extends Request {
+                        public static function get(): string { return ""; }
+
+                        public function read(): string { return ""; }
+                    }
+
+                    /** @param callable(): string $f */
+                    function call(callable $f): string { return $f(); }
+
+                    echo call(PostRequest::get(...));',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'closureFromCallableOfABuiltinSource' => [
                 'code' => '<?php // --taint-analysis
