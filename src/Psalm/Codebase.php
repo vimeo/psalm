@@ -1141,7 +1141,6 @@ final class Codebase
 
         FunctionLikeAnalyzer::clearCache();
         GlobalAnalyzer::clearCache();
-        NamespaceAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         $project_analyzer->clearStatementsForMutations();
@@ -2217,7 +2216,7 @@ final class Codebase
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     private function forgetClassLikesOfFile(FileStorage $file_storage): void
     {
@@ -2241,6 +2240,7 @@ final class Codebase
         }
 
         $this->forgetClassLikesOfFile($file_storage);
+        NamespaceAnalyzer::forgetConstants(array_keys($file_storage->declared_constants));
 
         foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
             $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
@@ -2315,32 +2315,44 @@ final class Codebase
         return $this->functions->getStorageForSymbolLookup($function_id, $file_path);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function getMethodStorageForSymbol(string $symbol): ?MethodStorage
     {
-        $declaring_method_id = $this->methods->getDeclaringMethodId(MethodIdentifier::wrap($symbol));
+        $method_id = MethodIdentifier::wrap($symbol);
+
+        if ($this->classlikes->getStorageFor($method_id->fq_class_name) === null) {
+            return null;
+        }
+
+        $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
 
         return $declaring_method_id === null ? null : $this->methods->getStorage($declaring_method_id);
     }
 
     /**
-     * The storage of the property `Class::$name` where it is declared, null for one only a docblock declares
+     * The storage of the property where it is declared, null for one only a docblock declares
+     *
+     * @psalm-capabilities read-props
      */
-    private function findPropertyStorageForSymbol(string $symbol): ?PropertyStorage
+    private function findPropertyStorage(string $fq_class_name, string $property_name): ?PropertyStorage
     {
-        [$fq_class_name, $property_name] = explode('::$', ltrim($symbol, '\\'));
-
-        $declaring_class = $this->classlikes->getStorageFor($fq_class_name)->declaring_property_ids[$property_name]
-            ?? null;
+        $class_storage = $this->classlikes->getStorageFor(ltrim($fq_class_name, '\\'));
+        $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
 
         return $declaring_class === null
             ? null
             : $this->classlike_storage_provider->get($declaring_class)->properties[$property_name] ?? null;
     }
 
-    private function findClassConstantOrCase(string $symbol): ClassConstantStorage|EnumCaseStorage|null
-    {
-        [$fq_class_name, $const_name] = explode('::', $symbol);
-
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function findClassConstantOrCase(
+        string $fq_class_name,
+        string $const_name,
+    ): ClassConstantStorage|EnumCaseStorage|null {
         $class_storage = $this->classlikes->getStorageFor($fq_class_name);
 
         return $class_storage->enum_cases[$const_name] ?? $class_storage->constants[$const_name] ?? null;
@@ -2382,12 +2394,12 @@ final class Codebase
 
         //Class Property
         if (str_contains($reference->symbol, '::$')) {
-            $storage = $this->findPropertyStorageForSymbol($reference->symbol);
-            [$fq_class_name, $property_name] = explode('::', $reference->symbol);
+            [$fq_class_name, $property_name] = explode('::$', $reference->symbol);
+            $storage = $this->findPropertyStorage($fq_class_name, $property_name);
 
             if ($storage !== null) {
                 return new PHPMarkdownContent(
-                    "{$storage->getInfo()} {$property_name}",
+                    "{$storage->getInfo()} \${$property_name}",
                     $reference->symbol,
                     $storage->description,
                 );
@@ -2396,24 +2408,23 @@ final class Codebase
             $class_storage = $this->classlikes->getStorageFor(ltrim($fq_class_name, '\\'));
 
             //Get Docblock properties
-            $pseudo_property_type = $class_storage->pseudo_property_set_types[$property_name]
-                ?? $class_storage->pseudo_property_get_types[$property_name]
+            $pseudo_property_type = $class_storage->pseudo_property_set_types['$' . $property_name]
+                ?? $class_storage->pseudo_property_get_types['$' . $property_name]
                 ?? null;
 
             return $pseudo_property_type === null
                 ? null
-                : new PHPMarkdownContent("public $pseudo_property_type $property_name", $reference->symbol);
+                : new PHPMarkdownContent("public $pseudo_property_type \$$property_name", $reference->symbol);
         }
 
         //Class Constant or Enum Case
         if (str_contains($reference->symbol, '::')) {
-            $constant = $this->findClassConstantOrCase($reference->symbol);
+            [$fq_class_name, $const_name] = explode('::', $reference->symbol);
+            $constant = $this->findClassConstantOrCase($fq_class_name, $const_name);
 
             if ($constant === null) {
                 return null;
             }
-
-            $const_name = explode('::', $reference->symbol)[1];
 
             if ($constant instanceof EnumCaseStorage) {
                 $value = $constant->getValue($this->classlikes);
@@ -2494,11 +2505,14 @@ final class Codebase
             }
 
             if (str_contains($reference->symbol, '::$')) {
-                return $this->findPropertyStorageForSymbol($reference->symbol)?->location;
+                [$fq_class_name, $property_name] = explode('::$', $reference->symbol);
+
+                return $this->findPropertyStorage($fq_class_name, $property_name)?->location;
             }
 
             if (str_contains($reference->symbol, '::')) {
-                $constant = $this->findClassConstantOrCase($reference->symbol);
+                [$fq_class_name, $const_name] = explode('::', $reference->symbol);
+                $constant = $this->findClassConstantOrCase($fq_class_name, $const_name);
 
                 return $constant instanceof EnumCaseStorage ? $constant->stmt_location : $constant?->location;
             }
@@ -3742,6 +3756,7 @@ final class Codebase
      * The cased id the taint nodes of the body a call of the method runs are keyed by, and the storage of the method
      *
      * @return array{string, MethodStorage}|null
+     * @psalm-capabilities read-props
      */
     private function getTaintMethodBody(MethodIdentifier $method_id): ?array
     {

@@ -176,8 +176,10 @@ final class TypeParser
     public static function parseTypeId(string $type_id): Union
     {
         return Type::parseString((string) preg_replace(
-            ['/[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as /', '/\benum\(([^():]+)::[^()]+\)/'],
-            ['', '$1'],
+            // what a quoted literal holds is skipped
+            '/(?:\'(?:[^\'\\\\]|\\\\.)*+\'|"(?:[^"\\\\]|\\\\.)*+")(*SKIP)(*FAIL)'
+                . '|[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as |\benum\(([^():]+)::[^()]+\)/s',
+            '$1',
             $type_id,
         ));
     }

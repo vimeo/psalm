@@ -27,6 +27,7 @@ use function define;
 use function file_put_contents;
 use function mkdir;
 use function realpath;
+use function str_replace;
 use function str_starts_with;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -438,6 +439,47 @@ final class AutoloadedFilesTest extends TestCase
             ['InvalidReturnStatement', 'InvalidReturnType'],
             array_column(IssueBuffer::getIssuesDataForFile($caller), 'type'),
         );
+    }
+
+    /**
+     * Only the analysis of the file that defines the constant finds it, and that file is not analysed again
+     */
+    public function testConstantOfAnUnchangedFileKeepsItsTypeAfterAReload(): void
+    {
+        $caller_code = 'namespace AutoloadedKeptNs; final class Caller {'
+            . ' public function go(): int { return KEPT; } }';
+
+        $this->write([
+            'helpers.php' => 'namespace AutoloadedKeptNs; $name = "AutoloadedKeptNs\\\\KEPT"; define($name, 1);',
+            'Caller.php' => $caller_code,
+            // not required here, or the constant would be defined in this process
+            'autoloader.php' => '',
+        ]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $caller = $this->dir . DIRECTORY_SEPARATOR . 'Caller.php';
+
+        foreach ([$this->dir . DIRECTORY_SEPARATOR . 'helpers.php', $caller] as $file_path) {
+            $codebase->reloadFiles($this->project_analyzer, [$file_path]);
+            $codebase->analyzer->addFilesToAnalyze([$file_path => $file_path]);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        }
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
+
+        // the method is analysed again only if it changes
+        $codebase->file_provider->closeFile($caller);
+        $this->write(['Caller.php' => str_replace('return KEPT', 'return 1 + KEPT', $caller_code)]);
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
     }
 
     public function testNativeConstantDoesNotCreateUseGraphNode(): void
