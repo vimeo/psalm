@@ -8,10 +8,6 @@ use Psalm\Internal\Composer;
 use RuntimeException;
 
 use function array_filter;
-use function json_encode;
-use function urlencode;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * @internal
@@ -39,7 +35,7 @@ final class PluginListFactory
         return new PluginList($config_file, $composer_lock);
     }
 
-    /** @return non-empty-array<int,string> */
+    /** @return array<int,string> */
     private function findLockFiles(): array
     {
         // use cases
@@ -47,7 +43,7 @@ final class PluginListFactory
         // 2. plugins are installed into separate composer environment (either global or bamarni-bin)
         //  - composer.lock is PSALM_ROOT/../../../composer.lock
         // 3. plugins are installed into psalm vendors - composer.lock is PSALM_ROOT/composer.lock
-        // 4. none of the above - use stub (empty virtual composer.lock)
+        // 4. none of the above - no composer.lock
 
         if ($this->psalm_root === $this->project_root) {
             // managing plugins for psalm itself
@@ -62,17 +58,6 @@ final class PluginListFactory
             ];
         }
 
-        $composer_lock_filenames = array_filter($composer_lock_filenames, 'is_readable');
-
-        if ($composer_lock_filenames === []) {
-            $stub_composer_lock = (object)[
-                'packages' => [],
-                'packages-dev' => [],
-            ];
-            $composer_lock_filenames[] = 'data:application/json,'
-                . urlencode(json_encode($stub_composer_lock, JSON_THROW_ON_ERROR));
-        }
-
-        return $composer_lock_filenames;
+        return array_filter($composer_lock_filenames, 'is_readable');
     }
 }

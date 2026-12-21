@@ -1514,6 +1514,15 @@ final class UnusedCodeTest extends TestCase
                     iterator_to_array(load());',
                 'ignored_issues' => [],
             ],
+            'unusedDocblockParamSuppressedOnTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @param string $param
+                     * @psalm-suppress UnusedDocblockParam
+                     */
+                    function f(): void {}
+                    f();',
+            ],
             'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
                 'code' => '<?php
                     function write(): void {
@@ -3280,6 +3289,22 @@ final class UnusedCodeTest extends TestCase
                     {
                         $f = "foo";
                         bar(st: $f, str: $c);
+
+                        return $f;
+                    }',
+            ],
+            'unusedNamedByReferenceVariadicFunctionCall' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function bar(string &...$strings): int
+                    {
+                        return count($strings);
+                    }
+
+                    function baz(): string
+                    {
+                        $f = "foo";
+                        bar(str: $f);
 
                         return $f;
                     }',

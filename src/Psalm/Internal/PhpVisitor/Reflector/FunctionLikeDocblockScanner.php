@@ -60,9 +60,11 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
@@ -70,6 +72,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_diff;
@@ -1374,6 +1377,9 @@ final class FunctionLikeDocblockScanner
                 }
             }
 
+            // a tag replaces the type of the previous one
+            $storage_param->int_keyed_docblock_type = null;
+
             if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
                 /**
                  * @var TArray|TKeyedArray
@@ -1381,9 +1387,17 @@ final class FunctionLikeDocblockScanner
                 $array_type = $new_param_type->getArray();
 
                 if ($array_type instanceof TKeyedArray) {
+                    $key_type = $array_type->getGenericKeyType();
                     $new_param_type = $array_type->getGenericValueType();
                 } else {
-                    $new_param_type = $array_type->type_params[1];
+                    [$key_type, $new_param_type] = $array_type->type_params;
+                }
+
+                if (array_all(
+                    $key_type->getAtomicTypes(),
+                    static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
+                )) {
+                    $storage_param->int_keyed_docblock_type = $array_type->getId();
                 }
             }
 
@@ -1807,63 +1821,63 @@ final class FunctionLikeDocblockScanner
                     if (str_ends_with($source_param, '()')) {
                         $source_param = substr($source_param, 0, -2);
 
-                        foreach ($storage->params as $i => $param_storage) {
-                            if ($param_storage->name === $source_param) {
-                                $storage->return_source_callable_params[$i] = $flow->path_type;
-                            }
+                        $source_offset = $storage->getParamOffset($source_param);
+
+                        if ($source_offset !== null) {
+                            $storage->return_source_callable_params[$source_offset] = $flow->path_type;
                         }
 
                         continue;
                     }
 
-                    foreach ($storage->params as $i => $param_storage) {
-                        if ($param_storage->name === $source_param) {
-                            $storage->return_source_params[$i] = DecodingCalls::getDeclaredPathType(
-                                ($classlike_storage ? $classlike_storage->name . '::' : '') . $storage->cased_name,
-                                $flow->path_type,
-                            );
-                        }
+                    $source_offset = $storage->getParamOffset($source_param);
+
+                    if ($source_offset !== null) {
+                        $storage->return_source_params[$source_offset] = DecodingCalls::getDeclaredPathType(
+                            ($classlike_storage ? $classlike_storage->name . '::' : '') . $storage->cased_name,
+                            $flow->path_type,
+                        );
                     }
                 }
             } elseif ($flow->kind === TaintFlowAnnotation::CALLABLE_ARGUMENTS) {
-                foreach ($storage->params as $callable_offset => $callable_param_storage) {
-                    if ($callable_param_storage->name !== $flow->callable_param) {
+                $callable_offset = $flow->callable_param !== null
+                    ? $storage->getParamOffset($flow->callable_param)
+                    : null;
+
+                if ($callable_offset === null) {
+                    continue;
+                }
+
+                foreach ($flow->sources as $source_param) {
+                    // the object the method is called on
+                    if ($source_param === 'this') {
+                        $storage->callable_param_argument_this_sources[$callable_offset] = $flow->path_type;
+
                         continue;
                     }
 
-                    foreach ($flow->sources as $source_param) {
-                        // the object the method is called on
-                        if ($source_param === 'this') {
-                            $storage->callable_param_argument_this_sources[$callable_offset] = $flow->path_type;
+                    // what the callables given to the parameter return
+                    $returns = str_ends_with($source_param, '()');
+                    $source_offset = $storage->getParamOffset($returns ? substr($source_param, 0, -2) : $source_param);
 
-                            continue;
-                        }
+                    if ($source_offset === null) {
+                        continue;
+                    }
 
-                        // what the callables given to the parameter return
-                        $returns = str_ends_with($source_param, '()');
-                        $source_param = $returns ? substr($source_param, 0, -2) : $source_param;
-
-                        foreach ($storage->params as $i => $param_storage) {
-                            if ($param_storage->name !== $source_param) {
-                                continue;
-                            }
-
-                            if ($returns) {
-                                $storage->callable_param_argument_callable_sources[$callable_offset][$i]
-                                    = $flow->path_type;
-                            } else {
-                                $storage->callable_param_argument_sources[$callable_offset][$i] = $flow->path_type;
-                            }
-                        }
+                    if ($returns) {
+                        $storage->callable_param_argument_callable_sources[$callable_offset][$source_offset]
+                            = $flow->path_type;
+                    } else {
+                        $storage->callable_param_argument_sources[$callable_offset][$source_offset] = $flow->path_type;
                     }
                 }
             } elseif ($flow->proxy_function !== null) {
                 $call_params = [];
                 foreach ($flow->sources as $source_param) {
-                    foreach ($storage->params as $i => $param_storage) {
-                        if ($param_storage->name === $source_param) {
-                            $call_params[] = $i;
-                        }
+                    $source_offset = $storage->getParamOffset($source_param);
+
+                    if ($source_offset !== null) {
+                        $call_params[] = $source_offset;
                     }
                 }
 
@@ -1947,12 +1961,7 @@ final class FunctionLikeDocblockScanner
         }
 
         foreach ($docblock_info->conditional_taint_sink_params as $sink_param) {
-            $sink_offset = null;
-            foreach ($storage->params as $i => $param_storage) {
-                if ('$' . $param_storage->name === $sink_param['name']) {
-                    $sink_offset = $i;
-                }
-            }
+            $sink_offset = $storage->getParamOffset(substr($sink_param['name'], 1));
 
             if ($sink_offset === null) {
                 $invalid[] = '@psalm-taint-sink names ' . $sink_param['name']
@@ -2238,18 +2247,8 @@ final class FunctionLikeDocblockScanner
             return null;
         }
 
-        $array_index = null;
-        $key_index = null;
-
-        foreach ($storage->params as $i => $param) {
-            if ($param->name === $matches[1]) {
-                $array_index = $i;
-            }
-
-            if ($param->name === $matches[2]) {
-                $key_index = $i;
-            }
-        }
+        $array_index = $storage->getParamOffset($matches[1]);
+        $key_index = $storage->getParamOffset($matches[2]);
 
         if ($array_index === null || $key_index === null) {
             $storage->docblock_issues[] = new InvalidDocblock(

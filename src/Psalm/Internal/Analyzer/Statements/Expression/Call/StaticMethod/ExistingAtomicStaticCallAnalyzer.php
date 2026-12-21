@@ -1077,9 +1077,7 @@ final class ExistingAtomicStaticCallAnalyzer
     private static function hasStaticInType(Type\TypeNode $type): bool
     {
         // `@return static::NAME` is the constant of the called class, as `@return static` is the called class
-        $visitor = new ContainsStaticVisitor(with_class_constants: true);
-        $visitor->traverse($type);
-        return $visitor->matches();
+        return (new ContainsStaticVisitor(with_class_constants: true))->isIn($type);
     }
 
     /**

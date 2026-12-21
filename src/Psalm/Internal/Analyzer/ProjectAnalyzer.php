@@ -395,26 +395,34 @@ final class ProjectAnalyzer
         );
     }
 
+    /**
+     * Loads what every run needs before it scans the files to analyse, which may use what this declares
+     */
+    private function loadSetup(): void
+    {
+        Perf\Collector::step('stubs.preloaded');
+        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+        Perf\Collector::step('plugins.init');
+        $this->config->initializePlugins($this);
+        Perf\Collector::step('autoload');
+        $this->visitAutoloadFiles();
+
+        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+    }
+
     public function serverMode(?LanguageServer $server = null): void
     {
         $this->initExtraFiles();
-        $this->initProjectFiles();
+        $project_files = $this->initProjectFiles();
 
-        $server?->logInfo("Initializing: Initialize Plugins...");
-        $this->config->initializePlugins($this);
-
-        $server?->logInfo("Initializing: Visiting Autoload Files...");
-        $this->visitAutoloadFiles();
+        $server?->logInfo("Initializing: Loading Stubs, Plugins And Autoload Files...");
+        $this->loadSetup();
         $this->codebase->diff_methods = true;
         $server?->logInfo("Initializing: Loading Reference Cache...");
         $this->file_reference_provider->loadReferenceCache();
         $this->codebase->enterServerMode();
 
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
-
-        foreach ($this->config->getProjectDirectories() as $dir_name) {
-            $this->checkDirWithConfig($dir_name, $this->config);
-        }
+        $this->codebase->addFilesToAnalyze($project_files);
     }
 
     /** @psalm-mutation-free */
@@ -548,14 +556,7 @@ final class ProjectAnalyzer
 
             $this->preloadForAnalysisWorkers(count($project_files));
 
-            Perf\Collector::step('stubs.preloaded');
-            $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-            Perf\Collector::step('plugins.init');
-            $this->config->initializePlugins($this);
-            Perf\Collector::step('autoload');
-            $this->visitAutoloadFiles();
-
-            $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+            $this->loadSetup();
             $this->codebase->scanner->addFilesToDeepScan($project_files);
             $this->codebase->analyzer->addFilesToAnalyze($project_files);
 
@@ -611,16 +612,7 @@ final class ProjectAnalyzer
                 if ($file_list) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
-                    Perf\Collector::step('stubs.preloaded');
-                    $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-                    Perf\Collector::step('plugins.init');
-                    $this->config->initializePlugins($this);
-                    Perf\Collector::step('autoload');
-                    $this->visitAutoloadFiles();
-
-                    // like a full run: the files analysed may use what they declare, and the scan of a changed one
-                    // tells which of its members changed
-                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+                    $this->loadSetup();
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -1201,16 +1193,9 @@ final class ProjectAnalyzer
         $this->checkPaths([$dir_name]);
     }
 
-    private function checkDirWithConfig(string $dir_name, Config $config, bool $allow_non_project_files = false): void
+    private function addDirToAnalyze(string $dir_name): void
     {
-        $file_extensions = $config->getFileExtensions();
-        $filter = $allow_non_project_files ? null : $this->config->isInProjectDirs(...);
-
-        $file_paths = $this->file_provider->getFilesInDir(
-            $dir_name,
-            $file_extensions,
-            $filter,
-        );
+        $file_paths = $this->file_provider->getFilesInDir($dir_name, $this->config->getFileExtensions());
 
         $files_to_scan = [];
 
@@ -1302,22 +1287,13 @@ final class ProjectAnalyzer
 
         $this->preloadForAnalysisWorkers(count($this->project_files ?? []));
 
-        Perf\Collector::step('stubs.preloaded');
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-
-        Perf\Collector::step('plugins.init');
-        $this->config->initializePlugins($this);
-
-        Perf\Collector::step('autoload');
-        $this->visitAutoloadFiles();
-
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+        $this->loadSetup();
 
         foreach ($paths_to_check as $path) {
             $this->progress->debug('Checking ' . $path . PHP_EOL);
 
             if ($this->file_provider->isDirectory($path)) {
-                $this->checkDirWithConfig($path, $this->config, true);
+                $this->addDirToAnalyze($path);
             } elseif ($this->file_provider->fileExists($path)) {
                 $this->check_paths_files[] = $path;
                 $this->codebase->addFilesToAnalyze([$path => $path]);
