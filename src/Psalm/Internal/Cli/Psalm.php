@@ -20,6 +20,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
@@ -55,7 +56,6 @@ use function array_sum;
 use function array_values;
 use function chdir;
 use function count;
-use function ctype_digit;
 use function defined;
 use function dirname;
 use function extension_loaded;
@@ -72,10 +72,8 @@ use function in_array;
 use function ini_get;
 use function is_array;
 use function is_dir;
-use function is_int;
 use function is_string;
 use function json_encode;
-use function max;
 use function microtime;
 use function mkdir;
 use function number_format;
@@ -537,42 +535,57 @@ final class Psalm
     }
 
     /** @return int<1, max> */
-    public static function getThreads(array $options, Config $config, bool $for_scan): int
-    {
+    public static function getThreads(
+        array $options,
+        Config $config,
+        bool $for_scan,
+        ?CpuCoreCounter $counter = null,
+    ): int {
         // validated before the platform checks, so that a wrong value is an error everywhere
         $scan_threads = self::parseThreadsOption($options, 'scan-threads');
         $analysis_threads = self::parseThreadsOption($options, 'threads');
 
-        if (defined('PHP_WINDOWS_VERSION_MAJOR')) {
-            // No support desired for Windows at the moment
-            return 1;
-        } elseif (!extension_loaded('pcntl') || !extension_loaded('posix') || !function_exists('pcntl_fork')) {
-            // the worker pool forks its workers and kills them with posix_kill()
-            return 1;
-        }
-
         $requested = $for_scan ? ($scan_threads ?? $analysis_threads) : $analysis_threads;
 
-        if (is_int($requested)) {
-            return $requested;
+        if ($requested === null || $requested === 'auto') {
+            // the default
+            $requested = isset($options['debug']) ? 1 : ($for_scan
+                ? $config->scan_threads ?? $config->relative_scan_threads
+                : $config->threads ?? $config->relative_threads) ?? 'auto';
         }
 
-        // not given, or `auto`: the default
-        if (isset($options['debug'])) {
+        if (defined('PHP_WINDOWS_VERSION_MAJOR')
+            || !extension_loaded('pcntl')
+            || !extension_loaded('posix')
+            || !function_exists('pcntl_fork')
+        ) {
+            // the worker pool forks its workers and kills them with posix_kill(); no support desired for Windows
+            if ($requested !== 'auto' && $requested !== 1) {
+                self::addThreadsNotice($config, 'Using 1 thread: forking isn\'t available');
+            }
+
             return 1;
         }
 
-        $config_threads = $for_scan ? $config->scan_threads : $config->threads;
+        $notices = [];
+        $threads = ThreadCount::resolve($requested, $notices, $counter);
 
-        if ($config_threads) {
-            return $config_threads;
+        foreach ($notices as $notice) {
+            self::addThreadsNotice($config, $notice);
         }
 
-        return max(1, (new CpuCoreCounter())->getCountWithFallback(1));
+        return $threads;
+    }
+
+    private static function addThreadsNotice(Config $config, string $notice): void
+    {
+        if (!in_array($notice, $config->config_warnings, true)) {
+            $config->config_warnings[] = $notice;
+        }
     }
 
     /**
-     * @return int<1, max>|'auto'|null null if the option isn't given
+     * @return int<1, max>|non-empty-string|null the number, or `auto`, `-N` or `N%`; null if the option isn't given
      */
     private static function parseThreadsOption(array $options, string $name): int|string|null
     {
@@ -580,20 +593,18 @@ final class Psalm
             return null;
         }
 
-        if ($options[$name] === 'auto') {
-            return 'auto';
+        $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
+
+        if ($threads === null) {
+            fwrite(
+                STDERR,
+                '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+            );
+            exit(1);
         }
 
-        if (is_string($options[$name]) && ctype_digit($options[$name])) {
-            $threads = (int) $options[$name];
-
-            if ($threads >= 1) {
-                return $threads;
-            }
-        }
-
-        fwrite(STDERR, '--' . $name . ' expects a positive integer or "auto"' . PHP_EOL);
-        exit(1);
+        return $threads;
     }
 
     /**
@@ -1476,13 +1487,15 @@ final class Psalm
             --force-jit
                 Enable JIT acceleration. Exits immediately if JIT cannot be enabled.
 
-            --threads=INT|auto
+            --threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan and analysis on multiple threads, speeding things up.
-                `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm may
+                use (within a CPU limit of the container). `-2` is two fewer than `auto`, `50%` half of it.
 
-            --scan-threads=INT|auto
+            --scan-threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
-                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU Psalm may
+                use. `-INT` and `INT%` are as for --threads.
 
             --diff, --no-diff
                 Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.

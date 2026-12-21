@@ -100,7 +100,16 @@ See [Finding out why Psalm is slow](performance.md) for how to read the profile.
 
 To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev/docs/running_psalm/installation/#docker-image).  
 
-Use `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core).
+Use `--threads` to set the number of threads Psalm scans and analyses with:
+
+```bash
+./vendor/bin/psalm --threads=4    # 4 threads
+./vendor/bin/psalm --threads=auto # one per CPU Psalm may use, within a CPU limit of the container (the default)
+./vendor/bin/psalm --threads=-2   # two fewer than auto, at least 1
+./vendor/bin/psalm --threads=50%  # half of auto, rounded down, at least 1
+```
+
+`--scan-threads` takes the same values for the scan phase only.
 
 Every run checks all files. Diff mode, which checked only the files changed since the last run, is disabled, so `--diff` and `--no-diff` are accepted but have no effect.
 
