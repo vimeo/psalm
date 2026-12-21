@@ -627,7 +627,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $params,
             $this->function->params,
             $context,
-            $storage->template_types || $appearing_class_storage?->template_types,
+            ($storage->template_types ?? []) !== [] || ($appearing_class_storage->template_types ?? []) !== [],
         );
 
         if (!$this->checkGlobalTypes($storage, $context)) {
@@ -1040,11 +1040,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
+        $body_stmts = $this->function->getStmts();
+
         if (!$this->analysis_stopped
-            && $this->function->getStmts() !== null
+            && $body_stmts !== null
             && ($this->property_unsets !== []
                 || self::hasByRefParam($this->getFunctionLikeStorage($statements_analyzer)))
-            && ScopeAnalyzer::getControlActions($this->function->getStmts(), null, []) !== [ScopeAnalyzer::ACTION_END]
+            && ScopeAnalyzer::getControlActions($body_stmts, null, []) !== [ScopeAnalyzer::ACTION_END]
         ) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
             $this->examineUnsetProperties($statements_analyzer, $context);
@@ -1086,6 +1088,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             || $this->function instanceof ArrowFunction
         ) {
             $this->setClosureType(
+                $this->function,
                 $statements_analyzer,
                 $type_provider,
                 $function_stmts,
@@ -1407,6 +1410,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @param array<string, Union> $byref_vars
      */
     private function setClosureType(
+        Closure|ArrowFunction $function,
         StatementsAnalyzer $statements_analyzer,
         NodeDataProvider $type_provider,
         array $function_stmts,
@@ -1467,7 +1471,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             ? Type::combineUnionTypeArray($closure_types, $codebase)
             : Type::getVoid();
 
-        if ($function_type = $statements_analyzer->node_data->getType($this->function)) {
+        if ($function_type = $statements_analyzer->node_data->getType($function)) {
             /**
              * @var TClosure
              */
@@ -1510,7 +1514,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 )->setProperties(['reference_free' => true]);
             }
 
-            $this->function->setAttribute(
+            $function->setAttribute(
                 CallPurityResolver::ARGUMENT_PURITY_ATTRIBUTE,
                 self::getClosurePurity(
                     $this->inferred_capabilities_beyond_captures,
@@ -1560,8 +1564,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && !$storage->has_yield
                 && $closure_atomic->return_type
                 && $new_closure_return_type !== $closure_atomic->return_type
-                && $this->function instanceof PhpParser\Node\Expr\Closure
-                && ReadVariablesVisitor::collect($this->function->stmts)->mayReadAny($byref_vars)
+                && $function instanceof PhpParser\Node\Expr\Closure
+                && ReadVariablesVisitor::collect($function->stmts)->mayReadAny($byref_vars)
             ) {
                 $body_return_type = $new_closure_return_type;
                 $new_closure_return_type = CallableTemplates::atOwnBounds(
@@ -1580,7 +1584,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             // a closure is a fresh object: its enclosing scope may call it freely
             $statements_analyzer->node_data->setType(
-                $this->function,
+                $function,
                 new Union([
                     CallableTemplates::bind($this->codebase, new TClosure(
                         $closure_atomic->params,
@@ -1637,12 +1641,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $thrown_types = [$expected_exception => $input_type];
 
                     foreach ($storage->throw_intersections[$declared_exception] ?? [] as $intersected_exceptions) {
+                        $intersected_exceptions = array_map(
+                            static fn(string $class): string => self::resolveThrownClass($class, $context),
+                            $intersected_exceptions,
+                        );
                         $intersected_types = [];
 
                         foreach ($intersected_exceptions as $intersected_exception) {
-                            $intersected_type = new TNamedObject(
-                                self::resolveThrownClass($intersected_exception, $context),
-                            );
+                            $intersected_type = new TNamedObject($intersected_exception);
                             $intersected_types[$intersected_type->getKey()] = $intersected_type;
                         }
 
@@ -1686,7 +1692,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     // `self`, `static` and `parent` stay right when a class is renamed
                     if ($codebase->alter_code
-                        && !preg_match('/\b(?:self|static|parent)\b/i', $throw_location->getSelectedText())
+                        && !preg_match(
+                            '/(?<![\w\\\\])(?:self|static|parent)(?![\w\\\\])/i',
+                            $throw_location->getSelectedText(),
+                        )
                     ) {
                         $codebase->classlikes->handleDocblockTypeInMigration(
                             $codebase,
@@ -1704,7 +1713,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /**
      * The class a `@throws` tag names: `self`, `static` and `parent` in a trait depend on the class using it
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function resolveThrownClass(string $class_name, Context $context): string
     {
@@ -2145,7 +2154,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function hasByRefParam(FunctionLikeStorage $storage): bool
     {
@@ -3626,13 +3635,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             foreach ($type->types as $inner_type) {
                 $this->migrateNativeType($codebase, $inner_type, $context);
             }
-        } elseif ($type instanceof PhpParser\Node\Name) {
+        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
             $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $this->getAliases());
 
             if ($resolved_name === 'self' && $context->self) {
                 $resolved_name = $context->self;
             } elseif ($resolved_name === 'parent') {
-                $resolved_name = $this->getParentFQCLN() ?: $resolved_name;
+                $resolved_name = $this->getParentFQCLN() ?? $resolved_name;
             }
 
             $codebase->classlikes->handleClassLikeReferenceInMigration(

@@ -56,6 +56,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\Possibilities;
@@ -126,11 +127,15 @@ final class FunctionLikeDocblockScanner
         Aliases $aliases,
         FunctionLikeStorage $storage,
         FunctionDocblockComment $docblock_info,
-        ?ClassLikeStorage $classlike_storage,
         array $template_types,
     ): void {
         $templates_by_bound = [];
         $declared_classes = [];
+
+        $classlike_storage = ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+                && $storage->defining_fqcln !== null
+            ? $codebase->classlikes->getStorageFor($storage->defining_fqcln)
+            : null;
 
         // which class they are in a trait depends on the class using it
         $relative_classes = $classlike_storage !== null && !$classlike_storage->is_trait
@@ -346,7 +351,6 @@ final class FunctionLikeDocblockScanner
                 $aliases,
                 $storage,
                 $docblock_info,
-                $classlike_storage,
                 $existing_function_template_types + ($classlike_storage->template_types ?? []),
             );
 
@@ -403,7 +407,6 @@ final class FunctionLikeDocblockScanner
             $aliases,
             $storage,
             $docblock_info,
-            $classlike_storage,
             ($storage->template_types ?? []) + $existing_function_template_types + $class_template_types,
         );
 
