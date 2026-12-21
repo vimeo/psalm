@@ -13,6 +13,8 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\LanguageServer;
+use Psalm\Internal\Cli\Mcp;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
@@ -503,6 +505,20 @@ final class CliUtils
     }
 
     /**
+     * The arguments that are neither options nor their values, e.g. `src` and `3` in `--init -r project src 3`
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options in the format of getopt(), one option per item, e.g. "c:"
+     * @param list<string> $long_options in the format of getopt()
+     * @return list<string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getOperands(array $args, array $short_options, array $long_options): array
+    {
+        return self::chosenByOperator(self::parseOptions($args, $short_options, $long_options)[3]);
+    }
+
+    /**
      * Exits with code 1 when $args hold an option that isn't in $short_options or $long_options, or a long
      * option that requires a value but was given an empty one, like "--threads="
      *
@@ -551,10 +567,10 @@ final class CliUtils
      * @param list<string> $args
      * @param list<string> $short_options
      * @param list<string> $long_options
-     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>} the options like
-     *      getopt() returns them, the options that aren't in $short_options and $long_options, like "-z", and
-     *      the options that require a value but were given an empty one or none, like "--threads=" or a
-     *      trailing "--threads"
+     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>, list<string>} the
+     *      options like getopt() returns them, the options that aren't in $short_options and $long_options, like
+     *      "-z", the options that require a value but were given an empty one or none, like "--threads=" or a
+     *      trailing "--threads", and the arguments that are neither options nor their values
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function parseOptions(array $args, array $short_options, array $long_options): array
@@ -562,15 +578,18 @@ final class CliUtils
         $options = [];
         $unrecognised = [];
         $empty = [];
+        $operands = [];
 
         for ($i = 0, $count = count($args); $i < $count; ++$i) {
             $arg = $args[$i];
 
             if ($arg === '--') {
+                $operands = [...$operands, ...array_slice($args, $i + 1)];
                 break;
             }
 
             if ($arg === '' || $arg === '-' || $arg[0] !== '-') {
+                $operands[] = $arg;
                 continue;
             }
 
@@ -639,7 +658,7 @@ final class CliUtils
             }
         }
 
-        return [$options, $unrecognised, $empty];
+        return [$options, $unrecognised, $empty, $operands];
     }
 
     /**
@@ -811,7 +830,13 @@ final class CliUtils
                 $ignored_arguments = ['config', 'printer', 'root'];
 
                 // the value of an option that requires one follows it, as in `--threads 4`
-                $long_options = [...Psalm::LONG_OPTIONS, ...Psalter::LONG_OPTIONS, ...Refactor::LONG_OPTIONS];
+                $long_options = [
+                    ...Psalm::LONG_OPTIONS,
+                    ...Psalter::LONG_OPTIONS,
+                    ...Refactor::LONG_OPTIONS,
+                    ...LanguageServer::LONG_OPTIONS,
+                    ...Mcp::LONG_OPTIONS,
+                ];
                 foreach ($long_options as $long_option) {
                     if (str_ends_with($long_option, ':') && !str_ends_with($long_option, '::')) {
                         $ignored_arguments[] = substr($long_option, 0, -1);
@@ -1038,10 +1063,10 @@ final class CliUtils
     /**
      * @param array<string,string|false|list<mixed>> $options
      */
-    public static function setMemoryLimit(array $options, string $display_error = 'stderr'): void
+    public static function setMemoryLimit(array $options): void
     {
         if (!array_key_exists('use-ini-defaults', $options)) {
-            ini_set('display_errors', $display_error);
+            ini_set('display_errors', 'stderr');
             ini_set('display_startup_errors', '1');
 
             $memoryLimit = '-1';

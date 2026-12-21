@@ -393,32 +393,7 @@ final class Capabilities
      */
     public static function isPurityType(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TCapabilities) {
-                continue;
-            }
-
-            // an imported type alias (`@psalm-import-type`), resolved when the type is expanded
-            if ($atomic instanceof TTypeAlias) {
-                continue;
-            }
-
-            if ($atomic instanceof TTemplateParam && self::isPurityType($atomic->as)) {
-                continue;
-            }
-
-            // `[$param is array ? pure : P]`, resolved per call like a conditional return type
-            if ($atomic instanceof TConditional
-                && self::isPurityType($atomic->if_type)
-                && self::isPurityType($atomic->else_type)
-            ) {
-                continue;
-            }
-
-            return false;
-        }
-
-        return true;
+        return self::holdsOnlyPurities($type, true);
     }
 
     /**
@@ -430,6 +405,14 @@ final class Capabilities
      */
     public static function isPurityArgument(Union $type): bool
     {
+        return self::holdsOnlyPurities($type, false);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsOnlyPurities(Union $type, bool $allow_type_aliases): bool
+    {
         if ($type->getRecursiveParts() !== null) {
             return false;
         }
@@ -439,13 +422,19 @@ final class Capabilities
                 continue;
             }
 
-            if ($atomic instanceof TTemplateParam && self::isPurityArgument($atomic->as)) {
+            // an imported type alias (`@psalm-import-type`), resolved when the type is expanded
+            if ($allow_type_aliases && $atomic instanceof TTypeAlias) {
                 continue;
             }
 
+            if ($atomic instanceof TTemplateParam && self::holdsOnlyPurities($atomic->as, $allow_type_aliases)) {
+                continue;
+            }
+
+            // `[$param is array ? pure : P]`, resolved per call like a conditional return type
             if ($atomic instanceof TConditional
-                && self::isPurityArgument($atomic->if_type)
-                && self::isPurityArgument($atomic->else_type)
+                && self::holdsOnlyPurities($atomic->if_type, $allow_type_aliases)
+                && self::holdsOnlyPurities($atomic->else_type, $allow_type_aliases)
             ) {
                 continue;
             }

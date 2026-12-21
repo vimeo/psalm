@@ -126,6 +126,7 @@ final class ElseAnalyzer
                 $changed_var_ids,
                 $original_context->vars_in_scope,
                 [],
+                $else_types,
             );
         }
 
