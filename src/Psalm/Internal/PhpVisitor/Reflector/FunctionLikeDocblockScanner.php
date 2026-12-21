@@ -1182,20 +1182,22 @@ final class FunctionLikeDocblockScanner
 
         $assertion_type_parts = [];
 
+        // an equality assertion holds one way: `=5` where the call returns true doesn't make it something else than 5
+        // where it returns false
         foreach ($namespaced_type->getAtomicTypes() as $namespaced_type_part) {
             if ($is_negation) {
                 if ($is_strict_equality) {
-                    $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part);
+                    $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part, is_negatable: false);
                 } elseif ($is_loose_equality) {
-                    $assertion_type_parts[] = new IsNotLooselyEqual($namespaced_type_part);
+                    $assertion_type_parts[] = new IsNotLooselyEqual($namespaced_type_part, is_negatable: false);
                 } else {
                     $assertion_type_parts[] = new IsNotType($namespaced_type_part);
                 }
             } else {
                 if ($is_strict_equality) {
-                    $assertion_type_parts[] = new IsIdentical($namespaced_type_part);
+                    $assertion_type_parts[] = new IsIdentical($namespaced_type_part, is_negatable: false);
                 } elseif ($is_loose_equality) {
-                    $assertion_type_parts[] = new IsLooselyEqual($namespaced_type_part);
+                    $assertion_type_parts[] = new IsLooselyEqual($namespaced_type_part, is_negatable: false);
                 } else {
                     $assertion_type_parts[] = new IsType($namespaced_type_part);
                 }
