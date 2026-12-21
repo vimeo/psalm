@@ -5405,6 +5405,47 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The body of a trait is analyzed for each class using it, but has each issue once
+     */
+    public function testTaintsOfATraitAreReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait Prints {
+                public function own(): void { echo $_GET["own"]; }
+                public function show(string $v): void { echo $v; }
+                public function exec(string $v): void { shell_exec($v); }
+            }
+
+            final class A { use Prints; }
+            final class B { use Prints; }
+
+            (new A())->show((string) $_GET["a"]);
+            (new B())->show((string) $_GET["b"]);
+            (new B())->exec((string) $_GET["b"]);');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[] = $issue->type . ' on line ' . $issue->line_from;
+            }
+        }
+        sort($taint_issues);
+
+        self::assertSame([
+            'TaintedHtml on line 3',
+            'TaintedHtml on line 4',
+            'TaintedShell on line 5',
+            'TaintedTextWithQuotes on line 3',
+            'TaintedTextWithQuotes on line 4',
+        ], $taint_issues);
+    }
+
+    /**
      * The taint issues expected are those named by the comments ending the lines of the code
      */
     #[DataProvider('providerTimingComparisons')]
@@ -5472,6 +5513,22 @@ final class TaintTest extends TestCase
                 if (hash_hmac("sha256", "a", "key") === "literal") {}
                 if (strlen(hash_hmac("sha256", "a", "key")) === (int) $body) {}
                 echo hash_hmac("sha256", "a", "key");',
+            'comparisonInATraitOfASecretOnlyOneOfTheClassesUsingItComparesWithUserInput' => '
+                /** @psalm-taint-source system_secret */
+                function secret(): string { return stored(); }
+                trait Compares {
+                    private function same(#[\SensitiveParameter] string $known, string $given): bool {
+                        return $known === $given; // TaintedTimingComparison
+                    }
+                }
+                final class Ids {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), stored()); }
+                }
+                final class Tokens {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), (string) $_GET["token"]); }
+                }',
             'macsThroughFunctions' => '
                 interface Signer { public function sign(string $d): string; }
                 final class HmacSigner implements Signer {

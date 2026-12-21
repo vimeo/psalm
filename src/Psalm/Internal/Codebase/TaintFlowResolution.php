@@ -1103,6 +1103,14 @@ final class TaintFlowResolution
     private array $reported_flows = [];
 
     /**
+     * Sink id => predecessor id => taint => the class using the trait it was reported for, for the flows in the body of
+     * a trait, with the ids without that class (see DataFlowNode::splitTraitUser())
+     *
+     * @var array<string, array<string, array<int, string>>>
+     */
+    private array $reported_trait_users = [];
+
+    /**
      * Node => node an edge of it leads to past a chain of pass-through nodes (see contractPassThroughNodes()) => the
      * first node of the chain; or the first node of its only chain, whose end is in $skipped_chain_ends: most nodes
      * skip one chain, and an array for each would take tens of MB
@@ -5315,7 +5323,8 @@ final class TaintFlowResolution
      *
      * A flow is identified by its origin and by the node it enters the sink from: the origin keeps distinct
      * sources apart where they share that node (e.g. two calls to a specialized function), the node keeps
-     * distinct call sites of the same source apart. Each taint kind is reported once per flow.
+     * distinct call sites of the same source apart. Each taint kind is reported once per flow, and in the body of a
+     * trait, for the first of the classes using it only.
      */
     private function reportFlows(): void
     {
@@ -5371,12 +5380,26 @@ final class TaintFlowResolution
         $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
         $predecessor_id = $this->state_nodes[$state];
 
+        $predecessor_user = DataFlowNode::splitTraitUser($predecessor_id);
+        $sink_user = DataFlowNode::splitTraitUser($sink_id);
+        // each comparison is reported once at its location, with the flows of its own operands
+        $trait_user = $this->graph->isTimingSink($sink_id) ? null : $predecessor_user[1] ?? $sink_user[1] ?? null;
+
         for ($taint = 1; $taints !== 0; $taint <<= 1) {
             if (($taints & $taint) === 0) {
                 continue;
             }
 
             $taints &= ~$taint;
+
+            if ($trait_user !== null) {
+                $reported_user = $this->reported_trait_users[$sink_user[0] ?? $sink_id]
+                    [$predecessor_user[0] ?? $predecessor_id][$taint] ??= $trait_user;
+
+                if ($reported_user !== $trait_user) {
+                    continue;
+                }
+            }
 
             // most flows are ones already reported: find their origin without building the whole trace
             $origin = $this->findOrigin($state, $link, $taint, $time);
