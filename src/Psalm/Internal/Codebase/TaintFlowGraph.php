@@ -57,6 +57,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function abs;
+use function array_any;
 use function array_column;
 use function array_diff_key;
 use function array_fill_keys;
@@ -77,7 +78,6 @@ use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
-use function is_int;
 use function is_string;
 use function ksort;
 use function min;
@@ -322,9 +322,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes called without knowing which closure they hold => the ids of the nodes of the arguments,
-     * with the offsets or names of the parameters they are for: null for all of them (see linkClosureCalls())
+     * with the offsets or names of the parameters they are for (see addClosureCallArgument())
      *
-     * @var array<string, array<string, int|string|null>>
+     * @var array<string, array<string, int|string>>
      */
     private array $closure_calls = [];
 
@@ -1711,15 +1711,16 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Records that what flows into $argument_node is given to the parameter $param, an offset or a name, of the
-     * closures $callee_nodes may hold, to each of them if it is null
+     * Records that what flows into $argument_node is given to the parameter $param of the closures $callee_nodes may
+     * hold: its offset or its name, or `-1 - $offset` for an unpacked argument, which may give each parameter from
+     * $offset on
      *
      * @param array<string, DataFlowNode> $callee_nodes
      * @psalm-external-mutation-free
      */
     public function addClosureCallArgument(
         DataFlowNode $argument_node,
-        int|string|null $param,
+        int|string $param,
         array $callee_nodes,
     ): void {
         foreach ($callee_nodes as $callee_node) {
@@ -1729,53 +1730,91 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Links the arguments of the calls that don't know which closure they call to the parameters of the closures they
-     * may call: which closures reach a call is only known once the whole graph is built (see ClosureCallSearch)
+     * may call: which closures reach a call is only known once the whole graph is built (see ClosureCallSearch). An
+     * argument of a call in the body of a specialized call goes only to the closures given to that call.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function linkClosureCalls(): void
     {
-        if ($this->closure_calls === [] || $this->closure_params === []) {
-            return;
-        }
+        // argument node id => param node id => the specialized calls the argument leaves, '' for any
+        $links = [];
 
-        // the graphs of the forked workers are merged in any order: keep the edges added the same
-        ksort($this->closure_params);
+        if ($this->closure_calls !== [] && $this->closure_params !== []) {
+            // the graphs of the forked workers are merged in any order: keep the edges added the same
+            ksort($this->closure_params);
 
-        $search = new ClosureCallSearch(
-            $this->forward_edges,
-            $this->specializations,
-            $this->despecialized_calls,
-            $this->closure_calls,
-            array_keys($this->closure_params),
-        );
+            $search = new ClosureCallSearch(
+                $this->forward_edges,
+                $this->specializations,
+                $this->despecialized_calls,
+                $this->shared_state,
+                $this->closure_calls,
+                array_keys($this->closure_params),
+            );
 
-        foreach ($this->closure_params as $closure_id => $params) {
-            foreach ($search->find($closure_id) as $callee_id) {
-                $arguments = $this->closure_calls[$callee_id];
-                ksort($arguments);
-
-                foreach ($arguments as $argument_id => $argument_param) {
-                    foreach ($params as $offset => [$param_id, $name, $is_variadic]) {
-                        if ($argument_param !== null
-                            && $argument_param !== $offset
-                            && $argument_param !== $name
-                            && !($is_variadic && is_int($argument_param) && $argument_param > $offset)
-                        ) {
-                            continue;
-                        }
-
-                        if (isset($this->nodes[$argument_id], $this->nodes[$param_id])) {
-                            $this->addPath(
-                                $this->table->decode($argument_id, $this->nodes[$argument_id]),
-                                $this->table->decode($param_id, $this->nodes[$param_id]),
-                                'arg',
-                            );
+            foreach ($this->closure_params as $closure_id => $params) {
+                foreach ($search->find($closure_id) as [$callee_id, $call]) {
+                    foreach ($this->closure_calls[$callee_id] as $argument_id => $argument_param) {
+                        foreach ($params as $offset => [$param_id, , $is_variadic]) {
+                            if (self::isGivenToParam($argument_param, $offset, $is_variadic, $params)) {
+                                $links[$argument_id][$param_id][$call ?? ''] = true;
+                            }
                         }
                     }
                 }
             }
         }
+
+        $this->closure_calls = $this->closure_params = [];
+        ksort($links);
+
+        foreach ($links as $argument_id => $params) {
+            $argument_node = $this->table->decode($argument_id, $this->nodes[$argument_id]);
+            // a node with a path of its own isn't left through its specializations (see TaintFlowResolution::walk())
+            $in_any_call = array_any($params, static fn(array $calls): bool => isset($calls['']));
+
+            foreach ($params as $param_id => $calls) {
+                $param_node = $this->table->decode($param_id, $this->nodes[$param_id]);
+
+                foreach ($in_any_call ? [null] : array_keys($calls) as $call) {
+                    $from_node = $call === null ? $argument_node : $argument_node->withSpecialization(
+                        $argument_id . self::SPECIALIZATION_SEPARATOR . $call,
+                        $argument_id,
+                        $call,
+                    );
+
+                    if ($call !== null) {
+                        $this->addNode($from_node);
+                    }
+
+                    $this->addPath($from_node, $param_node, 'arg');
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether what is given to $argument_param (see addClosureCallArgument()) is given to the parameter at $offset
+     *
+     * @param non-empty-array<int, array{string, string, bool}> $params see $closure_params
+     * @psalm-pure
+     */
+    private static function isGivenToParam(
+        int|string $argument_param,
+        int $offset,
+        bool $is_variadic,
+        array $params,
+    ): bool {
+        if (is_string($argument_param)) {
+            // a variadic parameter takes the arguments named after no other
+            return $argument_param === $params[$offset][1]
+                || ($is_variadic && !in_array($argument_param, array_column($params, 1), true));
+        }
+
+        return $argument_param < 0
+            ? $is_variadic || $offset >= -1 - $argument_param
+            : $offset === $argument_param || ($is_variadic && $offset < $argument_param);
     }
 
     /**

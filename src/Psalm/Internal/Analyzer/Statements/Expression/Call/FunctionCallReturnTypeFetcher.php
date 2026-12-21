@@ -1152,11 +1152,13 @@ final class FunctionCallReturnTypeFetcher
      *
      * @param list<DataFlowNode> $param_nodes the parameters of the function-like analysed the callee may hold: what is
      *                                        passed to the callables they are given is known where they are given
+     * @param bool $calls_known whether some of what the callee may be is known, and given the arguments already
      */
     public static function taintUnknownClosureParams(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         array $param_nodes,
+        bool $calls_known,
     ): void {
         if ($stmt->isFirstClassCallable()
             || !$stmt->name instanceof PhpParser\Node\Expr
@@ -1165,8 +1167,18 @@ final class FunctionCallReturnTypeFetcher
             return;
         }
 
+        $callee_type = $statements_analyzer->node_data->getType($stmt->name);
+
+        if ($callee_type === null || ($calls_known && !array_any(
+            $callee_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
+                && $atomic->callable_id === null,
+        ))) {
+            return;
+        }
+
         $callee_nodes = array_filter(
-            $statements_analyzer->node_data->getType($stmt->name)->parent_nodes ?? [],
+            $callee_type->parent_nodes,
             static fn(DataFlowNode $callee_node): bool => !array_any(
                 $param_nodes,
                 static fn(DataFlowNode $param_node): bool => DataFlowNode::mayHoldValueOf(
@@ -1199,7 +1211,7 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addClosureCallArgument(
                 $argument_node,
-                $arg->unpack ? null : $arg->name->name ?? $argument_offset,
+                $arg->unpack ? -1 - $argument_offset : $arg->name->name ?? $argument_offset,
                 $callee_nodes,
             );
         }
@@ -1324,6 +1336,18 @@ final class FunctionCallReturnTypeFetcher
                     0,
                     self::getTaintsRestoredByCallableFlows($cased_method_id),
                 );
+            }
+
+            if ($specialization_location !== null) {
+                // a node of the body the call is in, which an argument may leave through the calls of that body
+                $passed_node = DataFlowNode::getForAssignment(
+                    'argument #' . ($i + 1) . ' of the closure given to ' . $cased_method_id . '#'
+                        . ($param_offset + 1),
+                    $specialization_location,
+                );
+                $graph->addNode($passed_node);
+                $graph->addPath($argument_node, $passed_node, 'arg');
+                $argument_node = $passed_node;
             }
 
             $graph->addClosureCallArgument($argument_node, $i, $closure_nodes);

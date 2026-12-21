@@ -812,6 +812,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        $param_nodes = [];
+
         if ($function_call_info->callable_ids === []) {
             $param_nodes = FunctionCallReturnTypeFetcher::taintCallableParamCall(
                 $statements_analyzer,
@@ -819,9 +821,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 $context,
             );
-            FunctionCallReturnTypeFetcher::taintUnknownClosureParams($statements_analyzer, $stmt, $param_nodes);
             self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
+
+        FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
+            $statements_analyzer,
+            $stmt,
+            $param_nodes,
+            $function_call_info->callable_ids !== [],
+        );
 
         if ($function_name instanceof PhpParser\Node\Expr) {
             self::taintCallableMethods(
