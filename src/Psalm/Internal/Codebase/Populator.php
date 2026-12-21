@@ -57,6 +57,7 @@ use function array_intersect_key;
 use function array_keys;
 use function array_merge;
 use function array_pop;
+use function array_replace_recursive;
 use function array_search;
 use function array_splice;
 use function assert;
@@ -1724,12 +1725,17 @@ final class Populator
                 }
 
                 if ($referenced_type) {
+                    // what the template is intersected with may name templates of another parent too
+                    $extends = $atomic_type->extra_types === []
+                        ? []
+                        : array_replace_recursive($parent_extended_params, $storage->template_extended_params ?? []);
+
                     foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
                         if (!$atomic_referenced_type instanceof TTemplateParam) {
                             $extended_types[] = Methods::intersectWithMembersOf(
                                 $atomic_type,
                                 $atomic_referenced_type,
-                                $storage->template_extended_params ?? [],
+                                $extends,
                             );
                         } else {
                             $extended_types[] = $atomic_type;
