@@ -2690,7 +2690,7 @@ abstract class CallAnalyzer
                                     continue;
                                 }
                                 foreach ($intersection->getAtomicTypes() as $atomic_type) {
-                                    $orred_rules[] = new IsIdentical($atomic_type);
+                                    $orred_rules[] = $assertion_rule->setAtomicType($atomic_type);
                                 }
                             } else {
                                 // Ignore negations and loose assertions with union types

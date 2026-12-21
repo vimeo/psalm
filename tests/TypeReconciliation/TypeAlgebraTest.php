@@ -770,6 +770,113 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'equalityAssertionOfADocblockOnALiteralIsNotNegated' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true =5 $x */
+                    function isFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true !=5 $x */
+                    function isNotFiveSometimes(mixed $x): bool {
+                        return $x !== 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true ~5 $x */
+                    function equalsFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @param 1|5 $i */
+                    function f(int $i): void {
+                        if (isFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 5 */
+                        } else {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+
+                        if (isNotFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 1 */
+                        } else {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+
+                        if (!equalsFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'equalityAssertionIfFalseOfADocblockSaysNothingWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false =\'\' $addon */
+                    function exists(mixed $addon): bool {
+                        return is_string($addon) && $addon !== \'\' && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-false !=\'\' $addon */
+                    function isEmptySometimes(mixed $addon): bool {
+                        return !(is_string($addon) && $addon !== \'\' && rand(0, 1) === 1);
+                    }
+
+                    function f(string $s): void {
+                        if (exists($s)) {
+                            /** @psalm-check-type-exact $s = string */
+                        } else {
+                            /** @psalm-check-type-exact $s = \'\' */
+                        }
+
+                        if (isEmptySometimes($s)) {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'equalityAssertionIfFalseOfADocblockOnAnOffsetSaysNothingWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $arr
+                     * @psalm-assert-if-false =\'\' $arr[$key]
+                     */
+                    function existsAt(array $arr, string $key): bool {
+                        return isset($arr[$key]) && $arr[$key] !== \'\' && rand(0, 1) === 1;
+                    }
+
+                    /** @param array{k: string} $a */
+                    function f(array $a): void {
+                        if (existsAt($a, \'k\')) {
+                            /** @psalm-check-type-exact $a = array{k: string} */
+                        } else {
+                            /** @psalm-check-type-exact $a = array{k: \'\'} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'comparisonAfterAnEqualityAssertionOfADocblockIsNotContradicted' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true =5 $x */
+                    function isFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @param 1|5 $i */
+                    function f(int $i): void {
+                        if (isFiveSometimes($i) || $i === 5) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'notIdenticalToAnArrayKeepsTheNonArrayOfTheOtherOperand' => [
                 'code' => '<?php
                     /** @param bool|list<string> $skip */

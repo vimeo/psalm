@@ -1921,12 +1921,36 @@ final class AssertionFinder
             }
 
             // the variable satisfies at least one of the rules, or with $negate none of them
-            $anded_types[] = [$var_id => $negate
-                ? array_map(static fn(Assertion $rule): array => [$rule->getNegation()], $rules)
-                : [$rules]];
+            $alternatives = $negate ? self::getNegatedRules($rules) : [$rules];
+
+            if ($alternatives !== []) {
+                $anded_types[] = [$var_id => $alternatives];
+            }
         }
 
         return $anded_types;
+    }
+
+    /**
+     * The negation of each of the rules that have one
+     *
+     * @param list<Assertion> $rules
+     * @return list<non-empty-list<Assertion>>
+     * @psalm-pure
+     */
+    private static function getNegatedRules(array $rules): array
+    {
+        $negated_rules = [];
+
+        foreach ($rules as $rule) {
+            $negation = $rule->getNegation();
+
+            if (!$negation instanceof Any) {
+                $negated_rules[] = [$negation];
+            }
+        }
+
+        return $negated_rules;
     }
 
     /**
