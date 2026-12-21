@@ -8,6 +8,7 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -1287,6 +1288,36 @@ final class DeprecatedAnnotationTest extends TestCase
         );
     }
 
+    public function testClassLevelSuppressionOfDeprecatedClassIsUsedAfterSuppressedExternalMethodCall(): void
+    {
+        $this->expectNotToPerformAssertions();
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {
+                    /** @return T */
+                    public function find(): mixed {
+                        throw new RuntimeException();
+                    }
+                }',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /**
+                 * @psalm-suppress DeprecatedClass
+                 * @extends ExternalRepository<TheDeprecatedClass>
+                 */
+                final class TheRepository extends ExternalRepository {}',
+            '<?php
+                function findDeprecated(TheRepository $repository): void {
+                    /** @psalm-suppress DeprecatedClass */
+                    $repository->find();
+                }',
+        );
+    }
+
     /**
      * Analyzes both project files in one run, so they share class storages.
      * Files are analyzed in path order, so the caller (src/) goes before the declaration (tests/).
@@ -1311,6 +1342,8 @@ final class DeprecatedAnnotationTest extends TestCase
             $declaring_file_path => $declaring_file_path,
         ]);
         $codebase->scanFiles();
+        $this->project_analyzer->trackUnusedSuppressions();
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        IssueBuffer::processUnusedSuppressions($codebase->file_provider);
     }
 }
