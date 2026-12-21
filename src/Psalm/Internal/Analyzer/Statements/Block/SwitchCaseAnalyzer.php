@@ -66,7 +66,6 @@ use function array_merge;
 use function array_slice;
 use function array_values;
 use function count;
-use function in_array;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -84,6 +83,7 @@ use function var_export;
 final class SwitchCaseAnalyzer
 {
     /**
+     * @param array<string> $case_actions
      * @return null|false
      */
     public static function analyze(
@@ -101,10 +101,7 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         self::checkCaseSeparator($statements_analyzer, $case);
 
-        // has a return/throw at end
-        $has_ending_statements = $case_actions === [ScopeAnalyzer::ACTION_END];
-        $has_leaving_statements = $has_ending_statements
-            || (count($case_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $case_actions, true));
+        $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
 
         $case_context = clone $original_context;
 
@@ -112,8 +109,8 @@ final class SwitchCaseAnalyzer
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
-        $case_scope = $case_context->case_scope = new CaseScope($case_context);
-        $case_scope->outer_case_scope = $original_context->case_scope;
+        $case_scope = new CaseScope($original_context->finally_scope, $original_context->case_scope);
+        $case_context->case_scope = $case_scope;
 
         // what the earlier cases said of a variable this case condition assigns is not true of the new value
         if ($case->cond) {
@@ -216,9 +213,6 @@ final class SwitchCaseAnalyzer
                 $case_context,
                 $entry_formula,
             )) {
-                unset($case_scope->parent_context);
-                unset($case_context->case_scope);
-
                 return false;
             }
 
@@ -258,7 +252,7 @@ final class SwitchCaseAnalyzer
                 IssueBuffer::maybeAdd(
                     new RedundantCondition(
                         'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
-                        new CodeLocation($statements_analyzer->getSource(), $case->cond),
+                        new CodeLocation($statements_analyzer, $case->cond),
                         'case ' . $label_atomic_type->getId(),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -289,9 +283,6 @@ final class SwitchCaseAnalyzer
                 $continue_case_equality_expr,
                 $context,
             );
-
-            unset($case_scope->parent_context);
-            unset($case_context->case_scope);
 
             return null;
         }
@@ -485,9 +476,6 @@ final class SwitchCaseAnalyzer
                 $case_exit_type,
                 $switch_scope,
             ) === false) {
-                unset($case_scope->parent_context);
-                unset($case_context->case_scope);
-
                 return false;
             }
         }
@@ -504,9 +492,6 @@ final class SwitchCaseAnalyzer
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
-
-        unset($case_scope->parent_context);
-        unset($case_context->case_scope);
 
         return null;
     }
@@ -753,7 +738,7 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Expr $case_equality_expr,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $expr_id = spl_object_id($case_equality_expr);
 
         try {
@@ -839,7 +824,7 @@ final class SwitchCaseAnalyzer
                 [],
                 $case_context->inside_loop,
                 new CodeLocation(
-                    $statements_analyzer->getSource(),
+                    $statements_analyzer,
                     $case->cond ?? $case,
                     $context->include_location,
                 ),
@@ -1140,7 +1125,7 @@ final class SwitchCaseAnalyzer
             && AssertionFinder::isLooseComparisonStrict(
                 $switch_condition_type,
                 $case_cond_type,
-                $statements_analyzer->getCodebase()->analysis_php_version_id,
+                $statements_analyzer->codebase->analysis_php_version_id,
             );
 
         if (!$is_identical && $switch_condition_type && $case_cond_type) {
@@ -1312,7 +1297,7 @@ final class SwitchCaseAnalyzer
         $context->mergeConstraintsOfReferencesReboundIn(
             $case_context,
             $case_stmts,
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
         $switch_scope->keepReleasedReferences($case_context->released_references);
@@ -1325,7 +1310,7 @@ final class SwitchCaseAnalyzer
             IssueBuffer::maybeAdd(
                 new ParadoxicalCondition(
                     'All possible case statements have been met, default is impossible here',
-                    new CodeLocation($statements_analyzer->getSource(), $case),
+                    new CodeLocation($statements_analyzer, $case),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1337,8 +1322,9 @@ final class SwitchCaseAnalyzer
                 if (IssueBuffer::accepts(
                     new ContinueOutsideLoop(
                         'Continue called when not in loop',
-                        new CodeLocation($statements_analyzer->getSource(), $case),
+                        new CodeLocation($statements_analyzer, $case),
                     ),
+                    $statements_analyzer->getSuppressedIssues(),
                 )) {
                     return false;
                 }
@@ -1346,10 +1332,8 @@ final class SwitchCaseAnalyzer
 
             // the loop may be left, or go on, with the variables the case defined
             if ($context->loop_scope) {
-                $context->loop_scope->vars_possibly_in_scope = [
-                    ...array_diff_key($case_context->vars_possibly_in_scope, $context->vars_possibly_in_scope),
-                    ...$context->loop_scope->vars_possibly_in_scope,
-                ];
+                $context->loop_scope->vars_possibly_in_scope
+                    += array_diff_key($case_context->vars_possibly_in_scope, $context->vars_possibly_in_scope);
             }
         } else {
             $switch_scope->addWayOut(
@@ -1790,7 +1774,7 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Case_ $case,
     ): void {
-        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+        $contents = $statements_analyzer->codebase->getFileContents($statements_analyzer->getFilePath());
         $after = $case->cond !== null
             ? (int) $case->cond->getAttribute('endFilePos') + 1
             : (int) $case->getAttribute('startFilePos') + strlen('default');

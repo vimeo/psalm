@@ -204,7 +204,7 @@ final class Psalter
 
         if (!isset($options['issues']) &&
             !isset($options['list-supported-issues']) &&
-            (!isset($options['plugin']) || $options['plugin'] === false)
+            !isset($options['plugin'])
         ) {
             fwrite(
                 STDERR,
@@ -312,41 +312,23 @@ final class Psalter
                 $files_for_codeowners;
         }
 
-        if (isset($options['allow-backwards-incompatible-changes'])) {
-            $allow_backwards_incompatible_changes = filter_var(
-                $options['allow-backwards-incompatible-changes'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $allow_backwards_incompatible_changes = self::parseBoolOption(
+            $options,
+            'allow-backwards-incompatible-changes',
+        );
 
-            if ($allow_backwards_incompatible_changes === null) {
-                fwrite(
-                    STDERR,
-                    '--allow-backwards-incompatible-changes expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
+        if ($allow_backwards_incompatible_changes !== null) {
             $project_analyzer->getCodebase()->allow_backwards_incompatible_changes
                 = $allow_backwards_incompatible_changes;
         }
 
-        if (isset($options['add-newline-between-docblock-annotations'])) {
-            $doc_block_add_new_line_before_return = filter_var(
-                $options['add-newline-between-docblock-annotations'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $add_newline_between_annotations = self::parseBoolOption(
+            $options,
+            'add-newline-between-docblock-annotations',
+        );
 
-            if ($doc_block_add_new_line_before_return === null) {
-                fwrite(
-                    STDERR,
-                    '--add-newline-between-docblock-annotations expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
+        if ($add_newline_between_annotations !== null) {
+            ParsedDocblock::addNewLineBetweenAnnotations($add_newline_between_annotations);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);
@@ -365,6 +347,10 @@ final class Psalter
 
         if ($find_unused_code) {
             $project_analyzer->getCodebase()->reportUnusedCode();
+        }
+
+        if (isset($keyed_issues['UnusedPsalmSuppress']) || isset($keyed_issues['all'])) {
+            $project_analyzer->trackUnusedSuppressions();
         }
 
         $project_analyzer->alterCodeAfterCompletion(
@@ -404,11 +390,30 @@ final class Psalter
             }
 
             $project_analyzer->check($current_dir);
-        } elseif ($paths_to_check) {
+        } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
 
         IssueBuffer::finish($project_analyzer, false, $start_time);
+    }
+
+    /**
+     * The value of an option like --allow-backwards-incompatible-changes=BOOL, null if it isn't given
+     */
+    private static function parseBoolOption(array $options, string $name): ?bool
+    {
+        if (!isset($options[$name])) {
+            return null;
+        }
+
+        $value = filter_var($options[$name], FILTER_VALIDATE_BOOLEAN, ['flags' => FILTER_NULL_ON_FAILURE]);
+
+        if ($value === null) {
+            fwrite(STDERR, '--' . $name . ' expects a boolean value [true|false|1|0]' . PHP_EOL);
+            exit(1);
+        }
+
+        return $value;
     }
 
     /** @return array<string, array<int, string>> */

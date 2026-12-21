@@ -32,12 +32,16 @@ final class EchoAnalyzer
             false,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($stmt->exprs as $i => $expr) {
             $context->inside_call = true;
-            ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
             $context->inside_call = false;
+
+            if ($analyzed === false) {
+                break;
+            }
 
             $expr_type = $statements_analyzer->node_data->getType($expr);
 
@@ -48,7 +52,7 @@ final class EchoAnalyzer
                     $statements_analyzer->taint_flow_graph,
                     'echo',
                     $i,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -60,12 +64,12 @@ final class EchoAnalyzer
                 'echo',
                 null,
                 $i,
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
                 $expr,
                 $context,
                 null,
                 $echo_param,
-                false,
+                null,
                 null,
                 true,
                 true,

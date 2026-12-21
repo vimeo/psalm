@@ -10,23 +10,33 @@ use PhpParser;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeTraverser;
 use Psalm\CodeLocation;
+use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\DocComment;
+use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser;
 use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingImmutableAnnotation;
@@ -64,6 +74,7 @@ use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_exists;
 use function array_merge;
 use function array_pop;
 use function array_values;
@@ -408,8 +419,10 @@ final class ClassLikes
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
 
-        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
-            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)
+            && isset($this->classlike_aliases_map[$fq_class_name_lc])
+        ) {
+            $fq_class_name_lc = $this->getUnAliasedNameLc($fq_class_name);
         }
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
@@ -617,7 +630,7 @@ final class ClassLikes
         // only an alias can resolve to another name than the one checked above
         foreach ($class_storage->class_implements as $implementing_interface_lc => $_) {
             if (isset($this->classlike_aliases_map[$implementing_interface_lc])
-                && strtolower($this->getUnAliasedName($implementing_interface_lc)) === $interface_id
+                && $this->getUnAliasedNameLc($implementing_interface_lc) === $interface_id
             ) {
                 return true;
             }
@@ -786,6 +799,21 @@ final class ClassLikes
     }
 
     /**
+     * Forgets the class_alias() of a file that is scanned again or deleted, unless another file gave the name to
+     * another class since.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function removeClassAlias(string $fq_class_name, string $alias_name): void
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        if (($this->classlike_aliases_map[$alias_name_lc] ?? null) === $fq_class_name) {
+            unset($this->classlike_aliases_map[$alias_name_lc], $this->existing_classlike_aliases[$alias_name]);
+        }
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @psalm-external-mutation-free
      */
@@ -865,6 +893,21 @@ final class ClassLikes
         return $this->existing_classlikes_lc[strtolower($alias_name)] ?? false
             ? $alias_name
             : $never_declared_name ?? $alias_name;
+    }
+
+    /**
+     * getUnAliasedName() in lowercase, lowercasing a name that is no alias only once
+     *
+     * @return lowercase-string
+     * @psalm-mutation-free
+     */
+    public function getUnAliasedNameLc(string $alias_name): string
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        return isset($this->classlike_aliases_map[$alias_name_lc])
+            ? strtolower($this->getUnAliasedName($alias_name))
+            : $alias_name_lc;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void
@@ -1151,8 +1194,9 @@ final class ClassLikes
 
                 $parent_method_ids = $classlike_storage->overridden_method_ids[$method_name] ?? [];
 
-                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $_) {
-                    if (!isset($parent_method_ids[$fq_interface_name_lc])) {
+                // the method ids are keyed by the cased name of the class declaring them
+                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
+                    if (!isset($parent_method_ids[$fq_interface_name])) {
                         try {
                             $interface_storage = $this->classlike_storage_provider->get($fq_interface_name_lc);
                         } catch (InvalidArgumentException) {
@@ -2113,6 +2157,77 @@ final class ClassLikes
     }
 
     /**
+     * Migrates the bounds and the defaults of the templates a docblock declares, as `Foo` and `Bar` in
+     * `@template T of Foo = Bar`
+     *
+     * @param lowercase-string|null $calling_method_id
+     */
+    public function handleTemplatesInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
+            foreach ($tags[$tag] ?? [] as $offset => $_) {
+                $declaration = substr($docblock->getText(), $offset - $docblock->getStartFilePos(), -strlen('*/'));
+
+                try {
+                    foreach (TemplateTagParser::getWrittenTypes($declaration) as $type_offset => $type) {
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $type),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset + $type_offset,
+                                $offset + $type_offset + strlen($type),
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    }
+                } catch (DocblockParseException | TypeParseTreeException) {
+                    // the scanner reports an invalid type
+                }
+            }
+        }
+    }
+
+    /**
+     * @throws TypeParseTreeException
+     */
+    private static function getWrittenType(Codebase $codebase, StatementsSource $source, string $type): Union
+    {
+        $template_types = $source->getTemplateTypeMap() ?? [];
+
+        // a type alias is no class and keeps its name, as a template does
+        foreach ($codebase->file_storage_provider->get($source->getFilePath())->type_aliases as $name => $_) {
+            $template_types[$name] ??= ['type-alias' => Type::getMixed()];
+        }
+
+        return TypeParser::parseTokens(
+            TypeTokenizer::getFullyQualifiedTokens(
+                CommentAnalyzer::sanitizeDocblockType($type),
+                $source->getAliases(),
+                $template_types,
+                null,
+                $source->getFQCLN(),
+                $source->getParentFQCLN(),
+            ),
+            null,
+            $template_types,
+            from_docblock: true,
+        );
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassLikeReference(
@@ -2217,7 +2332,7 @@ final class ClassLikes
         bool $late_static_binding = false,
         bool $in_value_of_context = false,
     ): ?Union {
-        $class_name = strtolower($this->getUnAliasedName($class_name));
+        $class_name = $this->getUnAliasedNameLc($class_name);
 
         if (!$this->classlike_storage_provider->has($class_name)) {
             return null;
@@ -2270,10 +2385,11 @@ final class ClassLikes
      * be reached if both the call site and receiver class are reachable.
      *
      * @param array<string, array<string, bool>> $mixed_member_names
+     * @param array<string, mixed>|null $method_nodes the only targets to collect calls of, if not all
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names, ?array $method_nodes = null): array
     {
         if ($mixed_member_names === []) {
             return [];
@@ -2342,6 +2458,9 @@ final class ClassLikes
                 }
 
                 $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $method_id));
+                if ($method_nodes !== null && !array_key_exists($method_node, $method_nodes)) {
+                    continue;
+                }
 
                 foreach ($references as $reference => $_) {
                     $is_method_caller = str_contains($reference, '::');
@@ -2385,10 +2504,14 @@ final class ClassLikes
                     }
 
                     // Non-method references are file-level calls (or free functions,
-                    // which are roots for unused-code analysis).
-                    $source_node = $is_method_caller
-                        ? CodeUseGraph::functionLikeNode(strtolower($reference))
-                        : CodeUseGraph::PUBLIC_API;
+                    // which are roots for unused-code analysis). `A::` is a class that isn't analysed.
+                    $source_node = match (true) {
+                        !$is_method_caller => CodeUseGraph::PUBLIC_API,
+                        str_ends_with($reference, '::') => CodeUseGraph::classNode(
+                            strtolower(substr($reference, 0, -2)),
+                        ),
+                        default => CodeUseGraph::functionLikeNode(strtolower($reference)),
+                    };
 
                     $potential_calls[$source_node][$class_node][$method_node] = true;
                 }
@@ -2485,6 +2608,19 @@ final class ClassLikes
                 ) {
                     continue;
                 }
+            }
+
+            // a private method that the code of its class may call is possibly used, see above
+            if (!$method_referenced
+                && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && UnanalyzedCodeReferences::mayUse(
+                    $codebase,
+                    $classlike_storage,
+                    $method_name,
+                    $method_storage->visibility,
+                )
+            ) {
+                continue;
             }
 
             if (!$method_referenced
@@ -2633,6 +2769,11 @@ final class ClassLikes
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
                         CodeUseGraph::functionLikeReturnNode(strtolower((string) $method_id)),
+                    ) || UnanalyzedCodeReferences::mayUse(
+                        $codebase,
+                        $classlike_storage,
+                        $method_id->method_name,
+                        $method_storage->visibility,
                     );
 
                     if (!$method_return_referenced) {
@@ -2736,19 +2877,12 @@ final class ClassLikes
                                 continue;
                             }
 
-                            if ($method_storage->params[$offset]->default_type) {
-                                if ($method_storage->params[$offset]->default_type instanceof Union) {
-                                    $default_type = $method_storage->params[$offset]->default_type;
-                                } else {
-                                    $default_type_atomic = ConstantTypeResolver::resolve(
-                                        $codebase->classlikes,
-                                        $method_storage->params[$offset]->default_type,
-                                        null,
-                                    );
+                            $default_type = $method_storage->params[$offset]->resolveDefaultType(
+                                $codebase->classlikes,
+                                null,
+                            );
 
-                                    $default_type = new Union([$default_type_atomic]);
-                                }
-
+                            if ($default_type !== null) {
                                 $possible_type = Type::combineUnionTypes(
                                     $possible_type,
                                     $default_type,
@@ -3041,6 +3175,15 @@ final class ClassLikes
                 continue;
             }
 
+            if (UnanalyzedCodeReferences::mayUse(
+                $codebase,
+                $classlike_storage,
+                '$' . $property_name,
+                $property_storage->visibility,
+            )) {
+                continue;
+            }
+
             $property_constructor_referenced = false;
             if ($property_referenced && $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
                 // a read by possibly used code also defeats the constructor-only heuristic
@@ -3119,7 +3262,8 @@ final class ClassLikes
                         );
                     }
                 } elseif (!isset($classlike_storage->declaring_method_ids['__get'])) {
-                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name);
+                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name)
+                        || $codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name) . '::$');
 
                     $issue = new UnusedProperty(
                         'Cannot find ' . ($has_variable_calls ? 'explicit' : 'any')
@@ -3412,11 +3556,13 @@ final class ClassLikes
     /**
      * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
      *
+     * @param array<string, true> $visited the classes gone through, which may extend each other
      * @psalm-capabilities read-props
      */
     public function getConstantDeclaringStorage(
         ClassLikeStorage $class_storage,
         string $constant_name,
+        array $visited = [],
     ): ClassLikeStorage {
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
@@ -3424,6 +3570,7 @@ final class ClassLikes
             return $class_storage;
         }
 
+        $visited[$class_storage->name] = true;
         $ancestors = [
             ...$class_storage->parent_classes,
             ...$class_storage->class_implements,
@@ -3434,9 +3581,10 @@ final class ClassLikes
             $ancestor_storage = $this->getStorageFor($ancestor);
 
             if ($ancestor_storage !== null
+                && !isset($visited[$ancestor_storage->name])
                 && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
             ) {
-                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name);
+                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name, $visited);
             }
         }
 

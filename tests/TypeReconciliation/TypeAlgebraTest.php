@@ -7,6 +7,7 @@ namespace Psalm\Tests\TypeReconciliation;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -14,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_map;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -145,6 +147,100 @@ final class TypeAlgebraTest extends TestCase
                     . $issue->column_from . ' ' . $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testTernariesNestedInTheConditionOfATernaryArePastTheLimitOnlyWhereTheExpansionReachesThem(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $nested = static fn(int $count): string => str_repeat('(', $count - 1) . '$a ? $b : $c'
+            . str_repeat(') ? $b : $c', $count - 1);
+        $this->addFile(
+            $file_path,
+            '<?php
+                function id(bool $b): bool {
+                    return $b;
+                }
+
+                function atTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(8) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function pastTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function negatedPastTheLimit(bool $a, bool $b, bool $c, ?string $x): string {
+                    if (!(' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function withAConstantArm(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(9) . ') ? $x !== null : false) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function inACallArgument(bool $a, bool $b, bool $c, ?string $x): string {
+                    if (id(' . $nested(9) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }
+
+                function twoAtTheLimitSideBySide(bool $a, bool $b, bool $c, ?string $x): string {
+                    if ((' . $nested(8) . ') && (' . $nested(8) . ') ? $x !== null : $x !== null) {
+                        return $x;
+                    }
+
+                    return "";
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        self::assertSame(
+            [
+                'NullableReturnStatement 16:32',
+                'InvalidNullableReturnType 14:79',
+                'NullableReturnStatement 24:32',
+                'InvalidNullableReturnType 22:86',
+                'NullableReturnStatement 48:32',
+                'InvalidNullableReturnType 46:90',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        self::assertNotNull($result);
+        self::assertSame(
+            ['formula.expanded_ternary.condition_too_costly' => 3],
+            array_column($result['caps'], 'count', 'name'),
         );
     }
 
@@ -669,6 +765,113 @@ final class TypeAlgebraTest extends TestCase
                         if (!notStr($x)) {
                             /** @psalm-check-type-exact $x = int|null|string */
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'equalityAssertionOfADocblockOnALiteralIsNotNegated' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true =5 $x */
+                    function isFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true !=5 $x */
+                    function isNotFiveSometimes(mixed $x): bool {
+                        return $x !== 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true ~5 $x */
+                    function equalsFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @param 1|5 $i */
+                    function f(int $i): void {
+                        if (isFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 5 */
+                        } else {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+
+                        if (isNotFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 1 */
+                        } else {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+
+                        if (!equalsFiveSometimes($i)) {
+                            /** @psalm-check-type-exact $i = 1|5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'equalityAssertionIfFalseOfADocblockSaysNothingWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false =\'\' $addon */
+                    function exists(mixed $addon): bool {
+                        return is_string($addon) && $addon !== \'\' && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-false !=\'\' $addon */
+                    function isEmptySometimes(mixed $addon): bool {
+                        return !(is_string($addon) && $addon !== \'\' && rand(0, 1) === 1);
+                    }
+
+                    function f(string $s): void {
+                        if (exists($s)) {
+                            /** @psalm-check-type-exact $s = string */
+                        } else {
+                            /** @psalm-check-type-exact $s = \'\' */
+                        }
+
+                        if (isEmptySometimes($s)) {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'equalityAssertionIfFalseOfADocblockOnAnOffsetSaysNothingWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $arr
+                     * @psalm-assert-if-false =\'\' $arr[$key]
+                     */
+                    function existsAt(array $arr, string $key): bool {
+                        return isset($arr[$key]) && $arr[$key] !== \'\' && rand(0, 1) === 1;
+                    }
+
+                    /** @param array{k: string} $a */
+                    function f(array $a): void {
+                        if (existsAt($a, \'k\')) {
+                            /** @psalm-check-type-exact $a = array{k: string} */
+                        } else {
+                            /** @psalm-check-type-exact $a = array{k: \'\'} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'comparisonAfterAnEqualityAssertionOfADocblockIsNotContradicted' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true =5 $x */
+                    function isFiveSometimes(mixed $x): bool {
+                        return $x === 5 && rand(0, 1) === 1;
+                    }
+
+                    /** @param 1|5 $i */
+                    function f(int $i): void {
+                        if (isFiveSometimes($i) || $i === 5) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 1 */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3681,6 +3884,86 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafeCallComparedToBoolConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Box
+                    {
+                        public const ON = true;
+                        public const OFF = false;
+                        public function isOn(): bool { return (bool) rand(0, 1); }
+                    }
+                    function identicalTrue(?Box $box): void {
+                        if ($box?->isOn() === Box::ON) {
+                            /** @psalm-check-type-exact $box = Box */;
+                            return;
+                        }
+                        /** @psalm-check-type-exact $box = Box|null */;
+                    }
+                    function notIdenticalTrue(?Box $box): void {
+                        if (Box::ON !== $box?->isOn()) {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        } else {
+                            /** @psalm-check-type-exact $box = Box */;
+                        }
+                    }
+                    function identicalFalse(?Box $box): void {
+                        if ($box?->isOn() === Box::OFF) {
+                            /** @psalm-check-type-exact $box = Box */;
+                        } else {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'compoundConditionStrictlyComparedToBool' => [
+                'code' => '<?php
+                    function issetIsFalse(?string $a, ?string $b): int {
+                        if (isset($a, $b) === false) {
+                            return 0;
+                        }
+
+                        return strlen($a) + strlen($b);
+                    }
+
+                    function issetIsNotTrue(?string $a, ?string $b): int {
+                        if (true !== isset($a, $b)) {
+                            /** @psalm-check-type-exact $a = string|null */;
+                            return 0;
+                        }
+
+                        return strlen($a) + strlen($b);
+                    }
+
+                    function orIsFalse(?string $a, ?string $b): int {
+                        if (($a === null or $b === null) === false) {
+                            return strlen($a) + strlen($b);
+                        }
+
+                        /** @psalm-check-type-exact $a = string|null */;
+                        return 0;
+                    }
+
+                    function andIsNotFalse(?string $a, ?string $b): int {
+                        if (($a !== null and $b !== null) !== false) {
+                            return strlen($a) + strlen($b);
+                        }
+
+                        /** @psalm-check-type-exact $a = string|null */;
+                        return 0;
+                    }
+
+                    function xorIsTrue(?string $a, ?string $b): int {
+                        if (($a === null xor $b === null) === true) {
+                            return 0;
+                        }
+
+                        return $a === null ? 1 : strlen($b);
+                    }',
+            ],
             'nullsafeCallWhoseArgumentsMayReassignTheReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4578,6 +4861,129 @@ final class TypeAlgebraTest extends TestCase
                             }
                         }
                         return "";
+                    }',
+            ],
+            'coalesceOfTwoObjectsOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    final class Address {
+                        public string $city = "";
+                    }
+
+                    function city(?Address $billing, ?Address $delivery): string {
+                        if ($billing || $delivery) {
+                            return ($delivery ?? $billing)->city;
+                        }
+
+                        return "unknown";
+                    }',
+            ],
+            'coalesceOfThreeObjectsAfterAnEarlyReturnWhereAllAreFalsyIsNotNull' => [
+                'code' => '<?php
+                    final class Address {
+                        public string $city = "";
+                    }
+
+                    function city(?Address $a, ?Address $b, ?Address $c): string {
+                        if (!$a && !$b && !$c) {
+                            return "unknown";
+                        }
+
+                        return ($a ?? $b ?? $c)->city;
+                    }',
+            ],
+            'coalesceOfTwoPropertiesOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    final class Order {
+                        public ?self $billing = null;
+                        public ?self $delivery = null;
+                        public string $city = "";
+
+                        public function city(): string {
+                            if ($this->billing || $this->delivery) {
+                                return ($this->delivery ?? $this->billing)->city;
+                            }
+
+                            return "unknown";
+                        }
+                    }',
+            ],
+            'coalesceOfTwoVariablesOfWhichOneIsOfATypeIsNotNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): string {
+                        if (is_string($a) || is_string($b)) {
+                            return $b ?? $a;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'coalesceOfTwoItemsOfWhichOneIsTruthyIsNotNull' => [
+                'code' => '<?php
+                    /** @param array{billing: ?DateTime, delivery: ?DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if ($dates["billing"] || $dates["delivery"]) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'coalesceOfTwoItemsOfWhichOneIsNotNullIsNotNull' => [
+                'code' => '<?php
+                    /** @param array{billing: ?DateTime, delivery: ?DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if ($dates["billing"] !== null || $dates["delivery"] !== null) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'coalesceOfTwoOptionalItemsOfWhichOneIsNotEmptyIsSet' => [
+                'code' => '<?php
+                    /** @param array{billing?: DateTime, delivery?: DateTime} $dates */
+                    function f(array $dates): DateTime {
+                        if (!empty($dates["billing"]) || !empty($dates["delivery"])) {
+                            return $dates["delivery"] ?? $dates["billing"];
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'truthyCheckOfAnotherVariableKeptWhereTheFirstIsNull' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a || $b) {
+                            if ($a === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'literalCheckOrCheckOfAnotherVariableKeptWhereTheFirstIsNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?DateTime $b): DateTime {
+                        if ($a === "x" || $b) {
+                            if ($a === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhereTheFirstIsTruthy' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a === null || $b) {
+                            if ($a) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
                     }',
             ],
             'differentValueChecks' => [
@@ -5622,6 +6028,31 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'ternaryWithAThrowingArmNarrowsByItsOtherArmWhateverItsConditionNests' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((((((((((($a ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $b : $c) ? $x !== null : throw new Exception()) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternariesSideBySideInATernaryConditionAreExpanded' => [
+                'code' => '<?php
+                    function siblings(bool $a, bool $b, bool $c, ?string $x): string {
+                        if ((($a ? $b : $c) && ($b ? $a : $c) && ($c ? $a : $b) && ($a ? $c : $b) && ($b ? $c : $a) && ($c ? $b : $a) && ($a ? $b : $a) && ($b ? $a : $b) && ($c ? $a : $c)) ? $x !== null : $x !== null) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'assignmentInATernaryOperandOfAnAndReachesTheBody' => [
                 'code' => '<?php
@@ -8143,6 +8574,88 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'aFalsyStringMayNotBeTheNullOneOfTwo' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): string {
+                        if ($a !== null || $b !== null) {
+                            if (!$a) {
+                                return $b;
+                            }
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anOffsetOfAnArrayAccessThatIsSetMayBeNull' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, ?DateTime> */
+                    final class Dates implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): ?DateTime {
+                            return null;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Dates $dates, ?DateTime $b): DateTime {
+                        if (isset($dates["k"]) || $b) {
+                            if ($dates["k"] === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariableThatIsNotOfAnUnknownTypeMayBeNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Guard {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true !T $v
+                         */
+                        abstract public function isNot(mixed $v): bool;
+                    }
+
+                    /** @param Guard<covariant null> $g */
+                    function f(Guard $g, ?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a === null || $b) {
+                            if ($g->isNot($a)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfTwoObjectsOfWhichOneWasTruthyBeforeItsReassignmentMayBeNull' => [
+                'code' => '<?php
+                    function f(?DateTime $a, ?DateTime $b, ?DateTime $c): DateTime {
+                        if ($a || $b) {
+                            $b = $c;
+
+                            return $b ?? $a;
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'nullCheckStoredInVariableIsForgottenWhenABranchMayAssignNull' => [
                 'code' => '<?php
                     function f(?array $l): int {
@@ -10275,6 +10788,17 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'noValueIsLeftWhereTheNegationOfAnAlwaysTrueConditionHolds' => [
+                'code' => '<?php
+                    function f(int|string|null $x, bool $y): void {
+                        if (!((!is_int($x) && !$y) || (!is_int($x) && $y) || is_int($x))) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'php_version' => '8.0',
             ],
             'truthyNullableIntContradictsItsNegationInASwitchCase' => [
                 'code' => '<?php

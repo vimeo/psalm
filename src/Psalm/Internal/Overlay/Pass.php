@@ -10,7 +10,6 @@ use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
-use Psalm\Report\JsonReport;
 
 use function array_fill_keys;
 use function array_intersect_key;
@@ -296,7 +295,7 @@ final class Pass
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
-                $issues[] = JsonReport::toArray($issue);
+                $issues[] = $issue->toReportArray();
             }
         }
 
