@@ -1387,6 +1387,159 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'catchAndFinallySeeEveryValueHeldBySeveralStatementsOfTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            download();
+                            $step = "install";
+                            download();
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"start" */
+                            echo $step;
+                            $step = "failed";
+                        } finally {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"failed"|"install"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'outerCatchSeesTheValueOfAnOuterTryWhenTheInnerCatchThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            try {
+                                download();
+                                download();
+                            } catch (Throwable) {
+                                download();
+                            }
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'outerFinallySeesTheValueOfAnOuterTryWhenTheInnerCatchThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            try {
+                                download();
+                                download();
+                            } catch (Throwable) {
+                                download();
+                                $step = "failed";
+                            }
+                            $step = "done";
+                        } finally {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"failed"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesEveryValueOfALoopInTheTryAndOfATryInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    /** @param list<int> $files */
+                    function loopInATry(array $files): void {
+                        $step = "start";
+                        try {
+                            foreach ($files as $_) {
+                                download();
+                                $step = "download";
+                                download();
+                                download();
+                                $step = "install";
+                                download();
+                                $step = "next";
+                            }
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"next"|"start" */
+                            echo $step;
+                        }
+                    }
+
+                    /** @param list<int> $files */
+                    function tryInALoop(array $files): void {
+                        $step = "start";
+                        foreach ($files as $_) {
+                            try {
+                                download();
+                                $step = "download";
+                                download();
+                                download();
+                                $step = "next";
+                            } catch (RuntimeException) {
+                                /** @psalm-check-type-exact $step = "download"|"next"|"start" */
+                                echo $step;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'catchAndFinallySeeAVariableTheTryUnsetsOrChangesThroughAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function unsets(): void {
+                        try {
+                            $step = "download";
+                            download();
+                            download();
+                            unset($step);
+                            download();
+                            $step = "done";
+                            download();
+                        } finally {
+                            /** @psalm-check-type-exact $step? = "done"|"download" */
+                            echo $step ?? "none";
+                        }
+                    }
+
+                    function changesThroughAReference(): void {
+                        $step = "start";
+                        $ref = &$step;
+                        try {
+                            $ref = "download";
+                            download();
+                            download();
+                            $ref = "install";
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
             'catchKeepsThePreTryTypeOfAVariableTheTryNeverAssigns' => [
                 'code' => <<<'PHP'
                     <?php

@@ -51,6 +51,14 @@ final class TryScope
      */
     public array $thrown_types = [];
 
+    /**
+     * The last type of each variable a statement that may throw added to the catches and the finally: adding it again
+     * before the next statements would not change what they see
+     *
+     * @var array<string, Union>
+     */
+    public array $last_added_types = [];
+
     /** an exception thrown in the body or a catch goes through the finally, which may assign the variables */
     public bool $has_finally = false;
 

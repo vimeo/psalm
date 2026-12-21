@@ -2334,6 +2334,27 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'valuesOverwrittenInATryAfterSeveralStatementsAndReadInTheCatchStayUsed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        try {
+                            $step = "download";
+                            download();
+                            download();
+                            $step = "install";
+                            download();
+                            download();
+                            $step = "done";
+                            download();
+                        } catch (RuntimeException) {
+                            echo $step ?? "none";
+                        }
+                    }
+                    PHP,
+            ],
             'valueOverwrittenInTheCatchOfANestedTryIsUsedByTheOuterCatch' => [
                 'code' => '<?php
                     function f(): void {

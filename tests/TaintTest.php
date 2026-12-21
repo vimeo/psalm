@@ -27279,6 +27279,28 @@ final class TaintTest extends TestCase
                     load((string) getmypid());',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOverwrittenInATryAfterSeveralStatementsReachesTheCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function import(): void {
+                        $name = "";
+                        try {
+                            $name = (string) $_GET["name"];
+                            download();
+                            download();
+                            $name = "safe";
+                            download();
+                        } catch (Exception) {
+                            echo $name;
+                        }
+                    }
+
+                    import();
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfABranchThatThrowsInANestedTryReachesTheOuterCatch' => [
                 'code' => '<?php // --taint-analysis
                     function risky(): void {

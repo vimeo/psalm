@@ -283,6 +283,7 @@ final class TryAnalyzer
 
         // what the catches throw runs the finally and leaves the try
         $try_scope->catch_classes = [];
+        $try_scope->last_added_types = [];
 
         foreach ($stmt->catches as $i => $catch) {
             $catch_context = clone $original_context;
@@ -874,11 +875,19 @@ final class TryAnalyzer
                 // a union keeps what a branch narrows mixed to next to it: `mixed|string`
                 $type = $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type;
 
+                if (($context->try_scope->last_added_types[$var_id] ?? null) === $type) {
+                    continue;
+                }
+
                 // the catches that take what a throw throws are known from its type
                 if (!($stmt instanceof PhpParser\Node\Stmt\Expression
                     && $stmt->expr instanceof PhpParser\Node\Expr\Throw_)
                 ) {
                     self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->codebase);
+
+                    if ($context->try_scope !== null) {
+                        $context->try_scope->last_added_types[$var_id] = $type;
+                    }
                 }
 
                 self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->codebase);
