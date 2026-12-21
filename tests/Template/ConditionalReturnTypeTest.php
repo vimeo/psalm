@@ -4841,12 +4841,23 @@ final class ConditionalReturnTypeTest extends TestCase
                      * @return ($values is null ? never : T)
                      */
                     function oneOf(mixed ...$values): mixed { return $values[0]; }
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $value
+                     * @param class-string<U> $class
+                     * @return ($value is null ? never : T)
+                     */
+                    function byClass(mixed $value, string $class): mixed { throw new Exception(); }
+                    class Base {}
+                    final class Child extends Base {}
                     /** @var list<int|null> $list */
                     $list = [];
                     $spread = variadic(source(), ...$list);
                     $ref = source();
                     $by_ref = byRef(source(), $ref);
                     $one_of = oneOf(source(), 1.5);
+                    $by_class = byClass(rand(0, 1) ? new Child() : null, Base::class);
                     $default_null = defaultNull(source());
                     /** @var callable $untyped */
                     $untyped = 'time';
@@ -4868,6 +4879,7 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$in_object===' => 'false|int|null|string',
                     '$spread===' => 'false|int|null|string',
                     '$by_ref===' => 'false|int|null|string',
+                    '$by_class===' => 'Base|null',
                     '$one_of===' => 'false|float(1.5)|int|null|string',
                     '$default_null===' => 'false|int|null|string',
                     '$by_untyped_callable===' => 'false|int|null|string',

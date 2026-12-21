@@ -3006,8 +3006,9 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * @param list<FunctionLikeParameter> $function_params
+     * @param array<int, FunctionLikeParameter> $function_params
      * @return array<string, array<string, string>> see TemplateResult::$templates_of_one_param
+     * @psalm-capabilities read-props
      */
     private static function getTemplatesOfOneParam(FunctionLikeStorage $function_storage, array $function_params): array
     {
@@ -3036,6 +3037,15 @@ final class ArgumentsAnalyzer
             foreach ($function_params as $other_offset => $other_param) {
                 if ($other_offset !== $offset && $other_param->type !== null) {
                     $collector->traverse($other_param->type);
+                }
+            }
+
+            // an argument for a `class-string<U>` gives a type to the `T` of `@template U of T`
+            foreach ($function_storage->template_types ?? [] as $template_name => $bounds) {
+                if ($template_name !== $param_template->param_name) {
+                    foreach ($bounds as $bound) {
+                        $collector->traverse($bound);
+                    }
                 }
             }
 
