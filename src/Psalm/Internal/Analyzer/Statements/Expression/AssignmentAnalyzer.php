@@ -269,6 +269,96 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Charges writing the variable $root_expr, or an element of the array it holds, for what it may be shared with (see
+     * getExternalWriteCapabilities()). Assigning a by-reference parameter itself is charged by analyze()
+     */
+    public static function chargeRootWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Variable $root_expr,
+        string $root_name,
+        bool $is_element,
+    ): void {
+        $root_var_name = '$' . $root_name;
+
+        if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'superglobal ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (isset($context->captured_by_ref[$root_var_name])) {
+            // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
+            // a property of its own, plus whatever the enclosing scope needs to write it
+            $closure = $statements_analyzer->getSource();
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->captured_by_ref_writes[$root_var_name] = true;
+                $closure->signalling_by_ref_capture = true;
+            }
+
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
+                $context,
+                'variable ' . $root_var_name . ' captured by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->signalling_by_ref_capture = false;
+            }
+        } elseif (isset($context->referenced_globals[$root_var_name])) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'global variable ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (isset($context->references_to_external_scope[$root_var_name])
+            && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
+        ) {
+            // a reference into another scope: assigning a by-reference parameter is charged by analyze()
+            if (isset($context->vars_in_scope[$root_var_name])
+                && $context->vars_in_scope[$root_var_name]->from_global_state
+            ) {
+                // `global $x`
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_GLOBALS,
+                    $context,
+                    'global variable ' . $root_var_name,
+                    ImpureGlobalVariable::class,
+                    $root_expr,
+                );
+            } else {
+                // a reference into another scope: writing through it is what write-refs is
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_REFS,
+                    $context,
+                    'variable ' . $root_var_name . ' from outer scope',
+                    ImpureByReferenceAssignment::class,
+                    $root_expr,
+                );
+            }
+        } elseif ($is_element
+            && isset($context->vars_in_scope[$root_var_name])
+            && $context->vars_in_scope[$root_var_name]->by_ref
+        ) {
+            // an element of a by-reference parameter
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_REFS,
+                $context,
+                'variable ' . $root_var_name . ' passed by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+        }
+    }
+
+    /**
      * Writing a property of a constant (`CONFIG->debug = true`, `CONFIG->items[] = 1`, `unset(CONFIG->debug)`, passing
      * or binding it by reference) is a compile error before PHP 8.6, whatever the types are
      */
@@ -588,84 +678,14 @@ final class AssignmentAnalyzer
         if ($root_expr instanceof PhpParser\Node\Expr\Variable
             && is_string($root_expr->name)
         ) {
-            $root_var_name = '$' . $root_expr->name;
-            if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
-                $root_is_superglobal = true;
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'superglobal ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->captured_by_ref[$root_var_name])) {
-                // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
-                // a property of its own, plus whatever the enclosing scope needs to write it
-                $closure = $statements_analyzer->getSource();
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->captured_by_ref_writes[$root_var_name] = true;
-                    $closure->signalling_by_ref_capture = true;
-                }
-
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
-                    $context,
-                    'variable ' . $root_var_name . ' captured by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->signalling_by_ref_capture = false;
-                }
-            } elseif (isset($context->referenced_globals[$root_var_name])) {
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'global variable ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->references_to_external_scope[$root_var_name])
-                && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
-            ) {
-                // a reference into another scope: a by-reference parameter is charged below
-                if (isset($context->vars_in_scope[$root_var_name])
-                    && $context->vars_in_scope[$root_var_name]->from_global_state
-                ) {
-                    // `global $x`
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_GLOBALS,
-                        $context,
-                        'global variable ' . $root_var_name,
-                        ImpureGlobalVariable::class,
-                        $root_expr,
-                    );
-                } else {
-                    // a reference into another scope: writing through it is what write-refs is
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_REFS,
-                        $context,
-                        'variable ' . $root_var_name . ' from outer scope',
-                        ImpureByReferenceAssignment::class,
-                        $root_expr,
-                    );
-                }
-            } elseif ($root_expr !== $assign_var
-                && isset($context->vars_in_scope[$root_var_name])
-                && $context->vars_in_scope[$root_var_name]->by_ref
-            ) {
-                // an element of a by-reference parameter: assigning the parameter itself is
-                // charged below
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_REFS,
-                    $context,
-                    'variable ' . $root_var_name . ' passed by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-            }
+            $root_is_superglobal = VariableFetchAnalyzer::isSuperGlobal('$' . $root_expr->name);
+            self::chargeRootWrite(
+                $statements_analyzer,
+                $context,
+                $root_expr,
+                $root_expr->name,
+                $root_expr !== $assign_var,
+            );
         }
 
         if ($assign_value) {
