@@ -360,18 +360,30 @@ final class FileReferenceProvider
                 }
             }
 
-            foreach ($storage->pseudo_methods as $method_name_lc => $method_storage) {
-                $method_id = $fq_class_name_lc . '::' . $method_name_lc;
-                $referencing = $this->code_use_graph->getReferencingNodes(
-                    CodeUseGraph::functionLikeNode($method_id),
-                ) + $this->code_use_graph->getReferencingNodes(
-                    CodeUseGraph::functionLikeReturnNode($method_id),
-                ) + $this->code_use_graph->getReferencingNodes(
-                    CodeUseGraph::missingMethodNode($method_id),
-                );
+            foreach ([
+                [$storage->pseudo_methods, $storage->pseudo_method_overloads],
+                [$storage->pseudo_static_methods, $storage->pseudo_static_method_overloads],
+            ] as [$pseudo_methods, $pseudo_method_overloads]) {
+                foreach ($pseudo_methods as $method_name_lc => $method_storage) {
+                    $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeReturnNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingMethodNode($method_id),
+                    );
 
-                if ($referencing !== [] && self::functionLikeMentionsClassLike($method_storage, $finder)) {
-                    $nodes += $referencing;
+                    if ($referencing === []) {
+                        continue;
+                    }
+
+                    foreach ($pseudo_method_overloads[$method_name_lc] ?? [$method_storage] as $overload_storage) {
+                        if (self::functionLikeMentionsClassLike($overload_storage, $finder)) {
+                            $nodes += $referencing;
+                            break;
+                        }
+                    }
                 }
             }
 

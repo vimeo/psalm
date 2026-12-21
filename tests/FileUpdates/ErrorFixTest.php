@@ -2676,6 +2676,45 @@ final class ErrorFixTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classHeaderChangeReachedThroughPseudoStaticMethodReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            /**
+                             * @method static E make()
+                             */
+                            class D {
+                                /** @param list<mixed> $args */
+                                public static function __callStatic(string $name, array $args): mixed {
+                                    return new E();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classHeaderChangeReachedThroughParameterType' => [
                 'files' => [
                     [
