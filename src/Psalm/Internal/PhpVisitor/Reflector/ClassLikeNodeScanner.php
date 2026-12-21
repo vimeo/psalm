@@ -34,6 +34,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
@@ -72,7 +73,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Storage\PropertyHookStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -102,7 +102,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function ltrim;
-use function pathinfo;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -118,7 +117,6 @@ use function trim;
 use function usort;
 use function var_export;
 
-use const PATHINFO_EXTENSION;
 use const PREG_SPLIT_DELIM_CAPTURE;
 use const PREG_SPLIT_NO_EMPTY;
 
@@ -448,14 +446,9 @@ final class ClassLikeNodeScanner
             // Keep the stubbed definition loaded on every version for analysis, but record the
             // version that introduced the class (from an `@since x.y` tag in a stub file) so its
             // use is reported as undefined when analysing an older PHP version without a polyfill.
-            if ($docblock_info
-                && $docblock_info->since_php_major_version
-                && !$is_overriding_stub
-                && $this->codebase->register_stub_files
-                && pathinfo($this->file_path, PATHINFO_EXTENSION) === 'phpstub'
-            ) {
-                $storage->since_php_version_id = $docblock_info->since_php_major_version * 10_000
-                    + $docblock_info->since_php_minor_version * 100;
+            if ($docblock_info && !$is_overriding_stub && $this->codebase->register_stub_files) {
+                $storage->since_php_version_id = DocComment::parsePreservingLength($doc_comment, true)
+                    ->parseSincePhpVersionId($this->file_path) ?? $storage->since_php_version_id;
             }
         }
 
@@ -505,10 +498,7 @@ final class ClassLikeNodeScanner
                 }
 
                 $this->type_aliases += $type_aliases;
-
-                if ($type_aliases) {
-                    $this->classlike_type_aliases = $type_aliases;
-                }
+                $this->classlike_type_aliases += $type_aliases;
             } catch (DocblockParseException | TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage(),
@@ -871,7 +861,7 @@ final class ClassLikeNodeScanner
                         ? $requirement_type->getSingleAtomic()
                         : null;
 
-                    $storage->extension_requirement = $this->getRequirementName($docblock_info->extension_requirement);
+                    $storage->extension_requirement = self::getRequirementName($requirement_type);
                     $storage->extension_requirement_type = $requirement_atomic instanceof TGenericObject
                         ? $requirement_atomic
                         : null;
@@ -885,8 +875,8 @@ final class ClassLikeNodeScanner
 
             foreach ($docblock_info->implementation_requirements as $implementation_requirement) {
                 try {
-                    $requirement_name = $this->getRequirementName($implementation_requirement);
                     $requirement_type = $this->parseRequirement($implementation_requirement);
+                    $requirement_name = self::getRequirementName($requirement_type);
                     $requirement_atomic = $requirement_type->isSingleAtomic()
                         ? $requirement_type->getSingleAtomic()
                         : null;
@@ -1249,10 +1239,7 @@ final class ClassLikeNodeScanner
                     $this->storage->name ?? null,
                 );
 
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $storage->deprecated = true;
                 }
 
@@ -1484,11 +1471,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if (isset($comments->tags['template-extends'])
-                || isset($comments->tags['extends'])
-                || isset($comments->tags['template-implements'])
-                || isset($comments->tags['implements'])
-            ) {
+            if (isset($comments->combined_tags['extends']) || isset($comments->combined_tags['implements'])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'You must use @use or @template-use to parameterize traits',
                     new CodeLocation($this->file_scanner, $node, null, true),
@@ -1950,10 +1933,7 @@ final class ClassLikeNodeScanner
                         $this->storage->name ?? null,
                     );
 
-                    if ($attr->fq_class_name === 'Psalm\\Deprecated'
-                        || $attr->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                        || $attr->fq_class_name === 'Deprecated'
-                    ) {
+                    if (AttributeResolver::isDeprecation($attr->fq_class_name)) {
                         $deprecated = true;
                     }
                 }
@@ -2053,6 +2033,10 @@ final class ClassLikeNodeScanner
         array $existing_constants,
         string $fq_classlike_name,
     ): bool {
+        if (ExpressionResolver::hasNoSubExpression($expr)) {
+            return false;
+        }
+
         $operations = (new NodeFinder())->find(
             $expr,
             static fn(PhpParser\Node $node): bool => $node instanceof Concat
@@ -2186,10 +2170,7 @@ final class ClassLikeNodeScanner
             );
 
             foreach ($attrs as $attribute) {
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $deprecated = true;
                     break;
                 }
@@ -2372,16 +2353,9 @@ final class ClassLikeNodeScanner
         }
 
         // they apply whatever the config says of the docblock types, and when the type is invalid
-        $suppressed_issues = [];
-        $suppress_entries = $comment
-            ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? []
-            : [];
-
-        foreach ($suppress_entries as $offset => $suppress_entry) {
-            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-            }
-        }
+        $suppressed_issues = DocblockParser::getSuppressedIssues(
+            $comment ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? [] : [],
+        );
 
         foreach ($stmt->props as $property) {
             $doc_var_location = null;
@@ -2561,10 +2535,7 @@ final class ClassLikeNodeScanner
             );
 
             foreach ($attrs as $attribute) {
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $property_storage->deprecated = true;
                 }
 
@@ -2596,51 +2567,16 @@ final class ClassLikeNodeScanner
                 $property_storage->readonly = false;
             }
 
-            // Process property hooks
-            foreach ($stmt->hooks as $hook) {
-                $hook_name = strtolower($hook->name->toString());
-                if ($hook_name === 'get'
-                    || $hook_name === 'set'
-                ) {
-                    // Hook docblocks are not part of the external write contract yet.
-                    $param_type = null;
-                    $hook_param_type = $hook->params[0]->type ?? null;
-                    if ($hook_name === 'set' && $hook_param_type !== null) {
-                        $param_type = TypeHintResolver::resolve(
-                            $hook_param_type,
-                            new CodeLocation($this->file_scanner, $hook_param_type),
-                            $this->codebase,
-                            $this->file_storage,
-                            $this->storage,
-                            $this->aliases,
-                            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
-                        );
-                    }
-                    $hook_storage = new PropertyHookStorage(
-                        $hook_name === 'get',
-                        $hook->isFinal(),
-                        $hook->byRef,
-                        new CodeLocation(
-                            $this->file_scanner,
-                            $hook,
-                            null,
-                            true,
-                        ),
-                        $param_type,
-                        $hook->body === null,
-                    );
-                    if ($hook_storage->is_get) {
-                        $property_storage->hook_get = $hook_storage;
-                    } else {
-                        $property_storage->hook_set = $hook_storage;
-                    }
-                } else {
-                    $storage->docblock_issues[] = new ParseError(
-                        'Property hooks must be either "get" or "set"',
-                        new CodeLocation($this->file_scanner, $stmt, null, true),
-                    );
-                }
-            }
+            PropertyHookResolver::resolve(
+                $stmt->hooks,
+                $property_storage,
+                $storage,
+                $this->codebase,
+                $this->file_scanner,
+                $this->file_storage,
+                $this->aliases,
+                new CodeLocation($this->file_scanner, $stmt, null, true),
+            );
 
             // Validate interface properties
             if ($storage->is_interface && $this->codebase->analysis_php_version_id >= 8_04_00) {
@@ -3208,11 +3144,11 @@ final class ClassLikeNodeScanner
     /**
      * The class or interface named by a `@psalm-require-extends` or `@psalm-require-implements` type: its type
      * arguments don't change which class is required
+     *
+     * @psalm-pure
      */
-    private function getRequirementName(string $docblock_type): string
+    private static function getRequirementName(Union $type): string
     {
-        $type = $this->parseRequirement($docblock_type);
-
         $atomic_type = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $atomic_type instanceof TNamedObject ? $atomic_type->value : (string) $type;

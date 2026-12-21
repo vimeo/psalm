@@ -52,9 +52,7 @@ final class MethodCapabilitiesProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'MethodCapabilities')
-            : $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'MethodCapabilities');
     }
 
     /**

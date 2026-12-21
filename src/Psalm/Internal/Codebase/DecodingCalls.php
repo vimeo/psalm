@@ -9,8 +9,8 @@ use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -191,7 +191,7 @@ final class DecodingCalls
         $encoder_args = $encoding->getArgs();
 
         if (!in_array($encoder_id, self::ENCODERS[$function_id], true)
-            || !ConstantFlags::isBuiltin($statements_analyzer, $encoding->name, $encoder_id)
+            || !FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $encoding->name, $encoder_id)
             || array_any($encoder_args, static fn(Arg $arg): bool => $arg->unpack)
         ) {
             return null;

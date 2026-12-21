@@ -1127,10 +1127,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $graph->addNode($localized_property_node);
 
-        $property_node = DataFlowNode::getForPropertyFetch(
-            $property_id,
-            null,
-        );
+        $property_node = DataFlowNode::getForPropertyFetch($property_id);
 
         $graph->addNode($property_node);
 
@@ -1195,7 +1192,6 @@ final class InstancePropertyAssignmentAnalyzer
         ) {
             $declaring_property_node = DataFlowNode::getForPropertyFetch(
                 $declaring_property_class . '::$' . $stmt->name,
-                null,
             );
 
             $graph->addNode($declaring_property_node);
