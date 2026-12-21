@@ -1162,10 +1162,14 @@ class Reconciler
                     && !$result_type->possibly_undefined
                 ) {
                     if ($has_unknown_object_offset) {
-                        // a read of the offset gives what offsetGet() gives, which isn't known; one from a string is
-                        // checked where it is read
+                        // a read of the offset gives what offsetGet() is declared to give, a mixed value or nothing
+                        // known; one from a string is checked where it is read
                         if ($value_checks === [] && !$has_string_container) {
-                            $offset_type = Type::combineUnionTypes($result_type, Type::getMixed(), $codebase);
+                            $offset_type = Type::combineUnionTypes(
+                                $result_type,
+                                $object_offset_type ?? Type::getMixed(),
+                                $codebase,
+                            );
                         }
                     } elseif ($object_offset_type !== null
                         && !$result_type->hasMixed()
@@ -2666,7 +2670,15 @@ class Reconciler
                                 );
 
                                 if ($declared_offset_type === null || $declared_offset_type->hasMixed()) {
-                                    $has_unknown_object_offset = true;
+                                    // the ArrayAccess an isset() of a mixed value gives is no object of the value
+                                    if (!$existing_key_type_part->from_mixed) {
+                                        $has_unknown_object_offset = true;
+                                        $object_offset_type = Type::combineUnionTypes(
+                                            $object_offset_type,
+                                            $declared_offset_type ?? Type::getMixed(),
+                                            $codebase,
+                                        );
+                                    }
                                 } else {
                                     $object_offset_type = Type::combineUnionTypes(
                                         $object_offset_type,
