@@ -5186,10 +5186,7 @@ final class ArgumentsAnalyzer
                     continue;
                 }
 
-                $type_variable_visitor = new ContainsTypeVariableVisitor();
-                $type_variable_visitor->traverse($bound_type);
-
-                if ($type_variable_visitor->matches()) {
+                if ((new ContainsTypeVariableVisitor())->isIn($bound_type)) {
                     continue;
                 }
 

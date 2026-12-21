@@ -1332,17 +1332,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         TNamedObject|TTemplateParam $mixin,
         ClassLikeStorage $trait_storage,
     ): bool {
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($mixin);
-
-        if ($static_visitor->matches()) {
+        if ((new ContainsStaticVisitor())->isIn($mixin)) {
             return true;
         }
 
-        $self_visitor = new ContainsClassLikeVisitor(strtolower($trait_storage->name));
-        $self_visitor->traverse($mixin);
-
-        return $self_visitor->matches();
+        return (new ContainsClassLikeVisitor(strtolower($trait_storage->name)))->isIn($mixin);
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void

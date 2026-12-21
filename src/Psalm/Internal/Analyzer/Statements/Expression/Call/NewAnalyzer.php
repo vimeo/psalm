@@ -715,13 +715,9 @@ final class NewAnalyzer extends CallAnalyzer
             if ($source instanceof FunctionLikeAnalyzer) {
                 $function_storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-                $static_visitor = new ContainsStaticVisitor();
-
-                if ($function_storage->return_type) {
-                    $static_visitor->traverse($function_storage->return_type);
-                }
-
-                if ($static_visitor->matches()) {
+                if ($function_storage->return_type
+                    && (new ContainsStaticVisitor())->isIn($function_storage->return_type)
+                ) {
                     IssueBuffer::maybeAdd(
                         new UnsafeGenericInstantiation(
                             'Cannot safely instantiate generic class ' . $fq_class_name

@@ -1488,6 +1488,68 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal', 'UnusedParam'],
                 'php_version' => '8.1',
             ],
+            'selfOfATraitAssertionKeepsItsIntersectionTypeArgumentsAndConstants' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    /** @template T */
+                    trait Checks {
+                        /** @psalm-assert-if-true self&Marked $other */
+                        public static function isMarked(object $other): bool {
+                            return $other instanceof self && $other instanceof Marked;
+                        }
+
+                        /** @psalm-assert-if-true self<int> $other */
+                        public static function isOfInt(object $other): bool {
+                            return $other instanceof self;
+                        }
+
+                        /** @psalm-assert-if-true self::TYPE_* $type */
+                        public static function isType(int $type): bool {
+                            return $type === 1 || $type === 2;
+                        }
+
+                        /** @psalm-assert-if-true class-string<self> $class */
+                        public static function isClass(string $class): bool {
+                            return is_a($class, self::class, true);
+                        }
+                    }
+
+                    /** @template T */
+                    class Foo {
+                        /** @use Checks<T> */
+                        use Checks;
+
+                        const TYPE_A = 1;
+                        const TYPE_B = 2;
+                    }
+
+                    function check(object $a, object $b, int $type, string $class): void {
+                        if (Foo::isMarked($a)) {
+                            echo $a->mark();
+                        }
+
+                        if (Foo::isOfInt($b)) {
+                            /** @psalm-check-type-exact $b = Foo<int> */
+                            echo 2;
+                        }
+
+                        if (Foo::isType($type)) {
+                            /** @psalm-check-type-exact $type = 1|2 */
+                            echo 3;
+                        }
+
+                        if (Foo::isClass($class)) {
+                            /** @psalm-check-type-exact $class = class-string<Foo> */
+                            echo 4;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'assertObjectShapeOnObject' => [
                 'code' => '<?php
                     /** @psalm-assert object{a: int} $obj */

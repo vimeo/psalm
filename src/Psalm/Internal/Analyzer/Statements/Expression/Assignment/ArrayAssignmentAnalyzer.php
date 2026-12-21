@@ -2383,15 +2383,14 @@ final class ArrayAssignmentAnalyzer
         Union $array_type,
         Union $written_type,
     ): Union {
-        if (ArrayTypeComparator::containsDisjointShapes($array_type)
+        $collapsed_type = $combined_type;
+        (new DisjointShapeCollapser())->traverse($collapsed_type);
+
+        return $collapsed_type === $combined_type
+            || ArrayTypeComparator::containsDisjointShapes($array_type)
             || ArrayTypeComparator::containsDisjointShapes($written_type)
-        ) {
-            return $combined_type;
-        }
-
-        (new DisjointShapeCollapser())->traverse($combined_type);
-
-        return $combined_type;
+                ? $combined_type
+                : $collapsed_type;
     }
 
     /**

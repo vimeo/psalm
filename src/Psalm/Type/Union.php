@@ -430,15 +430,17 @@ final class Union implements TypeNode
         $result = true;
         $changed = false;
         $types = $node->types;
-        foreach ($types as &$type) {
+        foreach ($types as $key => $type) {
             $type_orig = $type;
             $result = $visitor->traverse($type);
-            $changed = $changed || $type_orig !== $type;
+            if ($type !== $type_orig) {
+                $types[$key] = $type;
+                $changed = true;
+            }
             if (!$result) {
                 break;
             }
         }
-        unset($type);
 
         if ($changed) {
             $node = $node->setTypes($types);
