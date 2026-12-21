@@ -181,7 +181,7 @@ final class InheritedMethodTaints
 
         if ($codebase->taint_flow_graph !== null) {
             // an anonymous class in the body of a trait or of an inherited method may use a trait
-            DataFlowNode::$location_suffix .= DataFlowNode::TRAIT_USER . $class;
+            DataFlowNode::$location_suffix .= DataFlowNode::getTraitUserSuffix($class);
         }
 
         try {
