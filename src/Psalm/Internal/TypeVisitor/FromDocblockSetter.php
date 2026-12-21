@@ -8,6 +8,7 @@ use Override;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\TypeNode;
@@ -49,7 +50,14 @@ final class FromDocblockSetter extends MutableTypeVisitor
     {
         // enterNode() is not called for a recursive union
         if ($node instanceof RecursiveUnion && $this->only_atomic_class === null) {
-            $node = $node->setProperties(['from_docblock' => $this->from_docblock]);
+            $parts = [];
+
+            // the aliases are not traversed, and a union built from them again is from a docblock if one of them is
+            foreach ($node->getRecursiveParts() as $part) {
+                $parts[] = $part instanceof TTypeAlias ? $part->setFromDocblock($this->from_docblock) : $part;
+            }
+
+            $node = $node->setProperties(['from_docblock' => $this->from_docblock])->setRecursiveParts($parts);
         }
 
         return parent::traverse($node);
