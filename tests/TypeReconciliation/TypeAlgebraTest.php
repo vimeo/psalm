@@ -836,6 +836,28 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'equalityAssertionIfFalseOfADocblockOnAnOffsetSaysNothingWhereTheCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $arr
+                     * @psalm-assert-if-false =\'\' $arr[$key]
+                     */
+                    function existsAt(array $arr, string $key): bool {
+                        return isset($arr[$key]) && $arr[$key] !== \'\' && rand(0, 1) === 1;
+                    }
+
+                    /** @param array{k: string} $a */
+                    function f(array $a): void {
+                        if (existsAt($a, \'k\')) {
+                            /** @psalm-check-type-exact $a = array{k: string} */
+                        } else {
+                            /** @psalm-check-type-exact $a = array{k: \'\'} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'comparisonAfterAnEqualityAssertionOfADocblockIsNotContradicted' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true =5 $x */
