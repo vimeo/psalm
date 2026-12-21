@@ -13924,6 +13924,36 @@ final class TaintTest extends TestCase
                     $data["address"]["city"] = "msk";
                     echo $data["address"]["city"];',
             ],
+            'dontTaintTheKeyAssignedInAnItemOfADeclaredArray' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["zip"] = "0";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
+            'dontTaintTheOtherItemsOfADeclaredArrayAfterAKeyOfAnItemIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["names"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
+            'dontTaintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["street"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+            ],
             'dontTaintTheValueAWholeArrayHeldUnderAKeyAssignedSinceThen' => [
                 'code' => '<?php // --taint-analysis
                     $data = $_GET;
@@ -36940,6 +36970,108 @@ final class TaintTest extends TestCase
                     $data = ["address" => ["city" => "msk", "zip" => (string) $_GET["zip"]]];
                     $data["address"]["city"] = "spb";
                     echo $data["address"]["zip"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAnAppend' => [
+                'code' => '<?php
+                    /** @param array<string, list<string>> $data */
+                    function show(array $data): void {
+                        $data["zips"][] = "0";
+                        echo $data["zips"][0];
+                    }
+
+                    show(["zips" => [(string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAnUnknownKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data, string $key): void {
+                        $data["address"][$key] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]], "city");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfADeeperItemOfADeclaredArrayAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, array<string, string>>> $data */
+                    function show(array $data): void {
+                        $data["user"]["address"]["city"] = "spb";
+                        echo $data["user"]["address"]["zip"];
+                    }
+
+                    show(["user" => ["address" => ["zip" => (string) $_GET["zip"]]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherItemsOfAnItemOfADeclaredArrayAfterADeeperKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, array<string, string>>> $data */
+                    function show(array $data): void {
+                        $data["user"]["address"]["city"] = "spb";
+                        echo $data["user"]["names"]["first"];
+                    }
+
+                    show(["user" => ["names" => ["first" => (string) $_GET["name"]]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredShapeAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array{address: array{city: string, zip: string}} $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["city" => "", "zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] ??= "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAMixedItemAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $data */
+                    function show(array $data): void {
+                        $data["address"]["city"] = "spb";
+                        echo (string) $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfAnItemAnArrayMayHaveFromElsewhereAfterAKeyIsAssigned' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function show(array $data, bool $reset): void {
+                        if ($reset) {
+                            $data["address"] = ["zip" => "0"];
+                        }
+                        $data["address"]["city"] = "spb";
+                        echo $data["address"]["zip"];
+                    }
+
+                    show(["address" => ["zip" => (string) $_GET["zip"]]], false);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheOtherValuesOfAnArrayIteratedOverAfterAKeyIsAssigned' => [
