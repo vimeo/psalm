@@ -50,9 +50,9 @@ final class TraitMethodClassDependence
         $checked[$method_name] = true;
 
         // the types of the method may be those of a template, or those a method it overrides documents
-        if ($trait_storage->template_types
-            || $trait_storage->type_aliases
-            || $class_storage->suppressed_issues
+        if (($trait_storage->template_types ?? []) !== []
+            || $trait_storage->type_aliases !== []
+            || $class_storage->suppressed_issues !== []
             || ($class_storage->overridden_method_ids[$method_name] ?? []) !== []
         ) {
             return true;

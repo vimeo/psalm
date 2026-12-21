@@ -57,6 +57,7 @@ final class TraitMethodClassDependenceTest extends TestCase
 
     /**
      * @return iterable<string, array{0: int, 1: string, 2?: string, 3?: string}>
+     * @psalm-pure
      */
     public static function providerTraits(): iterable
     {
