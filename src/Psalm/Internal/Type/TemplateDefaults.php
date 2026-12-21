@@ -22,8 +22,6 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -399,70 +397,9 @@ final class TemplateDefaults
      *
      * @psalm-pure
      */
-    public static function isLeftToBound(Union $type_argument, Union $bound, ?string $class_name = null): bool
+    public static function isLeftToBound(Union $type_argument, Union $bound): bool
     {
-        if ($type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== []) {
-            return true;
-        }
-
-        return $class_name !== null
-            && $bound->getTemplateTypes() !== []
-            && self::isBoundOfTemplatesFilledIn($type_argument, $bound, $class_name);
-    }
-
-    /**
-     * Whether a type argument is the bound with each of its templates replaced by what it was filled with, which holds
-     * the templates of the class: `Node<Edge<N>>` for `N of Node<E>`, `E of Edge<N>` of the class `Graph`. A template
-     * of the class stands for its own bound, so what is written there is compared with that bound: `Node<Foo<N>>`
-     * is no `Node<Edge<N>>`.
-     *
-     * @psalm-pure
-     */
-    private static function isBoundOfTemplatesFilledIn(Union $type_argument, Union $bound, string $class_name): bool
-    {
-        if (!$type_argument->isSingleAtomic() || !$bound->isSingleAtomic()) {
-            return $type_argument->getId() === $bound->getId();
-        }
-
-        $argument_atomic = $type_argument->getSingleAtomic();
-        $bound_atomic = $bound->getSingleAtomic();
-
-        if ($bound_atomic instanceof TMixed) {
-            return true;
-        }
-
-        if ($bound_atomic instanceof TTemplateParam) {
-            if ($argument_atomic instanceof TTemplateParam
-                && $argument_atomic->param_name === $bound_atomic->param_name
-                && $argument_atomic->defining_class === $bound_atomic->defining_class
-            ) {
-                return true;
-            }
-
-            // a template without a bound is left to itself, so any other type written there was chosen
-            return $bound_atomic->defining_class === $class_name
-                && !$bound_atomic->as->isMixed()
-                && self::isBoundOfTemplatesFilledIn($type_argument, $bound_atomic->as, $class_name);
-        }
-
-        if ($bound_atomic instanceof TGenericObject) {
-            if (!$argument_atomic instanceof TGenericObject
-                || $argument_atomic->value !== $bound_atomic->value
-                || count($argument_atomic->type_params) !== count($bound_atomic->type_params)
-            ) {
-                return false;
-            }
-
-            foreach ($bound_atomic->type_params as $i => $bound_param) {
-                if (!self::isBoundOfTemplatesFilledIn($argument_atomic->type_params[$i], $bound_param, $class_name)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return $argument_atomic->getId() === $bound_atomic->getId();
+        return $type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== [];
     }
 
     /**

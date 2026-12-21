@@ -1163,7 +1163,11 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     abstract class Graph {}
 
-                    function f(Graph $graph): void {}',
+                    function f(Graph $graph): void {}
+
+                    function g(): ?Graph {
+                        return null;
+                    }',
             ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
@@ -8807,10 +8811,46 @@ final class ClassTemplateExtendsTest extends TestCase
                      * @template E of Edge<N>
                      */
                     abstract class Graph {
-                        /** @param Graph<Node<E>, Edge<Foo<E>>> $graph */
+                        /** @param Graph<Node<Edge<Foo<E>>>, Edge<Foo<E>>> $graph */
                         public function f(Graph $graph): void {}
                     }',
                 'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - Extended template param E of',
+            ],
+            'argumentForAMutuallyBoundedTemplateUnfoldingTheOtherBoundFurtherIsChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<E>, Edge<Node<Edge<N>>>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - Extended template param E of',
+            ],
+            'argumentForAMutuallyBoundedTemplateUnfoldingItsOwnBoundFurtherIsChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<Edge<Node<E>>>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - Extended template param N of',
             ],
             'writtenTypeArgumentsOfTemplatesBoundedByEachOtherAreStillChecked' => [
                 'code' => '<?php
