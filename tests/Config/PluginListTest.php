@@ -23,11 +23,11 @@ final class PluginListTest extends TestCase
 {
     use MockeryPHPUnitIntegration;
 
-    private MockInterface $config_file;
+    private ConfigFile&MockInterface $config_file;
 
     private MockInterface $config;
 
-    private MockInterface $composer_lock;
+    private ComposerLock&MockInterface $composer_lock;
 
     #[Override]
     public function setUp(): void
@@ -98,6 +98,23 @@ final class PluginListTest extends TestCase
     }
 
     #[Test]
+    public function pluginsPresentInPackageLockAndConfigAreTheSameHoweverTheirClassIsWritten(): void
+    {
+        $this->config->shouldReceive('getPluginClasses')->once()->withNoArgs()->andReturns([
+            ['class' => '\A\b\c', 'config' => null],
+        ]);
+
+        $this->composer_lock->shouldReceive('getPlugins')->once()->withNoArgs()->andReturns([
+            'vendor/package' => 'a\b\c',
+        ]);
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertSame(['\A\b\c' => 'vendor/package'], $plugin_list->getEnabled());
+        $this->assertSame([], $plugin_list->getAvailable());
+    }
+
+    #[Test]
     public function canFindPluginClassByClassName(): void
     {
         $plugin_list = new PluginList($this->config_file, $this->composer_lock);
@@ -143,6 +160,20 @@ final class PluginListTest extends TestCase
     }
 
     #[Test]
+    public function enabledPackageIsEnabledHoweverItsClassIsWritten(): void
+    {
+        $this->config->shouldReceive('getPluginClasses')->once()->withNoArgs()->andReturns([
+            ['class' => 'A\B\C', 'config' => null],
+        ]);
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertTrue($plugin_list->isEnabled('\A\B\C'));
+        $this->assertTrue($plugin_list->isEnabled('a\b\c'));
+        $this->assertFalse($plugin_list->isEnabled('A\B'));
+    }
+
+    #[Test]
     public function errorsOutWhenTryingToResolveUnknownPlugin(): void
     {
         $plugin_list = new PluginList($this->config_file, $this->composer_lock);
@@ -169,5 +200,50 @@ final class PluginListTest extends TestCase
         $this->config_file->shouldReceive('removePlugin')->once()->with('a\b\c');
 
         $plugin_list->disable('a\b\c');
+    }
+
+    #[Test]
+    public function disableTellsWhetherThePluginIsStillEnabled(): void
+    {
+        $listed = ['class' => 'a\b\c', 'config' => null];
+        $enabled_by_library = ['class' => 'c\d\e', 'config' => null];
+        $this->config->shouldReceive('getPluginClasses')->withNoArgs()->andReturns(
+            [$listed, $enabled_by_library],
+            [$enabled_by_library],
+        );
+        $this->config_file->shouldReceive('removePlugin');
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertTrue($plugin_list->isEnabled('a\b\c'));
+        $this->assertFalse($plugin_list->disable('a\b\c'));
+        $this->assertTrue($plugin_list->disable('c\d\e'));
+    }
+
+    #[Test]
+    public function enabledPluginIsListedAfterwards(): void
+    {
+        $this->config->shouldReceive('getPluginClasses')->withNoArgs()->andReturns(
+            [],
+            [['class' => 'a\b\c', 'config' => null]],
+        );
+        $this->config_file->shouldReceive('addPlugin');
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertSame([], $plugin_list->getEnabled());
+        $plugin_list->enable('a\b\c');
+        $this->assertSame(['a\b\c' => null], $plugin_list->getEnabled());
+    }
+
+    #[Test]
+    public function readsAConfigWithoutPluginsOnce(): void
+    {
+        $this->config_file->shouldReceive('getConfig')->once()->withNoArgs()->andReturns($this->config);
+
+        $plugin_list = new PluginList($this->config_file, $this->composer_lock);
+
+        $this->assertSame([], $plugin_list->getEnabled());
+        $this->assertSame([], $plugin_list->getAvailable());
     }
 }
