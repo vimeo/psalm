@@ -792,6 +792,20 @@ final class CompletionTest extends TestCase
         );
     }
 
+    public function testCompletionOfArrayKeysKeepsWhatQuotesHold(): void
+    {
+        $items = $this->codebase->getCompletionItemsForArrayKeys(
+            'array{\'x:y as z\': int, \'enum(A::B)\': int, "a\nb:c as d": int, sql: \'id::text as name\', case: enum(E::A)}',
+        );
+
+        $texts = [];
+        foreach ($items as $item) {
+            $texts[] = $item->label;
+        }
+
+        $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
+    }
+
     public function testCompletionOfTheCasesOfAnEnum(): void
     {
         $enum = 'enum Suit {

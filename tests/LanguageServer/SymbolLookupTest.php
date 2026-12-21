@@ -456,7 +456,14 @@ final class SymbolLookupTest extends TestCase
             );
         }
 
-        foreach (['B\A::NOPE', 'B\Nope::NOPE', 'B\A::$nope', 'B\Nope::$nope'] as $symbol) {
+        foreach ([
+            'B\A::NOPE',
+            'B\Nope::NOPE',
+            'B\A::$nope',
+            'B\Nope::$nope',
+            'B\A::nope()',
+            'B\Nope::nope()',
+        ] as $symbol) {
             $reference = new Reference('somefile.php', $symbol, $range);
             $this->assertNull($this->codebase->getMarkupContentForSymbolByReference($reference), $symbol);
             $this->assertNull($this->codebase->getSymbolLocationByReference($reference), $symbol);
