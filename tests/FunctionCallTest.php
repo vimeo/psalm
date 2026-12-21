@@ -12339,6 +12339,28 @@ final class FunctionCallTest extends TestCase
         );
     }
 
+    public function testParseUrlFollowsTheConfigOfEachAnalysis(): void
+    {
+        foreach ([true, false] as $ignored) {
+            $this->testConfig->ignore_internal_falsable_issues = $ignored;
+            $this->testConfig->ignore_internal_nullable_issues = $ignored;
+            $file_path = self::$src_dir_path . 'somefile' . (int) $ignored . '.php';
+            $this->addFile(
+                $file_path,
+                '<?php
+                    $host = parse_url("https://psalm.dev/r/1", PHP_URL_HOST);
+                    $parts = parse_url("https://psalm.dev/r/1");',
+            );
+
+            $context = new Context();
+            $this->analyzeFile($file_path, $context);
+
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_falsable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_nullable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$parts']->ignore_falsable_issues);
+        }
+    }
+
     public function testTriggerErrorDefault(): void
     {
         $config = Config::getInstance();

@@ -78,20 +78,16 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         $fallback = Type::getArrayAtomic();
-        $array_arg = $call_args[0]->value ?? null;
-        if (!$array_arg) {
+        $array_arg = $call_args[0]->value;
+        $first_arg_type = $statements_source->node_data->getType($array_arg);
+        if (!$first_arg_type || $first_arg_type->hasMixed()) {
             $first_arg_array = $fallback;
         } else {
-            $first_arg_type = $statements_source->node_data->getType($array_arg);
-            if (!$first_arg_type || $first_arg_type->hasMixed()) {
-                $first_arg_array = $fallback;
-            } else {
-                $first_arg_array = $first_arg_type->hasType('array')
-                                   && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
-                                       || $array_atomic_type instanceof TKeyedArray)
-                    ? $array_atomic_type
-                    : $fallback;
-            }
+            $first_arg_array = $first_arg_type->hasType('array')
+                               && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
+                                   || $array_atomic_type instanceof TKeyedArray)
+                ? $array_atomic_type
+                : $fallback;
         }
 
         if ($first_arg_array instanceof TArray) {
@@ -191,7 +187,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $mapping_function_ids = self::getPredicateFunctionIds($statements_source, $context, $function_call_arg);
 
             if ($mapping_function_ids !== null) {
-                if ($array_arg && $mapping_function_ids) {
+                if ($mapping_function_ids) {
                     $assertions = [];
 
                     // Deterministic discriminator (see ArrayMapReturnTypeProvider) so the synthetic offset
