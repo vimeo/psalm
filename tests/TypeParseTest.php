@@ -680,6 +680,10 @@ final class TypeParseTest extends TestCase
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
     {
         $this->assertSame('array{a: int}', (string) Type::parseString('array{a: int}&array{a: mixed}'));
+        $this->assertSame(
+            'array{a: non-empty-mixed}',
+            (string) Type::parseString('array{a: mixed}&array{a: non-empty-mixed}'),
+        );
     }
 
     public function testIntersectionOfTKeyedArrayWithPossiblyUndefinedMergedProperties(): void
