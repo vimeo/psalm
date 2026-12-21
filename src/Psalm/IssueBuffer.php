@@ -1125,14 +1125,11 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        $report = self::getReport(
-            $issues_data,
-            $project_analyzer->stdout_report_options,
-            $codebase->analyzer->getTotalTypeCoverage($codebase),
+        $type_coverage = $codebase->analyzer->getTotalTypeCoverage($codebase);
+        self::writeReport(
+            self::getReport($issues_data, $project_analyzer->stdout_report_options, $type_coverage),
+            STDOUT,
         );
-        foreach ($report->createParts() as $part) {
-            fwrite(STDOUT, $part);
-        }
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {
@@ -1174,32 +1171,7 @@ final class IssueBuffer
 
         Perf\Collector::step('report_files');
 
-        foreach ($project_analyzer->generated_report_options as $report_options) {
-            if (!$report_options->output_path) {
-                throw new UnexpectedValueException('Output path should not be null here');
-            }
-
-            $folder = dirname($report_options->output_path);
-            if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
-                throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
-            }
-            $report_file = fopen($report_options->output_path, 'wb');
-            if ($report_file === false) {
-                // fopen() warned about it, as file_put_contents() did
-                continue;
-            }
-            $report = self::getReport(
-                $issues_data,
-                $report_options,
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-            );
-            foreach ($report->createParts() as $part) {
-                fwrite($report_file, $part);
-            }
-            fclose($report_file);
-            // a report in one part would stay in memory while the next one is built
-            unset($part);
-        }
+        self::writeReportFiles($issues_data, $project_analyzer->generated_report_options, $type_coverage);
 
         Perf\Collector::step('summary');
 
@@ -1324,10 +1296,7 @@ final class IssueBuffer
 
         // a run of specific files doesn't measure the type coverage of the whole project
         $type_coverage_message = $is_full && $min_type_coverage !== null
-            ? self::getTypeCoverageBelowMinimumMessage(
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-                $min_type_coverage,
-            )
+            ? self::getTypeCoverageBelowMinimumMessage($type_coverage, $min_type_coverage)
             : null;
 
         if ($type_coverage_message !== null) {
@@ -1567,6 +1536,53 @@ final class IssueBuffer
         array $mixed_counts = [0, 0],
     ): string {
         return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array<ReportOptions> $generated_report_options
+     * @param array{int, int} $mixed_counts
+     */
+    private static function writeReportFiles(
+        array $issues_data,
+        array $generated_report_options,
+        array $mixed_counts,
+    ): void {
+        foreach ($generated_report_options as $report_options) {
+            if (!$report_options->output_path) {
+                throw new UnexpectedValueException('Output path should not be null here');
+            }
+
+            $folder = dirname($report_options->output_path);
+            if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
+                throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
+            }
+            $report_file = fopen($report_options->output_path, 'wb');
+            if ($report_file === false) {
+                // fopen() warned about it, as file_put_contents() did
+                continue;
+            }
+            self::writeReport(self::getReport($issues_data, $report_options, $mixed_counts), $report_file);
+            fclose($report_file);
+        }
+    }
+
+    /**
+     * @param resource $stream
+     */
+    private static function writeReport(Report $report, $stream): void
+    {
+        // PHP doesn't buffer the writes, and a report can have a part per issue
+        $buffer = '';
+        foreach ($report->createParts() as $part) {
+            $buffer .= $part;
+            if (strlen($buffer) >= 65_536) {
+                fwrite($stream, $buffer);
+                $buffer = '';
+            }
+        }
+
+        fwrite($stream, $buffer);
     }
 
     /**
