@@ -140,10 +140,10 @@ use function preg_quote;
 use function preg_replace;
 use function reset;
 use function sort;
+use function str_contains;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function substr_count;
@@ -1109,13 +1109,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * @param bool $redeclared whether the class or a trait it uses declares the property
      */
     private static function checkImplementedInterfaceProperties(
-        Codebase $codebase,
+        StatementsSource $statements_source,
         ClassLikeStorage $storage,
         ClassLikeStorage $property_class_storage,
         PropertyStorage $property_storage,
         string $property_name,
         bool $redeclared,
     ): void {
+        $codebase = $statements_source->getCodebase();
         $parent_storage = $storage->parent_class !== null
             ? $codebase->classlikes->getStorageFor($storage->parent_class)
             : null;
@@ -1130,7 +1131,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             if (isset($interface_storage->properties[$property_name])
                 && self::checkImplementedProperty(
-                    $codebase,
+                    $statements_source,
                     $storage,
                     $property_class_storage,
                     $property_storage,
@@ -1151,7 +1152,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * @return bool whether the property breaks the contract
      */
     private static function checkImplementedProperty(
-        Codebase $codebase,
+        StatementsSource $statements_source,
         ClassLikeStorage $storage,
         ClassLikeStorage $property_class_storage,
         PropertyStorage $property_storage,
@@ -1163,6 +1164,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return false;
         }
 
+        $codebase = $statements_source->getCodebase();
         $guide_property_storage = $guide_class_storage->properties[$property_name];
         $property_id = $storage->name . '::$' . $property_name;
         $guide_property_id = $guide_class_storage->name . '::$' . $property_name;
@@ -1199,7 +1201,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         IssueBuffer::maybeAdd(
             new OverriddenPropertyAccess($message, $location),
-            $property_storage->suppressed_issues + $storage->suppressed_issues,
+            self::getSuppressedIssuesOfProperty(
+                $property_storage,
+                $property_class_storage,
+                $storage,
+                $statements_source,
+            ),
         );
 
         return true;
@@ -1325,7 +1332,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             'Property $' . $property_name . ' does not match any parent property',
                             $attribute->name_location,
                         ),
-                        $property_storage->suppressed_issues + $storage->suppressed_issues,
+                        self::getSuppressedIssuesOfProperty(
+                            $property_storage,
+                            $property_class_storage,
+                            $storage,
+                            $statements_source,
+                        ),
                     );
                 }
             }
@@ -1351,7 +1363,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if (!$access_issue_found) {
             self::checkImplementedInterfaceProperties(
-                $codebase,
+                $statements_source,
                 $storage,
                 $property_class_storage,
                 $property_storage,
@@ -1400,7 +1412,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if ($guide_property_storage->is_abstract) {
             if ($appears_in_class) {
                 $access_issue_found = self::checkImplementedProperty(
-                    $codebase,
+                    $statements_source,
                     $storage,
                     $property_class_storage,
                     $property_storage,
@@ -1755,7 +1767,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ))->check($fleshed_out_type);
         }
 
-        if (!$has_docblock_over_signature || !$property_storage->signature_type) {
+        if (!$has_docblock_over_signature) {
             return;
         }
 
@@ -3482,14 +3494,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * Replaces the templates of the class-like that declares a method (or a closure within it) with what
      * the analyzed class gives them
      *
-     * @param lowercase-string $method_name
+     * @param lowercase-string|null $method_name null for a property hook
      */
     public static function localizeReturnType(
         Codebase $codebase,
         Union $return_type,
         ClassLikeStorage $declaring_class_storage,
         string $original_fq_classlike_name,
-        string $method_name,
+        ?string $method_name,
     ): Union {
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
@@ -3516,37 +3528,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * A closure's return type names the templates of the class-like that declares the method around it: the
-     * declared type, and what the analysed class gives those templates
+     * A closure's return type names the templates of the class-like that declares the method or the property hook
+     * around it: the declared type, and what the analysed class gives those templates
      */
     public static function localizeClosureReturnType(
         Codebase $codebase,
         ?Union $return_type,
         Context $context,
+        StatementsSource $source,
     ): ?Union {
         if ($return_type === null
             || $context->self === null
-            || $context->calling_method_id === null
-            || strpos($context->calling_method_id, '::') === false
             || ($codebase->classlike_storage_provider->get($context->self)->template_extended_params ?? []) === []
         ) {
             return $return_type;
         }
 
-        $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
-            MethodIdentifier::wrap($context->calling_method_id),
-        );
+        if ($context->calling_method_id === null) {
+            // the hook of a property of a trait
+            $declaring_class = $source->getFQCLN();
+            $method_name = null;
+        } elseif (str_contains($context->calling_method_id, '::')) {
+            $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
+                MethodIdentifier::wrap($context->calling_method_id),
+            );
+            $declaring_class = $enclosing_method_id?->fq_class_name;
+            $method_name = $enclosing_method_id?->method_name;
+        } else {
+            return $return_type;
+        }
 
-        if (!$enclosing_method_id) {
+        if ($declaring_class === null || !$codebase->classlike_storage_provider->has($declaring_class)) {
             return $return_type;
         }
 
         $localized_return_type = self::localizeReturnType(
             $codebase,
             $return_type,
-            $codebase->classlike_storage_provider->get($enclosing_method_id->fq_class_name),
+            $codebase->classlike_storage_provider->get($declaring_class),
             $context->self,
-            $enclosing_method_id->method_name,
+            $method_name,
         );
 
         // what the closure returns can be in either terms: `$this->get()` in those of the analysed class, a captured
