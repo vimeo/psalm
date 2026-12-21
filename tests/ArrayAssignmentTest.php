@@ -8056,6 +8056,8 @@ final class ArrayAssignmentTest extends TestCase
                     /** @var string $j */
                     $j = 'b';
 
+                    // `t` stays required after the try although its write may have thrown: that is the existing
+                    // behaviour for a literal key (`$a["t"] = ...` in a try), not the precise shape of #17280
                     $deep = [];
                     foreach (getRows() as $row) {
                         try {

@@ -189,13 +189,40 @@ final class ClassTemplateParamCollector
                         && isset($e[$candidate_class_storage->name][$type_name])
                         && !isset($class_template_params[$type_name][$candidate_class_storage->name])
                     ) {
-                        $class_template_params[$type_name][$candidate_class_storage->name]
-                            = self::resolveExtendedTemplateParam(
+                        // the arguments the object was created with replace the templates of its own class
+                        $resolved_type = null;
+
+                        if ($lhs_type_part instanceof TGenericObject
+                            && $static_class_storage->template_types !== null
+                        ) {
+                            $own_params = self::collect(
+                                $codebase,
+                                $static_class_storage,
+                                $static_class_storage,
+                                null,
+                                $lhs_type_part,
+                            );
+
+                            $resolved_type = self::resolveTemplateParam(
                                 $codebase,
                                 $e[$candidate_class_storage->name][$type_name],
-                                $e,
                                 $static_class_storage,
                                 $lhs_type_part,
+                                $own_params !== null
+                                    ? new TemplateResult($static_class_storage->template_types, $own_params)
+                                    : null,
+                            );
+                        }
+
+                        $class_template_params[$type_name][$candidate_class_storage->name] = $resolved_type
+                            ?? new Union(
+                                self::expandType(
+                                    $codebase,
+                                    $e[$candidate_class_storage->name][$type_name],
+                                    $e,
+                                    $static_class_storage->name,
+                                    $static_class_storage->template_types,
+                                ),
                             );
                     }
                 }
@@ -491,55 +518,6 @@ final class ClassTemplateParamCollector
         $offset = array_search($template_name, array_keys($static_class_storage->template_types ?? []), true);
 
         return $offset === false ? null : $offset;
-    }
-
-    /**
-     * The arguments the object was created with replace the templates of its own class
-     *
-     * @param array<string, array<string, Union>> $e
-     */
-    private static function resolveExtendedTemplateParam(
-        Codebase $codebase,
-        Union $input_type_extends,
-        array $e,
-        ClassLikeStorage $static_class_storage,
-        ?Atomic $lhs_type_part,
-    ): Union {
-        if ($lhs_type_part instanceof TGenericObject
-            && $static_class_storage->template_types !== null
-        ) {
-            $own_params = self::collect(
-                $codebase,
-                $static_class_storage,
-                $static_class_storage,
-                null,
-                $lhs_type_part,
-            );
-
-            $resolved_type = self::resolveTemplateParam(
-                $codebase,
-                $input_type_extends,
-                $static_class_storage,
-                $lhs_type_part,
-                $own_params !== null
-                    ? new TemplateResult($static_class_storage->template_types, $own_params)
-                    : null,
-            );
-
-            if ($resolved_type !== null) {
-                return $resolved_type;
-            }
-        }
-
-        return new Union(
-            self::expandType(
-                $codebase,
-                $input_type_extends,
-                $e,
-                $static_class_storage->name,
-                $static_class_storage->template_types,
-            ),
-        );
     }
 
     /**
