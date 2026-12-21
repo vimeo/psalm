@@ -14849,6 +14849,17 @@ final class TaintTest extends TestCase
 
                     echo escape((string) $_GET["name"]);',
             ],
+            'taintEscapeOfAVariableFollowedByADescription' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-escape html
+                     *     the name was checked before
+                     * @psalm-taint-escape has_quotes
+                     */
+                    $name = (string) $_GET["name"];
+
+                    echo $name;',
+            ],
             'taintOfABranchThatThrowsIsReplacedByTheCatch' => [
                 'code' => '<?php // --taint-analysis
                     function load(string $name): void {
@@ -19217,6 +19228,19 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-unescape html */
                     function decode(string $str): string {
                         return str_replace("&lt;", "<", $str);
+                    }
+
+                    echo decode(htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintUnescapeFollowedByADescription' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-unescape html
+                     *     decodes the entities
+                     */
+                    function decode(string $str): string {
+                        return $str;
                     }
 
                     echo decode(htmlspecialchars((string) $_GET["x"]));',

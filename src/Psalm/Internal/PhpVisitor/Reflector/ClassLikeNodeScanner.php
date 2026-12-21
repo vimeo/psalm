@@ -3156,7 +3156,7 @@ final class ClassLikeNodeScanner
      * The class or interface named by a `@psalm-require-extends` or `@psalm-require-implements` type: its type
      * arguments don't change which class is required
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getRequirementName(Union $type): string
     {

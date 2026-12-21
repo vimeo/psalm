@@ -38,7 +38,6 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
-use function strcspn;
 use function stripos;
 use function strlen;
 use function strtolower;
@@ -388,18 +387,6 @@ final class FunctionLikeDocblockParser
     }
 
     /**
-     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
-     *
-     * @psalm-pure
-     */
-    private static function getFirstWord(string $text): string
-    {
-        $text = trim($text);
-
-        return substr($text, 0, strcspn($text, " \t\r\n"));
-    }
-
-    /**
      * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
      * what reading it is a source of. Null without the annotation, and 0 for `@psalm-taint-source none` where
      * $allows_none (a property: none of the sources of the property it overrides or implements).
@@ -425,7 +412,7 @@ final class FunctionLikeDocblockParser
         $taints = 0;
 
         foreach ($sources as $source) {
-            $taint_type = self::getFirstWord($source);
+            $taint_type = DocblockParser::getFirstWord($source);
 
             if ($allows_none && $taint_type === 'none' && count($sources) === 1) {
                 return 0;
@@ -659,7 +646,7 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-taint-unescape'])) {
             foreach ($parsed_docblock->tags['psalm-taint-unescape'] as $param) {
-                $param = trim($param);
+                $param = DocblockParser::getFirstWord($param);
                 if ($param === '') {
                     $info->docblock_issues[] = new InvalidDocblock(
                         '@psalm-taint-unescape expects 1 argument in docblock for ' . $cased_function_id,
@@ -684,14 +671,14 @@ final class FunctionLikeDocblockParser
 
                     $info->conditionally_removed_taints[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
                 } else {
-                    $info->removed_taints[] = self::getFirstWord($param);
+                    $info->removed_taints[] = DocblockParser::getFirstWord($param);
                 }
             }
         }
 
         if (isset($parsed_docblock->tags['psalm-assert-untainted'])) {
             foreach ($parsed_docblock->tags['psalm-assert-untainted'] as $param) {
-                $info->assert_untainted_params[] = ['name' => self::getFirstWord($param)];
+                $info->assert_untainted_params[] = ['name' => DocblockParser::getFirstWord($param)];
             }
         }
 

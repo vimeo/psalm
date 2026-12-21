@@ -246,6 +246,37 @@ final class TypeAnnotationTest extends TestCase
                     '$y===' => 'array{b: string}',
                 ],
             ],
+            'importOfAnAliasDeclaredTwiceIsTheOneTheClassUses' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type X = array{a: int}
+                     */
+
+                    /**
+                     * @psalm-type X = array{b: string}
+                     */
+                    final class Other {
+                        /** @return X */
+                        public function x(): array {
+                            return ["a" => 1];
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type X from Other
+                     */
+                    final class A {
+                        /** @return X */
+                        public function x(): array {
+                            return (new Other())->x();
+                        }
+                    }
+
+                    $x = (new A())->x();',
+                'assertions' => [
+                    '$x===' => 'array{a: int}',
+                ],
+            ],
             'importedTypeAliasInAnIntersectionOfAnotherAlias' => [
                 'code' => '<?php
                     /**

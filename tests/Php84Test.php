@@ -84,6 +84,27 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'parameterWithHooksIsPromotedWithoutAVisibility' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            string $bar {
+                                set(string|int $value) {
+                                    $this->bar = (string) $value;
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $foo = new Foo("one");
+                    $foo->bar = 5;
+                    $bar = (new Foo("one"))->bar;',
+                'assertions' => [
+                    '$bar===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'promotedPropertyWithASetHookDoesNotKeepTheConstructorArgument' => [
                 'code' => '<?php
                     final class Foo {
