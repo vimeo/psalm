@@ -2825,6 +2825,9 @@ final class Config
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function canReportIssuesOfFile(ProjectAnalyzer $project_analyzer, string $file_path): bool
     {
         return (!$project_analyzer->full_run

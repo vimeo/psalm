@@ -1084,7 +1084,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
-
     public function testGlobalUndefinedFunctionSuppression(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2885,7 +2884,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         // an ignored issue: the analysis went through without an exception
         $this->addToAssertionCount(1);
     }
-
 
     /**
      * @psalm-pure
