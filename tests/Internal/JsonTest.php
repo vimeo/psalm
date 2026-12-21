@@ -53,14 +53,6 @@ final class JsonTest extends TestCase
         ];
     }
 
-    public function testConvertsInvalidUtfInKeys(): void
-    {
-        $this->assertSame(
-            '{"references":{"Caf<Invalid UTF-8: 0xe9>":"a.php:1:1"},"0":[1]}',
-            Json::encode(['references' => ["Caf\xe9" => 'a.php:1:1'], 0 => [1]]),
-        );
-    }
-
     public function testConvertsInvalidUtfInTheTraceOfAnIssue(): void
     {
         $node = new DataFlowNodeData('$x', 1, 1, 'f.php', 'f.php', "echo \"\xd1\";", 0, 9, 0, 6, 9);

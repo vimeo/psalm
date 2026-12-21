@@ -9,7 +9,6 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Json\Json;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterAnalysisInterface;
@@ -32,6 +31,7 @@ use function explode;
 use function file_put_contents;
 use function function_exists;
 use function is_string;
+use function json_encode;
 use function ksort;
 use function parse_url;
 use function preg_match;
@@ -57,6 +57,8 @@ use const CURLOPT_RETURNTRANSFER;
 use const CURLOPT_TIMEOUT;
 use const CURLPROTO_HTTP;
 use const CURLPROTO_HTTPS;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+use const JSON_THROW_ON_ERROR;
 use const PHP_EOL;
 use const PHP_URL_HOST;
 use const PHP_URL_SCHEME;
@@ -237,7 +239,7 @@ final class Shepherd implements AfterAnalysisInterface
             $rawPayload['issue_counts'],
         );
 
-        return Json::encode($rawPayload);
+        return json_encode($rawPayload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /**

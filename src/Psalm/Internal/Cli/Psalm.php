@@ -21,7 +21,6 @@ use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Json\Json;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -75,6 +74,7 @@ use function is_array;
 use function is_dir;
 use function is_int;
 use function is_string;
+use function json_encode;
 use function max;
 use function microtime;
 use function mkdir;
@@ -92,6 +92,8 @@ use function trim;
 use function wordwrap;
 
 use const DIRECTORY_SEPARATOR;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+use const JSON_THROW_ON_ERROR;
 use const LC_CTYPE;
 use const PHP_EOL;
 use const PHP_URL_SCHEME;
@@ -953,7 +955,10 @@ final class Psalm
             $expected_references,
         );
 
-        $type_map_string = Json::encode(['files' => $name_file_map, 'references' => $reference_dictionary]);
+        $type_map_string = json_encode(
+            ['files' => $name_file_map, 'references' => $reference_dictionary],
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        );
 
         $providers->file_provider->setContents(
             $type_map_location,
