@@ -52,6 +52,8 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_assoc;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -143,6 +145,20 @@ final class Analyzer
      * @var array<string, array<string, true>>
      */
     private array $removed_analyzed_methods = [];
+
+    /**
+     * The analysed methods this process had when it was forked
+     *
+     * @var array<string, array<string, int>>
+     */
+    private array $inherited_analyzed_methods = [];
+
+    /**
+     * The file maps this process had when it was forked
+     *
+     * @var array<string, FileMapType>
+     */
+    private array $inherited_file_maps = [];
 
     /**
      * We analyze more files than we necessarily report errors in
@@ -561,7 +577,6 @@ final class Analyzer
                     $this->progress->setServer(null);
                 }
 
-                IssueBuffer::clear();
                 InitAnalyzerTask::reset($codebase);
 
                 foreach ($files as $file_path => $_) {
@@ -572,30 +587,13 @@ final class Analyzer
                     }
                 }
 
-                $data = ShutdownAnalyzerTask::collect($codebase);
-
-                // not those of all the files of the project
-                foreach (['analyzed_methods', 'file_maps', 'mixed_counts'] as $key) {
-                    $data[$key] = array_intersect_key($data[$key], $files);
-                }
-
-                return $serializer->serialize($data);
+                return $serializer->serialize(ShutdownAnalyzerTask::collect($codebase));
             },
             new NullCancellation(),
         );
 
         /** @var WorkerData $data */
         $data = $serializer->unserialize($result);
-
-        foreach ($files as $file_path => $_) {
-            unset(
-                $this->analyzed_methods[$file_path],
-                $this->mixed_counts[$file_path],
-                $this->reference_map[$file_path],
-                $this->type_map[$file_path],
-                $this->argument_map[$file_path],
-            );
-        }
 
         $this->mergeWorkerData($codebase, $data);
     }
@@ -646,11 +644,20 @@ final class Analyzer
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
 
-        $this->analyzed_methods = array_merge($pool_data['analyzed_methods'], $this->analyzed_methods);
+        foreach ($pool_data['analyzed_methods'] as $file_path => $method_ids) {
+            $this->analyzed_methods[$file_path] = $method_ids + ($this->analyzed_methods[$file_path] ?? []);
+        }
 
         foreach ($pool_data['removed_analyzed_methods'] as $file_path => $method_ids) {
-            foreach ($method_ids as $method_id => $_) {
-                unset($this->analyzed_methods[$file_path][$method_id]);
+            $this->removed_analyzed_methods[$file_path]
+                = ($this->removed_analyzed_methods[$file_path] ?? []) + $method_ids;
+        }
+
+        // a method that one worker removed stays removed, whichever worker is merged first
+        foreach ($this->removed_analyzed_methods as $file_path => $method_ids) {
+            if (isset($this->analyzed_methods[$file_path])) {
+                $this->analyzed_methods[$file_path]
+                    = array_diff_key($this->analyzed_methods[$file_path], $method_ids);
             }
         }
 
@@ -727,6 +734,8 @@ final class Analyzer
 
         $statements_provider = $codebase->statements_provider;
         $file_reference_provider = $codebase->file_reference_provider;
+
+        $this->removed_analyzed_methods = [];
 
         // Load cached data from disk
         if ($codebase->diff_methods) {
@@ -1762,6 +1771,60 @@ final class Analyzer
     public function getAnalyzedMethods(): array
     {
         return $this->analyzed_methods;
+    }
+
+    /**
+     * Called in a forked process, which keeps what the parent has: the analysis reads it, but the parent doesn't need
+     * it back
+     *
+     * @psalm-external-mutation-free
+     */
+    public function rememberInheritedData(): void
+    {
+        $this->inherited_analyzed_methods = $this->analyzed_methods;
+        $this->inherited_file_maps = $this->getFileMaps();
+    }
+
+    /**
+     * The methods this process analysed since it was forked
+     *
+     * @return array<string, array<string, int>>
+     * @psalm-mutation-free
+     */
+    public function getNewAnalyzedMethods(): array
+    {
+        $new_methods = [];
+
+        foreach ($this->analyzed_methods as $file_path => $method_ids) {
+            $inherited = $this->inherited_analyzed_methods[$file_path] ?? null;
+
+            if ($inherited === null) {
+                $new_methods[$file_path] = $method_ids;
+            } elseif ($method_ids !== $inherited) {
+                $new_methods[$file_path] = array_diff_assoc($method_ids, $inherited);
+            }
+        }
+
+        return $new_methods;
+    }
+
+    /**
+     * The maps of the files this process recorded a type or a reference in since it was forked
+     *
+     * @return array<string, FileMapType>
+     * @psalm-mutation-free
+     */
+    public function getChangedFileMaps(): array
+    {
+        $changed_maps = [];
+
+        foreach ($this->getFileMaps() as $file_path => $file_maps) {
+            if ($file_maps !== ($this->inherited_file_maps[$file_path] ?? null)) {
+                $changed_maps[$file_path] = $file_maps;
+            }
+        }
+
+        return $changed_maps;
     }
 
     /**

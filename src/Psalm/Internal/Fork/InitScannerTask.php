@@ -57,6 +57,7 @@ final class InitScannerTask implements Task
         $statements_provider = $codebase->statements_provider;
 
         $codebase->scanner->isForked();
+        $codebase->config->clearIssueHandlerSuppressions();
         self::$inherited = [
             'functions' => array_fill_keys(array_keys($codebase->functions->getAllStubbedFunctions()), true),
             'constants' => array_fill_keys(array_keys($codebase->getAllStubbedConstants()), true),
