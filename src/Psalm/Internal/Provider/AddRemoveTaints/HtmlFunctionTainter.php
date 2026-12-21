@@ -6,6 +6,8 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 
 use Override;
 use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
@@ -37,16 +39,15 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
             || !$item instanceof PhpParser\Node\Expr\FuncCall
             || $item->isFirstClassCallable()
             || !$item->name instanceof PhpParser\Node\Name
-            || count($item->name->getParts()) !== 1
             || count($item->getArgs()) === 0
         ) {
             return 0;
         }
 
-        $function_id = strtolower($item->name->getFirst());
+        $function_id = strtolower($item->name->getLast());
 
         if (($function_id !== 'htmlentities' && $function_id !== 'htmlspecialchars')
-            || !ConstantFlags::isBuiltin($statements_analyzer, $item->name, $function_id)
+            || !FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $item->name, $function_id)
         ) {
             return 0;
         }
@@ -56,7 +57,7 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
             return TaintKind::INPUT_HTML;
         }
 
-        $flags_arg = self::getFlagsArg($item);
+        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($item->getArgs(), 1, 'flags');
 
         if ($flags_arg === null) {
             return $statements_analyzer->codebase->analysis_php_version_id >= 8_01_00
@@ -64,7 +65,7 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
                 : TaintKind::INPUT_HTML;
         }
 
-        [$certain_bits] = ConstantFlags::getBits($statements_analyzer, $flags_arg);
+        [$certain_bits] = ConstantFlags::getBits($statements_analyzer, $flags_arg->value);
 
         if (($certain_bits & ENT_QUOTES) === ENT_QUOTES) {
             return TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES;
@@ -96,21 +97,5 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
             : $analysis_php_version_id >= 8_01_00;
 
         return $escapes_quotes ? TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES : TaintKind::INPUT_HTML;
-    }
-
-    /**
-     * The `flags` argument, positional or named, of htmlspecialchars() and the like
-     *
-     * @psalm-mutation-free
-     */
-    private static function getFlagsArg(PhpParser\Node\Expr\FuncCall $item): ?PhpParser\Node\Expr
-    {
-        foreach ($item->getArgs() as $offset => $arg) {
-            if ($arg->name !== null ? strtolower($arg->name->name) === 'flags' : $offset === 1) {
-                return $arg->value;
-            }
-        }
-
-        return null;
     }
 }
