@@ -3606,7 +3606,7 @@ final class ArgumentsAnalyzer
                             $param_offset,
                             $args[$argument_offset]->value,
                             $in_call_map,
-                            $specialize_taint || !$function_storage ? $code_location : null,
+                            $specialize_taint ? $code_location : null,
                         );
 
                         if (!$sink) {
