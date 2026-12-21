@@ -434,6 +434,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->suppressed_issues += $appearing_class_storage->suppressed_issues;
         }
 
+        if ($this instanceof MethodAnalyzer && !$context->collect_initializations) {
+            $this->checkTaintEscapeWithoutEffect();
+        }
+
         if (($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
             && $storage->is_static
         ) {
