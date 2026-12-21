@@ -66,4 +66,9 @@ final class PositionConverterTest extends TestCase
 
         $this->assertSame($before, substr($contents, 0, $offset));
     }
+
+    public function testAnOffsetAfterTheEndOfTheTextIsAtItsEnd(): void
+    {
+        $this->assertEquals(new Position(1, 3), PositionConverter::fromOffset(50, "\né😀"));
+    }
 }
