@@ -14818,6 +14818,37 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'assertUntaintedFollowedByADescription' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-untainted $userId
+                     *     a numeric id is safe in SQL
+                     */
+                    function validateUserId(string $userId) : void {
+                        if (!is_numeric($userId)) {
+                            throw new \Exception("bad");
+                        }
+                    }
+
+                    function doDelete(PDO $pdo) : void {
+                        $userId = (string) $_GET["user_id"];
+                        validateUserId($userId);
+                        $pdo->exec("delete from users where user_id = " . $userId);
+                    }',
+            ],
+            'taintEscapeFollowedByADescription' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-escape html
+                     *     the value is printed in a text node
+                     * @psalm-taint-escape has_quotes
+                     */
+                    function escape(string $s): string {
+                        return $s;
+                    }
+
+                    echo escape((string) $_GET["name"]);',
+            ],
             'taintOfABranchThatThrowsIsReplacedByTheCatch' => [
                 'code' => '<?php // --taint-analysis
                     function load(string $name): void {
