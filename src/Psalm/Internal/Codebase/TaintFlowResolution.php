@@ -15,7 +15,6 @@ use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
 use function array_combine;
-use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_key_first;
@@ -521,7 +520,7 @@ final class TaintFlowResolution
     private array $open_assignment_widenings = [];
 
     /**
-     * Open assignments key => the open assignments a convergence starts with (see getInnermostOpenAssignments())
+     * Open assignments key => the open assignments a convergence starts with (see getConvergenceOpenAssignments())
      *
      * @var array<int, int>
      */
@@ -719,7 +718,7 @@ final class TaintFlowResolution
     private array $flows = [];
 
     /**
-     * The sinks of entries to apply to the calls entering them (see addEntrySink()), in order: list of [entry, sink id,
+     * The sinks of entries to apply to the calls entering them (see addSink()), in order: list of [entry, sink id,
      * state, caller link, kept taints to replay for the calls standing for others, for every call, added taints]
      *
      * @var list<array{int, string, int, int, int, int, int}>
@@ -1087,7 +1086,7 @@ final class TaintFlowResolution
 
     /**
      * Entry => sink key => the sinks replayed through every call: those whose walk adds taints, or that
-     * OVERLAPPING_TAINTS apply to (see addEntrySink())
+     * OVERLAPPING_TAINTS apply to (see addSink())
      *
      * @var array<int, array<string, true>>
      */
@@ -3065,6 +3064,8 @@ final class TaintFlowResolution
 
     /**
      * Follows every outgoing edge of node $from_id from a state.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function walkEdges(int $state, string $from_id): void
     {
@@ -3418,7 +3419,7 @@ final class TaintFlowResolution
      * So the body is walked once per entry -- the unspecialized node entered -- with the states of that walk
      * carrying the entry as their context, and their taints and open assignments relative to those of the
      * call. What the walk reaches depends on the call: an exit back to the call site (addEntryExit()) as well
-     * as a sink (addEntrySink()), inside the body or past it, and a fetch of an open assignment of the call
+     * as a sink (addSink()), inside the body or past it, and a fetch of an open assignment of the call
      * (getFilter()). So it is recorded against the entry and applied to each call entering it, including
      * calls that arrive after the walk, and calls that get more taints after: those are not walked again, the
      * recorded outcomes are replayed for them instead.
@@ -3507,8 +3508,32 @@ final class TaintFlowResolution
     private function getConvergenceOpenAssignments(int $caller, string $id): int
     {
         $caller_open_assignments = $this->state_keys[$caller] & 0xFFFFFFFF;
-        $known = $this->convergence_starts[$caller_open_assignments]
-            ??= $this->getInnermostOpenAssignments($caller_open_assignments);
+
+        if (!isset($this->convergence_starts[$caller_open_assignments])) {
+            [$made] = $this->open_assignments[$caller_open_assignments];
+            $slot = $this->open_assignment_slots[$caller_open_assignments];
+            $innermost_made = [[], []];
+            $closed = [0, 0];
+
+            foreach (self::FAMILIES as $family => $_) {
+                $innermost = array_slice($made[$family], -1);
+
+                // one of the call put back is not one the convergence knows
+                if ($innermost !== [] && $innermost[0] >= 0) {
+                    $innermost_made[$family] = $innermost;
+                    $closed[$family] = 1;
+                }
+            }
+
+            // the walk of a convergence isn't composed with its callers: it can't inherit their slot
+            $this->convergence_starts[$caller_open_assignments] = $this->internOpenAssignments(
+                $innermost_made,
+                $closed,
+                $slot >= 0 && $this->slots[$slot][1] >= 0 ? $slot : self::NO_SLOT,
+            );
+        }
+
+        $known = $this->convergence_starts[$caller_open_assignments];
         $open_assignments = $this->truncateOpenAssignments($known, $id);
 
         if (!isset($this->convergence_open_assignments[$id][$open_assignments])) {
@@ -3522,37 +3547,6 @@ final class TaintFlowResolution
         }
 
         return $open_assignments;
-    }
-
-    /**
-     * The open assignments the walk of a convergence starts with for flows with open assignments $open_assignments,
-     * whichever a fetch past it can observe: their innermost one of each expression type
-     *
-     * @psalm-external-mutation-free
-     */
-    private function getInnermostOpenAssignments(int $open_assignments): int
-    {
-        [$made] = $this->open_assignments[$open_assignments];
-        $slot = $this->open_assignment_slots[$open_assignments];
-        $known = [[], []];
-        $known_count = [0, 0];
-
-        foreach (self::FAMILIES as $family => $_) {
-            $innermost = array_slice($made[$family], -1);
-
-            // one of the call put back is not one the convergence knows
-            if ($innermost !== [] && $innermost[0] >= 0) {
-                $known[$family] = $innermost;
-                $known_count[$family] = 1;
-            }
-        }
-
-        // the walk of a convergence isn't composed with its callers: it can't inherit their slot
-        return $this->internOpenAssignments(
-            $known,
-            $known_count,
-            $slot >= 0 && $this->slots[$slot][1] >= 0 ? $slot : self::NO_SLOT,
-        );
     }
 
     /**
@@ -4089,9 +4083,20 @@ final class TaintFlowResolution
             $facts[$position] = [':' . $fetched_key, []];
         } else {
             // (a fetch of the values passes most classes)
-            $facts[$position] = count(array_diff_key($passed_keys, [self::VALUES_KEY => true])) > 1
-                ? ['', []]
-                : [$fact[0], $passed_keys];
+            $fetched = 0;
+            $overwritten = 0;
+
+            foreach ($passed_keys as $passed_key => $_) {
+                if (str_starts_with($passed_key, '!')) {
+                    $overwritten++;
+                } elseif ($passed_key !== self::VALUES_KEY) {
+                    $fetched++;
+                }
+            }
+
+            // The replacement of the value under a key passes the calls of any other key: with a fetch past it, they
+            // share no filter with those past two of them, whose taints the fetch would take.
+            $facts[$position] = $fetched > 1 || $overwritten > 1 ? ['', []] : [$fact[0], $passed_keys];
         }
 
         $filter = $this->addEntry(
@@ -4184,9 +4189,7 @@ final class TaintFlowResolution
      * that's one of those of the calls at a position it was copied for, and its context knows the class there, or
      * that the calls don't ignore that key, or nothing yet but that they know the class only per key (see
      * DEFERRED_CLASS). Else the call it copies tells them apart: telling them apart further for another key, after
-     * the one the copy was made for, would make a filter for every set of keys fetched there. The replacements of
-     * values the calls passed are no such key: the call it copies left them to its copies, with what is fetched past
-     * them.
+     * the one the copy was made for, would make a filter for every set of keys fetched there.
      *
      * @psalm-mutation-free
      */
@@ -4217,17 +4220,7 @@ final class TaintFlowResolution
             return $class !== null;
         }
 
-        if (isset($passed_keys[$fetched_key])) {
-            return true;
-        }
-
-        foreach ($passed_keys as $passed_key => $_) {
-            if (!str_starts_with($passed_key, '!')) {
-                return false;
-            }
-        }
-
-        return $passed_keys !== [] || self::isDeferredClass($class);
+        return isset($passed_keys[$fetched_key]) || (self::isDeferredClass($class) && $passed_keys === []);
     }
 
     /**
@@ -4939,7 +4932,7 @@ final class TaintFlowResolution
     /**
      * The walk of $entry reached sink $sink_id from node $predecessor_id in state $state (seen through the calls of
      * $link, see buildTrace()). That flow depends on the calls entering $entry. For a specialized call, it is a
-     * finding for every one of them (see addEntrySink()). For a convergence, it reports the taints of the flows
+     * finding for every one of them (see addSinkThroughCaller()). For a convergence, it reports the taints of the flows
      * entering it that it keeps, and those it adds, and is recorded to report those that the flows entering it later
      * have (see addEntryTaints()).
      *
@@ -4968,37 +4961,18 @@ final class TaintFlowResolution
         $all_added = $sink[2] | $new_added;
         $this->entry_sinks[$entry][$sink_key] = [$sink_id, $sink[1] | $new_kept, $all_added, $reaches];
 
-        if ($this->entry_kinds[$entry] === self::ENTRY_CALL) {
-            $this->addEntrySink($entry, $sink_key, $sink_id, $state, $link, $new_kept, $new_added, $all_added);
+        if ($this->entry_kinds[$entry] !== self::ENTRY_CALL) {
+            $entry_taints = $this->entry_taints[$entry] ?? 0;
+            $taints = (($entry_taints & $new_kept) | $this->getTaintsAddedTo($entry_taints, $new_added))
+                & $this->sink_taints[$sink_id];
+
+            if ($taints !== 0) {
+                $this->reportFlow($sink_id, $state, -1, $link, $taints);
+            }
 
             return;
         }
 
-        $entry_taints = $this->entry_taints[$entry] ?? 0;
-        $taints = (($entry_taints & $new_kept) | $this->getTaintsAddedTo($entry_taints, $new_added))
-            & $this->sink_taints[$sink_id];
-
-        if ($taints !== 0) {
-            $this->reportFlow($sink_id, $state, -1, $link, $taints);
-        }
-    }
-
-    /**
-     * Replays through each call entering $entry (see addSinkThroughCaller()) the taints $new_kept and $new_added that
-     * the flows of its walk into sink $sink_key (see addSink()) got, $all_added being all those they add
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function addEntrySink(
-        int $entry,
-        string $sink_key,
-        string $sink_id,
-        int $state,
-        int $link,
-        int $new_kept,
-        int $new_added,
-        int $all_added,
-    ): void {
         // A taint the walk also adds may have its source in the walk: that sink is replayed through every call. So are
         // the overlapping kinds, which reportFlow() drops by each other in a call: they stay in one with its others.
         $unshared_kept = $new_kept & (
@@ -5051,7 +5025,7 @@ final class TaintFlowResolution
 
     /**
      * The taints for which call $caller of $entry stands for the others when the sinks of the entry are replayed
-     * (see addEntrySink()). reportFlow() identifies a finding by sink, predecessor, source and taint: of the calls
+     * (see addSink()). reportFlow() identifies a finding by sink, predecessor, source and taint: of the calls
      * outside any context with the same source for a taint, only the first of them reports it, so only that one is
      * replayed for it. A call inside a context, and a taint whose source isn't certain (see buildTrace()) or that
      * reportFlow() drops by another (see OVERLAPPING_TAINTS), are replayed as they are.
@@ -5195,7 +5169,7 @@ final class TaintFlowResolution
             $this->goOnFromLeft($state, $id, $open_assignments, $mode);
         }
 
-        // the sinks of a specialized call entry are reported through each call (see addEntrySink())
+        // the sinks of a specialized call entry are reported through each call (see addSink())
         $sinks = $this->entry_kinds[$entry] === self::ENTRY_CALL ? [] : $this->entry_sinks[$entry] ?? [];
 
         foreach ($sinks as [$sink_id, , , $reaches]) {
