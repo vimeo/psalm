@@ -3693,6 +3693,19 @@ final class TypeParseTest extends TestCase
         self::assertCount(2, $unserialized->getAtomicTypes());
     }
 
+    public function testSetFromDocblockOfRecursiveUnions(): void
+    {
+        $recursive = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+
+        $type = $recursive->setFromDocblock(false);
+        self::assertFalse($type->from_docblock);
+        self::assertCount(2, $type->getRecursiveParts() ?? []);
+
+        $list = (new Union([Type::getListAtomic($recursive)]))->setFromDocblock(false)->getArray();
+        self::assertInstanceOf(TKeyedArray::class, $list);
+        self::assertFalse($list->getGenericValueType()->from_docblock);
+    }
+
     public function testStarProjectionNextToTemplate(): void
     {
         $type = Type::parseString('Relation<Model, TModel, *>', null, ['TModel' => ['Relation' => Type::getObject()]]);

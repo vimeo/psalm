@@ -183,6 +183,14 @@ final class UnionTypeComparator
             return $input_type->getId() === $container_type->getId();
         }
 
+        if ($container_type->isVanillaMixed()) {
+            return true;
+        }
+
+        if ($input_type->isNever()) {
+            return true;
+        }
+
         $pair = $input_type->getId() . "\0" . $container_type->getId() . "\0"
             . (int) $ignore_null . (int) $ignore_false . (int) $allow_interface_equality
             . (int) $allow_float_int_equality . (int) $input_type->possibly_undefined
@@ -210,7 +218,7 @@ final class UnionTypeComparator
         $is_contained = false;
 
         try {
-            $is_contained = self::isContainedBy(
+            $is_contained = self::isUnfoldedContainedBy(
                 $codebase,
                 $input_type,
                 $container_type,
@@ -219,7 +227,6 @@ final class UnionTypeComparator
                 $result,
                 $allow_interface_equality,
                 $allow_float_int_equality,
-                true,
             );
 
             if (!$is_contained) {
@@ -242,8 +249,6 @@ final class UnionTypeComparator
 
     /**
      * Does the input param type match the given param type
-     *
-     * @param bool $is_unfolded whether recursive types are already being compared by what they hold
      */
     public static function isContainedBy(
         Codebase $codebase,
@@ -254,9 +259,8 @@ final class UnionTypeComparator
         ?TypeComparisonResult $union_comparison_result = null,
         bool $allow_interface_equality = false,
         bool $allow_float_int_equality = true,
-        bool $is_unfolded = false,
     ): bool {
-        if (($input_type instanceof RecursiveUnion || $container_type instanceof RecursiveUnion) && !$is_unfolded) {
+        if ($input_type instanceof RecursiveUnion || $container_type instanceof RecursiveUnion) {
             return self::isRecursiveContainedBy(
                 $codebase,
                 $input_type,
@@ -277,6 +281,31 @@ final class UnionTypeComparator
             return true;
         }
 
+        return self::isUnfoldedContainedBy(
+            $codebase,
+            $input_type,
+            $container_type,
+            $ignore_null,
+            $ignore_false,
+            $union_comparison_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+    }
+
+    /**
+     * Compares recursive types by what they hold
+     */
+    private static function isUnfoldedContainedBy(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
         if ($union_comparison_result) {
             $union_comparison_result->scalar_type_match_found = true;
         }
@@ -309,8 +338,15 @@ final class UnionTypeComparator
         $failed_parts = [];
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
-        $has_type_variable_part = ($ignore_null || $ignore_false)
-            && self::hasTypeVariablePart($container_type_parts);
+        $has_type_variable_part = false;
+        if ($ignore_null || $ignore_false) {
+            foreach ($container_type_parts as $container_type_part) {
+                if ($container_type_part instanceof TTypeVariable) {
+                    $has_type_variable_part = true;
+                    break;
+                }
+            }
+        }
 
         // the caller reports a null or false of the input union itself, but not one only a part of it stands for
         // (`value-of<T>`, `T[K]`), so that one is compared
@@ -508,12 +544,16 @@ final class UnionTypeComparator
                         && $atomic_comparison_result->replacement_atomic_type
                         && isset($input_type->getAtomicTypes()[$input_type_part->getKey()])
                     ) {
-                        self::replaceInputPart(
-                            $union_comparison_result,
-                            $input_type,
-                            $input_type_part,
+                        if (!$union_comparison_result->replacement_union_type) {
+                            $union_comparison_result->replacement_union_type = $input_type;
+                        }
+
+                        $replacement = $union_comparison_result->replacement_union_type->getBuilder();
+                        $replacement->removeType($input_type_part->getKey());
+                        $replacement->addType(
                             $atomic_comparison_result->replacement_atomic_type,
                         );
+                        $union_comparison_result->replacement_union_type = $replacement->freeze();
                     }
                 }
 
@@ -609,7 +649,17 @@ final class UnionTypeComparator
                 // whichever holds, the variables are bound by at least their
                 // reconciliation; an alternative that accepted the part
                 // outright leaves them unconstrained instead
-                self::addAlternativeBounds($union_comparison_result, $alternative_bounds, $codebase);
+                [$lower_bounds, $upper_bounds] = self::mergeAlternativeBounds($alternative_bounds, $codebase);
+
+                $union_comparison_result->type_variable_lower_bounds = array_merge(
+                    $union_comparison_result->type_variable_lower_bounds,
+                    $lower_bounds,
+                );
+
+                $union_comparison_result->type_variable_upper_bounds = array_merge(
+                    $union_comparison_result->type_variable_upper_bounds,
+                    $upper_bounds,
+                );
             } elseif (!$type_match_found
                 && $input_type_part instanceof TCallable
                 && self::isEachFormOfCallableContainedBy(
@@ -664,61 +714,6 @@ final class UnionTypeComparator
         }
 
         return true;
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-props
-     */
-    private static function replaceInputPart(
-        TypeComparisonResult $union_comparison_result,
-        Union $input_type,
-        Atomic $input_type_part,
-        Atomic $replacement_type,
-    ): void {
-        $replacement = ($union_comparison_result->replacement_union_type ?? $input_type)->getBuilder();
-        $replacement->removeType($input_type_part->getKey());
-        $replacement->addType($replacement_type);
-        $union_comparison_result->replacement_union_type = $replacement->freeze();
-    }
-
-    /**
-     * @param non-empty-list<array{
-     *     list<array{string, TemplateBound}>,
-     *     list<array{string, TemplateBound}>
-     * }> $alternative_bounds
-     * @psalm-capabilities read-props|write-props|write-refs
-     */
-    private static function addAlternativeBounds(
-        TypeComparisonResult $union_comparison_result,
-        array $alternative_bounds,
-        Codebase $codebase,
-    ): void {
-        [$lower_bounds, $upper_bounds] = self::mergeAlternativeBounds($alternative_bounds, $codebase);
-
-        $union_comparison_result->type_variable_lower_bounds = array_merge(
-            $union_comparison_result->type_variable_lower_bounds,
-            $lower_bounds,
-        );
-
-        $union_comparison_result->type_variable_upper_bounds = array_merge(
-            $union_comparison_result->type_variable_upper_bounds,
-            $upper_bounds,
-        );
-    }
-
-    /**
-     * @param array<Atomic> $type_parts
-     * @psalm-pure
-     */
-    private static function hasTypeVariablePart(array $type_parts): bool
-    {
-        foreach ($type_parts as $type_part) {
-            if ($type_part instanceof TTypeVariable) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
