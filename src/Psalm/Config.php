@@ -2030,8 +2030,9 @@ final class Config
         }
 
         if ($config->load_library_plugins) {
-            $vendor_dir = Composer::getVendorDirFromEnvironment()
-                ?? (string) ($composer_json['config']['vendor-dir'] ?? 'vendor');
+            $vendor_dir = Composer::getVendorDirFromEnvironment() !== null
+                ? $config->getProjectVendorDir()
+                : (string) ($composer_json['config']['vendor-dir'] ?? 'vendor');
             $library_plugin_classes = [...self::getLibraryPluginClasses(
                 Path::isAbsolute($vendor_dir) ? $vendor_dir : $config->base_dir . DIRECTORY_SEPARATOR . $vendor_dir,
             )];

@@ -524,14 +524,17 @@ final class CacheConsolidationTest extends TestCase
         $this->assertSame(['item a'], $this->newCache()->getItem('a', 'hash a'));
     }
 
-    /** @return iterable<string, array{'zstd'|'lz4'|'deflate'|'off', string}> */
+    /**
+     * @return iterable<string, array{'zstd'|'lz4'|'deflate'|'off', string}>
+     * @psalm-pure
+     */
     public static function provideDamagedIndexes(): iterable
     {
         foreach (['deflate', 'off'] as $compressor) {
             yield "$compressor, empty" => [$compressor, ''];
             yield "$compressor, not an index" => [$compressor, "\xFF\xFF\xFF"];
         }
-        yield 'off, not an array' => ['off', 'b:0;'];
+        yield 'off, an empty index' => ['off', 'a:0:{}'];
     }
 
     /** @param 'zstd'|'lz4'|'deflate'|'off' $compressor */
@@ -582,7 +585,12 @@ final class CacheConsolidationTest extends TestCase
         $this->assertCount(3, $this->fileNames());
     }
 
-    /** $other releases its lock, as it does while it waits for the exclusive one */
+    /**
+     * $other releases its lock, as it does while it waits for the exclusive one
+     *
+     * @param Cache<list<string>> $cache
+     * @param Cache<list<string>> $other
+     */
     private function consolidateWhileOpen(Cache $cache, Cache $other): void
     {
         $lock = (new ReflectionProperty(Cache::class, 'lock'))->getValue($other);
@@ -595,7 +603,10 @@ final class CacheConsolidationTest extends TestCase
         flock($lock, LOCK_UN);
     }
 
-    /** @return iterable<string, array{?int, list<string>}> the last record is the one of 'a' */
+    /**
+     * @return iterable<string, array{?int, list<string>}> the last record is the one of 'a'
+     * @psalm-pure
+     */
     public static function provideDamagedDataFileLengths(): iterable
     {
         yield 'gone' => [null, ['c']];
@@ -683,7 +694,7 @@ final class CacheConsolidationTest extends TestCase
         $this->assertNotFalse($index);
 
         /** @var array{string, array<string, array{string, int, int}>, array{string, string, int}|null} */
-        return $serializer->unserialize($index);
+        return $serializer->unserialize(substr($index, 16));
     }
 
     /** The compressed payload of the record of the key in the consolidated data file */
@@ -859,7 +870,8 @@ final class CacheConsolidationTest extends TestCase
         $this->assertNotNull($dictionary);
         $dictionary[0][0] = str_starts_with($dictionary[0], 'a') ? 'b' : 'a';
         $serializer = $this->newConfig(true, 'zstd')->getCacheSerializer();
-        file_put_contents($this->directory() . 'consolidated', $serializer->serialize([$data_file, $entries, $dictionary]));
+        $index = $serializer->serialize([$data_file, $entries, $dictionary]);
+        file_put_contents($this->directory() . 'consolidated', hash('xxh128', $index, true) . $index);
 
         $reader = $this->newCache(true, 'zstd');
         $this->assertNull($reader->getItem('key 1', 'hash 1'));
