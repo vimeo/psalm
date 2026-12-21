@@ -7788,6 +7788,21 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'returnedThisOrNullHasTheTypeArgumentsOfTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<T|U>
+                         * @return self<T|U>|null
+                         */
+                        public function add($item, bool $added): ?self {
+                            return $added ? $this : null;
+                        }
+                    }',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
@@ -9089,6 +9104,57 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'returnedCallGivingThisKeepsItsTypeArgumentsDespiteTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<U>
+                         * @return $this
+                         */
+                        public function reset($item): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-self-out self<int>
+                         * @return self<int>
+                         */
+                        public function ints(): self {
+                            return $this->reset("x");
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:36',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'returnedThisKeepsTheTypeArgumentsACallGaveItDespiteTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<U>
+                         * @return $this
+                         */
+                        public function reset($item): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-self-out self<int>
+                         * @return self<int>
+                         */
+                        public function ints(): self {
+                            $this->reset("x");
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:36',
                 'error_levels' => ['InvalidReturnType'],
             ],
             'restrictTemplateInputWithTClassBadInput' => [
