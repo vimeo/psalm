@@ -211,8 +211,9 @@ its own, one level each time the project passes, only when the request is about 
 user agrees. Raising the level, a suppression and a baseline remain the user's call.
 
 Without `paths`, it analyses every file of the project again in the codebase it keeps in memory, like a `psalm` run on
-the whole project, which also reports unused code, unused suppressions and taint issues. With `types`, it shows those
-issues of the last run, unless a project file changed since. Calls that need the codebase wait for that analysis; if
+the whole project, which also reports unused code, unused suppressions, taint issues and a type coverage below
+[`minTypeCoverage`](configuration.md#mintypecoverage). With `types`, it shows those issues of the last run, unless a
+project file changed since. Calls that need the codebase wait for that analysis; if
 the agent cancels the call, the server drops the codebase and loads the project again at the next call (except on
 Windows, where it handles one call at a time).
 

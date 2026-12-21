@@ -2292,6 +2292,33 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
+     * @param array<array-key, mixed> $arguments
+     */
+    #[DataProvider('providerArgumentsOfTheAnalyzeCommand')]
+    public function testTheAnalyzeCommandTakesAListOfArguments(array $arguments): void
+    {
+        $published = $this->publishedDiagnostics([
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => $arguments],
+            ],
+        ], 1, null, $times, issue_types: $issue_types, disk: ['b.php' => "\nundefined_function();"]);
+
+        $this->assertSame([['b.php', null]], $published);
+        $this->assertSame(['b.php' => ['UndefinedFunction']], $issue_types);
+    }
+
+    /**
+     * @return iterable<string, array{array<array-key, mixed>}>
+     */
+    public static function providerArgumentsOfTheAnalyzeCommand(): iterable
+    {
+        yield 'a list, as in LSP' => [[['uri' => self::fileUri('b.php')]]];
+        yield 'an object' => [['uri' => self::fileUri('b.php')]];
+    }
+
+    /**
      * @psalm-pure
      */
     public static function providerEventsThatOutdateASkippedChange(): iterable
