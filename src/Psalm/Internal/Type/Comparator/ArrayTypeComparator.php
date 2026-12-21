@@ -334,9 +334,6 @@ final class ArrayTypeComparator
      */
     public static function containsDisjointShapes(Union $type): bool
     {
-        $visitor = new ContainsDisjointShapesVisitor();
-        $visitor->traverseArray($type->getAtomicTypes());
-
-        return $visitor->matches();
+        return (new ContainsDisjointShapesVisitor())->isInAny($type->getAtomicTypes());
     }
 }

@@ -2290,6 +2290,27 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|int<0, 1>"],
             ],
+            'referenceBoundBackInTheFinallyOfATryThatIsTheWholeCaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $b = "b";
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        default:
+                            try {
+                                $r = &$b;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } finally {
+                                $r = &$a;
+                            }
+                            exit;
+                    }
+                    $r = 5;
+                    echo $b;',
+                'assertions' => ['$a===' => "'a'|5"],
+            ],
             'referenceSwappedTwiceInALoopWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;

@@ -4,20 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\LanguageServer\Server;
 
-use InvalidArgumentException;
+use AdvancedJsonRpc\Error;
+use AdvancedJsonRpc\ErrorCode;
 use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\FileEvent;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\LanguageServer;
-use Psalm\Internal\Provider\FileReferenceProvider;
 
-use function array_filter;
-use function array_map;
-use function in_array;
 use function is_array;
 use function is_object;
+use function is_string;
 use function realpath;
 
 /**
@@ -55,31 +53,22 @@ final class Workspace
             'workspace/didChangeWatchedFiles',
         );
 
-        $realFiles = array_filter(
-            array_map(function (FileEvent $change) {
-                try {
-                    return $this->server->uriToPath($change->uri);
-                } catch (InvalidArgumentException) {
-                    return null;
-                }
-            }, $changes),
-        );
-
-        $composerLockFile = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
-        if (in_array($composerLockFile, $realFiles, true)) {
-            $this->server->logInfo('Composer.lock file changed. Reloading codebase');
-            FileReferenceProvider::clearCache();
-            $this->server->queueFileAnalysisWithOpenedFiles();
-            return;
-        }
+        $composer_lock_file = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
 
         // the open files may use what the changed files declare
         $reanalyze = false;
         $changed_files = [];
         foreach ($changes as $change) {
+            if (!LanguageServer::isFileUri($change->uri)) {
+                continue;
+            }
+
             $file_path = $this->server->uriToPath($change->uri);
 
-            if ($composerLockFile === $file_path) {
+            if ($file_path === $composer_lock_file) {
+                $this->server->logInfo('Composer.lock file changed. Analyzing the open files again');
+                $this->server->analyzeAllMethods();
+                $reanalyze = true;
                 continue;
             }
 
@@ -90,13 +79,21 @@ final class Workspace
                 continue;
             }
 
-            if ($change->type === FileChangeType::DELETED) {
+            $in_project = $this->codebase->config->isInProjectDirs($file_path);
+
+            // a file that is back, e.g. of a package that composer replaced, only changed
+            if ($change->type === FileChangeType::DELETED && !$this->codebase->fileExists($file_path)) {
+                // e.g. the generated files of a cache
+                if (!$in_project && !$this->codebase->file_storage_provider->has($file_path)) {
+                    continue;
+                }
+
                 $this->codebase->invalidateInformationForFile($file_path);
                 $reanalyze = true;
                 continue;
             }
 
-            if (!$this->codebase->config->isInProjectDirs($file_path)) {
+            if (!$in_project) {
                 continue;
             }
 
@@ -107,6 +104,9 @@ final class Workspace
             //If the file is currently open then dont analyze it because its tracked in didChange
             if (!isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])) {
                 $changed_files[$file_path] = $change->uri;
+                $reanalyze = true;
+            } elseif (!$this->codebase->file_storage_provider->has($file_path)) {
+                // it was opened before it was on disk, so it is not analyzed yet
                 $reanalyze = true;
             }
         }
@@ -120,6 +120,7 @@ final class Workspace
      * A notification sent from the client to the server to signal the change of configuration settings. Clients that
      * push settings send their psalm section along, the others are asked for it.
      *
+     * @param array|object|null $settings the type tells the dispatcher that it may be an array
      * @psalm-suppress PossiblyUnusedMethod
      */
     public function didChangeConfiguration(mixed $settings = null): void
@@ -137,16 +138,16 @@ final class Workspace
         }
     }
 
-    // @codingStandardsIgnoreStart
     /**
      * The workspace/executeCommand request is sent from the client to the server to
      * trigger command execution on the server.
      *
-     * @psalm-suppress PossiblyUnusedMethod, MissingParamType
+     * @param string $command the name of the command; the dispatcher finds the tag of a parameter by its position
+     * @param array|object|null $arguments the type tells the dispatcher that it may be an array
+     * @psalm-suppress PossiblyUnusedMethod
      */
-    public function executeCommand(string $command, $arguments): void
+    public function executeCommand(string $command, mixed $arguments = null): void
     {
-        // @codingStandardsIgnoreEnd
         $this->server->logDebug(
             'workspace/executeCommand',
             [
@@ -157,10 +158,14 @@ final class Workspace
 
         switch ($command) {
             case 'psalm.analyze.uri':
-                /** @var array{uri: string} */
-                $arguments = (array) $arguments;
-                $file = $this->server->uriToPath($arguments['uri']);
-                $this->server->analyzeAgain($file, $arguments['uri']);
+                // LSP has a list of arguments, whose first one is the object here; some clients send only the object
+                $argument = is_array($arguments) ? $arguments[0] ?? null : $arguments;
+
+                if (!is_object($argument) || !isset($argument->uri) || !is_string($argument->uri)) {
+                    throw new Error('psalm.analyze.uri needs an argument with a `uri`', ErrorCode::INVALID_PARAMS);
+                }
+
+                $this->server->analyzeAgain($this->server->uriToPath($argument->uri), $argument->uri);
                 break;
         }
     }

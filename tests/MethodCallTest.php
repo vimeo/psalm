@@ -732,6 +732,95 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testAReassignmentOfThisLeavesItUnchangedAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function f(int $v): void {
+                        $this = $v;
+                        $this->foo();
+                    }
+
+                    public function g(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            $this = $v;
+                            $this->foo();
+                        }
+                    }
+
+                    public function fList(int $v): void {
+                        [$this] = [$v];
+                        $this->foo();
+                    }
+
+                    public function gList(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            [$this] = [$v];
+                            $this->foo();
+                        }
+                    }
+
+                    public function fBefore(int $v): void {
+                        $this->bar();
+                        $this = $v;
+                    }
+
+                    public function gBefore(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            $this->bar();
+                            $this = $v;
+                        }
+                    }
+
+                    public function fSuppressed(int $v): void {
+                        /** @psalm-suppress InvalidScope */
+                        $this = $v;
+                        $this->foo();
+                    }
+
+                    public function gSuppressed(array $arr, int $v): void {
+                        foreach ($arr as $_) {
+                            /** @psalm-suppress InvalidScope */
+                            $this = $v;
+                            $this->foo();
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // $this is reassigned only if the issue is suppressed, in a loop as outside it
+        self::assertSame(
+            [
+                'InvalidScope:8',
+                'UnanalyzedCode:9',
+                'InvalidScope:14',
+                'UnanalyzedCode:15',
+                'InvalidScope:20',
+                'InvalidScope:26',
+                'UndefinedMethod:32',
+                'InvalidScope:33',
+                'UndefinedMethod:38',
+                'InvalidScope:39',
+                'InvalidMethodCall:46',
+                'InvalidMethodCall:53',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3093,6 +3182,72 @@ final class MethodCallTest extends TestCase
                         if ($h?->box?->get()->get() !== null) {
                             /** @psalm-check-type-exact $h = Holder */;
                             $h->box->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallTakingTheOffsetOfItsReceiverNarrowsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function ok(string $_key): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @param array<string, Box|null> $boxes */
+                    function f(array $boxes, string $key): void {
+                        if ($boxes[$key]?->ok($key)) {
+                            $boxes[$key]->ok("a");
+                        }
+
+                        if ($boxes[$key]?->get()->ok($key)) {
+                            $boxes[$key]->ok("a");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedStringArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'truthyNullsafeChainNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?Box $next = null;
+                        /** @var array<string, bool> */
+                        public array $flags = [];
+                        public function get(): self { return $this; }
+                        public function ok(): bool { return (bool) rand(0, 1); }
+                    }
+
+                    function severalNullsafeLinks(?Box $box): void {
+                        if ($box?->next?->next?->ok()) {
+                            /** @psalm-check-type-exact $box = Box */;
+                            $box->next->next->ok();
+                        } else {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        }
+                    }
+
+                    function plainLinksAfter(?Box $box): void {
+                        if (!$box?->get()->get()->ok()) {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $box = Box */;
+                    }
+
+                    function offsetAfter(?Box $box): void {
+                        if ($box?->get()->flags["a"]) {
+                            /** @psalm-check-type-exact $box = Box */;
+                        }
+                    }
+
+                    function assigned(?Box $box): void {
+                        if ($found = $box?->next?->get()) {
+                            $found->ok();
+                        } else {
+                            /** @psalm-check-type-exact $found = null */;
                         }
                     }',
                 'assertions' => [],
@@ -8906,6 +9061,95 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeCallWithAnArgumentAssigningTheOffsetOfTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function ok(int $_i): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @param array<int, Box|null> $boxes */
+                    function f(array $boxes, int $i): void {
+                        if (isset($boxes[$i], $boxes[$i + 1])) {
+                            return;
+                        }
+                        if ($boxes[$i]?->ok($i++)) {
+                            $boxes[$i]->ok(1);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallComparedToAConstantOfACallWritingTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public const OFF = false;
+                        public function isOn(): bool { return (bool) rand(0, 1); }
+                    }
+
+                    /** @return Box::class */
+                    function clear(?Box &$box): string {
+                        $box = rand(0, 1) ? new Box() : null;
+
+                        return Box::class;
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->isOn() === clear($box)::OFF) {
+                            $box->isOn();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallThatIsNeverTheBoolConstantItIsComparedTo' => [
+                'code' => '<?php
+                    final class Box {
+                        public const ON = true;
+                        public function count(): int { return 1; }
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->count() === Box::ON) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCallThatIsNeverTheBoolLiteralItIsComparedTo' => [
+                'code' => '<?php
+                    final class Box {
+                        public function count(): int { return 1; }
+                    }
+
+                    function f(?Box $box): void {
+                        if ($box?->count() === true) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'truthyNullsafeChainWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function ok(?self $_box): bool { return (bool) rand(0, 1); }
+                    }
+
+                    function f(?Box $box, ?Box $other): void {
+                        if ($box?->get()->ok($box = $other)) {
+                            $box->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeChainWithTwoHopsAndAnInnerArgumentWritingTheRootByReferenceDoesNotNarrowIt' => [
                 'code' => '<?php
                     final class Box {
@@ -9950,6 +10194,26 @@ final class MethodCallTest extends TestCase
                      */
                     function f(?B $b, mixed $value): void {
                         $b?->id($value)->c();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainIdenticalToAPossiblyNullValueOfATemplateDoesNotNarrowTheReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $size = null;
+                        public function get(): self { return $this; }
+                    }
+
+                    /**
+                     * @template T of array<string, int|null>
+                     * @param value-of<T> $size
+                     */
+                    function f(?Box $box, mixed $size): void {
+                        if ($box?->size === $size) {
+                            $box->get();
+                        }
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],

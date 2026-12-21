@@ -140,6 +140,7 @@ final class UnsuppressibleIssuesTest extends TestCase
                 'assertions' => [],
                 // the suppression of the user can't be used
                 'ignored_issues' => ['UnusedPsalmSuppress'],
+                'php_version' => '8.0',
             ],
         ];
     }

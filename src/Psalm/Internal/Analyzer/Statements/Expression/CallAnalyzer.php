@@ -38,7 +38,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
-use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
@@ -431,17 +430,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
-
-            if ($arg->name !== null) {
-                foreach ($function_storage->params as $named_param) {
-                    if ($named_param->name === $arg->name->name) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($function_storage->params, $arg, $offset);
             $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
 
             if ($mutations === null) {
@@ -1070,17 +1059,10 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param_offsets[$argument_offset] = $argument_offset;
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_params, $arg, $argument_offset);
 
-            if ($arg->name !== null) {
-                unset($param_offsets[$argument_offset]);
-
-                foreach ($method_params as $offset => $method_param) {
-                    if ($method_param->name === $arg->name->name) {
-                        $param_offsets[$argument_offset] = $offset;
-                        break;
-                    }
-                }
+            if ($param_offset !== null) {
+                $param_offsets[$argument_offset] = $param_offset;
             }
         }
 
@@ -1089,11 +1071,10 @@ abstract class CallAnalyzer
 
         foreach ($param_offsets as $argument_offset => $i) {
             $arg = $args[$argument_offset];
-            $param = $method_params[$i] ?? null;
+            $param = $method_params[$i];
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if ($argument_counts[$i] > 1
-                || $param === null
                 || $param->type === null
                 || $param->by_ref
                 || $param->is_variadic
@@ -1109,19 +1090,8 @@ abstract class CallAnalyzer
             $declared_types = [$param->type];
 
             foreach ($declared_params as [$other_class_storage, $other_params]) {
-                $other_param = $other_params[$i] ?? null;
-
                 // the other declaration may name its parameters in another order
-                if ($arg->name !== null) {
-                    $other_param = null;
-
-                    foreach ($other_params as $candidate_param) {
-                        if ($candidate_param->name === $arg->name->name) {
-                            $other_param = $candidate_param;
-                            break;
-                        }
-                    }
-                }
+                $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
                     || $other_param->by_ref
@@ -1163,8 +1133,7 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
-        // only existing offsets were replaced
-        return array_values($method_params);
+        return $method_params;
     }
 
     /**
@@ -1667,10 +1636,10 @@ abstract class CallAnalyzer
 
             $has_named_arg = true;
 
-            foreach ($storage->params as $param_offset => $param) {
-                if ($param->name === $arg->name->name) {
-                    $arg_offsets[$param_offset] ??= $arg_offset;
-                }
+            $param_offset = $storage->getParamOffset($arg->name->name);
+
+            if ($param_offset !== null) {
+                $arg_offsets[$param_offset] ??= $arg_offset;
             }
         }
 
@@ -1923,8 +1892,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $union = new Union([$atomic_type]);
-            (new TraitSelfResolver($self_class))->traverse($union);
+            $union = (new Union([$atomic_type]))->replaceClassLike('self', $self_class);
 
             foreach ($union->getAtomicTypes() as $resolved_atomic_type) {
                 $rules[] = $rule->setAtomicType($resolved_atomic_type);
@@ -2034,8 +2002,6 @@ abstract class CallAnalyzer
             return $return_type_candidate;
         }
 
-        $file_manipulations = [];
-
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
@@ -2051,17 +2017,13 @@ abstract class CallAnalyzer
                 $context,
                 $statements_analyzer,
                 $codebase,
-                $file_manipulations,
+                [],
                 $return_type_candidate,
             );
 
             $event_dispatcher->dispatchAfterMethodCallAnalysis($event);
-            $file_manipulations = $event->getFileReplacements();
+            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
             $return_type_candidate = $event->getReturnTypeCandidate();
-        }
-
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
         }
 
         return $return_type_candidate;
@@ -2687,8 +2649,7 @@ abstract class CallAnalyzer
                                         $atomic_type,
                                         AssertionFinder::getComparand(
                                             $atomic_type,
-                                            '*' . (int) $expr->getAttribute('startFilePos')
-                                                . ':' . (int) $expr->getAttribute('endFilePos')
+                                            ExpressionIdentifier::getPositionId($expr)
                                                 . ':' . $assertion_type_atomic->param_name,
                                         ),
                                     );

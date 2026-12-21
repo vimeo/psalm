@@ -357,6 +357,20 @@ final class ListTest extends TestCase
                     '$e_items===' => 'list<int|string>',
                 ],
             ],
+            'foreachKeyedDestructuringWithAKeyEvaluatedCodeMayChange' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}> $rows */
+                    $rows = [];
+                    $k = "a";
+                    $x_items = [];
+                    foreach ($rows as [$k => $x]) {
+                        $x_items[] = $x;
+                        eval("\$k = \"b\";");
+                    }',
+                'assertions' => [
+                    '$x_items===' => 'list<int|string>',
+                ],
+            ],
             'destructuringWithAVariableKeyInAConditionLeavesOutTheNullOfANullValue' => [
                 'code' => '<?php
                     /** @return array{x: int}|null */

@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -1108,6 +1109,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $traverser->addVisitor($short_closure_visitor);
             $traverser->traverse($stmt->getStmts());
 
+            $param_var_ids = [];
+
+            foreach ($stmt->params as $param) {
+                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                    $param_var_ids['$' . $param->var->name] = true;
+                }
+            }
+
             foreach ($short_closure_visitor->getUsedVariables() as $use_var_id => $_) {
                 if ($context->hasVariable($use_var_id)) {
                     $use_context->vars_in_scope[$use_var_id] = self::getCapturedType(
@@ -1115,14 +1124,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     );
 
                     // what is known of a readonly property holds in the closure; a deeper path goes through a
-                    // value that may change
+                    // value that may change. The offsets of an array hold too, the closure has its own copy. A
+                    // parameter hides the variable of the same name.
                     foreach ($context->vars_in_scope as $var_id => $type) {
-                        if (str_starts_with($var_id, $use_var_id . '->')
-                            && self::isReadonlyPropertyOf(
-                                $statements_analyzer->codebase,
-                                $context->vars_in_scope[$use_var_id],
-                                substr($var_id, strlen($use_var_id) + 2),
-                            )
+                        if (!isset($param_var_ids[$use_var_id])
+                            && ((str_starts_with($var_id, $use_var_id . '->')
+                                    && self::isReadonlyPropertyOf(
+                                        $statements_analyzer->codebase,
+                                        $context->vars_in_scope[$use_var_id],
+                                        substr($var_id, strlen($use_var_id) + 2),
+                                    ))
+                                || (str_starts_with($var_id, $use_var_id . '[')
+                                    && self::isOffsetOfArray($context, $use_var_id, $var_id, $param_var_ids)))
                         ) {
                             $use_context->vars_in_scope[$var_id] = self::getCapturedType($type);
                             $use_context->vars_possibly_in_scope[$var_id] = true;
@@ -1240,11 +1253,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
 
         if ($analysed_closures !== null && !$context->collect_initializations) {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverse($closure_type);
-
             // the names of type variables only mean something in the analysis that made them
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isIn($closure_type)) {
                 $analysed_closures->types[$closure_analyzer->getClosureId()] = $closure_type;
             }
         }
@@ -1299,6 +1309,50 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             if ($property_storage === null
                 || !$property_storage->readonly
                 || $property_storage->allow_private_mutation
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the path only goes through arrays the closure copies, with keys that are literals or variables no
+     * parameter hides
+     *
+     * @param array<string, true> $param_var_ids
+     * @psalm-capabilities read-props
+     */
+    private static function isOffsetOfArray(
+        Context $context,
+        string $array_var_id,
+        string $var_id,
+        array $param_var_ids,
+    ): bool {
+        // read when the closure is called
+        if (VariableFetchAnalyzer::isSuperGlobal($array_var_id)) {
+            return false;
+        }
+
+        while ($array_var_id !== $var_id) {
+            if (!isset($context->vars_in_scope[$array_var_id])
+                || !$context->vars_in_scope[$array_var_id]->isArray()
+                || !preg_match(
+                    '/^\[(\'(?:[^\'\\\\]|\\\\.)*\'|-?\d+|\$\w+)\]/s',
+                    substr($var_id, strlen($array_var_id)),
+                    $matches,
+                )
+                || isset($param_var_ids[$matches[1]])
+            ) {
+                return false;
+            }
+
+            $array_var_id .= $matches[0];
+
+            // the copy of an array shares the items bound by reference
+            if (isset($context->references_in_scope[$array_var_id])
+                || ($context->referenced_counts[$array_var_id] ?? 0) !== 0
             ) {
                 return false;
             }
