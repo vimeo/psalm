@@ -7616,6 +7616,67 @@ final class ClassTemplateTest extends TestCase
                         $t->one(new IntValidator());
                     }',
             ],
+            'templateFitsAnInvariantParamHoldingTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    final class ChildBox extends Box {}
+
+                    /**
+                     * @template T
+                     * @param ChildBox<T|null> $box
+                     * @return Box<null|T>
+                     */
+                    function same(ChildBox $box): Box { return $box; }
+
+                    /**
+                     * @template T of object
+                     * @param Box<T> $box
+                     * @return Box<covariant object>
+                     */
+                    function read(Box $box): Box { return $box; }
+
+                    /**
+                     * @template T of object
+                     * @param T $value
+                     * @return Box<object>
+                     */
+                    function wrap(object $value): Box { return new Box($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ownTemplateOfAnObjectWithoutTypeArgumentsIsUnknown' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @template T of object
+                     * @extends Box<T>
+                     */
+                    final class ObjectBox extends Box {}
+
+                    /** @param Box<object> $box */
+                    function take(Box $box): void {}
+
+                    function f(mixed $box): void {
+                        if ($box instanceof ObjectBox) {
+                            take($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
@@ -8765,6 +8826,142 @@ final class ClassTemplateTest extends TestCase
                         $t->one(new StringValidator());
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateDoesNotFitAnInvariantParamHoldingItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $values */
+                        public function __construct(public array $values) {}
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @param Collection<T> $c
+                     * @return Collection<Foo>
+                     */
+                    function widen(Collection $c): Collection {
+                        return $c;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
+                'error_levels' => ['InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'templateWithoutABoundDoesNotFitAnInvariantMixedParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {}
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $c
+                     * @return Collection<mixed>
+                     */
+                    function widen(Collection $c): Collection {
+                        return $c;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'templateDoesNotFitAnInvariantParamHoldingAUnionWithIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {}
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $c
+                     * @return Collection<T|null>
+                     */
+                    function widen(Collection $c): Collection {
+                        return $c;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'typeDoesNotFitAnInvariantParamHoldingAUnionWithATemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {}
+
+                    /**
+                     * @template T
+                     * @param Collection<int> $c
+                     * @param T $value
+                     * @return Collection<T|int>
+                     */
+                    function widen(Collection $c, $value): Collection {
+                        return $c;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'templateDoesNotFitAnInvariantParamHoldingTheTemplateItIsBoundedBy' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {}
+
+                    /**
+                     * @template T of object
+                     * @template U of T
+                     * @param Collection<U> $c
+                     * @param T $value
+                     * @return Collection<T>
+                     */
+                    function widen(Collection $c, object $value): Collection {
+                        return $c;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'templateDoesNotFitAnInvariantArgumentHoldingItsBound' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Repository {
+                        /** @param T $entity */
+                        public function add($entity): void;
+                    }
+
+                    /** @param Repository<Foo> $r */
+                    function addFoo(Repository $r): void {
+                        $r->add(new Foo());
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @param Repository<T> $r
+                     */
+                    function pass(Repository $r): void {
+                        addFoo($r);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32',
+            ],
+            'classTemplateDoesNotFitAnInvariantPropertyHoldingItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    final class ChildBox extends Box {}
+
+                    /** @template T of object */
+                    final class Holder {
+                        /** @var Box<object> */
+                        public Box $box;
+
+                        /** @param ChildBox<T> $box */
+                        public function __construct(ChildBox $box) {
+                            $this->box = $box;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:42',
             ],
             'restrictTemplateInputWithTClassBadInput' => [
                 'code' => '<?php
