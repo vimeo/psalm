@@ -2583,12 +2583,14 @@ abstract class CallAnalyzer
                     $assertion_type_atomic = $assertion_rule->getAtomicType();
 
                     if ($assertion_type_atomic) {
-                        $assertion_type = TemplateInferredTypeReplacer::replace(
-                            new Union([$assertion_type_atomic]),
-                            $template_result,
+                        $assertion_type = TypeVariableResolver::resolveAsserted(
+                            TemplateInferredTypeReplacer::replace(
+                                new Union([$assertion_type_atomic]),
+                                $template_result,
+                                $codebase,
+                            ),
                             $codebase,
                         );
-                        $assertion_type = TypeVariableResolver::resolveAsserted($assertion_type, $codebase);
 
                         if ($assertion_type === null) {
                             $orred_rules = [];
@@ -2645,26 +2647,12 @@ abstract class CallAnalyzer
                                     continue;
                                 }
 
-                                if ($assertion_type_atomic instanceof TTemplateParam
-                                    && ($assertion_rule instanceof IsIdentical
-                                        || $assertion_rule instanceof IsNotIdentical
-                                        || $assertion_rule instanceof IsLooselyEqual
-                                        || $assertion_rule instanceof IsNotLooselyEqual)
-                                ) {
-                                    // =T and !=T compare with one value of the type T stands for, not with all of them
-                                    $assertion_rule = new ($assertion_rule::class)(
-                                        $atomic_type,
-                                        AssertionFinder::getComparand(
-                                            $atomic_type,
-                                            ExpressionIdentifier::getPositionId($expr)
-                                                . ':' . $assertion_type_atomic->param_name,
-                                        ),
-                                    );
-                                } else {
-                                    $assertion_rule = $assertion_rule->setAtomicType($atomic_type);
-                                }
-
-                                $orred_rules[] = $assertion_rule;
+                                $orred_rules[] = self::getRuleOfType(
+                                    $assertion_rule,
+                                    $assertion_type_atomic,
+                                    $atomic_type,
+                                    $expr,
+                                );
                             }
                         } elseif ($assertion_rule instanceof IsType) {
                             self::reportImpossibleAssertion(
@@ -2846,6 +2834,34 @@ abstract class CallAnalyzer
             $context->vars_in_scope = $op_vars_in_scope;
             $context->references_in_scope = $op_references_in_scope;
         }
+    }
+
+    /**
+     * The rule of an assertion for the type its written type stands for
+     */
+    private static function getRuleOfType(
+        Assertion $rule,
+        Atomic $written_type,
+        Atomic $type,
+        PhpParser\NodeAbstract $expr,
+    ): Assertion {
+        if ($written_type instanceof TTemplateParam
+            && ($rule instanceof IsIdentical
+                || $rule instanceof IsNotIdentical
+                || $rule instanceof IsLooselyEqual
+                || $rule instanceof IsNotLooselyEqual)
+        ) {
+            // =T and !=T compare with one value of the type T stands for, not with all of them
+            return new ($rule::class)(
+                $type,
+                AssertionFinder::getComparand(
+                    $type,
+                    ExpressionIdentifier::getPositionId($expr) . ':' . $written_type->param_name,
+                ),
+            );
+        }
+
+        return $rule->setAtomicType($type);
     }
 
     /**
