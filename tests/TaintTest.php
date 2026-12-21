@@ -21200,6 +21200,35 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.3',
             ],
+            'callableAfterTheVariadicPositionOfTheImplementationIsCalledByIt' => [
+                'code' => '<?php
+                    interface Events {
+                        /**
+                         * @param callable(string): void $first
+                         * @param callable(string): void $second
+                         */
+                        public function dispatch(string $payload, callable $first, callable $second): void;
+                    }
+
+                    final class AllEvents implements Events {
+                        /**
+                         * @param callable(string): void ...$listeners
+                         * @psalm-flow ($payload) -> $listeners()
+                         */
+                        public function dispatch(string $payload, callable ...$listeners): void {}
+                    }
+
+                    function listen(Events $events): void {
+                        $events->dispatch(
+                            (string) $_GET["bad"],
+                            function (string $payload): void {},
+                            function (string $payload): void {
+                                echo $payload;
+                            },
+                        );
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'callablePassedThroughTheInterfaceIsCalledByTheImplementation' => [
                 'code' => '<?php
                     interface Each {

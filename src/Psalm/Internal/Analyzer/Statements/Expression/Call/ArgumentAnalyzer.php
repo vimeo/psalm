@@ -4046,8 +4046,20 @@ final class ArgumentAnalyzer
             $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
             $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
 
-            if (!isset($dependent_storage->params[$param_offset]) || isset($done[$cased_body_method_id])) {
+            if (isset($done[$cased_body_method_id])) {
                 continue;
+            }
+
+            // a variadic parameter of the override takes the callables given at its position and after it, and its
+            // flows and body call them all as the parameter
+            $dependent_param_offset = $param_offset;
+
+            if (!isset($dependent_storage->params[$param_offset])) {
+                $dependent_param_offset = count($dependent_storage->params) - 1;
+
+                if ($dependent_param_offset < 0 || !$dependent_storage->params[$dependent_param_offset]->is_variadic) {
+                    continue;
+                }
             }
 
             $done[$cased_body_method_id] = true;
@@ -4056,7 +4068,7 @@ final class ArgumentAnalyzer
                 $statements_analyzer,
                 $taint_flow_graph,
                 $cased_body_method_id,
-                $param_offset,
+                $dependent_param_offset,
                 $dependent_storage,
                 // each call enters an override specialized by call with its own specialization (see getDispatchNodes())
                 $dependent_storage->specialize_call && $dependent_storage->location ? $call_location : null,
