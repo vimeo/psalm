@@ -965,7 +965,6 @@ final class PreloaderList {
         \Psalm\Internal\MethodIdentifier::class,
         \Psalm\Internal\Perf\Collector::class,
         \Psalm\Internal\Perf\DumpWriter::class,
-        \Psalm\Internal\PhpTraverser\CustomTraverser::class,
         \Psalm\Internal\PhpVisitor\AssignmentMapVisitor::class,
         \Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor::class,
         \Psalm\Internal\PhpVisitor\CloningVisitor::class,

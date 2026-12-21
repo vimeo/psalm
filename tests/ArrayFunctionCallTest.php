@@ -5233,6 +5233,47 @@ final class ArrayFunctionCallTest extends TestCase
                         return current($arr);
                     }',
             ],
+            'currentOfAUnionWithATemplateKeepsEveryValueType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function foo(array $a): void {
+                        $b = current($a);
+                        $c = next($a);
+                        /** @psalm-check-type-exact $b = false|int|string */
+                        /** @psalm-check-type-exact $c = false|int|string */
+                    }',
+            ],
+            'resetOfANullableArrayIsAValueOfTheArray' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|null $a */
+                    function foo(?array $a): void {
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $b = reset($a);
+                        /** @psalm-check-type-exact $b = int */
+                    }',
+            ],
+            'currentOfAnArrayOrAnObjectIsMixed' => [
+                'code' => '<?php
+                    final class Foo { public string $s = ""; }
+
+                    /**
+                     * @template T of Foo
+                     * @param list<int>|Foo $a
+                     * @param list<int>|T $b
+                     */
+                    function foo(array|Foo $a, array|Foo $b): void {
+                        $c = current($a);
+                        $d = current($b);
+                        /** @psalm-check-type-exact $c = mixed */
+                        /** @psalm-check-type-exact $d = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'reset' => [
                 'code' => '<?php
                     $a = ["one" => 1, "two" => 3];

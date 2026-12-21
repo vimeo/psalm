@@ -1328,13 +1328,7 @@ final class NewAnalyzer extends CallAnalyzer
             $param_offset = $argument_offset;
 
             if ($arg->name !== null) {
-                $param_offset = null;
-
-                foreach ($method_storage->params as $offset => $param) {
-                    if ($param->name === $arg->name->name) {
-                        $param_offset = $offset;
-                    }
-                }
+                $param_offset = $method_storage->getParamOffset($arg->name->name);
             }
 
             // the arguments a variadic parameter takes flow as it does
