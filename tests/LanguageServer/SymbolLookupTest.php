@@ -399,6 +399,84 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame(25, $function_symbol_location->getColumn());
     }
 
+    public function testEveryKindOfClassLikeAndItsMembersAreFound(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                interface I {}
+                trait T {}
+                enum E: string {
+                    case One = "one";
+                }
+                enum Pure {
+                    case One;
+                }
+                abstract class A {
+                    const C = Other::D . "x";
+                    /** @var int */
+                    public $p = 0;
+                }
+                class_alias(A::class, "B\Old");
+                class Other { const D = "d"; }
+                const NAMESPACED = 5;',
+        );
+
+        // the file is not analyzed: its constants have no type yet
+        $this->codebase->scanFiles();
+
+        $range = new Range(new Position(1, 1), new Position(1, 1));
+
+        foreach ([
+            'B\I' => ['interface B\I', 'B\I', 4],
+            'B\T' => ['trait B\T', 'B\T', 5],
+            'B\E' => ['enum B\E', 'B\E', 6],
+            'B\E::One' => ["case One = 'one';", 'B\E::One', 7],
+            'B\Pure::One' => ['case One;', 'B\Pure::One', 10],
+            'B\A' => ['abstract class B\A', 'B\A', 12],
+            'B\A::C' => ['public const C', 'B\A::C', 13],
+            'B\Old' => ['abstract class B\A', 'B\A', 12],
+            'B\Old::C' => ['public const C', 'B\Old::C', 13],
+            'B\Old::$p' => ['public int $p', 'B\Old::$p', 15],
+            'B\NAMESPACED' => ['const B\NAMESPACED 5', 'B\NAMESPACED', null],
+        ] as $symbol => [$code, $title, $line]) {
+            $reference = new Reference('somefile.php', $symbol, $range);
+
+            $information = $this->codebase->getMarkupContentForSymbolByReference($reference);
+            $this->assertNotNull($information, $symbol);
+            $this->assertSame($code, $information->code);
+            $this->assertSame($title, $information->title);
+            $this->assertSame(
+                $line,
+                $this->codebase->getSymbolLocationByReference($reference)?->getLineNumber(),
+                $symbol,
+            );
+        }
+
+        foreach (['B\A::NOPE', 'B\Nope::NOPE', 'B\A::$nope', 'B\Nope::$nope'] as $symbol) {
+            $reference = new Reference('somefile.php', $symbol, $range);
+            $this->assertNull($this->codebase->getMarkupContentForSymbolByReference($reference), $symbol);
+            $this->assertNull($this->codebase->getSymbolLocationByReference($reference), $symbol);
+        }
+    }
+
+    public function testSignatureOfABuiltinFunctionHasItsName(): void
+    {
+        $this->addFile('somefile.php', '<?php');
+        $this->codebase->scanFiles();
+
+        foreach ([null, 'somefile.php'] as $file_path) {
+            $this->assertSame(
+                'ctype_digit(int|string $text)',
+                $this->codebase->getSignatureInformation('ctype_digit', $file_path)?->label,
+            );
+            $this->assertNull($this->codebase->getSignatureInformation('not_a_function', $file_path));
+        }
+    }
+
     public function testSymbolLookupOfBuiltinFunctionInUnanalyzedFile(): void
     {
         $this->addFile(

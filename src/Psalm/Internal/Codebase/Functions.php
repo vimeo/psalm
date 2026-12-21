@@ -180,13 +180,15 @@ final class Functions
      *
      * @param non-empty-lowercase-string $function_id
      */
-    public function getStorageForSymbolLookup(string $function_id, string $file_path): FunctionStorage
+    public function getStorageForSymbolLookup(string $function_id, ?string $file_path): FunctionStorage
     {
         try {
             return $this->getStorage(null, $function_id, $file_path, $file_path);
         } catch (UnexpectedValueException $e) {
             // a function declared for the file whose storage is missing is broken, not just unregistered
-            if (isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])) {
+            if ($file_path !== null
+                && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])
+            ) {
                 throw $e;
             }
 

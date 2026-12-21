@@ -168,6 +168,21 @@ final class TypeParser
         . '(?:\\\\[\-0-9a-zA-Z_\x7f-\xff]+)*)$@';
 
     /**
+     * Parses the id of a type, as the type map of a file has it, to look up the members of its values: a template
+     * (`T:App\Repository as App\Model`) is read as its bound and an enum case (`enum(App\Suit::Hearts)`) as its enum
+     *
+     * @throws TypeParseTreeException
+     */
+    public static function parseTypeId(string $type_id): Union
+    {
+        return Type::parseString((string) preg_replace(
+            ['/[^\s,<>(){}|&:]+:[^\s,<>(){}|&]+ as /', '/\benum\(([^():]+)::[^()]+\)/'],
+            ['', '$1'],
+            $type_id,
+        ));
+    }
+
+    /**
      * Parses a string type representation
      *
      * @param  list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
