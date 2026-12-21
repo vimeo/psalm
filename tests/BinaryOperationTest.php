@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
@@ -868,6 +870,42 @@ final class BinaryOperationTest extends TestCase
             ['$a == $b', '$s == $t', '($a == $b) == ($s == $t)', '$a + 1', '($a + 1) * $b', '$s . $t', '$s . $t . $s'],
             $hook::$after,
         );
+    }
+
+    public function testPluginsSeeANegationAfterItsAnalysis(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BooleanNot || $expr instanceof Variable && $expr->name === 'a') {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(bool $a): void {
+                    $x = !$a;
+                    $y = !!$a;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['$a', '!$a', '$a', '!$a', '!!$a'], $hook::$after);
     }
 
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void
@@ -2445,6 +2483,62 @@ final class BinaryOperationTest extends TestCase
                     '$prefixed_lowercase_numeric===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
+            'concatenationOfAUnionKeepsWhatAllItsTypesHave' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|int $lower
+                     * @param "A"|int $upper
+                     * @param numeric-string|int $numeric
+                     * @param "5 "|int $spaced
+                     * @param "a"|false $falsy
+                     * @param lowercase-string $suffix
+                     * @param int<0, max> $digits
+                     */
+                    function f(
+                        int|string $lower,
+                        int|string $upper,
+                        int|string $numeric,
+                        int|string $spaced,
+                        false|string $falsy,
+                        string $suffix,
+                        int $digits,
+                    ): void {
+                        $lower_concatenated = $lower . $suffix;
+                        /** @psalm-check-type-exact $lower_concatenated = non-empty-lowercase-string */
+                        $upper_concatenated = $upper . $suffix;
+                        /** @psalm-check-type-exact $upper_concatenated = non-empty-string */
+                        $numeric_concatenated = $numeric . $digits;
+                        /** @psalm-check-type-exact $numeric_concatenated = non-falsy-string&numeric-string */
+                        $spaced_concatenated = $spaced . $digits;
+                        /** @psalm-check-type-exact $spaced_concatenated = lowercase-string&non-falsy-string */
+                        $falsy_concatenated = $falsy . $suffix;
+                        /** @psalm-check-type-exact $falsy_concatenated = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatenationWithAVariableATryMayLeaveUndefinedIsNotNonFalsy' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(string $suffix): void {
+                        try {
+                            mayThrow();
+                            $prefix = "a";
+                        } catch (Exception $_) {
+                        }
+
+                        $concatenated = $prefix . $suffix;
+                        /** @psalm-check-type-exact $concatenated = non-empty-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'interpolationAndConcatenationGiveTheSameType' => [
                 'code' => '<?php
                     /**
@@ -3013,6 +3107,140 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'true',
                     '$quiet===' => 'false',
                 ],
+            ],
+            'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const CURRENT = 3;
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 2;
+                        public const IS_QUIET = Levels::CURRENT <= 2;
+                        public const IS_A = Levels::NAME === "a";
+                        public const CHAINED = self::IS_VERBOSE === true;
+                    }
+
+                    final class Late {
+                        public const IS_HIGH = Behind::LEVEL >= 10;
+                    }
+
+                    final class Behind {
+                        public const LEVEL = 10;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $quiet = Settings::IS_QUIET;
+                    $is_a = Settings::IS_A;
+                    $chained = Settings::CHAINED;
+                    $high = Late::IS_HIGH;',
+                'assertions' => [
+                    '$verbose===' => 'true',
+                    '$quiet===' => 'false',
+                    '$is_a===' => 'true',
+                    '$chained===' => 'true',
+                    '$high===' => 'true',
+                ],
+            ],
+            'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    abstract class Levels {
+                        public const CURRENT = PHP_INT_SIZE;
+                        public const LIMIT = 4;
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 6;
+                        public const IS_BIG = Levels::LIMIT > 2;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $big = Settings::IS_BIG;',
+                'assertions' => [
+                    '$verbose===' => 'bool',
+                    '$big===' => 'true',
+                ],
+            ],
+            'comparisonOfAConstantOfSeveralValuesIsABool' => [
+                'code' => '<?php
+                    final class Sizes {
+                        public const SIZE = PHP_INT_SIZE;
+                        public const IS_64 = PHP_INT_SIZE === 8;
+                        public const SAME = self::SIZE === 8;
+                        public const WIN = PHP_OS_FAMILY === "Windows";
+                        public const LABEL = "x" . PHP_INT_SIZE;
+                    }
+
+                    final class Other {
+                        public const VIA = Sizes::SIZE === 8;
+                    }
+
+                    $is_64 = Sizes::IS_64;
+                    $same = Sizes::SAME;
+                    $win = Sizes::WIN;
+                    $via = Other::VIA;
+                    $label = Sizes::LABEL;',
+                'assertions' => [
+                    '$is_64===' => 'bool',
+                    '$same===' => 'bool',
+                    '$win===' => 'bool',
+                    '$via===' => 'bool',
+                    '$label===' => "'x4'|'x8'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionOfAComparisonOfAConstantOfSeveralValuesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Sizes {
+                        public const IS_64 = PHP_INT_SIZE === 8;
+                    }
+
+                    function bits(): int {
+                        if (Sizes::IS_64) {
+                            return 64;
+                        }
+
+                        return 32;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfAStringConstantOfAnotherClassBeforePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'true',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'comparisonOfAStringConstantOfAnotherClassSincePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'false',
+                ],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
             ],
             'comparisonOfAValueThatIsNotAlwaysTheLiteralIsABool' => [
                 'code' => '<?php

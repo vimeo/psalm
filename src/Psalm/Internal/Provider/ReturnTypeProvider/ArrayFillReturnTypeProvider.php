@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -13,6 +14,8 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
+
+use function array_any;
 
 use const PHP_INT_MAX;
 
@@ -35,10 +38,14 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
      * @psalm-capabilities read-props
      */
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give several
+        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer) {
             return Type::getMixed();
         }

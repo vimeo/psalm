@@ -1883,6 +1883,33 @@ final class FunctionCallTest extends TestCase
                     '$knownRange===' => '5',
                 ],
             ],
+            'filterVarWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(int $min): void {
+                        $int = filter_var("3", FILTER_VALIDATE_INT, ["options" => ["min_range" => $min, "max_range" => 10]]);
+                        /** @psalm-check-type-exact $int = false|int<min, 10> */
+                    }',
+            ],
+            'filterVarFloatWithANonLiteralBound' => [
+                'code' => '<?php
+                    function f(float $max): void {
+                        $float = filter_var(3.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $max]]);
+                        /** @psalm-check-type-exact $float = false|float */
+                    }',
+            ],
+            'filterVarWithANonLiteralBoundKeepsTheOtherOne' => [
+                'code' => '<?php
+                    function f(string $raw, int $bound): void {
+                        $min = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        $default = filter_var($raw, FILTER_VALIDATE_INT, ["options" => ["default" => 1, "min_range" => 1, "max_range" => $bound]]);
+                        $out = filter_var("20", FILTER_VALIDATE_INT, ["options" => ["min_range" => $bound, "max_range" => 10]]);
+                        $float_out = filter_var(0.5, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1, "max_range" => $bound]]);
+                        /** @psalm-check-type-exact $min = false|int<1, max> */
+                        /** @psalm-check-type-exact $default = int<1, max> */
+                        /** @psalm-check-type-exact $out = false */
+                        /** @psalm-check-type-exact $float_out = false */
+                    }',
+            ],
             'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
                 'code' => '<?php
                     $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
@@ -2915,6 +2942,240 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [
                     '$b===' => '1|2',
                 ],
+            ],
+            'extractInIfDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string>|null $vars */
+                    function inIf(?array $vars): string {
+                        if (is_array($vars)) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInElseDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inElse(bool $flag, array $vars): string {
+                        if ($flag) {
+                            echo 1;
+                        } else {
+                            extract($vars);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInElseIfDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inElseIf(int $flag, array $vars): string {
+                        if ($flag === 1) {
+                            echo 1;
+                        } elseif ($flag === 2) {
+                            extract($vars);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInForeachDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inForeach(array $vars): string {
+                        foreach ([1, 2] as $_) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInWhileDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inWhile(array $vars): string {
+                        while (rand(0, 1)) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInDoWhileDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inDoWhile(array $vars): string {
+                        do {
+                            extract($vars, EXTR_SKIP);
+                        } while (rand(0, 1));
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInSwitchDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inSwitch(int $flag, array $vars): string {
+                        switch ($flag) {
+                            case 1:
+                                extract($vars);
+                                break;
+                            default:
+                                echo 1;
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInTernaryDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inTernary(bool $flag, array $vars): string {
+                        $flag ? extract($vars) : 0;
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInCatchDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inCatch(array $vars): string {
+                        try {
+                            echo rand(0, 1);
+                        } catch (Exception $e) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInTryDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inTry(array $vars): string {
+                        try {
+                            extract($vars, EXTR_SKIP);
+                        } catch (Exception $e) {
+                            echo 1;
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInFinallyDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inFinally(array $vars): string {
+                        try {
+                            echo 1;
+                        } finally {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInABranchThatLeavesTheIterationDefinesVariablesAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function afterBreak(array $vars): string {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                extract($vars, EXTR_SKIP);
+                                break;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function afterContinue(array $vars): string {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                extract($vars, EXTR_SKIP);
+                                continue;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function afterSwitchContinue(array $vars, int $flag): string {
+                        foreach ([1, 2] as $_) {
+                            switch ($flag) {
+                                case 1:
+                                    extract($vars, EXTR_SKIP);
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'extractSkipDefinesAVariableOfAPreviousIteration' => [
                 'code' => '<?php
@@ -5653,6 +5914,41 @@ final class FunctionCallTest extends TestCase
                     '$counts===' => 'array<int, int>|false',
                 ],
             ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinReturnsWhatTheOverloadOfEachLengthReturns' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 3} */
+                    function stringAndMaybeMode(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...stringAndMaybeMode());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedListsWithOptionalElementsOfAnOverloadedBuiltinReturnWhatTheOverloadOfEachLengthReturns' => [
+                'code' => '<?php
+                    /** @return list{string} */
+                    function aString(): array {
+                        return ["a"];
+                    }
+
+                    /** @return list{0?: 4} */
+                    function maybeMode(): array {
+                        return [4];
+                    }
+
+                    $counts = count_chars("a", ...maybeMode());
+                    $more_counts = count_chars(...aString(), ...maybeMode());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|string',
+                    '$more_counts===' => 'array<int, int>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
                 'code' => '<?php
                     /** @return array{string, string} */
@@ -5905,6 +6201,18 @@ final class FunctionCallTest extends TestCase
                     '$named===' => 'array{0: non-empty-string, 1: string, x: string}',
                     '$spacedPossessive===' => 'list{non-empty-string, string}',
                 ],
+            ],
+            'pregMatchCreatesTheOffsetOfItsMatchesNamedFirst' => [
+                'code' => '<?php
+                    /** @param array{x?: string} $a */
+                    function f(array $a, string $s): array {
+                        preg_match(matches: $a["m"], pattern: "/a/", subject: $s);
+
+                        return $a["m"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pregMatchOptionalGroupThatCanBeSkipped' => [
                 'code' => '<?php
@@ -8117,6 +8425,20 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'pregReplaceCallbackWithUnmatchedAsNullFlagInAVariable' => [
+                'code' => '<?php
+                    $flags = PREG_UNMATCHED_AS_NULL;
+                    preg_replace_callback(
+                        "#^([a-z]+)$|^([0-9]+)$#",
+                        fn (array $m): string => $m[1] === null ? "1" : "a",
+                        "1234567890",
+                        -1,
+                        $count,
+                        $flags,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'pregReplaceCallbackWithFlagsThatAreNotKnown' => [
                 'code' => '<?php
                     function spread(): void {
@@ -8563,6 +8885,49 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'isAWithAStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-suppress RedundantFunctionCall */
+                    function f(string $name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'isAWithADocblockStringSuppressedInTheDocblock' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param string $name
+                     * @psalm-suppress RedundantFunctionCallGivenDocblockType
+                     */
+                    function f($name): bool {
+                        return is_a($name, Exception::class);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'propertyPassedToAnUnknownCallableKeepsItsDeclaredType' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    function getCallable(): callable {
+                        return "strlen";
+                    }
+
+                    $c = getCallable();
+                    $o = new Box();
+                    $c($o->n);
+                    $w = $o->n;',
+                'assertions' => [
+                    '$w===' => 'int|null',
+                ],
             ],
         ];
     }
@@ -9247,6 +9612,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - '
                     . '@psalm-overload (string $a: int is not a valid overload: Unterminated method '
                     . 'in docblock for pick',
+            ],
+            'psalmOverloadWithAnInvalidParamType' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (list<int, string, bool> $a): int
+                     */
+                    function pick(array $a): int {
+                        return 0;
+                    }',
+                'error_message' => 'is not a valid overload: Too many template parameters for list',
             ],
             'fileTestFunctionOnAnEmptyStringIsAlwaysFalse' => [
                 'code' => '<?php
@@ -10563,6 +10938,27 @@ final class FunctionCallTest extends TestCase
                     $a();',
                 'error_message' => 'PossiblyInvalidFunctionCall',
             ],
+            'possiblyInvalidFunctionCallOnAnInvokableObjectOrInt' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(): void {}
+                    }
+
+                    function f(Invokable|int $f): void {
+                        $f();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedToAnUnknownCallableDoesNotDefineAVariableNamedAfterIt' => [
+                'code' => '<?php
+                    function f(callable $c, stdClass $o): void {
+                        $c($o->foo);
+                        echo $foo;
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
             'assignmentOfVoidOrNeverReturn' => [
                 'code' => '<?php
                     /**
@@ -11607,6 +12003,84 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'extractInABranchThatReturnsDoesNotDefineVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(bool $flag, array $vars): string {
+                        if ($flag) {
+                            extract($vars);
+
+                            return 'extracted';
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'extractInABranchThatContinuesDoesNotDefineVariablesLaterInTheIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars): void {
+                        foreach ([1, 2] as $i) {
+                            if ($i === 1) {
+                                extract($vars);
+                                continue;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
+            'extractInABranchThatBreaksDoesNotDefineVariablesLaterInTheIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars, int $i): void {
+                        while (true) {
+                            if ($i) {
+                                extract($vars);
+                                break;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
+            'extractInASwitchCaseThatContinuesDoesNotDefineVariablesAfterTheSwitch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars, int $i): void {
+                        foreach ([1, 2] as $_) {
+                            switch ($i) {
+                                case 1:
+                                    extract($vars);
+                                    continue 2;
+                                case 2:
+                                    break;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
             'extractVarCheckInvalid' => [
                 'code' => '<?php
                     function takesInt(int $i): void {}
@@ -11907,6 +12381,28 @@ final class FunctionCallTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testParseUrlFollowsTheConfigOfEachAnalysis(): void
+    {
+        foreach ([true, false] as $ignored) {
+            $this->testConfig->ignore_internal_falsable_issues = $ignored;
+            $this->testConfig->ignore_internal_nullable_issues = $ignored;
+            $file_path = self::$src_dir_path . 'somefile' . (int) $ignored . '.php';
+            $this->addFile(
+                $file_path,
+                '<?php
+                    $host = parse_url("https://psalm.dev/r/1", PHP_URL_HOST);
+                    $parts = parse_url("https://psalm.dev/r/1");',
+            );
+
+            $context = new Context();
+            $this->analyzeFile($file_path, $context);
+
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_falsable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_nullable_issues);
+            self::assertSame($ignored, $context->vars_in_scope['$parts']->ignore_falsable_issues);
+        }
     }
 
     public function testTriggerErrorDefault(): void

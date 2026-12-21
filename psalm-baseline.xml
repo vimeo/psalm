@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<files psalm-version="dev-master@d8f4386a53514d98a4523a37a7a0f4cc3ced0309">
+<files psalm-version="dev-master@648eb0dfdbe98247cbb212c7dfa9c110cb40ee41">
   <file src="examples/TemplateChecker.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
@@ -98,7 +98,6 @@
       <code><![CDATA[$e->function_id]]></code>
       <code><![CDATA[$igbinary_version = phpversion('igbinary')]]></code>
       <code><![CDATA[$issue_handler_children]]></code>
-      <code><![CDATA[$parent_issue_type]]></code>
       <code><![CDATA[$phpstorm_meta_files]]></code>
       <code><![CDATA[$this->autoloader]]></code>
       <code><![CDATA[strpos($file_contents, $deprecated_element_xml->localName, $offset)]]></code>
@@ -117,21 +116,8 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config/FileFilter.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[explode('::', $method_id)[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$directory_path]]></code>
-      <code><![CDATA[!$glob_directory_path]]></code>
-      <code><![CDATA[!$glob_file_path]]></code>
       <code><![CDATA[$e->directory]]></code>
-      <code><![CDATA[$e->file]]></code>
-      <code><![CDATA[$e->referencedClass]]></code>
-      <code><![CDATA[$e->referencedConstant]]></code>
-      <code><![CDATA[$e->referencedFunction]]></code>
-      <code><![CDATA[$e->referencedMethod]]></code>
-      <code><![CDATA[$e->referencedProperty]]></code>
-      <code><![CDATA[$e->referencedVariable]]></code>
       <code><![CDATA[glob($parts[0], GLOB_NOSORT)]]></code>
       <code><![CDATA[glob($parts[0], GLOB_ONLYDIR | GLOB_NOSORT)]]></code>
     </RiskyTruthyFalsyComparison>
@@ -157,7 +143,6 @@
   <file src="src/Psalm/Internal/Algebra.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$creating_conditional_id]]></code>
-      <code><![CDATA[$creating_conditional_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Algebra/FormulaGenerator.php">
@@ -175,11 +160,6 @@
       <code><![CDATA[$mini_formula_2[0]]]></code>
       <code><![CDATA[$negated_clause_2]]></code>
     </ImplicitToStringCast>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/AttributesAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$arg->name->name ?? null !== "name"]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
@@ -257,8 +237,6 @@
   <file src="src/Psalm/Internal/Analyzer/FunctionLike/ReturnTypeAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$function->getStmts()]]></code>
-      <code><![CDATA[$class_template_params]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$fq_class_name]]></code>
       <code><![CDATA[$self_fq_class_name]]></code>
@@ -281,7 +259,6 @@
       <code><![CDATA[!$context->calling_method_id]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
-      <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
@@ -311,17 +288,12 @@
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$calling_method_id]]></code>
-      <code><![CDATA[!$context->self]]></code>
-      <code><![CDATA[$appearing_method_class]]></code>
-      <code><![CDATA[$appearing_method_class]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context_self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodComparator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$guide_classlike_storage->template_types]]></code>
-      <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
       <code><![CDATA[$implementer_called_class_storage->template_extended_params]]></code>
@@ -377,13 +349,11 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/IfElse/ElseAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$if_scope->negatable_if_types]]></code>
       <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/IfElse/ElseIfAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
       <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -408,13 +378,8 @@
     </ComplexMethod>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/SwitchAnalyzer.php">
-    <InvalidPropertyAssignmentValue>
-      <code><![CDATA[$context->assigned_var_ids += $switch_scope->new_assigned_var_ids]]></code>
-    </InvalidPropertyAssignmentValue>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$switch_var_id]]></code>
-      <code><![CDATA[$switch_scope->new_assigned_var_ids]]></code>
-      <code><![CDATA[$switch_scope->new_vars_in_scope]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->redefined_vars]]></code>
@@ -428,7 +393,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$nested_or_options]]></code>
-      <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -529,7 +493,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$declaring_property_class]]></code>
       <code><![CDATA[$property_storage->getter_method]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -648,6 +611,7 @@
       <code><![CDATA[verifyType]]></code>
     </ComplexMethod>
     <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$lhs]]></code>
       <code><![CDATA[$method_name]]></code>
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -664,7 +628,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$self_fq_class_name]]></code>
       <code><![CDATA[$static_fq_class_name]]></code>
-      <code><![CDATA[strpos($atomic_type->value, '::')]]></code>
       <code><![CDATA[strpos($input_type_part->value, '::')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -690,7 +653,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
-      <code><![CDATA[$function_params]]></code>
       <code><![CDATA[$function_params]]></code>
       <code><![CDATA[$function_params]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
@@ -727,9 +689,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallAnalyzer.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$parts[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$function_call_info->function_storage?->assertions]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
@@ -739,7 +698,6 @@
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$statements_analyzer->getTemplateTypeMap()]]></code>
-      <code><![CDATA[strpos($var_type_part->value, '::')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallReturnTypeFetcher.php">
@@ -791,12 +749,6 @@
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[$appearing_method_name]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MissingMethodCallHandler.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$intersection_method_id]]></code>
-      <code><![CDATA[$intersection_method_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
@@ -912,8 +864,6 @@
       <code><![CDATA[$stmt->dim->name]]></code>
       <code><![CDATA[$stmt->dim->name]]></code>
       <code><![CDATA[$stmt->dim->name]]></code>
-      <code><![CDATA[$stmt->name]]></code>
-      <code><![CDATA[$stmt->name]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$lhs_var_name]]></code>
@@ -980,7 +930,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$prop_name]]></code>
-      <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -1070,13 +1019,15 @@
       <code><![CDATA[round($mean)]]></code>
       <code><![CDATA[round($mean)]]></code>
     </InvalidOperand>
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$class_name]]></code>
+      <code><![CDATA[$property_name]]></code>
+    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$branch_point]]></code>
-      <code><![CDATA[$new_issues]]></code>
       <code><![CDATA[$ns = $this->getNamespace()]]></code>
       <code><![CDATA[$possible_traced_variable_names]]></code>
       <code><![CDATA[$this->fake_this_class]]></code>
-      <code><![CDATA[$this->vars_to_initialize]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Cache.php">
@@ -1084,19 +1035,12 @@
       <code><![CDATA[$dep]]></code>
     </MixedAssignment>
   </file>
-  <file src="src/Psalm/Internal/Cli/LanguageServer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$options['verbose']]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Cli/Psalm.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$config->error_baseline]]></code>
       <code><![CDATA[!$paths_to_check]]></code>
-      <code><![CDATA[$baseline_file_path]]></code>
       <code><![CDATA[$cache_directory]]></code>
       <code><![CDATA[$find_references_to]]></code>
-      <code><![CDATA[empty($baselineFile)]]></code>
       <code><![CDATA[getenv('PSALM_SHEPHERD')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1230,7 +1174,6 @@
   <file src="src/Psalm/Internal/Codebase/Populator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($fq_classlike_name_lc, '\\')]]></code>
-      <code><![CDATA[$mapped_name]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
@@ -1240,7 +1183,6 @@
   </file>
   <file src="src/Psalm/Internal/Codebase/Properties.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
       <code><![CDATA[$property_name]]></code>
@@ -1304,22 +1246,15 @@
       <code><![CDATA[self::$method_suffixes]]></code>
     </ImpureStaticProperty>
     <RedundantPropertyInitializationCheck>
-      <code><![CDATA[new self('closure-use', null, null, 'closure use')]]></code>
+      <code><![CDATA[new self(self::CLOSURE_USE, null, null, 'closure use')]]></code>
       <code><![CDATA[new self('unknown-origin', null, null, 'unknown origin')]]></code>
-      <code><![CDATA[new self('variable-use', null, null, 'variable use')]]></code>
+      <code><![CDATA[new self(self::VARIABLE_USE, null, null, 'variable use')]]></code>
       <code><![CDATA[self::$forClosureUse]]></code>
       <code><![CDATA[self::$forUnknownOrigin]]></code>
       <code><![CDATA[self::$forVariableUse]]></code>
     </RedundantPropertyInitializationCheck>
   </file>
   <file src="src/Psalm/Internal/Diff/ClassStatementsDiffer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$const->name]]></code>
-      <code><![CDATA[$const->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$a->stmts]]></code>
       <code><![CDATA[$b->stmts]]></code>
@@ -1351,11 +1286,8 @@
       <code><![CDATA[self::$manipulators]]></code>
       <code><![CDATA[self::$manipulators]]></code>
       <code><![CDATA[self::$manipulators]]></code>
-      <code><![CDATA[self::$manipulators]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$manipulator->new_php_return_type]]></code>
-      <code><![CDATA[$last_arg_position]]></code>
       <code><![CDATA[$manipulator->new_php_return_type]]></code>
       <code><![CDATA[$manipulator->new_phpdoc_return_type]]></code>
       <code><![CDATA[$manipulator->return_typehint_colon_start]]></code>
@@ -1377,11 +1309,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$manipulator->new_php_type]]></code>
       <code><![CDATA[$manipulator->new_php_type]]></code>
-      <code><![CDATA[$manipulator->new_phpdoc_type]]></code>
-      <code><![CDATA[$manipulator->typehint_end]]></code>
-      <code><![CDATA[$manipulator->typehint_end]]></code>
-      <code><![CDATA[$manipulator->typehint_start]]></code>
-      <code><![CDATA[$manipulator->typehint_start]]></code>
       <code><![CDATA[$preceding_semicolon_pos]]></code>
       <code><![CDATA[$this->new_phpdoc_type]]></code>
       <code><![CDATA[$this->new_psalm_type]]></code>
@@ -1406,35 +1333,26 @@
       <code><![CDATA[__construct]]></code>
     </PossiblyUnusedMethod>
   </file>
-  <file src="src/Psalm/Internal/LanguageServer/Client/Progress/LegacyProgress.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty($message)]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/LanguageServer/Client/Progress/ProgressInterface.php">
-    <MissingInterfaceImmutableAnnotation>
-      <code><![CDATA[ProgressInterface]]></code>
-    </MissingInterfaceImmutableAnnotation>
+  <file src="src/Psalm/Internal/Fork/Snapshot.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$input]]></code>
+      <code><![CDATA[$output]]></code>
+    </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Internal/LanguageServer/EmitterInterface.php">
     <MissingInterfaceImmutableAnnotation>
       <code><![CDATA[EmitterInterface]]></code>
     </MissingInterfaceImmutableAnnotation>
   </file>
+  <file src="src/Psalm/Internal/LanguageServer/LanguageClient.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$config]]></code>
+    </PossiblyUndefinedIntArrayOffset>
+  </file>
   <file src="src/Psalm/Internal/LanguageServer/LanguageServer.php">
     <MixedAssignment>
       <code><![CDATA[$result]]></code>
     </MixedAssignment>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[empty($additional_info)]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/LanguageServer/Message.php">
-    <ImpureMethodCall>
-      <code><![CDATA[$this->body]]></code>
-    </ImpureMethodCall>
   </file>
   <file src="src/Psalm/Internal/LanguageServer/ProtocolWriter.php">
     <MissingInterfaceImmutableAnnotation>
@@ -1507,11 +1425,6 @@
       <code><![CDATA[$include_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockParser.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty($since_match[4])]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockScanner.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$aliases->namespace]]></code>
@@ -1580,13 +1493,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$path]]></code>
       <code><![CDATA[$explicit_path]]></code>
-      <code><![CDATA[$this->psalm_header]]></code>
-      <code><![CDATA[$this->psalm_tag_end_pos]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/PluginManager/PluginList.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$this->enabled_plugins]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PreloaderList.php">
@@ -1643,21 +1549,15 @@
     <ImpureStaticProperty>
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
-      <code><![CDATA[self::$analyzed_methods]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$deleted_files]]></code>
-      <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_references]]></code>
       <code><![CDATA[self::$file_references]]></code>
-      <code><![CDATA[self::$file_references]]></code>
       <code><![CDATA[self::$files_inheriting_classes]]></code>
       <code><![CDATA[self::$files_inheriting_classes]]></code>
       <code><![CDATA[self::$files_inheriting_classes]]></code>
       <code><![CDATA[self::$files_inheriting_classes]]></code>
-      <code><![CDATA[self::$files_inheriting_classes]]></code>
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
@@ -1665,7 +1565,6 @@
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
-      <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
@@ -1679,8 +1578,6 @@
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
       <code><![CDATA[self::$method_dependencies]]></code>
-      <code><![CDATA[self::$method_dependencies]]></code>
-      <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>
       <code><![CDATA[self::$method_param_uses]]></code>
@@ -1698,8 +1595,6 @@
       <code><![CDATA[self::$mixed_counts]]></code>
       <code><![CDATA[self::$mixed_counts]]></code>
       <code><![CDATA[self::$mixed_counts]]></code>
-      <code><![CDATA[self::$mixed_counts]]></code>
-      <code><![CDATA[self::$references_to_mixed_member_names]]></code>
       <code><![CDATA[self::$references_to_mixed_member_names]]></code>
       <code><![CDATA[self::$references_to_mixed_member_names]]></code>
     </ImpureStaticProperty>
@@ -1708,21 +1603,12 @@
       <code><![CDATA[empty(self::$method_param_uses[$method_id][$offset])]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/FileStorageCacheProvider.php">
-    <InvalidReturnStatement>
-      <code><![CDATA[$this->cache->getItem(strtolower($file_path), hash('xxh128', $file_contents))]]></code>
-    </InvalidReturnStatement>
-    <InvalidReturnType>
-      <code><![CDATA[?FileStorage]]></code>
-    </InvalidReturnType>
-  </file>
   <file src="src/Psalm/Internal/Provider/FileStorageProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$new_storage]]></code>
       <code><![CDATA[self::$new_storage]]></code>
       <code><![CDATA[self::$new_storage]]></code>
       <code><![CDATA[self::$new_storage]]></code>
-      <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
@@ -1817,12 +1703,10 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$callable_extended_var_id]]></code>
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
-      <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
     <ImplicitToStringCast>
-      <code><![CDATA[$array_arg_atomic_type->type_params[1]]]></code>
       <code><![CDATA[$carry_param->type]]></code>
       <code><![CDATA[$item_param->type]]></code>
       <code><![CDATA[$reduce_return_type]]></code>
@@ -1843,17 +1727,20 @@
   </file>
   <file src="src/Psalm/Internal/Provider/StatementsProvider.php">
     <ImpureStaticProperty>
-      <code><![CDATA[self::$parser]]></code>
+      <code><![CDATA[self::$parsers]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$existing_file_contents]]></code>
       <code><![CDATA[$existing_statements]]></code>
       <code><![CDATA[$file_changes]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
+      <code><![CDATA[$parser->parse($file_contents, $error_handler)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/DocblockParser.php">
+    <PossiblyUndefinedIntArrayOffset>
+      <code><![CDATA[$data_info]]></code>
+      <code><![CDATA[$type_info]]></code>
+    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$first_line_padding]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1880,7 +1767,6 @@
   <file src="src/Psalm/Internal/Stubs/Generator/StubsGenerator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$function_storage->cased_name]]></code>
-      <code><![CDATA[!$function_storage->cased_name]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1891,10 +1777,6 @@
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$key]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -2010,13 +1892,11 @@
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->array_min_counts]]></code>
       <code><![CDATA[$combination->class_string_types]]></code>
-      <code><![CDATA[$combination->class_string_types]]></code>
       <code><![CDATA[$combination->floats]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->ints]]></code>
       <code><![CDATA[$combination->named_object_types]]></code>
-      <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
       <code><![CDATA[$combination->strings]]></code>
@@ -2044,12 +1924,7 @@
       <code><![CDATA[$properties[$property]]]></code>
       <code><![CDATA[$property_type]]></code>
     </ImplicitToStringCast>
-    <InvalidArgument>
-      <code><![CDATA[$class_strings]]></code>
-      <code><![CDATA[$class_strings]]></code>
-    </InvalidArgument>
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[array_keys($template_type_map[$array_param_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$fq_classlike_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$template_param_name])[0]]]></code>
@@ -2174,7 +2049,6 @@
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$server]]></code>
-      <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
@@ -2196,7 +2070,6 @@
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$report_options->output_path]]></code>
-      <code><![CDATA[$parent_issue_type]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/NodeTypeProvider.php">
@@ -2517,8 +2390,6 @@
     </ImpureByReferenceAssignment>
     <ImpureMethodCall>
       <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
-      <code><![CDATA[$codebase->classOrInterfaceExists($this->value)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($type)]]></code>
       <code><![CDATA[$visitor->traverse($value)]]></code>
@@ -2624,6 +2495,7 @@
                 $container_type_params_covariant,
                 $input_star_offsets,
                 $container_type_params_contravariant,
+                input_offsets: $input_offsets,
             )]]></code>
       <code><![CDATA[TemplateStandinTypeReplacer::replace(
                 $type_param,
@@ -2638,6 +2510,7 @@
                 $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
                 !$contravariant
                     && !$covariant_input_bound
+                    && !$inferred_input
                     && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value
@@ -2870,19 +2743,12 @@
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
       <code><![CDATA[TypeCombiner::combine($key_types)]]></code>
     </ImpureMethodCall>
-    <ImpurePropertyAssignment>
-      <code><![CDATA[$cloned->properties]]></code>
-    </ImpurePropertyAssignment>
     <InvalidReturnStatement>
-      <code><![CDATA[new TArray([
-                    $never, $never,
-                ], $this->from_docblock)]]></code>
+      <code><![CDATA[$never_array]]></code>
+      <code><![CDATA[$never_array]]></code>
       <code><![CDATA[new TArray([
                     $replaced_list_type, $replaced_list_type,
                 ], $this->from_docblock)]]></code>
-      <code><![CDATA[new TArray([
-                $never, $never,
-            ], $this->from_docblock)]]></code>
     </InvalidReturnStatement>
     <InvalidReturnType>
       <code><![CDATA[self|TArray]]></code>
@@ -3093,29 +2959,6 @@
     <UnusedMethodCall>
       <code><![CDATA[toArray]]></code>
     </UnusedMethodCall>
-  </file>
-  <file src="tests/Config/PluginListTest.php">
-    <InvalidArgument>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->composer_lock]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-      <code><![CDATA[$this->config_file]]></code>
-    </InvalidArgument>
   </file>
   <file src="tests/DocumentationTest.php">
     <RiskyTruthyFalsyComparison>

@@ -12,6 +12,8 @@ use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function str_starts_with;
+
 /**
  * The `_` purity in a parameter's type (`Closure[_](): int $f`, `array<Closure[_](): int> $fs`,
  * `Traversable[_]<int, int> $t`): shorthand for a purity template of the function-like, which
@@ -49,6 +51,16 @@ final class PurityWildcard
     }
 
     /**
+     * Whether the template is one a parameter's wildcard stands for, see {@see templateName()}.
+     *
+     * @psalm-pure
+     */
+    public static function isTemplateName(string $template_name): bool
+    {
+        return str_starts_with($template_name, self::NAME . '$');
+    }
+
+    /**
      * @psalm-pure
      */
     public static function isPlaceholder(Atomic $atomic): bool
@@ -65,10 +77,7 @@ final class PurityWildcard
      */
     public static function contains(Union $type): bool
     {
-        $finder = new PurityWildcardFinder();
-        $finder->traverse($type);
-
-        return $finder->matches();
+        return (new PurityWildcardFinder())->isIn($type);
     }
 
     /**

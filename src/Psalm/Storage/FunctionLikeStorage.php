@@ -7,7 +7,6 @@ namespace Psalm\Storage;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Type\Union;
 use Stringable;
@@ -143,6 +142,13 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $template_defaults = [];
 
     /**
+     * Whether `$template_types` was inferred for a closure from a generic callable expectation.
+     *
+     * @internal
+     */
+    public bool $template_types_inferred = false;
+
+    /**
      * Where each template default is, for the issues about it.
      *
      * @var array<string, CodeLocation>
@@ -187,6 +193,22 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var array<string, list<list<string>>>
      */
     public array $throw_intersections = [];
+
+    /**
+     * The templates declared as thrown (`@throws E`), by the class of their bound each stands for in $throws (only
+     * those not also declared on their own): a call throws what it binds them to
+     *
+     * @var array<string, non-empty-list<array{string, string}>> the template's name and defining entity
+     */
+    public array $throw_templates = [];
+
+    /**
+     * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
+     * binds them, and the body is checked against what they are bound to by the class
+     *
+     * @var array<string, non-empty-list<array{string, string}>>
+     */
+    public array $inherited_throw_templates = [];
 
     /**
      * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
@@ -252,7 +274,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
      * writes, by variable name: true when it assigns the property itself, false when it only writes items or
-     * properties of what it holds
+     * properties of what it holds. Of a method, `this` has those that the closures it passes to a call write.
      *
      * @var array<string, array<string, bool>>
      */
@@ -260,8 +282,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     /**
      * The calls the body passes its parameters to, which may write their properties: the parameter name (`this` for
-     * `$this` passed by a method), the id of the function-like called (as in $called_function_like_ids, or
-     * `$param::method` for a method of a parameter) and the offset or name of the argument the parameter is, null when
+     * `$this` passed by a method or a closure), the id of the function-like called (as in $called_function_like_ids,
+     * `$param::method` for a method of a parameter, or `$this->property::method` for a method of a property of `$this`)
+     * and the offset or name of the argument the parameter is, null when
      * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
      * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
      * and false if only an item of it is passed. The name of the parameter is `::` for a static property passed by a
@@ -625,6 +648,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             }
             $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
             $overload_param->by_ref = $real_param->by_ref;
+            $overload_param->may_keep_reference = $real_param->may_keep_reference;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;
             $overload_param->closure_this_type ??= $real_param->closure_this_type;
 
@@ -717,19 +741,8 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) . "\n" : '';
         $return_type = $this->return_type ?: 'mixed';
-        $symbol_text = "function {$this->cased_name}({$params}): {$return_type}";
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
-        }
-
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return $this->withVisibility("function {$this->cased_name}({$params}): {$return_type}");
     }
 
     /**
@@ -745,17 +758,32 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) .  ') : ' . ($this->return_type ?: 'mixed');
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
+        return $this->withVisibility($symbol_text);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function withVisibility(string $symbol_text): string
+    {
+        return $this instanceof MethodStorage
+            ? PropertyStorage::getVisibilityText($this->visibility) . ' ' . $symbol_text
+            : $symbol_text;
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getParamOffset(string $param_name): ?int
+    {
+        foreach ($this->params as $offset => $param) {
+            if ($param->name === $param_name) {
+                return $offset;
+            }
         }
 
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return null;
     }
 
     /**

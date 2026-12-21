@@ -10,6 +10,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\FileProvider;
 
+use function array_diff_key;
 use function array_merge;
 use function preg_match;
 use function strlen;
@@ -20,6 +21,10 @@ use function substr_replace;
 
 /**
  * @internal
+ * @psalm-type Edits = array{
+ *     array<string, FileManipulation[]>,
+ *     array<string, array<int, FunctionDocblockManipulator>>,
+ * }
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
  */
 final class FileManipulationBuffer
@@ -43,9 +48,11 @@ final class FileManipulationBuffer
      */
     public static function add(string $file_path, array $file_manipulations): void
     {
-        if (!isset(self::$file_manipulations[$file_path])) {
-            self::$file_manipulations[$file_path] = [];
+        if ($file_manipulations === []) {
+            return;
         }
+
+        self::$file_manipulations[$file_path] ??= [];
 
         foreach ($file_manipulations as $file_manipulation) {
             $key = $file_manipulation->getKey();
@@ -92,6 +99,39 @@ final class FileManipulationBuffer
                 unset(self::$file_manipulations[$file_path][$key]);
             }
         }
+    }
+
+    /**
+     * The edits made so far, for restoreEdits()
+     *
+     * @return Edits
+     * @psalm-capabilities read-globals
+     */
+    public static function getEdits(): array
+    {
+        return [self::$file_manipulations, FunctionDocblockManipulator::getManipulators()];
+    }
+
+    /**
+     * Drops the edits made since getEdits(), by an analysis whose issues are dropped. The vetoes stay.
+     *
+     * @param Edits $edits
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function restoreEdits(array $edits): void
+    {
+        [self::$file_manipulations, $function_manipulators] = $edits;
+
+        foreach (self::$vetoes as $file_path => $file_vetoes) {
+            if (isset(self::$file_manipulations[$file_path])) {
+                self::$file_manipulations[$file_path] = array_diff_key(
+                    self::$file_manipulations[$file_path],
+                    $file_vetoes,
+                );
+            }
+        }
+
+        FunctionDocblockManipulator::setManipulators($function_manipulators);
     }
 
     /**

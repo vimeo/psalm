@@ -83,4 +83,26 @@ final class IssueData
             default => '',
         };
     }
+
+    /**
+     * The fields the JSON and XML reports show
+     *
+     * @internal
+     * @return array<array-key, mixed>
+     * @psalm-mutation-free
+     */
+    public function toReportArray(): array
+    {
+        // get_object_vars() would leave a copy of the properties in memory for each issue
+        $fields = (array) $this;
+        unset(
+            $fields['dupe_key'],
+            $fields['group_key'],
+            $fields['is_fixable'],
+            $fields['headline'],
+            $fields['headline_outline'],
+        );
+
+        return $fields;
+    }
 }

@@ -498,6 +498,14 @@ When `true`, Psalm will report class and interface methods that override a metho
 ```
 When `true`, Psalm will report code that could carry a purity annotation: [MissingPureAnnotation](issues/MissingPureAnnotation.md), [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md), [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md) and [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md). Defaults to `false`. Running `psalm --alter --issues=MissingPureAnnotation` or `--issues=MissingImmutableAnnotation` turns it on for that run. Capability checks (`ImpureFunctionCall` and the like) compare a call with what the callee declares, whatever this is set to.
 
+#### reportMissingIterableValueType
+```xml
+<psalm
+  reportMissingIterableValueType="[bool]"
+>
+```
+When `true`, Psalm will report the declared types that have an `array`, a `list` or an `iterable` without the type of its values ([MissingIterableValueType](issues/MissingIterableValueType.md)). Defaults to `false`. How Psalm reads these types does not change.
+
 #### assumeGettersMutationFree
 ```xml
 <psalm
@@ -628,6 +636,16 @@ When `false`, Psalm will not consider issue at lower level than `errorLevel` as 
 ```
 
 When `false`, Psalm will not report `ParamNameMismatch` issues in your code anymore. This does not replace the use of individual `@no-named-arguments` to prevent external access to a library's method or to reduce the type to a `list` when using variadics
+
+#### allowInternalNamedArgumentCalls
+
+```xml
+<psalm
+  allowInternalNamedArgumentCalls="[bool]"
+>
+```
+
+When `false`, Psalm reports `NamedArgumentNotAllowed` for calls with named arguments to `@internal` functions and methods, and no longer reports `ParamNameMismatch` for them. Defaults to `true`.
 
 #### triggerErrorExits
 

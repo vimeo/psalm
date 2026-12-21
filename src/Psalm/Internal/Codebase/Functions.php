@@ -83,6 +83,30 @@ final class Functions
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
     ): FunctionStorage {
+        $storage = $this->findStorage($statements_analyzer, $function_id, $root_file_path, $checked_file_path);
+
+        if ($storage === null) {
+            throw new UnexpectedValueException(
+                'Expecting ' . $function_id . ' to have storage in '
+                    . ($statements_analyzer?->getFilePath() ?? $checked_file_path ?? 'an unknown file'),
+            );
+        }
+
+        return $storage;
+    }
+
+    /**
+     * Like getStorage(), but null for a function without storage
+     *
+     * @param non-empty-lowercase-string $function_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function findStorage(
+        ?StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        ?string $root_file_path = null,
+        ?string $checked_file_path = null,
+    ): ?FunctionStorage {
         if ($function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
         }
@@ -122,9 +146,7 @@ final class Functions
                 return $this->reflection->getFunctionStorage($function_id);
             }
 
-            throw new UnexpectedValueException(
-                'Expecting non-empty $root_file_path and $checked_file_path',
-            );
+            return null;
         }
 
         if ($this->reflection->hasFunction($function_id)) {
@@ -140,22 +162,14 @@ final class Functions
                 }
             }
 
-            throw new UnexpectedValueException(
-                'Expecting ' . $function_id . ' to have storage in ' . $checked_file_path,
-            );
+            return null;
         }
 
         $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
-        if (!isset($declaring_file_storage->functions[$function_id])) {
-            throw new UnexpectedValueException(
-                'Not expecting ' . $function_id . ' to not have storage in ' . $declaring_file_path,
-            );
-        }
-
-        return $declaring_file_storage->functions[$function_id];
+        return $declaring_file_storage->functions[$function_id] ?? null;
     }
 
     /**
@@ -364,7 +378,7 @@ final class Functions
             return true;
         }
 
-        $predefined_functions = $statements_analyzer->getCodebase()->config->getPredefinedFunctions();
+        $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
             /** @psalm-suppress ArgumentTypeCoercion */

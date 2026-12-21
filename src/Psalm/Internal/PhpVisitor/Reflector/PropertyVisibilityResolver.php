@@ -6,7 +6,6 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 
 use PhpParser\Modifiers;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
@@ -24,7 +23,7 @@ final class PropertyVisibilityResolver
      * @param int $flags the php-parser modifier flags of the property or promoted parameter
      */
     public static function resolve(
-        Codebase $codebase,
+        int $php_version_id,
         ClassLikeStorage $class_storage,
         PropertyStorage $property_storage,
         int $flags,
@@ -71,7 +70,7 @@ final class PropertyVisibilityResolver
             return;
         }
 
-        if ($codebase->analysis_php_version_id < 8_04_00) {
+        if ($php_version_id < 8_04_00) {
             $class_storage->docblock_issues[] = new ParseError(
                 'Asymmetric property visibility is only available in PHP 8.4 and later, but '
                     . $property_id . ' uses it',
@@ -79,7 +78,7 @@ final class PropertyVisibilityResolver
             );
         }
 
-        if (($flags & Modifiers::STATIC) && $codebase->analysis_php_version_id < 8_05_00) {
+        if (($flags & Modifiers::STATIC) && $php_version_id < 8_05_00) {
             $class_storage->docblock_issues[] = new ParseError(
                 'Asymmetric visibility on static properties is only available in PHP 8.5 and later, but '
                     . $property_id . ' uses it',

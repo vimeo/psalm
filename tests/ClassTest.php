@@ -129,6 +129,144 @@ final class ClassTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerClassLikesThatExtendEachOther')]
+    public function testClassLikesThatExtendEachOtherAreReported(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesThatExtendEachOther(): iterable
+    {
+        return [
+            'propertyOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'propertyOfClassesWithoutTemplates' => [
+                'code' => '<?php
+                    class A extends B { public int $p = 1; }
+                    class B extends C { public int $p = 1; }
+                    class C extends A { public int $p = 1; }
+                    final class Child extends B { public int $p = 1; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'propertyOfAClassThatExtendsItself' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class A extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    new A();',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'newObjectOfTemplatedClasses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T */
+                        private $t;
+                        /** @param T $t */
+                        public function __construct($t) { $this->t = $t; }
+                        /** @return T */
+                        public function get() { return $this->t; }
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {}
+                    /** @extends B<int> */
+                    final class Child extends B {}
+                    function takesString(string $s): void {}
+                    takesString((new A(1))->get());
+                    takesString((new B(1))->get());
+                    takesString((new Child(1))->get());',
+                'expected_issues' => [
+                    '6 CircularReference',
+                    '22 InvalidScalarArgument',
+                    '23 InvalidScalarArgument',
+                    '24 InvalidScalarArgument',
+                ],
+            ],
+            'iterationOfTemplatedInterfaces' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface A extends B, IteratorAggregate {}
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    interface B extends A {}
+                    /** @param A<string> $a */
+                    function f(A $a): void {
+                        foreach ($a as $value) {
+                            echo $value;
+                        }
+                    }',
+                'expected_issues' => ['7 CircularReference'],
+            ],
+            'constantOfAClass' => [
+                'code' => '<?php
+                    class A extends B { const int X = 1; }
+                    class B extends A { const int Y = self::X; }
+                    echo A::X, B::X, B::Y;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constantOfAnInterface' => [
+                'code' => '<?php
+                    interface A extends B { const int X = 1; }
+                    interface B extends A { const int Y = self::X; }
+                    final class C implements A {}
+                    echo A::X, B::X, B::Y, C::X;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+        ];
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function testExtendsMysqli(): void
@@ -1111,6 +1249,7 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [
                     'UndefinedClass',
                     'MissingReturnType',
+                    'UnanalyzedCode',
                 ],
             ],
             'subclassWithSimplerArg' => [
@@ -1332,6 +1471,7 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [
                     'UndefinedClass',
+                    'UnanalyzedCode',
                 ],
             ],
             'noCrashWhenIgnoringUndefinedParam' => [
@@ -2977,6 +3117,129 @@ final class ClassTest extends TestCase
                 'assertions' => [
                     '$a===' => 'Box<`_1:Bag<int>>',
                     '$b===' => 'Box<`_1:Bag<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticNarrowedInAGenericClassIsNotBoundToLaterReceivers' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {}
+
+                    /**
+                     * @template T
+                     * @implements Collection<T>
+                     */
+                    class ListCollection implements Collection {
+                        /** @param Collection<int> $collection */
+                        public function test(Collection $collection): void {
+                            if ($collection instanceof static) {
+                                $a = box($collection)->same()->same();
+                                /** @psalm-check-type-exact $a = Box<ListCollection<int>&Collection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T of int */
+                    class IntCollection {
+                        public function test(object $object): void {
+                            if ($object instanceof static) {
+                                $b = box($object)->same()->same();
+                                /** @psalm-check-type-exact $b = Box<IntCollection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Factory {
+                        /** @return static */
+                        abstract public static function make(): self;
+
+                        /** @return static|null */
+                        abstract public static function makeOrNull(): ?self;
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Concrete extends Factory {
+                        public static function make(): self {
+                            return new static();
+                        }
+
+                        public static function makeOrNull(): ?self {
+                            return new static();
+                        }
+                    }
+
+                    class Child extends Concrete {
+                        public function onlyOnChild(): void {}
+                    }
+
+                    $child = Child::make();
+                    $child->onlyOnChild();
+                    $child_or_null = Child::makeOrNull();
+                    if ($child_or_null) {
+                        $child_or_null->onlyOnChild();
+                    }',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$child_or_null===' => 'Child|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericStaticOfAnInheritedStaticFactoryIsBoundToTheFinalCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Collection {
+                        /** @return static<T> */
+                        abstract public static function empty(): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T>
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class ListCollection extends Collection {
+                        public static function empty(): static {
+                            return new static();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends ListCollection<T>
+                     */
+                    final class Leaf extends ListCollection {
+                        public function onlyOnLeaf(): void {}
+                    }
+
+                    $leaf = Leaf::empty();
+                    $leaf->onlyOnLeaf();',
+                'assertions' => [
+                    '$leaf===' => 'Leaf<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

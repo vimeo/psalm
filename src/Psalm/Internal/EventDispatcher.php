@@ -70,7 +70,7 @@ final class EventDispatcher
      *
      * Called after function calls to functions defined in the project.
      *
-     * Allows influencing the return type and adding of modifications.
+     * Allows adding of modifications, but not influencing the return type.
      *
      * @var list<class-string<AfterFunctionCallAnalysisInterface>>
      */
@@ -399,7 +399,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->before_expression_checks as $handler) {
             try {
@@ -423,7 +423,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->after_expression_checks as $handler) {
             try {
@@ -447,7 +447,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?false
     {
         foreach ($this->before_statement_checks as $handler) {
             try {
@@ -470,7 +470,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?false
     {
         foreach ($this->after_statement_checks as $handler) {
             try {
@@ -534,7 +534,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): ?bool
+    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): void
     {
         foreach ($this->after_classlike_checks as $handler) {
             try {
@@ -547,15 +547,13 @@ final class EventDispatcher
                     )
                     : $handler::afterStatementAnalysis($event)) === false
                 ) {
-                    return false;
+                    return;
                 }
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AfterClassLikeAnalysisInterface::class, $handler);
                 throw $e;
             }
         }
-
-        return null;
     }
 
     public function dispatchAfterClassLikeVisit(AfterClassLikeVisitEvent $event): void
@@ -667,7 +665,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool
+    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?false
     {
         foreach ($this->after_functionlike_checks as $handler) {
             try {
@@ -737,7 +735,9 @@ final class EventDispatcher
         $added_taints = 0;
         foreach ($this->add_call_taints_checks as $handler) {
             try {
-                $added_taints |= $handler::addCallTaints($event);
+                $added_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'addCallTaints'], $event, $handler, 'AddCallTaints')
+                    : $handler::addCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AddCallTaintsInterface::class, $handler);
                 throw $e;
@@ -747,7 +747,9 @@ final class EventDispatcher
         $removed_taints = 0;
         foreach ($this->remove_call_taints_checks as $handler) {
             try {
-                $removed_taints |= $handler::removeCallTaints($event);
+                $removed_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'removeCallTaints'], $event, $handler, 'RemoveCallTaints')
+                    : $handler::removeCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, RemoveCallTaintsInterface::class, $handler);
                 throw $e;

@@ -81,6 +81,7 @@ use function end;
 use function explode;
 use function file_exists;
 use function fwrite;
+use function hash;
 use function implode;
 use function in_array;
 use function max;
@@ -567,9 +568,18 @@ final class ProjectAnalyzer
             $this->progress->debug('    ' . implode(PHP_EOL."    ", $diff_files) . PHP_EOL);
 
             $this->codebase->analyzer->addFilesToShowResults($project_files);
-            $this->codebase->analyzer->setFilesChangedSincePreviousRun(
-                array_values(array_diff($diff_files, $deleted_files)),
-            );
+
+            $changed_files = [];
+            foreach (array_diff($diff_files, $deleted_files) as $file_path) {
+                // the statements in the parser cache tell which members changed only if they are of the contents the
+                // previous run scanned, and a run with another composer.lock, or one before the file was deleted and
+                // added again, can have parsed other contents
+                $previous_contents = $this->parser_cache_provider?->getHash($file_path);
+                $changed_files[$file_path] = $previous_contents !== null
+                    && hash('xxh128', $previous_contents)
+                        === $this->file_reference_provider->getScannedFileHash($file_path);
+            }
+            $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
             if ($diff_files) {
                 // read before a scan replaces them
@@ -578,6 +588,22 @@ final class ProjectAnalyzer
                 );
 
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
+
+                // the code using a class_alias() name a deleted file gave is in no file that references a changed file
+                $deleted_file_referencing_nodes = $this->file_reference_provider
+                    ->getNodesReferencingRedeclaredClassLikes(
+                        $this->codebase,
+                        $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
+                    );
+
+                if ($deleted_file_referencing_nodes) {
+                    $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
+
+                    $file_list += $this->file_reference_provider->getFilesOfNodes(
+                        $this->codebase,
+                        $deleted_file_referencing_nodes,
+                    );
+                }
 
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
@@ -1078,68 +1104,64 @@ final class ProjectAnalyzer
             $this->codebase->file_provider,
         );
 
-        if ($migration_manipulations) {
-            foreach ($migration_manipulations as $file_path => $file_manipulations) {
-                usort(
-                    $file_manipulations,
-                    static function (FileManipulation $a, FileManipulation $b): int {
-                        if ($a->start === $b->start) {
-                            if ($b->end === $a->end) {
-                                return $b->insertion_text > $a->insertion_text ? 1 : -1;
-                            }
-
-                            return $b->end > $a->end ? 1 : -1;
+        foreach ($migration_manipulations as $file_path => $file_manipulations) {
+            usort(
+                $file_manipulations,
+                static function (FileManipulation $a, FileManipulation $b): int {
+                    if ($a->start === $b->start) {
+                        if ($b->end === $a->end) {
+                            return $b->insertion_text > $a->insertion_text ? 1 : -1;
                         }
 
-                        return $b->start > $a->start ? 1 : -1;
-                    },
+                        return $b->end > $a->end ? 1 : -1;
+                    }
+
+                    return $b->start > $a->start ? 1 : -1;
+                },
+            );
+
+            $original_contents = $this->codebase->file_provider->getContents($file_path);
+            $existing_contents = $original_contents;
+
+            foreach ($file_manipulations as $manipulation) {
+                $existing_contents = $manipulation->transform($existing_contents);
+            }
+
+            if ($existing_contents !== $original_contents) {
+                $this->codebase->analyzer->setChangedContents(
+                    $file_path,
+                    $original_contents,
+                    $existing_contents,
+                    $this->dry_run,
                 );
-
-                $original_contents = $this->codebase->file_provider->getContents($file_path);
-                $existing_contents = $original_contents;
-
-                foreach ($file_manipulations as $manipulation) {
-                    $existing_contents = $manipulation->transform($existing_contents);
-                }
-
-                if ($existing_contents !== $original_contents) {
-                    $this->codebase->analyzer->setChangedContents(
-                        $file_path,
-                        $original_contents,
-                        $existing_contents,
-                        $this->dry_run,
-                    );
-                }
             }
         }
 
         $moved_files = [];
 
-        if ($this->codebase->classes_to_move) {
-            foreach ($this->codebase->classes_to_move as $source => $destination) {
-                $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
-                if (!$source_class_storage->location) {
+            if (!$source_class_storage->location) {
+                continue;
+            }
+
+            $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+
+            if ($potential_file_path && !file_exists($potential_file_path)) {
+                $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
+
+                if ($this->dry_run) {
                     continue;
                 }
 
-                $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+                $containing_dir = dirname($potential_file_path);
 
-                if ($potential_file_path && !file_exists($potential_file_path)) {
-                    $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
-
-                    if ($this->dry_run) {
-                        continue;
-                    }
-
-                    $containing_dir = dirname($potential_file_path);
-
-                    if (!file_exists($containing_dir)) {
-                        mkdir($containing_dir, 0777, true);
-                    }
-
-                    rename($source_class_storage->location->file_path, $potential_file_path);
+                if (!file_exists($containing_dir)) {
+                    mkdir($containing_dir, 0777, true);
                 }
+
+                rename($source_class_storage->location->file_path, $potential_file_path);
             }
         }
 
@@ -1204,29 +1226,13 @@ final class ProjectAnalyzer
      */
     private function getDiffFiles(): array
     {
-        if (!$this->parser_cache_provider || !$this->project_cache_provider) {
-            throw new UnexpectedValueException('Parser cache provider cannot be null here');
-        }
         $diff_files = [];
-        $project_files = $this->initProjectFiles();
 
-        foreach ($project_files as $file_path) {
-            // the previous run did not have a file added since, or added again after its deletion, and the parser cache
-            // may hold no statements of a file, or those of contents the previous run did not see
-            if (!$this->file_reference_provider->hasFile($file_path)
-                || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
-            ) {
-                $diff_files[] = $file_path;
-            }
-        }
-
-        // the project files that depend on an extra file are analysed again, not the extra file itself; it is only
-        // scanned, and neither the parser cache nor the storage cache keeps every one of them (none in a vendor
-        // directory, none declaring a class declared elsewhere too)
-        foreach ($this->extra_files as $file_path) {
-            if (!isset($project_files[$file_path])
-                && $this->file_reference_provider->getScannedFileHash($file_path)
-                    !== $this->file_provider->getContentsHash($file_path)
+        // the hash of the contents the previous run scanned, which a file added since, or added again after its
+        // deletion, has none of. The parser cache is no reference: runs with another composer.lock share it.
+        foreach ($this->initProjectFiles() + $this->extra_files as $file_path) {
+            if ($this->file_reference_provider->getScannedFileHash($file_path)
+                !== $this->file_provider->getContentsHash($file_path)
             ) {
                 $diff_files[] = $file_path;
             }
@@ -1495,7 +1501,7 @@ final class ProjectAnalyzer
 
         $unsupportedIssues = array_diff(array_keys($issues), $supported_issues_to_fix);
 
-        if (! empty($unsupportedIssues)) {
+        if ($unsupportedIssues !== []) {
             throw new UnsupportedIssueToFixException(
                 'Psalm doesn\'t know how to fix issue(s): ' . implode(', ', $unsupportedIssues) . PHP_EOL
                 . 'Supported issues to fix are: ' . implode(',', $supported_issues_to_fix),
@@ -1745,7 +1751,7 @@ final class ProjectAnalyzer
     public function getFunctionLikeAnalyzer(
         MethodIdentifier $method_id,
         string $file_path,
-    ): ?FunctionLikeAnalyzer {
+    ): ?MethodAnalyzer {
         $file_analyzer = new FileAnalyzer(
             $this,
             $file_path,
@@ -1776,11 +1782,8 @@ final class ProjectAnalyzer
     {
         return $issue instanceof PluginIssue
             || !str_starts_with($issue::class, 'Psalm\\Issue\\')
-            || in_array(
-                $issue::getIssueType(),
-                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
-                true,
-            );
+            || in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true)
+            || in_array($issue::getIssueType(), self::NAMED_ISSUES_TO_FIX, true);
     }
 
     /**

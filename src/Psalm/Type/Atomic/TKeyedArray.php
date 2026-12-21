@@ -19,13 +19,13 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
-use Throwable;
 
 use function array_key_first;
 use function array_map;
 use function array_values;
 use function assert;
 use function count;
+use function ctype_digit;
 use function implode;
 use function is_int;
 use function is_string;
@@ -216,29 +216,13 @@ final class TKeyedArray extends Atomic
         if ($is_list && $fallback_params) {
             $fallback_params[0] = Type::getListKey();
         }
-        if (count($properties) === 1
-            && $properties[array_key_first($properties)]->isNever()
-            && ($fallback_params === null || $fallback_params[1]->isNever())
-        ) {
-            $never = $properties[array_key_first($properties)]->setPossiblyUndefined(false);
-            return new TArray([
-                $never, $never,
-            ], $from_docblock);
+        $never_array = self::getNeverArray($properties, $fallback_params, $from_docblock);
+        if ($never_array) {
+            return $never_array;
         }
         if ($is_list) {
-            $last_k = -1;
-            $had_possibly_undefined = false;
             ksort($properties);
-            foreach ($properties as $k => $v) {
-                if (is_string($k) || $last_k !== ($k-1) || ($had_possibly_undefined && !$v->possibly_undefined)) {
-                    $is_list = false;
-                    break;
-                }
-                if ($v->possibly_undefined) {
-                    $had_possibly_undefined = true;
-                }
-                $last_k = $k;
-            }
+            $is_list = self::isSequentialList($properties);
         }
 
         return new self($properties, $class_strings, $fallback_params, $is_list, false, $from_docblock);
@@ -278,37 +262,63 @@ final class TKeyedArray extends Atomic
         if ($properties === $this->properties) {
             return $this;
         }
-        if (count($properties) === 1
-            && $properties[array_key_first($properties)]->isNever()
-            && ($this->fallback_params === null || $this->fallback_params[1]->isNever())
-        ) {
-            $never = $properties[array_key_first($properties)]->setPossiblyUndefined(false);
-            return new TArray([
-                $never, $never,
-            ], $this->from_docblock);
+        $never_array = self::getNeverArray($properties, $this->fallback_params, $this->from_docblock);
+        if ($never_array) {
+            return $never_array;
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
         $cloned->disjoint_shapes_beside_empty = null;
-        $cloned->properties = $properties;
         if ($cloned->is_list) {
-            $last_k = -1;
-            $had_possibly_undefined = false;
-
-            /** @psalm-suppress InaccessibleProperty */
-            ksort($cloned->properties);
-            foreach ($cloned->properties as $k => $v) {
-                if (is_string($k) || $last_k !== ($k-1) || ($had_possibly_undefined && !$v->possibly_undefined)) {
-                    $cloned->is_list = false;
-                    break;
-                }
-                if ($v->possibly_undefined) {
-                    $had_possibly_undefined = true;
-                }
-                $last_k = $k;
-            }
+            ksort($properties);
+            $cloned->is_list = self::isSequentialList($properties);
         }
+        $cloned->properties = $properties;
         return $cloned->normalizeNonEmpty();
+    }
+
+    /**
+     * A shape whose only key holds `never` and that has no other value is `array<never, never>`
+     *
+     * @psalm-pure
+     * @param non-empty-array<string|int, Union> $properties
+     * @param array{Union, Union}|null $fallback_params
+     */
+    private static function getNeverArray(
+        array $properties,
+        ?array $fallback_params,
+        bool $from_docblock,
+    ): ?TArray {
+        if (count($properties) !== 1
+            || !$properties[array_key_first($properties)]->isNever()
+            || ($fallback_params !== null && !$fallback_params[1]->isNever())
+        ) {
+            return null;
+        }
+        $never = $properties[array_key_first($properties)]->setPossiblyUndefined(false);
+        return new TArray([$never, $never], $from_docblock);
+    }
+
+    /**
+     * Whether sorted keys are 0, 1, 2…, with the possibly undefined ones last
+     *
+     * @psalm-pure
+     * @param non-empty-array<string|int, Union> $properties
+     */
+    private static function isSequentialList(array $properties): bool
+    {
+        $last_k = -1;
+        $had_possibly_undefined = false;
+        foreach ($properties as $k => $v) {
+            if (is_string($k) || $last_k !== ($k-1) || ($had_possibly_undefined && !$v->possibly_undefined)) {
+                return false;
+            }
+            if ($v->possibly_undefined) {
+                $had_possibly_undefined = true;
+            }
+            $last_k = $k;
+        }
+        return true;
     }
 
     /**
@@ -903,16 +913,11 @@ final class TKeyedArray extends Atomic
         if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
             return $this;
         }
-        $cloned = clone $this;
-        if (count($properties) === 1
-            && $properties[array_key_first($properties)]->isNever()
-            && ($fallback_params === null || $fallback_params[1]->isNever())
-        ) {
-            $never = $properties[array_key_first($properties)]->setPossiblyUndefined(false);
-            return new TArray([
-                $never, $never,
-            ], $this->from_docblock);
+        $never_array = self::getNeverArray($properties, $fallback_params, $this->from_docblock);
+        if ($never_array) {
+            return $never_array;
         }
+        $cloned = clone $this;
         // the bounds are inferred from the merged properties above: a shape matched against the whole input would
         // add the types of the other shapes. A template replaced by its input records no bound, and without the
         // input would become its bound: such a shape is replaced once by each input shape it may be.
@@ -966,16 +971,11 @@ final class TKeyedArray extends Atomic
             $fallback_params[$offset] = $offset === 0 ? ArrayAnalyzer::castArrayKeyType($property) : $property;
         }
         if ($properties !== $this->properties || $fallback_params !== $this->fallback_params) {
-            $cloned = clone $this;
-            if (count($properties) === 1
-                && $properties[array_key_first($properties)]->isNever()
-                && ($fallback_params === null || $fallback_params[1]->isNever())
-            ) {
-                $never = $properties[array_key_first($properties)]->setPossiblyUndefined(false);
-                return new TArray([
-                    $never, $never,
-                ], $this->from_docblock);
+            $never_array = self::getNeverArray($properties, $fallback_params, $this->from_docblock);
+            if ($never_array) {
+                return $never_array;
             }
+            $cloned = clone $this;
             $disjoint_shapes = [];
             foreach ($this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty ?? [] as $shape) {
                 $disjoint_shapes[] = $shape->replaceTemplateTypesWithArgTypes($template_result, $codebase);
@@ -1208,6 +1208,70 @@ final class TKeyedArray extends Atomic
         return true;
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if (!$other instanceof self
+            || count($this->properties) !== count($other->properties)
+            || $this->is_list !== $other->is_list
+            || $this->is_callable !== $other->is_callable
+            || $this->is_non_empty !== $other->is_non_empty
+            || $this->refines_native_array !== $other->refines_native_array
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+            || $this->class_strings !== $other->class_strings
+            || ($this->fallback_params === null) !== ($other->fallback_params === null)
+            || ($this->fallback_params !== null
+                && $other->fallback_params !== null
+                && (!$this->fallback_params[0]->isSameAs($other->fallback_params[0])
+                    || !$this->fallback_params[1]->isSameAs($other->fallback_params[1])))
+        ) {
+            return false;
+        }
+
+        foreach ($this->properties as $key => $property) {
+            $other_property = $other->properties[$key] ?? null;
+
+            if ($other_property === null || !$property->isSameAs($other_property)) {
+                return false;
+            }
+        }
+
+        return self::areSameShapes($this->disjoint_shapes, $other->disjoint_shapes)
+            && self::areSameShapes($this->disjoint_shapes_beside_empty, $other->disjoint_shapes_beside_empty);
+    }
+
+    /**
+     * @param list<TKeyedArray>|null $shapes
+     * @param list<TKeyedArray>|null $other_shapes
+     * @psalm-pure
+     */
+    private static function areSameShapes(?array $shapes, ?array $other_shapes): bool
+    {
+        if ($shapes === $other_shapes) {
+            return true;
+        }
+
+        if ($shapes === null || $other_shapes === null || count($shapes) !== count($other_shapes)) {
+            return false;
+        }
+
+        foreach ($shapes as $i => $shape) {
+            if (!$shape->isSameAs($other_shapes[$i])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     #[Override]
     public function getAssertionString(): string
     {
@@ -1222,44 +1286,29 @@ final class TKeyedArray extends Atomic
      */
     public function getKeyId(string|int $name): string
     {
-        return $this->escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
+        return self::escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
     }
 
     /**
+     * @internal
      * @psalm-pure
      */
-    private function escapeAndQuote(string|int $name): string|int
+    public static function escapeAndQuote(string|int $name): string|int
     {
         if (is_string($name)) {
-            $quote = false;
-
-            if ($name === '' || preg_match('/[^a-zA-Z0-9_]/', $name)) {
-                $quote = true;
-            }
-
-            if (preg_match('/^-?[1-9][0-9]*$/', $name)) {
-                try {
-                    // If overflow occurred
-                    if ((string)(int) $name !== $name) {
-                        $quote = true;
-                    }
-                } catch (Throwable) {
-                    $quote = true;
-                }
-            }
-
-            if (preg_match('/^[1-9][0-9]*_([0-9]+_)*[0-9]+$/', $name)) {
-                $quote = true;
-            }
-
-            // 08 should be quoted since it's numeric but it's handled as string and not cast to int
-            if (preg_match('/^0[0-9]+$/', $name)) {
-                $quote = true;
-            }
-
-            if (preg_match('/^[0-9]+e-?[0-9]+$/', $name)) {
-                $quote = true;
-            }
+            // a key of only these characters needs quotes only if it starts with a digit (a `-` already does)
+            $quote = $name === ''
+                || preg_match('/[^a-zA-Z0-9_]/', $name)
+                || (ctype_digit($name[0])
+                    && (
+                        // an int string that overflows
+                        (preg_match('/^[1-9][0-9]*$/', $name) && (string)(int) $name !== $name)
+                        || preg_match('/^[1-9][0-9]*_([0-9]+_)*[0-9]+$/', $name)
+                        // 08 should be quoted since it's numeric but it's handled as string and not cast to int
+                        || preg_match('/^0[0-9]+$/', $name)
+                        || preg_match('/^[0-9]+e-?[0-9]+$/', $name)
+                    )
+                );
 
             if ($quote) {
                 // a literal that reads back as the same key: only a double-quoted one can hold control characters,

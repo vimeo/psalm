@@ -28,6 +28,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -55,6 +56,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_map;
@@ -424,6 +426,11 @@ final class UnionTypeComparator
                     }
 
                     $all_type_coerced_from_as_mixed = false;
+
+                    // without a result to fill, the other container parts cannot change anything
+                    if (!$union_comparison_result) {
+                        break;
+                    }
                 } elseif ($atomic_comparison_result && $atomic_comparison_result->mismatch_reasons !== []) {
                     $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
@@ -716,13 +723,37 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $container_parts
+     * @return list<Atomic>
+     */
+    private static function getInputParts(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        array $container_parts,
+        ?TypeComparisonResult $union_comparison_result,
+    ): array {
+        return self::withEnumsOfEveryCaseSplit(
+            $codebase,
+            self::getReplacedInputParts(
+                $codebase,
+                $input_type,
+                $container_type,
+                $container_parts,
+                $union_comparison_result,
+            ),
+            $container_parts,
+        );
+    }
+
+    /**
      * The parts of the input to compare: key-of<T>, value-of<T> and T[K] are within their bound, but only such types
      * are within them, and against a container without templates a template stands for its `as`
      *
      * @param list<Atomic> $container_parts
      * @return list<Atomic>
      */
-    private static function getInputParts(
+    private static function getReplacedInputParts(
         Codebase $codebase,
         Union $input_type,
         Union $container_type,
@@ -780,6 +811,62 @@ final class UnionTypeComparator
     }
 
     /**
+     * An enum stands for its cases when the container has every one of them
+     *
+     * @param list<Atomic> $input_parts
+     * @param list<Atomic> $container_parts
+     * @return list<Atomic>
+     * @psalm-capabilities read-props
+     */
+    private static function withEnumsOfEveryCaseSplit(
+        Codebase $codebase,
+        array $input_parts,
+        array $container_parts,
+    ): array {
+        $parts = [];
+
+        foreach ($input_parts as $input_part) {
+            if ($input_part::class === TNamedObject::class
+                && !$input_part->extra_types
+                && self::hasEveryCaseOf($codebase, $input_part->value, $container_parts)
+            ) {
+                $enum_cases = $codebase->classlike_storage_provider->get($input_part->value)->enum_cases;
+                foreach ($enum_cases as $case_name => $_) {
+                    $parts[] = new TEnumCase($input_part->value, $case_name);
+                }
+
+                continue;
+            }
+
+            $parts[] = $input_part;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $container_parts
+     * @psalm-capabilities read-props
+     */
+    private static function hasEveryCaseOf(Codebase $codebase, string $enum_name, array $container_parts): bool
+    {
+        $container_cases = [];
+        foreach ($container_parts as $container_part) {
+            if ($container_part instanceof TEnumCase && $container_part->value === $enum_name) {
+                $container_cases[$container_part->case_name] = true;
+            }
+        }
+
+        if (!$container_cases || !$codebase->classlike_storage_provider->has($enum_name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($enum_name);
+
+        return $storage->is_enum && !array_diff_key($storage->enum_cases, $container_cases);
+    }
+
+    /**
      * Whether getInputParts() can replace a part of the input: only its top-level parts are replaced
      */
     private static function hasInputPartToReplace(Codebase $codebase, Union $input_type): bool
@@ -793,6 +880,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateIndexedAccess
                 || $part instanceof TTypeAlias
                 || ConstFetchAnalyzer::isConstantType($codebase, $part)
+                || $part instanceof TIndexedAccess
             ) {
                 return true;
             }
@@ -823,12 +911,13 @@ final class UnionTypeComparator
                 if ($class_type instanceof TTemplateParam) {
                     $bound = $class_type->as->isSingleAtomic() ? $class_type->as->getSingleAtomic() : null;
 
-                    $split_parts[] = new TTemplateParamClass(
-                        $class_type->param_name,
-                        $class_type->as->getId(),
-                        $bound instanceof TNamedObject ? $bound : null,
-                        $class_type->defining_class,
-                    );
+                    $split_parts[] = TTemplateParamClass::ofTemplateBoundedByTemplate($class_type)
+                        ?? new TTemplateParamClass(
+                            $class_type->param_name,
+                            $class_type->as->getId(),
+                            $bound instanceof TNamedObject ? $bound : null,
+                            $class_type->defining_class,
+                        );
 
                     continue;
                 }
@@ -1160,7 +1249,7 @@ final class UnionTypeComparator
     /**
      * Used for comparing signature typehints, uses PHP's light contravariance rules
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-pure
      */
     public static function isContainedByInPhp(
         ?Union $input_type,
@@ -1266,7 +1355,7 @@ final class UnionTypeComparator
                 && self::isEachFormOfCallableContainedBy(
                     $codebase,
                     $input_type_part,
-                    self::getTypeParts($codebase, $container_type),
+                    $container_type_parts,
                     null,
                     false,
                     false,
@@ -1763,11 +1852,13 @@ final class UnionTypeComparator
 
             if (!$atomic_type instanceof TTypeAlias
                 && !ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+                && !$atomic_type instanceof TIndexedAccess
             ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
+            // an offset access whose templates are not bound is what it gives at their bounds
             $fq_classlike_name = match (true) {
                 $atomic_type instanceof TTypeAlias => $atomic_type->declaring_fq_classlike_name,
                 $atomic_type instanceof TClassConstant => $atomic_type->fq_classlike_name,
@@ -1882,8 +1973,10 @@ final class UnionTypeComparator
 
         [$by_key, $parts] = $container_parts_by_key[$enum_cases];
 
-        if (isset($by_key[$input_type_part->getKey()])) {
-            $parts[] = $by_key[$input_type_part->getKey()];
+        $input_key = $input_type_part->getKey();
+
+        if (isset($by_key[$input_key])) {
+            $parts[] = $by_key[$input_key];
         }
 
         return $parts;

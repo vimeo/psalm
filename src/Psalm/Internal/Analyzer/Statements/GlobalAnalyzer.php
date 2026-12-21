@@ -25,7 +25,6 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function array_pop;
@@ -81,7 +80,7 @@ final class GlobalAnalyzer
             );
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
         $function_storage = $source instanceof FunctionLikeAnalyzer
             ? $source->getFunctionLikeStorage($statements_analyzer)
@@ -310,7 +309,7 @@ final class GlobalAnalyzer
             return;
         }
 
-        $analysis_php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+        $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
 
         foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
@@ -420,7 +419,7 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
         $seen[$storage] = true;
@@ -458,11 +457,7 @@ final class GlobalAnalyzer
         $parts = explode('::', $function_like_id, 2);
 
         if (!isset($parts[1])) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, $function_like_id);
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, $function_like_id);
         }
 
         [$fq_class_name, $method_name] = $parts;

@@ -70,6 +70,30 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'pureFunctionCallingBuiltinFunctions' => [
                 'code' => '<?php
                     namespace Bar;
@@ -468,6 +492,36 @@ final class PureAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'gettersOfEachVariadicArgumentAreReadAgainAfterACall' => [
+                'code' => '<?php
+                    interface Mover {
+                        /** @psalm-impure */
+                        public static function move(IntlCalendar ...$calendars): void;
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function second(string $mover, IntlCalendar $a, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move($a, $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function named(string $mover, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move(b: $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nativeSetterKeepsThePropertiesOfUserCode' => [
                 'code' => '<?php

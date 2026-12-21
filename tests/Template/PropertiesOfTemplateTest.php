@@ -199,6 +199,59 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["c"];
                 ',
             ],
+            'propertiesOfATemplateAreWithinTheNativeArrayReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return public-properties-of<T>
+                     */
+                    function publicVars(object $object): iterable {
+                        /** @var public-properties-of<T> */
+                        return get_object_vars($object);
+                    }
+                ',
+            ],
+            'propertiesOfATemplateOfAFinalClassAreWithinAShapeOfItsProperties' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a = 1;
+                        protected string $c = "c";
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array{a: int, c: string}
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array<string, int>
+                     */
+                    function publicVars(object $object): array {
+                        /** @var public-properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+            ],
         ];
     }
 
@@ -433,6 +486,44 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["d"];
                 ',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'propertiesOfATemplateOfANonFinalClassMayBeThoseOfASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array<string, int>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+                'error_message' => 'MixedReturnTypeCoercion',
+            ],
+            'propertiesOfATemplateAreNoList' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return list<int>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }

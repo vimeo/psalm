@@ -865,6 +865,23 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'itemReadTwoIterationsLaterInALoopAssigningTheForeachValue' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list, ?string $s): void {
+                        $a = null;
+                        $b = null;
+                        $items = ["key" => null];
+                        foreach ($list as $value) {
+                            echo $b ?? "none";
+                            $a = $s;
+                            $b = $items["key"];
+                            $value = trim($value);
+                            $items["key"] = $value;
+                        }
+                        echo (string) $a;
+                    }',
+            ],
             'objectLoopVarCarriedToTheNextIteration' => [
                 'code' => '<?php
                     class D { public int $n = 0; }
@@ -4002,6 +4019,30 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.6',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'partialApplicationUsesTheArrayOfAnItemBoundByReference' => [
                 'code' => '<?php
                     function readRef(string &$v, int $n): string { return $v . $n; }
@@ -5623,6 +5664,131 @@ final class UnusedVariableTest extends TestCase
                 'error_message' => 'UnusedFunctionCall',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'pureCallResultPropertyAssignment' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaCall(Counter $c): int {
+                        return same($c)->n = 3;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultPropertyIncrement' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->n++;
+
+                        return $c->n;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultArrayPush' => [
+                'code' => '<?php
+                    class Counter {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->l[] = 3;
+
+                        return 0;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'pureCallResultExternalMutationFreeMethod' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+
+                        /**
+                         * @psalm-external-mutation-free
+                         */
+                        public function inc(): void {
+                            $this->n++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function same(Counter $c): Counter {
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaCall(Counter $c): int {
+                        same($c)->inc();
+
+                        return 0;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'pureCallResultByRefArgument' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+                    /** @psalm-pure */
+                    function same(Counter $c): Counter { return $c; }
+                    /** @psalm-capabilities read-props */
+                    function viaCall(Counter $c): bool { return sort(same($c)->l); }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'mutationFreeMethodResultExternalMutationFreeMethod' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function inc(): void { $this->n++; }
+                    }
+                    final class Helper {
+                        /** @psalm-capabilities read-props */
+                        public function sm(Counter $c): Counter { return $c; }
+                    }
+                    /** @psalm-capabilities read-props */
+                    function viaCall(Helper $f, Counter $c): int { $f->sm($c)->inc(); return 0; }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'unusedVariableInPropertyHook' => [
                 'code' => '<?php

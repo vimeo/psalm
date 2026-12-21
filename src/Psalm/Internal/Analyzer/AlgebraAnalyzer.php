@@ -159,7 +159,7 @@ final class AlgebraAnalyzer
             $failed_reconciliation,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // the assertion is only known to be uncertain when this narrows the type: the reconciler may return the
         // asserted type or an empty union instead of never when it is impossible, or the type unchanged when it
@@ -359,8 +359,9 @@ final class AlgebraAnalyzer
             }
         }
 
-        // no clause of $formula_1, or of a part of it, can imply a clause of a negation
-        if (!self::hasImplyingClause($formula_1)) {
+        // no clause of $formula_1, or of a part of it, can imply a clause of a negation, and the operands of an ||
+        // before one are false where it is evaluated
+        if (!self::hasImplyingClause($formula_1) && count(self::getOrOperands($stmt)) < 2) {
             return;
         }
 
@@ -409,6 +410,7 @@ final class AlgebraAnalyzer
         }
 
         $assigned_var_ids = [];
+        $false_operands_formula = [];
 
         foreach ($operand_formulas as [$operand, $negated_operand_formula]) {
             // an operand reads the variables it and the operands before it assign as assigned, not as established
@@ -418,8 +420,19 @@ final class AlgebraAnalyzer
                 $statements_analyzer->node_data,
             );
 
-            $operand_formula_1 = $assigned_var_ids === [] ? $formula_1 : array_values(array_filter(
-                $formula_1,
+            // a call may change what an operand before it said of an object
+            $operand_has_call = (new PhpParser\NodeFinder())->findFirst(
+                $operand,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) !== null;
+
+            // an operand is evaluated where the operands before it are false, unless it changes what they said
+            $established_formula = $operand_has_call ? $formula_1 : [...$formula_1, ...$false_operands_formula];
+
+            $operand_formula_1 = $assigned_var_ids === [] ? $established_formula : array_values(array_filter(
+                $established_formula,
                 static function (Clause $clause) use ($assigned_var_ids): bool {
                     foreach ($clause->possibilities as $key => $_) {
                         foreach (array_keys($assigned_var_ids) as $assigned_var_id) {
@@ -435,10 +448,40 @@ final class AlgebraAnalyzer
 
             $operand_implication = self::findImplication($operand_formula_1, $negated_operand_formula);
 
-            if ($operand_implication !== null) {
+            if ($operand_implication !== null
+                && !self::isImpossibleByTypes($statements_analyzer, $operand)
+            ) {
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
+
+            $false_operands_formula = $operand_has_call
+                ? []
+                : [...$false_operands_formula, ...$negated_operand_formula];
         }
+    }
+
+    /**
+     * Whether the types of the two sides of an identity comparison, where the operand is evaluated, have no value in
+     * common: the comparison is then reported as impossible already
+     */
+    private static function isImpossibleByTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+    ): bool {
+        if (!$operand instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            return false;
+        }
+
+        $left_type = $statements_analyzer->node_data->getType($operand->left);
+        $right_type = $statements_analyzer->node_data->getType($operand->right);
+
+        return $left_type
+            && $right_type
+            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                $statements_analyzer->codebase,
+                $left_type,
+                $right_type,
+            );
     }
 
     /**
@@ -463,7 +506,7 @@ final class AlgebraAnalyzer
                     $operand,
                     $statements_analyzer->getFQCLN(),
                     $statements_analyzer,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
                 $operand_formulas[] = [$operand, Algebra::negateFormula($operand_formula, true)];
             } catch (ComplicatedExpressionException) {

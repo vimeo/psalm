@@ -153,7 +153,7 @@ final class HardcodedSecretSearch
      */
     private const MAC_DATA_PARAMS = ['hash_hmac' => 1];
 
-    private readonly WrittenCode $code;
+    private WrittenCode $code;
 
     private readonly ProjectAnalyzer $project_analyzer;
 
@@ -283,6 +283,17 @@ final class HardcodedSecretSearch
         }
 
         return $found;
+    }
+
+    /**
+     * Lets go of the code read so far (see WrittenCode): the searches after read it again where they need it, which
+     * keeps the memory to the files read last, as with a new HardcodedSecretSearch
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetWrittenCode(): void
+    {
+        $this->code = new WrittenCode($this->codebase);
     }
 
     /**
@@ -980,7 +991,7 @@ final class HardcodedSecretSearch
         }
 
         // the body of a method analyzed for a class inheriting it
-        $id = preg_replace('/ for [^ ]+$/D', '', $id) ?? $id;
+        $id = preg_replace('/ for [^ ]+(?= out$|$)/D', '', $id) ?? $id;
 
         if (preg_match('/^(.+) sent$/D', $id, $matches) === 1) {
             return $matches[1];

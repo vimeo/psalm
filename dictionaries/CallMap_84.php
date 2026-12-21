@@ -80883,7 +80883,7 @@ return array (
   'sapi_windows_set_ctrl_handler' => 
   array (
     0 => 'bool',
-    'handler' => 'callable|null',
+    'handler' => 'callable[impure]|null',
     'add=' => 'bool',
   ),
   'sapi_windows_vt100_support' => 
