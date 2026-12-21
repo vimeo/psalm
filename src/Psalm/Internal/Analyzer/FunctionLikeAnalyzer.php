@@ -172,14 +172,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected bool $is_static = false;
 
     /**
+     * The variables at the returns, null unless the analysis adds the mutations of the body to its context
+     *
      * @var ?array<string, Union>
      */
-    protected ?array $return_vars_in_scope = [];
+    private ?array $return_vars_in_scope = null;
 
     /**
-     * @var ?array<string, bool>
+     * @var array<string, bool>
      */
-    protected ?array $return_vars_possibly_in_scope = [];
+    private array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
 
@@ -359,6 +361,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         array &$byref_vars = [],
     ): ?bool {
         $storage = $this->storage;
+
+        // the variables at the returns of an earlier analysis of the body are not those of this one: it may follow
+        // calls the earlier one did not
+        $this->return_vars_in_scope = $add_mutations ? [] : null;
+        $this->return_vars_possibly_in_scope = [];
 
         // the code runs under the strict_types of its own file, which for a trait is not the file of the class
         $context->strict_types = DeclareAnalyzer::declaresStrictTypes($this->codebase, $this->getFilePath());
@@ -1715,12 +1722,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($this->return_vars_possibly_in_scope !== null) {
-                $context->vars_possibly_in_scope = [
-                    ...$context->vars_possibly_in_scope,
-                    ...$this->return_vars_possibly_in_scope,
-                ];
-            }
+            $context->vars_possibly_in_scope = [
+                ...$context->vars_possibly_in_scope,
+                ...$this->return_vars_possibly_in_scope,
+            ];
 
             foreach ($context->vars_in_scope as $var => $_) {
                 if (!str_starts_with($var, '$this->') && $var !== '$this') {
@@ -3628,6 +3633,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public function addReturnTypes(Context $context): void
     {
+        if ($this->return_vars_in_scope === null) {
+            return;
+        }
+
         if ($context->finally_scope !== null) {
             $context->finally_scope->returns[] = new PendingReturn(
                 $this,
@@ -3643,41 +3652,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The variables at the returns of an earlier analysis of the body are not those of the next one: it may follow
-     * calls the earlier one did not
-     *
-     * @psalm-external-mutation-free
-     */
-    public function forgetReturnVars(): void
-    {
-        $this->return_vars_in_scope = [];
-        $this->return_vars_possibly_in_scope = [];
-    }
-
-    /**
      * @param array<string, Union> $vars_in_scope
      * @param array<string, bool> $vars_possibly_in_scope
      * @psalm-external-mutation-free
      */
     public function addReturnVars(array $vars_in_scope, array $vars_possibly_in_scope): void
     {
-        if ($this->return_vars_in_scope !== null) {
-            $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                $vars_in_scope,
-                $this->return_vars_in_scope,
-            );
-        } else {
-            $this->return_vars_in_scope = $vars_in_scope;
-        }
-
-        if ($this->return_vars_possibly_in_scope !== null) {
-            $this->return_vars_possibly_in_scope = [
-                ...$vars_possibly_in_scope,
-                ...$this->return_vars_possibly_in_scope,
-            ];
-        } else {
-            $this->return_vars_possibly_in_scope = $vars_possibly_in_scope;
-        }
+        $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
+            $vars_in_scope,
+            $this->return_vars_in_scope ?? [],
+        );
+        $this->return_vars_possibly_in_scope += $vars_possibly_in_scope;
     }
 
     public function examineParamTypes(

@@ -618,6 +618,62 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'valueVariableIsDefinedAfterTheLoopsABreakTwoOrThreeLeaves' => [
+                'code' => '<?php
+                    /** @param non-empty-list<string> $dirs */
+                    function inAForeach(array $dirs): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($dirs as $dir) {
+                                if (is_dir($dir)) {
+                                    break 2;
+                                }
+                            }
+                        }
+                        echo $dir;
+                    }
+
+                    /** @param non-empty-list<string> $dirs */
+                    function inADoWhile(array $dirs): void {
+                        do {
+                            foreach ($dirs as $dir) {
+                                if (is_dir($dir)) {
+                                    break 2;
+                                }
+                            }
+                        } while (rand(0, 1));
+                        echo $dir;
+                    }
+
+                    /** @param non-empty-list<string> $dirs */
+                    function inACase(int $n, array $dirs): void {
+                        switch ($n) {
+                            case 1:
+                                foreach ($dirs as $dir) {
+                                    if (is_dir($dir)) {
+                                        break 2;
+                                    }
+                                }
+                                break;
+                            default:
+                                return;
+                        }
+                        echo $dir;
+                    }
+
+                    /** @param non-empty-list<string> $dirs */
+                    function threeLevels(array $dirs): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ([1, 2] as $_) {
+                                foreach ($dirs as $dir) {
+                                    if (is_dir($dir)) {
+                                        break 3;
+                                    }
+                                }
+                            }
+                        }
+                        echo $dir;
+                    }',
+            ],
             'continueTwoFromANestedLoopContinuesTheOuterLoop' => [
                 'code' => '<?php
                     /** @param list<int> $a */
@@ -2394,6 +2450,67 @@ final class ForeachTest extends TestCase
                 'assertions' => [
                     '$counts===' => "array<string, 'many'|int>",
                 ],
+            ],
+            'foreachByReferenceWritesWhatTheValueVariableHoldsWhereAJumpToAnEnclosingLoopLeavesIt' => [
+                'code' => '<?php
+                    /** @param list<int> $twoLoops */
+                    function twoLoops(array $twoLoops): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($twoLoops as &$item) {
+                                if (rand(0, 1)) {
+                                    $item = "x";
+                                    break 2;
+                                }
+                            }
+                            unset($item);
+                        }
+                        /** @psalm-check-type-exact $twoLoops = list<"x"|int> */;
+                    }
+
+                    /** @param list<int> $loopInACase */
+                    function loopInACase(int $n, array $loopInACase): void {
+                        switch ($n) {
+                            case 1:
+                                foreach ($loopInACase as &$item) {
+                                    if (rand(0, 1)) {
+                                        $item = "x";
+                                        break 2;
+                                    }
+                                }
+                                unset($item);
+                        }
+                        /** @psalm-check-type-exact $loopInACase = list<"x"|int> */;
+                    }
+
+                    /** @param list<int> $loopAroundTheOneWithTheBreak */
+                    function loopAroundTheOneWithTheBreak(array $loopAroundTheOneWithTheBreak): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($loopAroundTheOneWithTheBreak as &$item) {
+                                foreach ([1, 2] as $_) {
+                                    if (rand(0, 1)) {
+                                        $item = "x";
+                                        break 3;
+                                    }
+                                }
+                            }
+                            unset($item);
+                        }
+                        /** @psalm-check-type-exact $loopAroundTheOneWithTheBreak = list<"x"|int> */;
+                    }
+
+                    /** @param list<int> $continueTwo */
+                    function continueTwo(array $continueTwo): void {
+                        foreach ([1, 2] as $_) {
+                            foreach ($continueTwo as &$item) {
+                                if (rand(0, 1)) {
+                                    $item = "x";
+                                    continue 2;
+                                }
+                            }
+                            unset($item);
+                        }
+                        /** @psalm-check-type-exact $continueTwo = list<"x"|int> */;
+                    }',
             ],
             'foreachByReferenceDoesNotWriteWhatTheValueVariableHeldBefore' => [
                 'code' => '<?php
@@ -6029,6 +6146,29 @@ final class ForeachTest extends TestCase
                             }
                             echo $picked;
                         }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedBeforeABreakTwoLevelsOutButNotBeforeAnEarlierBreakIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $xs
+                     * @param list<int> $ys
+                     */
+                    function pick(array $xs, array $ys): void {
+                        foreach ($xs as $x) {
+                            if ($x === 3) {
+                                break;
+                            }
+                            foreach ($ys as $y) {
+                                if ($y === 1) {
+                                    $picked = 1;
+                                    break 2;
+                                }
+                            }
+                            $picked = 2;
+                        }
+                        echo $picked;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
