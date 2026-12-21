@@ -678,6 +678,8 @@ final class ArrayAssignmentAnalyzer
     /**
      * The type of an item a nested write wrote, to be combined with the items of the array: a list or an array that
      * may be empty in them is not taken to be non-empty in all of them because the write added to the one of its item
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function keepItemsPossiblyEmpty(Union $array_type, Union $item_type, Codebase $codebase): Union
     {
@@ -691,6 +693,9 @@ final class ArrayAssignmentAnalyzer
         return $items_type === null ? $item_type : self::keepPossiblyEmpty($items_type, $item_type, $codebase);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
     {
         $array = $type->getAtomicTypes()['array'] ?? null;
@@ -709,6 +714,9 @@ final class ArrayAssignmentAnalyzer
             : $written_type->setTypes([...$written_type->getAtomicTypes(), 'array' => $new_array]);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function keepArrayPossiblyEmpty(
         TArray|TKeyedArray $array,
         TArray|TKeyedArray $written_array,

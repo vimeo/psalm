@@ -80,32 +80,29 @@ class TClassString extends TString
         return $cloned;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
+    protected function getKind(): string
+    {
+        if ($this->is_interface) {
+            return 'interface-string';
+        }
+
+        return $this->is_enum ? 'enum-string' : 'class-string';
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        if ($this->is_interface) {
-            $key = 'interface-string';
-        } elseif ($this->is_enum) {
-            $key = 'enum-string';
-        } else {
-            $key = 'class-string';
-        }
-
-        return $key . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
+        return $this->getKind() . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
     }
 
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if ($this->is_interface) {
-            $key = 'interface-string';
-        } elseif ($this->is_enum) {
-            $key = 'enum-string';
-        } else {
-            $key = 'class-string';
-        }
-
-        return ($this->is_loaded ? 'loaded-' : '') . $key . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
+        return ($this->is_loaded ? 'loaded-' : '') . $this->getKind()
+            . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
     }
 
     /**
@@ -141,13 +138,7 @@ class TClassString extends TString
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->is_interface) {
-            $key = 'interface-string';
-        } elseif ($this->is_enum) {
-            $key = 'enum-string';
-        } else {
-            $key = 'class-string';
-        }
+        $key = $this->getKind();
 
         if ($this->as === 'object') {
             return $key;

@@ -138,7 +138,6 @@ use function array_pop;
 use function array_push;
 use function array_shift;
 use function array_values;
-use function count;
 use function end;
 use function implode;
 use function is_int;
@@ -944,34 +943,20 @@ final class AssignmentAnalyzer
                 && !$comment_type
                 && !str_starts_with($var_id ?? '', '$_')
             ) {
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($assign_value_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
                 $message = $var_id
                     ? 'Unable to determine the type that ' . $var_id . ' is being assigned to'
                     : 'Unable to determine the type of this assignment';
 
                 $issue_location = new CodeLocation($statements_analyzer, $assign_var);
 
-                if ($origin_location && $origin_location->getHash() === $issue_location->getHash()) {
-                    $origin_location = null;
-                }
-
                 IssueBuffer::maybeAdd(
                     new MixedAssignment(
                         $message,
                         $issue_location,
-                        $origin_location,
+                        $statements_analyzer->variable_use_graph?->getOriginLocation(
+                            $assign_value_type,
+                            $issue_location,
+                        ),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2949,11 +2934,13 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                if ($codebase->properties->hasStorage($property_id)) {
+                $property_storage = $codebase->properties->findStorage($property_id);
+
+                if ($property_storage !== null) {
                     $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
                         $codebase,
                         $by_ref_out_type,
-                        $codebase->properties->getStorage($property_id)->signature_type,
+                        $property_storage->signature_type,
                     );
                 }
             }
