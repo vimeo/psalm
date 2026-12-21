@@ -129,6 +129,7 @@ final class FileProviderContentsHashTest extends TestCase
 
     /**
      * @return iterable<string, array{FileProvider}>
+     * @psalm-pure
      */
     public static function providerProviders(): iterable
     {

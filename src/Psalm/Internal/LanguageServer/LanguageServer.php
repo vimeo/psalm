@@ -159,6 +159,9 @@ final class LanguageServer extends Dispatcher
     /** The findUnusedVariables setting that the cached results of the methods are for, null before one is applied */
     private ?bool $appliedFindUnusedVariables = null;
 
+    /** Whether the next analysis drops the cached results of the methods */
+    private bool $analyzeAllMethods = false;
+
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
 
@@ -995,6 +998,10 @@ final class LanguageServer extends Dispatcher
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
             $this->applyFindUnusedVariables();
+            if ($this->analyzeAllMethods) {
+                $this->analyzeAllMethods = false;
+                $this->codebase->file_reference_provider->setAnalyzedMethods([]);
+            }
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
@@ -1022,6 +1029,17 @@ final class LanguageServer extends Dispatcher
             // the pages of the small values that the analysis freed, see initialize()
             gc_mem_caches();
         }
+    }
+
+    /**
+     * Makes the next analysis analyze every method of its files. One that runs now records the methods it analyzed
+     * when it ends, so their cached results are dropped after it.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function analyzeAllMethods(): void
+    {
+        $this->analyzeAllMethods = true;
     }
 
     /**

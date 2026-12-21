@@ -52,6 +52,7 @@ use function array_slice;
 use function basename;
 use function count;
 use function defined;
+use function dirname;
 use function file_put_contents;
 use function getcwd;
 use function hrtime;
@@ -64,6 +65,7 @@ use function rand;
 use function range;
 use function realpath;
 use function rmdir;
+use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function symlink;
@@ -683,8 +685,9 @@ final class DiagnosticTest extends AsyncTestCase
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"], after_published: [
             $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
-        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+        ], published_before: 1, disk_deletes: ['a.php']);
 
         $this->assertSame([['b.php', 1], ['b.php', null]], $published);
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
@@ -711,11 +714,7 @@ final class DiagnosticTest extends AsyncTestCase
         array $analyzed_again,
         array $expected_issue_types,
     ): void {
-        $base_dir = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-composer-lock');
-        $lock_file = $base_dir . DIRECTORY_SEPARATOR . 'composer.lock';
-        mkdir($base_dir);
-        file_put_contents($lock_file, '{}');
-        $this->codebase->config->base_dir = $base_dir;
+        $lock_file = $this->createComposerLock();
 
         $child = "\nabstract class Controller extends Base {}";
         $user = "\nfunction f(Controller \$controller): void { \$controller->show(); }";
@@ -739,10 +738,7 @@ final class DiagnosticTest extends AsyncTestCase
                     [
                         'method' => 'workspace/didChangeWatchedFiles',
                         'params' => ['changes' => [
-                            [
-                                'uri' => 'file:///' . ltrim(str_replace('\\', '/', $lock_file), '/'),
-                                'type' => FileChangeType::CHANGED,
-                            ],
+                            ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED],
                             ['uri' => self::fileUri('a.php'), 'type' => $type],
                         ]],
                     ],
@@ -752,7 +748,7 @@ final class DiagnosticTest extends AsyncTestCase
             );
         } finally {
             unlink($lock_file);
-            rmdir($base_dir);
+            rmdir(dirname($lock_file));
         }
 
         $this->assertSame(
@@ -766,6 +762,7 @@ final class DiagnosticTest extends AsyncTestCase
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"], after_published: [
             [
                 'method' => 'workspace/didChangeWatchedFiles',
                 'params' => ['changes' => [
@@ -773,7 +770,7 @@ final class DiagnosticTest extends AsyncTestCase
                     ['uri' => self::fileUri('a.php'), 'type' => FileChangeType::DELETED],
                 ]],
             ],
-        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+        ], published_before: 1, disk_deletes: ['a.php']);
 
         $this->assertSame([['b.php', 1], ['b.php', null]], $published);
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
@@ -797,52 +794,148 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['b.php', 1]], $published);
     }
 
-    public function testADeletedFileOutsideTheProjectThatPsalmKnowsReanalyzesTheOpenFiles(): void
+    /**
+     * @return iterable<string, array{bool, list<FileChangeType::*>, bool, list<array{string, ?int}>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerDeletedLibraryFiles(): iterable
     {
-        $library_file = [
-            'uri' => str_replace('/src/', '/lib/', self::fileUri('a.php')),
-            'path' => str_replace(
-                DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR,
-                DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR,
-                self::filePath('a.php'),
-            ),
+        $analyzed_again = [['b.php', 1], ['library.php', null], ['b.php', null]];
+        yield 'deleted' => [true, [FileChangeType::DELETED], false, $analyzed_again, ['UndefinedClass']];
+        yield 'back on disk' => [
+            false,
+            [FileChangeType::DELETED, FileChangeType::CREATED],
+            false,
+            [['b.php', 1], ['library.php', null]],
+            [],
         ];
-        $this->file_provider->registerFile($library_file['path'], '<?php class A {}');
-
-        $published = $this->publishedDiagnostics(
-            [
-                [
-                    'method' => 'textDocument/didOpen',
-                    'params' => ['textDocument' => [
-                        'uri' => $library_file['uri'],
-                        'languageId' => 'php',
-                        'version' => 1,
-                        'text' => '<?php class A {}',
-                    ]],
-                ],
-                $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
-            ],
-            3,
-            null,
-            $times,
-            issue_types: $issue_types,
-            after_published: [
-                ['method' => 'textDocument/didClose', 'params' => ['textDocument' => ['uri' => $library_file['uri']]]],
-                [
-                    'method' => 'workspace/didChangeWatchedFiles',
-                    'params' => ['changes' => [
-                        ['uri' => $library_file['uri'], 'type' => FileChangeType::DELETED],
-                    ]],
-                ],
-            ],
-            published_before: 1,
-        );
-
-        $this->assertSame([['b.php', 1], ['a.php', null], ['b.php', null]], $published);
-        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+        yield 'back on disk, with composer.lock' => [
+            false,
+            [FileChangeType::DELETED, FileChangeType::CREATED],
+            true,
+            $analyzed_again,
+            [],
+        ];
     }
 
-    public function testAFileOpenedBeforeItIsOnDiskIsAnalyzedWithTheOpenFiles(): void
+    /**
+     * @param list<FileChangeType::*> $types
+     * @param list<array{string, ?int}> $expected
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerDeletedLibraryFiles')]
+    public function testAKnownFileOutsideTheProjectIsForgottenOnlyIfItIsGone(
+        bool $deleted,
+        array $types,
+        bool $with_composer_lock,
+        array $expected,
+        array $expected_issue_types,
+    ): void {
+        $lock_file = $this->createComposerLock();
+        $path = dirname($lock_file) . DIRECTORY_SEPARATOR . 'library.php';
+        $uri = self::pathUri($path);
+        $this->file_provider->registerFile($path, '<?php class A {}');
+
+        $changes = array_map(static fn(int $type): array => ['uri' => $uri, 'type' => $type], $types);
+        if ($with_composer_lock) {
+            $changes[] = ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED];
+        }
+
+        try {
+            $published = $this->publishedDiagnostics(
+                [
+                    [
+                        'method' => 'textDocument/didOpen',
+                        'params' => ['textDocument' => [
+                            'uri' => $uri,
+                            'languageId' => 'php',
+                            'version' => 1,
+                            'text' => '<?php class A {}',
+                        ]],
+                    ],
+                    $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+                ],
+                count($expected),
+                null,
+                $times,
+                issue_types: $issue_types,
+                after_published: [
+                    ['method' => 'textDocument/didClose', 'params' => ['textDocument' => ['uri' => $uri]]],
+                    ['method' => 'workspace/didChangeWatchedFiles', 'params' => ['changes' => $changes]],
+                ],
+                published_before: 1,
+                disk_deletes: $deleted ? [$path] : [],
+            );
+        } finally {
+            unlink($lock_file);
+            rmdir(dirname($lock_file));
+        }
+
+        $this->assertSame($expected, $published);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerAnalysisDuringAChangeOfComposerLock(): iterable
+    {
+        yield 'no analysis runs' => [false];
+        yield 'an analysis runs' => [true];
+    }
+
+    #[DataProvider('providerAnalysisDuringAChangeOfComposerLock')]
+    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(bool $during_analysis): void
+    {
+        $lock_file = $this->createComposerLock();
+        $installed = dirname($lock_file) . DIRECTORY_SEPARATOR . 'installed.php';
+        $require = "require_once '" . str_replace('\\', '/', $installed) . "';";
+
+        try {
+            $this->publishedDiagnostics(
+                [
+                    $this->didOpen('a.php', 1),
+                    $this->didOpen('b.php', 1, "\nclass B { public function f(): void { $require } }"),
+                ],
+                $during_analysis ? 6 : 4,
+                null,
+                $times,
+                issue_types: $issue_types,
+                after_published: [
+                    ...($during_analysis ? [$this->didSave('a.php', 2, '')] : []),
+                    [
+                        'method' => 'workspace/didChangeWatchedFiles',
+                        'params' => ['changes' => [
+                            ['uri' => self::pathUri($installed), 'type' => FileChangeType::CREATED],
+                            ['uri' => self::pathUri($lock_file), 'type' => FileChangeType::CHANGED],
+                        ]],
+                    ],
+                ],
+                published_before: 2,
+                disk_writes: [$installed => '<?php'],
+            );
+        } finally {
+            unlink($lock_file);
+            @unlink($installed);
+            rmdir(dirname($lock_file));
+        }
+
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerNewFiles(): iterable
+    {
+        yield 'told to be created' => [false];
+        yield 'another file is saved' => [true];
+    }
+
+    #[DataProvider('providerNewFiles')]
+    public function testAFileOpenedBeforeItIsOnDiskIsAnalyzedOnceItIs(bool $save_another): void
     {
         $published = $this->publishedDiagnostics(
             [
@@ -855,7 +948,7 @@ final class DiagnosticTest extends AsyncTestCase
                         'text' => "<?php\nnew A();",
                     ]],
                 ],
-                $this->didOpen('a.php', 1, "\nclass A {}"),
+                $this->didOpen('a.php', 1),
             ],
             4,
             null,
@@ -863,10 +956,10 @@ final class DiagnosticTest extends AsyncTestCase
             issue_types: $issue_types,
             disk_creates: ['new.php' => "<?php\nnew A();"],
             created_before: 2,
-            after_created: [$this->didSave('a.php', 2, '')],
+            after_created: $save_another ? [$this->didSave('a.php', 2, '')] : null,
         );
 
-        $this->assertSame([['new.php', 1], ['a.php', 1], ['a.php', null], ['new.php', null]], $published);
+        $this->assertSame([['new.php', 1], ['a.php', 1]], array_slice($published, 0, 2));
         $this->assertSame(['UndefinedClass'], $issue_types['new.php'] ?? null);
     }
 
@@ -2238,7 +2331,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<string, list<int>> $severities the severities of the last publication of each file
      * @param array<string, mixed>|null $initialization_options those of the initialize request
      * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
-     * @param list<string> $disk_deletes the files deleted from disk before $after_published is sent
+     * @param list<string> $disk_deletes the files, or their paths outside src/, deleted from disk before $after_published is sent
      * @param array<string, string> $disk_creates the contents of the files written to disk, and reported as created,
      *                                            when $created_before publications arrived
      * @param list<array<string, mixed>>|null $after_created sent then, instead of reporting the files as created
@@ -2351,7 +2444,9 @@ final class DiagnosticTest extends AsyncTestCase
                         file_put_contents($path, $contents);
                     }
                     foreach ($disk_deletes as $file_name) {
-                        $file_provider->deleteFile(self::filePath($file_name));
+                        $file_provider->deleteFile(
+                            str_contains($file_name, DIRECTORY_SEPARATOR) ? $file_name : self::filePath($file_name),
+                        );
                     }
                     foreach ($after_published as $notification) {
                         $read->write(new Message(MessageBody::parseArray($notification)));
@@ -2430,7 +2525,26 @@ final class DiagnosticTest extends AsyncTestCase
 
     private static function fileUri(string $file_name): string
     {
-        return 'file:///' . ltrim(str_replace('\\', '/', self::filePath($file_name)), '/');
+        return self::pathUri(self::filePath($file_name));
+    }
+
+    private static function pathUri(string $path): string
+    {
+        return 'file:///' . ltrim(str_replace('\\', '/', $path), '/');
+    }
+
+    /**
+     * Creates a composer.lock in a directory of its own, outside the project, and makes it that of the project
+     */
+    private function createComposerLock(): string
+    {
+        $base_dir = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-composer-lock');
+        $lock_file = $base_dir . DIRECTORY_SEPARATOR . 'composer.lock';
+        mkdir($base_dir);
+        file_put_contents($lock_file, '{}');
+        $this->codebase->config->base_dir = $base_dir;
+
+        return $lock_file;
     }
 
     /**
