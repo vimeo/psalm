@@ -41,6 +41,7 @@ use function array_pop;
 use function array_values;
 use function assert;
 use function count;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function substr;
@@ -284,12 +285,12 @@ final class Algebra
 
             if ($only_key === 'null' || $only_key === '!isset') {
                 foreach ($var_present_possibilities as $possibility_key => $possibility) {
-                    if (self::rulesOutNull($possibility)) {
+                    if (self::rulesOutNull($possibility, $clause_var)) {
                         $impossible_types[$possibility_key] = true;
                     }
                 }
             } elseif ((isset($var_present_possibilities['null']) || isset($var_present_possibilities['!isset']))
-                && self::rulesOutNull($only_type)
+                && self::rulesOutNull($only_type, $clause_var)
             ) {
                 $impossible_types['null'] = true;
                 $impossible_types['!isset'] = true;
@@ -492,13 +493,14 @@ final class Algebra
      *
      * @psalm-pure
      */
-    private static function rulesOutNull(Assertion $assertion): bool
+    private static function rulesOutNull(Assertion $assertion, string $var_id): bool
     {
         if ($assertion instanceof IsNotType) {
-            return $assertion->type instanceof TNull;
+            // not being of a type that is not known says nothing
+            return $assertion->type instanceof TNull && $assertion->comparand === null;
         }
 
-        if ($assertion instanceof IsType) {
+        if ($assertion instanceof IsType || $assertion instanceof IsIdentical) {
             return $assertion->type instanceof TNamedObject
                 || $assertion->type instanceof TObject
                 || $assertion->type instanceof Scalar
@@ -509,10 +511,12 @@ final class Algebra
                 || $assertion->type instanceof TResource;
         }
 
-        return $assertion instanceof Truthy
-            || $assertion instanceof NonEmpty
-            || $assertion instanceof IsIsset
-            || $assertion instanceof IsEqualIsset;
+        if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
+            // isset() of an ArrayAccess offset only calls offsetExists(): offsetGet() may return null
+            return !str_ends_with($var_id, ']');
+        }
+
+        return $assertion instanceof Truthy || $assertion instanceof NonEmpty;
     }
 
     /**

@@ -887,6 +887,7 @@ final class AlgebraTest extends TestCase
                         new IsEqualIsset(),
                         new IsType(new TInt()),
                         new IsType(new TNamedObject('Foo')),
+                        new IsIdentical(new TLiteralInt(1)),
                     ],
                     '$b' => [new Truthy()],
                 ],
@@ -902,6 +903,14 @@ final class AlgebraTest extends TestCase
             ['$a is null', '((!$a) || ($a is not int)) || ($b)'],
         ];
 
+        yield 'null keeps not being of an unknown type' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new IsNotType(new TNull(), '#1')], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '($a is not null) || ($b)'],
+        ];
+
         yield 'not set removes what null is not' => [
             [
                 ['$a' => [new IsNotIsset()]],
@@ -911,7 +920,7 @@ final class AlgebraTest extends TestCase
         ];
 
         foreach ([new Truthy(), new NonEmpty(), new IsIsset(), new IsEqualIsset()] as $assertion) {
-            yield $assertion . ' removes null and not set' => [
+            yield (string) $assertion . ' removes null and not set' => [
                 [
                     ['$a' => [$assertion]],
                     ['$a' => [new IsType(new TNull()), new IsNotIsset()], '$b' => [new Falsy()]],
