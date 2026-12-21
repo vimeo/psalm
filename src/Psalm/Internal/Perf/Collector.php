@@ -23,6 +23,7 @@ use function getrusage;
 use function hrtime;
 use function intdiv;
 use function is_string;
+use function ksort;
 use function max;
 use function memory_get_peak_usage;
 use function memory_get_usage;
@@ -94,6 +95,7 @@ use const PHP_OS_FAMILY;
  *     hooks: list<HookRecord>,
  *     parser: ParserCounts,
  *     caps: array<string, array<string, int>>,
+ *     work: array<string, int>,
  * }
  * @psalm-type StageRecord = array{
  *     name: string,
@@ -165,6 +167,7 @@ use const PHP_OS_FAMILY;
  *     plugins: list<array{class: string, init_us: int}>,
  *     parser: ParserCounts,
  *     caps: list<CapRecord>,
+ *     work: array<string, int>,
  * }
  */
 final class Collector
@@ -253,6 +256,9 @@ final class Collector
     /** @var array<string, array<string, int>> times each cap was hit, by name and by file ('' outside of one) */
     private static array $caps = [];
 
+    /** @var array<string, int> how many times each kind of analysis work was done, by name */
+    private static array $work = [];
+
     /** @var list<PoolRecord> */
     private static array $pools = [];
 
@@ -334,6 +340,7 @@ final class Collector
         self::$cache_hits = 0;
         self::$place = '';
         self::$caps = [];
+        self::$work = [];
     }
 
     public static function dumpPath(): ?string
@@ -433,6 +440,7 @@ final class Collector
         $inclusive_ns = self::nowNs() - $start_ns;
         $self_ns = $inclusive_ns - self::$child_ns;
         self::$child_ns = $outer_child_ns + $inclusive_ns;
+        self::$work['statements'] = (self::$work['statements'] ?? 0) + 1;
 
         if ($self_ns >= self::MIN_RECORD_US * 1_000) {
             self::recordStatement(
@@ -484,6 +492,7 @@ final class Collector
         $inclusive_ns = self::nowNs() - $start[0];
         $self_ns = $inclusive_ns - self::$function_child_ns;
         self::$function_child_ns = $start[1] + $inclusive_ns;
+        self::$work['function_like.passes'] = (self::$work['function_like.passes'] ?? 0) + 1;
 
         if ($inclusive_ns >= self::MIN_RECORD_US * 1_000) {
             self::recordFunction(
@@ -566,6 +575,7 @@ final class Collector
             'hooks' => array_values(self::hookTotals()),
             'parser' => self::parserCounts(),
             'caps' => self::$caps,
+            'work' => self::$work,
         ];
     }
 
@@ -682,6 +692,10 @@ final class Collector
             }
         }
 
+        foreach ($data['work'] as $name => $count) {
+            self::$work[$name] = (self::$work[$name] ?? 0) + $count;
+        }
+
         if (self::$pool === null) {
             return;
         }
@@ -792,6 +806,22 @@ final class Collector
     {
         if (self::$enabled) {
             self::$caps[$name][self::$place] = (self::$caps[$name][self::$place] ?? 0) + 1;
+        }
+    }
+
+    /**
+     * The analysis did one more piece of work of the kind $name (see docs/running_psalm/performance.md). Unlike
+     * time, the count is the same from one run to the next, so a change of the work a change brings shows even
+     * under the noise of the timings. Counting changes no result, so it is typed as writing no more than
+     * references, which code of any purity may call.
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty
+     */
+    public static function work(string $name): void
+    {
+        if (self::$enabled) {
+            self::$work[$name] = (self::$work[$name] ?? 0) + 1;
         }
     }
 
@@ -907,6 +937,7 @@ final class Collector
             'hooks' => self::hookRecords(),
             'parser' => self::parserCounts(),
             'caps' => self::capRecords(),
+            'work' => self::workCounts(),
         ];
     }
 
@@ -1064,6 +1095,15 @@ final class Collector
         usort($records, static fn(array $a, array $b): int => $a['name'] <=> $b['name']);
 
         return $records;
+    }
+
+    /** @return array<string, int> by name */
+    private static function workCounts(): array
+    {
+        $work = self::$work;
+        ksort($work);
+
+        return $work;
     }
 
     /** @return ParserCounts */

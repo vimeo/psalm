@@ -19,8 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.2'
           tools: composer:v2
@@ -28,7 +32,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -75,8 +88,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.2'
           tools: composer:v2
@@ -84,7 +101,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Run composer install
         run: composer install -o
@@ -100,7 +126,7 @@ jobs:
         run: bin/ci/test-phar.sh build/psalm.phar
 
       - name: Set up PHP 8.6
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2
@@ -116,8 +142,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2
@@ -125,7 +155,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -180,8 +219,12 @@ jobs:
       CHUNK_NUMBER: "${{ matrix.chunk }}"
 
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: "${{ matrix.php-version }}"
           ini-values: zend.assertions=1, assert.exception=1
@@ -192,7 +235,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache
@@ -238,8 +290,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.6'
           tools: composer:v2
@@ -247,7 +303,16 @@ jobs:
         env:
           fail-fast: true
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      # git waits 5 minutes for a server that doesn't answer, with no setting to change it
+      - name: Check out the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        timeout-minutes: 1
+        continue-on-error: true
+
+      - name: Check out the code again if it failed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Get Composer Cache Directories
         id: composer-cache

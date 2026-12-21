@@ -64,7 +64,7 @@ final class PluginListFactory
 
         $composer_lock_filenames = array_filter($composer_lock_filenames, 'is_readable');
 
-        if (empty($composer_lock_filenames)) {
+        if ($composer_lock_filenames === []) {
             $stub_composer_lock = (object)[
                 'packages' => [],
                 'packages-dev' => [],

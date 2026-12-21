@@ -414,7 +414,7 @@ function array_key_exists($key, array $array) : bool
  *
  * @param array<TKey, TValue> ...$arrays
  *
- * @return array<TKey, TValue>
+ * @return (TKey is int ? list<TValue> : (TValue is list ? array<TKey, list<value-of<TValue>>> : array<TKey, TValue|non-empty-array<array-key, mixed>>))
  * @psalm-flow ($arrays) -> return
  */
 function array_merge_recursive(array ...$arrays)
@@ -685,6 +685,13 @@ function localtime(int $timestamp = 0, bool $associative = false) {}
  * @return ($num is int ? positive-int|0 : ($num is float ? float : positive-int|0|float))
  */
 function abs($num) {}
+
+/**
+ * @psalm-pure
+ *
+ * @return ($num2 is 0 ? never : int)
+ */
+function intdiv(int $num1, int $num2): int {}
 
 /**
  * @psalm-pure
@@ -1257,6 +1264,11 @@ function str_repeat(string $string, int $times): string {}
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function str_rot13(string $string): string {}
 
@@ -1352,6 +1364,11 @@ function strrchr(string $haystack, string $needle, bool $before_needle = false) 
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function strrev(string $string): string {}
 
@@ -1704,6 +1721,11 @@ function addcslashes(string $string, string $characters) : string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function addslashes(string $string): string
 {
@@ -1713,6 +1735,11 @@ function addslashes(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucfirst(string $string): string
 {
@@ -1722,6 +1749,11 @@ function ucfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string, $separators) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
 {
@@ -1731,6 +1763,11 @@ function ucwords (string $string, string $separators = " \t\r\n\f\v"): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function lcfirst(string $string): string
 {
@@ -1740,6 +1777,11 @@ function lcfirst(string $string): string
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-return (
+ *     $string is non-falsy-string
+ *     ? non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-string : string)
+ * )
  */
 function nl2br(string $string, bool $use_xhtml = false): string
 {
@@ -2280,3 +2322,25 @@ function class_implements($object_or_class, bool $autoload = true)
 function class_uses($object_or_class, bool $autoload = true)
 {
 }
+
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_BUILD = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PLATFORM = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PRODUCTTYPE = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SUITEMASK = 0;
+const PHP_WINDOWS_NT_DOMAIN_CONTROLLER = 2;
+const PHP_WINDOWS_NT_SERVER = 3;
+const PHP_WINDOWS_NT_WORKSTATION = 1;
+const PHP_WINDOWS_EVENT_CTRL_C = 0;
+const PHP_WINDOWS_EVENT_CTRL_BREAK = 1;

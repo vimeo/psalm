@@ -10,9 +10,12 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
@@ -24,6 +27,7 @@ use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
@@ -42,6 +46,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -58,9 +63,11 @@ use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function spl_object_id;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
+use function strspn;
 use function strtolower;
 use function substr;
 
@@ -189,7 +196,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $closure->addTypesAtExit($types, $context->finally_scope, $statements_analyzer->getCodebase());
+        $closure->addTypesAtExit($types, $context->finally_scope, $statements_analyzer->codebase);
     }
 
     /**
@@ -268,7 +275,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure->addTypesAtExit(
                 $types + $types_after_finally,
                 $finally_context->finally_scope,
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
             );
         }
     }
@@ -465,7 +472,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $types_at_call = $context->vars_in_scope;
 
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
@@ -513,7 +520,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * @param array<string, Union> $types
      * @psalm-pure
      */
-    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    public static function holdsCreationTypes(array $types, TClosure $closure): bool
     {
         foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
             if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
@@ -559,12 +566,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The enclosing scope can change a captured reference after the closure is created, so the value it held
-     * at that point says nothing about the value the closure sees.
+     * $type with its literal values widened to their types, for a value another one of its type may replace
      *
      * @psalm-pure
      */
-    private static function widenLiteralsOfByRefCapture(Union $type): Union
+    public static function widenLiterals(Union $type): Union
     {
         $widened = [];
         $changed = false;
@@ -584,19 +590,21 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $atomic = new TBool($atomic->from_docblock);
             } elseif ($atomic instanceof TEnumCase) {
                 $atomic = new TNamedObject($atomic->value, false, false, [], $atomic->from_docblock);
+            } elseif ($atomic instanceof TMixed && $atomic->is_number) {
+                $atomic = new TMixed($atomic->from_loop_isset, $atomic->from_docblock);
             } elseif ($atomic instanceof TKeyedArray) {
                 $properties = [];
                 $properties_changed = false;
 
                 foreach ($atomic->properties as $key => $property) {
-                    $properties[$key] = self::widenLiteralsOfByRefCapture($property);
+                    $properties[$key] = self::widenLiterals($property);
                     $properties_changed = $properties_changed || $properties[$key] !== $property;
                 }
 
                 $fallback_params = $atomic->fallback_params;
 
                 if ($fallback_params !== null) {
-                    $fallback_value = self::widenLiteralsOfByRefCapture($fallback_params[1]);
+                    $fallback_value = self::widenLiterals($fallback_params[1]);
 
                     if ($fallback_value !== $fallback_params[1]) {
                         $fallback_params = [$fallback_params[0], $fallback_value];
@@ -616,7 +624,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::widenLiteralsOfByRefCapture($atomic->type_params[1]),
+                    self::widenLiterals($atomic->type_params[1]),
                 ]);
             }
 
@@ -631,6 +639,135 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $widened_type = $type->setTypes($widened);
 
         return $type->isFromTypeVariable() ? $widened_type->setFromTypeVariable(true) : $widened_type;
+    }
+
+    /**
+     * The type of a variable that is null or an empty array when a closure that tests it captures it by reference,
+     * joined with the types it may be given before the closure is called: those types stay exact when literals are
+     * widened, yet say nothing about what the shared variable may hold then.
+     */
+    private static function addTypesWrittenToSharedVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Closure $stmt,
+        string $var_name,
+        Union $type,
+        Context $context,
+    ): Union {
+        // elsewhere, not knowing what the variable is given would only hide what is known of it
+        if (!SharedVariableVisitor::isTested($stmt, $var_name)) {
+            return $type;
+        }
+
+        // its body is analysed with what it writes, which an unknown value would hide
+        $closure_fills_it = false;
+        $null_at_capture = $type->isNull();
+
+        foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
+            $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
+            $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
+
+            if (!$write instanceof PhpParser\Node\Expr\CallLike && !$leaves_it_as_captured) {
+                $closure_fills_it = true;
+                break;
+            }
+        }
+
+        $scope = $statements_analyzer;
+        $function = $scope->getSource();
+
+        // a closure that captured the variable by reference shares it with the scope it was made in
+        while ($function instanceof self
+            && $function->storage instanceof FunctionStorage
+            && isset($function->storage->byref_uses[$var_name])
+            && $function->source instanceof StatementsAnalyzer
+        ) {
+            $scope = $function->source;
+            $function = $scope->getSource();
+        }
+
+        $writes = SharedVariableVisitor::getWrites(
+            $function instanceof FunctionLikeAnalyzer
+                ? $function->function->getStmts() ?? []
+                : $scope->getOutermostStatements(),
+            $var_name,
+            $stmt,
+        );
+
+        $is_passed_to_call = false;
+
+        foreach ($writes as $write) {
+            if ($write instanceof PhpParser\Node\Expr\CallLike) {
+                $is_passed_to_call = true;
+                continue;
+            }
+
+            $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
+
+            if (!$closure_fills_it || !$written_type->isMixed()) {
+                $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->codebase);
+            }
+        }
+
+        // the call may take it by reference, which only matters when nothing else writes it
+        return $is_passed_to_call && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
+            ? Type::getMixed()
+            : $type;
+    }
+
+    /**
+     * What the node leaves in the variable it writes, as far as it can be told before the node is analysed
+     */
+    private static function getWrittenType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $write,
+        string $var_name,
+        Context $context,
+    ): Union {
+        if (($write instanceof PhpParser\Node\Expr\Assign
+                || $write instanceof PhpParser\Node\Expr\AssignOp
+                || $write instanceof PhpParser\Node\Expr\AssignRef
+                || $write instanceof PhpParser\Node\Expr\PreInc
+                || $write instanceof PhpParser\Node\Expr\PostInc
+                || $write instanceof PhpParser\Node\Expr\PreDec
+                || $write instanceof PhpParser\Node\Expr\PostDec)
+            && $write->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            $offset_root = $write->var;
+
+            while ($offset_root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $offset_root = $offset_root->var;
+            }
+
+            if ($offset_root instanceof PhpParser\Node\Expr\Variable && $offset_root->name === $var_name) {
+                return new Union([new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()])]);
+            }
+        }
+
+        if ((!$write instanceof PhpParser\Node\Expr\Assign && !$write instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
+            || !$write->var instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return Type::getMixed();
+        }
+
+        if ($write->expr instanceof PhpParser\Node\Expr\Closure) {
+            return new Union([new TNamedObject('Closure')]);
+        }
+
+        // `new self` is not resolved
+        if ($write->expr instanceof PhpParser\Node\Expr\New_
+            && $write->expr->class instanceof PhpParser\Node\Name
+            && $write->expr->class->isSpecialClassName()
+        ) {
+            return Type::getMixed();
+        }
+
+        return SimpleTypeInferer::infer(
+            $statements_analyzer->codebase,
+            new NodeDataProvider(),
+            $write->expr,
+            $statements_analyzer->getAliases(),
+            fq_classlike_name: $context->self,
+        ) ?? Type::getMixed();
     }
 
     /**
@@ -734,6 +871,54 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Drops parameter types and templates inferred from an earlier call, leaving what the closure declares.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function resetInferredParamTypes(FunctionLikeStorage $closure_storage): void
+    {
+        foreach ($closure_storage->params as $param_storage) {
+            if ($param_storage->type_inferred) {
+                $param_storage->type = $param_storage->signature_type;
+                $param_storage->type_inferred = false;
+            }
+        }
+
+        if ($closure_storage->template_types_inferred) {
+            $closure_storage->template_types = null;
+            $closure_storage->template_defaults = [];
+            $closure_storage->template_types_inferred = false;
+        }
+    }
+
+    /**
+     * Trait closures share one storage across every class that uses the trait: drop parameter types
+     * and templates inferred while analyzing another using class before analyzing closures in this range again.
+     */
+    public static function resetInferredParamTypesInRange(
+        Codebase $codebase,
+        string $file_path,
+        int $start,
+        int $end,
+    ): void {
+        if ($start < 0 || $end < $start || !$codebase->file_storage_provider->has($file_path)) {
+            return;
+        }
+
+        $file_storage = $codebase->file_storage_provider->get($file_path);
+
+        foreach ($file_storage->functions as $closure_id => $closure_storage) {
+            if (str_ends_with($closure_id, ':-:closure')
+                && $closure_storage->stmt_location !== null
+                && $closure_storage->stmt_location->raw_file_start >= $start
+                && $closure_storage->stmt_location->raw_file_end <= $end
+            ) {
+                self::resetInferredParamTypes($closure_storage);
+            }
+        }
+    }
+
+    /**
      * @param PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt
      */
     public static function analyzeExpression(
@@ -741,13 +926,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\FunctionLike $stmt,
         Context $context,
     ): bool {
-        if ($stmt instanceof PhpParser\Node\Expr\Closure
-            && self::analyzeClosureUses($statements_analyzer, $stmt, $context) === false
-        ) {
-            return false;
+        if ($stmt instanceof PhpParser\Node\Expr\Closure) {
+            self::analyzeClosureUses($statements_analyzer, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $bound_atomic = self::resolveBoundThis($codebase, $stmt);
         $bound_self = $bound_atomic?->value;
@@ -795,7 +978,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        if ($bound_self === null) {
+        // in a static method or closure, where `$this` has no type, a suppressed InvalidScope still reads the declared
+        // types
+        $takes_this_properties = !$stmt->static || $statements_analyzer->isStatic();
+
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_in_scope as $var => $type) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_in_scope[$var] = $type;
@@ -815,10 +1002,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $use_context,
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
+                false,
+                $takes_this_properties,
             );
         }
 
-        if ($bound_self === null) {
+        if ($bound_self === null && $takes_this_properties) {
             foreach ($context->vars_possibly_in_scope as $var => $_) {
                 if (str_starts_with($var, '$this->')) {
                     $use_context->vars_possibly_in_scope[$var] = true;
@@ -859,9 +1048,19 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     $was_by_ref[$use_var_id] = $context->hasVariable($use_var_id)
                         && $context->vars_in_scope[$use_var_id]->by_ref;
 
+                    // the enclosing scope can change a captured reference after the closure is created, so the
+                    // value it held at that point says nothing about the value the closure sees
                     $captured_type = $use_context->vars_in_scope[$use_var_id];
-                    $use_context->vars_in_scope[$use_var_id] = self::widenLiteralsOfByRefCapture(
-                        $captured_type,
+                    $use_context->vars_in_scope[$use_var_id] = self::widenLiterals(
+                        $captured_type->isNull() || $captured_type->isEmptyArray()
+                            ? self::addTypesWrittenToSharedVariable(
+                                $statements_analyzer,
+                                $stmt,
+                                $use->var->name,
+                                $captured_type,
+                                $context,
+                            )
+                            : $captured_type,
                     )->setProperties(['by_ref' => true]);
 
                     if ($use_context->vars_in_scope[$use_var_id]->getId() !== $captured_type->getId()) {
@@ -880,15 +1079,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
                 $use_context->vars_possibly_in_scope[$use_var_id] = true;
 
+                $use_var_prefix_length = strlen($use_var_id);
+
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (preg_match('/^\$' . $use->var->name . '[\[\-]/', $var_id)
+                    if (str_starts_with($var_id, $use_var_id)
+                        && strspn($var_id, '[-', $use_var_prefix_length, 1) === 1
                         && !self::usesUncapturedVar($var_id, $stmt->uses)
                     ) {
                         // the enclosing scope can change what a variable captured by reference holds after the
                         // closure is created, so can it its offsets and properties: their literals are widened too
                         $captured_type = self::getCapturedType($type);
                         $use_context->vars_in_scope[$var_id] = $use->byRef
-                            ? self::widenLiteralsOfByRefCapture($captured_type)
+                            ? self::widenLiterals($captured_type)
                             : $captured_type;
 
                         if ($use->byRef && $use_context->vars_in_scope[$var_id]->getId() !== $captured_type->getId()) {
@@ -917,7 +1119,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     foreach ($context->vars_in_scope as $var_id => $type) {
                         if (str_starts_with($var_id, $use_var_id . '->')
                             && self::isReadonlyPropertyOf(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $context->vars_in_scope[$use_var_id],
                                 substr($var_id, strlen($use_var_id) + 2),
                             )
@@ -969,7 +1171,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $use_context->phantom_classes = $context->phantom_classes;
 
         $byref_vars = [];
-        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph = $statements_analyzer->codebase->code_use_graph;
         $code_use_graph->enterEscapingCode();
         try {
             $closure_analyzer->analyze($use_context, $statements_analyzer->node_data, $context, false, $byref_vars);
@@ -1087,13 +1289,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 return false;
             }
 
-            $property_id = $atomic_type->value . '::$' . $property_name;
+            if (!$codebase->classlike_storage_provider->has($atomic_type->value)) {
+                return false;
+            }
 
-            if (!$codebase->classlike_storage_provider->has($atomic_type->value)
-                || !$codebase->properties->hasStorage($property_id)
-                || !$codebase->properties->getStorage($property_id)->readonly
-                // a private method of the class may still write it
-                || $codebase->properties->getStorage($property_id)->allow_private_mutation
+            $property_storage = $codebase->properties->findStorage($atomic_type->value . '::$' . $property_name);
+
+            // a private method of the class may still write it
+            if ($property_storage === null
+                || !$property_storage->readonly
+                || $property_storage->allow_private_mutation
             ) {
                 return false;
             }
@@ -1222,14 +1427,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
     }
 
-    /**
-     * @return  false|null
-     */
     private static function analyzeClosureUses(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Closure $stmt,
         Context $context,
-    ): ?bool {
+    ): void {
         $param_names = [];
 
         foreach ($stmt->params as $i => $param) {
@@ -1249,16 +1451,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $use_var_id = '$' . $use->var->name;
 
-            if (in_array($use->var->name, $param_names)) {
-                if (IssueBuffer::accepts(
+            if (in_array($use->var->name, $param_names, true)) {
+                IssueBuffer::maybeAdd(
                     new DuplicateParam(
                         'Closure use duplicates param name ' . $use_var_id,
-                        new CodeLocation($statements_analyzer->getSource(), $use->var),
+                        new CodeLocation($statements_analyzer, $use->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    return false;
-                }
+                );
             }
 
             if ($use->byRef) {
@@ -1287,7 +1487,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         IssueBuffer::maybeAdd(
                             new UndefinedVariable(
                                 'Cannot find referenced variable ' . $use_var_id,
-                                new CodeLocation($statements_analyzer->getSource(), $use->var),
+                                new CodeLocation($statements_analyzer, $use->var),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1303,7 +1503,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $use_var_id . ', first seen on line ' .
                                 $first_appearance->getLineNumber(),
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1328,7 +1528,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     IssueBuffer::maybeAdd(
                         new UndefinedVariable(
                             'Cannot find referenced variable ' . $use_var_id,
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1340,7 +1540,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedVariable(
                             'Possibly undefined variable ' . $use_var_id . ' defined in try block',
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1353,14 +1553,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                             'Possibly undefined variable ' . $use_var_id . ($first_appearance
                                 ? ', first seen on line ' . $first_appearance->getLineNumber()
                                 : ''),
-                            new CodeLocation($statements_analyzer->getSource(), $use->var),
+                            new CodeLocation($statements_analyzer, $use->var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
         }
-
-        return null;
     }
 }

@@ -23,6 +23,7 @@ use Psalm\Progress\Progress;
 use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
+use function file_exists;
 use function in_array;
 use function is_numeric;
 use function is_string;
@@ -81,7 +82,7 @@ final class ProjectBootstrap
             // no later run reads the references of this one
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
             );
@@ -90,7 +91,7 @@ final class ProjectBootstrap
             $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : CacheMode::Persistent;
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($current_dir), $file_cache),
+                new ParserCacheProvider($config, $file_cache),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 isset($options['no-reference-cache'])
@@ -160,11 +161,20 @@ final class ProjectBootstrap
         } catch (ConfigException $exception) {
             throw new ProjectBootstrapException(
                 'Could not read the baseline: ' . $exception->getMessage()
-                    . '. Create it with --set-baseline=' . $baseline_file_path,
+                    . '. ' . self::getBaselineHint($baseline_file_path),
                 0,
                 $exception,
             );
         }
+    }
+
+    /**
+     * What to do about a baseline that can't be read
+     */
+    public static function getBaselineHint(string $baseline_file_path): string
+    {
+        return (file_exists($baseline_file_path) ? 'Fix it, or create it again' : 'Create it')
+            . ' with --set-baseline=' . $baseline_file_path;
     }
 
     /**

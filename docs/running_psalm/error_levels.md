@@ -8,8 +8,8 @@ A stricter level (lower number) reports more issues as errors. A more lenient le
 
 | Level | Strictness | What changes compared to the level above |
 |-------|-----------|-------------------------------|
-| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType` as errors |
-| **2 (default)** | Most issues | `Mixed*` demoted to info |
+| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType`, `MissingStrictParameter`, `LooseEqualityComparison` as errors |
+| **2 (default)** | Most issues | `Mixed*`, `MissingStrictParameter`, `LooseEqualityComparison` demoted to info |
 | 3 | Moderate | `Deprecated*`, `MissingParamType`, `PropertyNotSetInConstructor` demoted to info |
 | 4 | Lenient | `Possibly*` issues demoted to info |
 | 5 | More lenient | `InvalidScalarArgument`, `RedundantCondition`, `TooManyArguments` demoted to info |
@@ -95,6 +95,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [ParentNotFound](issues/ParentNotFound.md)
  - [ParseError](issues/ParseError.md)
  - [TooFewArguments](issues/TooFewArguments.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
  - [UndefinedAttributeClass](issues/UndefinedAttributeClass.md)
  - [UndefinedClass](issues/UndefinedClass.md)
  - [UndefinedConstant](issues/UndefinedConstant.md)
@@ -125,6 +126,8 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [LessSpecificClassConstantType](issues/LessSpecificClassConstantType.md)
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
+ - [LooseEqualityComparison](issues/LooseEqualityComparison.md)
+ - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MixedArgument](issues/MixedArgument.md)
  - [MixedArgumentTypeCoercion](issues/MixedArgumentTypeCoercion.md)
  - [MixedArrayAccess](issues/MixedArrayAccess.md)
@@ -177,6 +180,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingParamType](issues/MissingParamType.md)
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingReturnType](issues/MissingReturnType.md)
+ - [MissingTypeArguments](issues/MissingTypeArguments.md)
  - [NullOperand](issues/NullOperand.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
@@ -363,10 +367,12 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md)
  - [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md)
  - [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md)
+ - [MissingIterableValueType](issues/MissingIterableValueType.md)
  - [MissingOverrideAttribute](issues/MissingOverrideAttribute.md)
  - [MissingPureAnnotation](issues/MissingPureAnnotation.md)
  - [PossiblyUndefinedIntArrayOffset](issues/PossiblyUndefinedIntArrayOffset.md)
  - [PossiblyUndefinedStringArrayOffset](issues/PossiblyUndefinedStringArrayOffset.md)
+ - [PossiblyUndefinedStringOffset](issues/PossiblyUndefinedStringOffset.md)
  - [PossiblyUnusedMethod](issues/PossiblyUnusedMethod.md)
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)

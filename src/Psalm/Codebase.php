@@ -94,15 +94,23 @@ use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_change_key_case;
 use function array_combine;
 use function array_diff_key;
+use function array_fill_keys;
+use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function array_reverse;
+use function array_unique;
 use function array_values;
 use function count;
+use function defined;
 use function error_log;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function intdiv;
@@ -129,6 +137,7 @@ use function uasort;
 
 use const PHP_INT_SIZE;
 use const PHP_VERSION_ID;
+use const SORT_STRING;
 
 /**
  * @api
@@ -188,6 +197,32 @@ final class Codebase
      * Whether to register autoloaded information
      */
     public bool $register_autoload_files = false;
+
+    /**
+     * The files the project's autoloader includes, in the order of the scan
+     *
+     * @var array<string, string>
+     */
+    private array $autoloaded_files = [];
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    private static ?array $native_constants = null;
+
+    /**
+     * The constants of the autoloaded files invalidated since the last reload, null if none was invalidated
+     *
+     * @var ?array<string, Union>
+     */
+    private ?array $invalidated_autoloaded_constants = null;
+
+    /**
+     * The constants the autoloader defined in this process, but no file declares any more
+     *
+     * @var array<string, Union>
+     */
+    private array $removed_autoloaded_constants = [];
 
     /**
      * Whether to log functions just at the file level or globally (for stubs)
@@ -389,6 +424,20 @@ final class Codebase
 
     private readonly ?ProjectCacheProvider $project_cache_provider;
 
+    /**
+     * The files deleted while a server runs: true until a reload scans again the files inheriting from them
+     *
+     * @var array<string, bool>
+     */
+    private array $deleted_files = [];
+
+    /**
+     * The class_alias() of the files forgotten since the last reload
+     *
+     * @var array<string, array<string, string>>
+     */
+    private array $removed_class_aliases = [];
+
     /** @internal */
     public function __construct(
         public Config $config,
@@ -422,8 +471,6 @@ final class Codebase
             $providers->file_reference_provider,
             $progress,
         );
-
-        $this->loadAnalyzer();
 
         $this->functions = new Functions($providers->file_storage_provider, $reflection);
 
@@ -640,6 +687,38 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a global or namespaced constant, whether declared or not.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    public function addReferenceToConstant(
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+        ?string $file_path = null,
+    ): void {
+        if (self::$native_constants === null) {
+            self::$native_constants = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constants += $constants;
+                }
+            }
+        }
+
+        if (!array_key_exists(CodeUseGraph::constantMemberId($const_name), self::$native_constants)) {
+            $this->code_use_graph->addReference(
+                CodeUseGraph::constantNode($const_name),
+                $context,
+                $location,
+                CodeUseGraph::EDGE_USE,
+                $file_path,
+            );
+        }
+    }
+
+    /**
      * Records that the code described by $context resolves a class name
      * through a `use` import alias of the given file, so that it gets
      * re-analysed when the import changes.
@@ -683,6 +762,10 @@ final class Codebase
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
         // When scanning runs in forked worker processes, register new taints in the parent's single
         // authoritative registry so that every worker resolves a given taint name to the same bit. Workers
         // assign bits from independent counters, so without this two brand-new taints first seen by
@@ -692,10 +775,6 @@ final class Codebase
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
         }
 
-        if ($taint_type[0] === '(') {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         if ($this->project_cache_provider === null) {
             return $this->registerCustomTaint($taint_type, $location);
         }
@@ -703,6 +782,7 @@ final class Codebase
         // Runs sharing the cache give bits from the same mapping: their storages land in the same cache
         $id = null;
         $this->project_cache_provider->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
             function (?array $stored) use ($taint_type, $location, &$id): array {
                 if ($stored !== null) {
                     $this->importCustomTaints($stored);
@@ -810,10 +890,6 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if ($taint_type[0] === '(') {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         $channel->send($taint_type);
         $response = $channel->receive();
         $this->taint_count = $response['count'];
@@ -1080,14 +1156,56 @@ final class Codebase
             }
         }
 
-        $referenced_files = $project_analyzer->getReferencedFilesFromDiff($diff_files, false);
+        // a deleted file that is created again has nothing left to compare its contents with
+        $created_again_files = [];
+        foreach ($candidate_files as $candidate_file_path) {
+            if (isset($this->deleted_files[$candidate_file_path])) {
+                unset($this->deleted_files[$candidate_file_path]);
+                $created_again_files[] = $candidate_file_path;
+            }
+        }
+
+        // nor has one that is back without being a candidate, when nothing told that it was created again
+        foreach ($this->deleted_files as $deleted_file_path => $deleted_since_last_reload) {
+            if (!$deleted_since_last_reload && $this->file_provider->fileExists($deleted_file_path)) {
+                unset($this->deleted_files[$deleted_file_path]);
+                $created_again_files[] = $deleted_file_path;
+            }
+        }
+        $diff_files = array_values(array_unique([...$diff_files, ...$created_again_files]));
+
+        // the files inheriting from a file deleted since the last reload are scanned again too
+        $deleted_files = array_keys($this->deleted_files, true, true);
+        $this->deleted_files = array_fill_keys(array_keys($this->deleted_files), false);
+
+        $referenced_files = $project_analyzer->getReferencedFilesFromDiff([...$diff_files, ...$deleted_files], false);
 
         foreach ($diff_files as $diff_file_path) {
-            $this->invalidateInformationForFile($diff_file_path);
+            $this->removeInformationForFile($diff_file_path);
+        }
+
+        $removed_class_aliases = $this->removed_class_aliases;
+        $this->removed_class_aliases = [];
+        // the classes extending a name that a removed class_alias() gave: only their own `extends` resolved it
+        $class_alias_users = [];
+        foreach (array_keys(array_filter($removed_class_aliases)) as $file_path) {
+            $class_alias_users += array_fill_keys(
+                $this->file_reference_provider->getFilesInheritingFromFile($file_path),
+                true,
+            );
+        }
+
+        foreach ([...$deleted_files, ...$created_again_files] as $file_path) {
+            $this->file_reference_provider->forgetReferencesFromFile($file_path);
         }
 
         foreach ($referenced_files as $referenced_file_path) {
             if (in_array($referenced_file_path, $diff_files, true)) {
+                continue;
+            }
+
+            if (isset($this->deleted_files[$referenced_file_path])) {
+                unset($referenced_files[$referenced_file_path]);
                 continue;
             }
 
@@ -1098,16 +1216,58 @@ final class Codebase
                 $this->classlikes->removeClassLike($fq_classlike_name);
             }
 
+            // the cache has a class extending the name of a class_alias() with the class the name stood for
+            $scan_afresh = isset($class_alias_users[$referenced_file_path]);
+
+            if ($scan_afresh) {
+                $this->file_storage_provider->cache?->forget($referenced_file_path);
+
+                foreach ($file_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
+                    $this->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $referenced_file_path);
+                }
+            }
+
             $this->file_storage_provider->remove($referenced_file_path);
-            $this->scanner->removeFile($referenced_file_path);
+            $this->scanner->removeFile($referenced_file_path, $scan_afresh);
         }
 
         $referenced_files = array_combine($referenced_files, $referenced_files);
+
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
+
+        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->restorePredefinedConstants();
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+        }
 
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
 
         $this->scanner->scanFiles($this->classlikes);
+
+        // the classes inheriting through a class_alias() that is gone or new, and their users, are analysed again
+        $files_inherited_otherwise = [...$deleted_files, ...$created_again_files];
+        foreach ($removed_class_aliases as $file_path => $file_class_aliases) {
+            $new_file_class_aliases = $this->file_storage_provider->has($file_path)
+                ? $this->file_storage_provider->get($file_path)->classlike_aliases
+                : [];
+
+            if ($new_file_class_aliases !== $file_class_aliases) {
+                $files_inherited_otherwise[] = $file_path;
+            }
+        }
+        if ($files_inherited_otherwise !== []) {
+            $this->file_reference_provider->forgetAnalysisOfFiles(
+                $project_analyzer->getReferencedFilesFromDiff($files_inherited_otherwise),
+            );
+        }
 
         $this->file_reference_provider->updateReferenceCache($this, $referenced_files);
 
@@ -1117,6 +1277,95 @@ final class Codebase
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
+    }
+
+    /**
+     * Scans files the project's autoloader includes: every file knows their functions and constants
+     *
+     * @internal
+     * @param array<string, string> $file_paths
+     */
+    public function scanAutoloadedFiles(array $file_paths): void
+    {
+        $this->autoloaded_files += $file_paths;
+        ksort($this->autoloaded_files, SORT_STRING);
+        $this->register_autoload_files = true;
+
+        // what the plugins queued is scanned with the project's files, in parallel, not here
+        $queued = $this->scanner->takeQueue();
+
+        $this->scanner->addFilesToDeepScan($file_paths);
+        $this->scanner->scanFiles($this->classlikes);
+        $this->scanner->restoreQueue($queued);
+
+        $this->register_autoload_files = false;
+    }
+
+    /**
+     * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
+     * and the last declaration of a constant is the global one, as after a scan of all of them
+     *
+     * @param array<string, string> $scanned_files
+     */
+    private function restoreAutoloadedSymbols(array $scanned_files): void
+    {
+        $changed_constants = $this->invalidated_autoloaded_constants ?? [];
+        $this->invalidated_autoloaded_constants = null;
+        $this->removed_autoloaded_constants += $changed_constants;
+        $file_storages = [];
+
+        foreach ($this->autoloaded_files as $file_path) {
+            if (!$this->file_storage_provider->has($file_path)) {
+                continue;
+            }
+
+            $file_storage = $this->file_storage_provider->get($file_path);
+            $file_storages[] = $file_storage;
+
+            if (isset($scanned_files[$file_path])) {
+                $changed_constants += $file_storage->constants;
+            }
+
+            foreach ($file_storage->functions as $function_id => $storage) {
+                if (!$this->functions->hasStubbedFunction($function_id)
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                ) {
+                    $this->functions->addGlobalFunction($function_id, $storage);
+                }
+            }
+        }
+
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if ($this->scanner->isStubFile($file_storage->file_path)) {
+                $file_storages[] = $file_storage;
+            }
+        }
+
+        foreach ($file_storages as $file_storage) {
+            $this->removed_autoloaded_constants = array_diff_key(
+                $this->removed_autoloaded_constants,
+                $file_storage->constants,
+            );
+
+            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
+                // the autoloader has the value of a constant whose type the scan can't tell
+                if ($type->isMixed() && defined($const_id)) {
+                    continue;
+                }
+
+                $this->addGlobalConstantType($const_id, $type);
+
+                if (isset($file_storage->deprecated_constants[$const_id])) {
+                    $this->addDeprecatedGlobalConstant($const_id);
+                }
+
+                if (isset($file_storage->unresolved_constants[$const_id])) {
+                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
+                }
+            }
+        }
+
+        $this->config->forgetPredefinedConstants(array_keys($this->removed_autoloaded_constants));
     }
 
     /**
@@ -1888,9 +2137,20 @@ final class Codebase
     }
 
     /**
+     * Forgets what a deleted file declares. The next reloadFiles() scans again the files inheriting from it.
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function invalidateInformationForFile(string $file_path): void
+    {
+        $this->removeInformationForFile($file_path);
+        $this->deleted_files[$file_path] = true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     */
+    private function removeInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
 
@@ -1913,11 +2173,43 @@ final class Codebase
             $this->classlikes->removeClassLike($fq_classlike_name);
         }
 
+        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+            $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
+        }
+
+        // a name that another file declares as well stays an alias, of the class-like that file names
+        if ($file_storage->classlike_aliases) {
+            $removed_names_lc = array_change_key_case($file_storage->classlike_aliases);
+
+            foreach (FileStorageProvider::getAll() as $other_file_storage) {
+                if ($other_file_storage === $file_storage) {
+                    continue;
+                }
+
+                foreach ($other_file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+                    if (isset($removed_names_lc[strtolower($alias_name)])) {
+                        $this->classlikes->addClassAlias($fq_classlike_name, $alias_name);
+                    }
+                }
+            }
+        }
+
+        $this->removed_class_aliases[$file_path] = $file_storage->classlike_aliases;
+
+        $is_autoloaded = isset($this->autoloaded_files[$file_path]);
+
+        if ($is_autoloaded) {
+            $this->invalidated_autoloaded_constants ??= [];
+            $this->invalidated_autoloaded_constants += $file_storage->constants;
+            $this->functions->removeGlobalFunctionsOfFile($file_storage);
+            $this->config->forgetPredefinedFunctions(array_keys($file_storage->functions));
+        }
+
         // the scan of the new contents declares again the global constants the file still has, among those it makes
         // known everywhere (see ReflectorVisitor): a stub may declare one of its other constants
         foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
             if ($declaring_file_path === $file_path
-                && ($this->all_constants_global || str_contains($const_id, '\\'))
+                && ($is_autoloaded || $this->all_constants_global || str_contains($const_id, '\\'))
             ) {
                 unset(
                     self::$stubbed_constants[$const_id],
@@ -1969,7 +2261,7 @@ final class Codebase
         Reference $reference,
     ): ?PHPMarkdownContent {
         //Direct Assignment
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             return new PHPMarkdownContent(
                 (string) preg_replace(
                     '/^[^:]*:/',
@@ -2173,7 +2465,7 @@ final class Codebase
 
     public function getSymbolLocationByReference(Reference $reference): ?CodeLocation
     {
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 
@@ -2656,7 +2948,7 @@ final class Codebase
 
                     $had = [];
                     foreach ($method_storages as $method_storage) {
-                        if (!in_array($method_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($method_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($method_storage->cased_name !== null) {
@@ -2732,7 +3024,7 @@ final class Codebase
                             continue;
                         }
 
-                        if (!in_array($property_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($property_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($property_storage->is_static === ($gap === '::')) {
@@ -2777,7 +3069,7 @@ final class Codebase
                         ) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
-                                    || in_array($mixin->value, $ignore_fq_class_names)
+                                    || in_array($mixin->value, $ignore_fq_class_names, true)
                                 ) {
                                     continue;
                                 }
@@ -3221,6 +3513,11 @@ final class Codebase
     }
 
     /**
+     * A source with the id of another source for the same expression adds its taints to that source's, whichever is
+     * added first. Give a plugin's sources ids of its own (e.g. `my-plugin:User::$email`) rather than ids Psalm
+     * generates, which may change, and use the returned type as the expression's type (it keeps its other sources).
+     * To add taints to an expression such as a property read, a plugin can implement `AddTaintsInterface` instead.
+     *
      * @param ?int $taints the taints of the source, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -3246,7 +3543,11 @@ final class Codebase
     }
 
     /**
-     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis)
+     * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis). A sink with the id of
+     * another sink for the same expression adds its taints to that sink's, whichever is added first. Give a plugin's
+     * sinks ids of its own (e.g. `my-plugin:render`) rather than ids Psalm generates, which may change. The returned
+     * node identifies the sink for addTaintPath() and has the taints of this call, not the combined taints. A
+     * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -3392,7 +3693,7 @@ final class Codebase
     private function getFunctionStorageOfTaintedCall(
         string $function_id,
         CodeLocation $call_location,
-    ): ?FunctionLikeStorage {
+    ): ?FunctionStorage {
         try {
             return $this->functions->getStorage(
                 null,
@@ -3625,14 +3926,14 @@ final class Codebase
             return null;
         }
 
-        try {
-            $storage = $this->functions->getStorage(
-                null,
-                $function_id,
-                $source->getRootFilePath(),
-                $source->getFilePath(),
-            );
-        } catch (UnexpectedValueException) {
+        $storage = $this->functions->findStorage(
+            null,
+            $function_id,
+            $source->getRootFilePath(),
+            $source->getFilePath(),
+        );
+
+        if ($storage === null) {
             return null;
         }
 

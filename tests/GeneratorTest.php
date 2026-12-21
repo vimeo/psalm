@@ -2952,6 +2952,59 @@ final class GeneratorTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'convertingAnObjectWhoseToStringWritesItAfterHandingItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            $this->uses++;
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        return (string) new Task();
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The context is pure but possibly-mutating method Task::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutatingAnObjectWhoseToStringHandedItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function use(): void {
+                            $this->uses++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        $task = new Task();
+                        $name = "$task";
+                        $task->use();
+                        return $name;
+                    }',
+                'error_message' => 'method Task::use requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callingAgainAMethodThatWritesTheObjectItHandsOverThroughAFunction' => [
                 'code' => '<?php
                     /** @psalm-pure */

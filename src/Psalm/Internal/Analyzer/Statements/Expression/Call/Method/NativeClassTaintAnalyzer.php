@@ -65,7 +65,7 @@ final class NativeClassTaintAnalyzer
 
         OutputStreamTaintAnalyzer::taintMethodWrite($statements_analyzer, $stmt, (string) $method_id, $args);
 
-        $flow = self::getObjectFlow($statements_analyzer->getCodebase(), $method_id);
+        $flow = self::getObjectFlow($statements_analyzer->codebase, $method_id);
 
         if ($flow === null) {
             return $return_type;
@@ -145,20 +145,17 @@ final class NativeClassTaintAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         ClassLikeStorage $class_storage,
         Union $type,
-        int $added_taints,
-        int $removed_taints,
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         $object_nodes = $statements_analyzer->node_data->getType($stmt->var)->parent_nodes ?? [];
-        $taints = $added_taints & ~$removed_taints;
 
-        if ($graph === null || ($object_nodes === [] && $taints === 0) || !self::hasProperties($class_storage)) {
+        if ($graph === null || $object_nodes === [] || !self::hasProperties($class_storage)) {
             return $type;
         }
 
         $fetch_node = DataFlowNode::getForAssignment(
             $class_storage->name . ' property',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
         $graph->addNode($fetch_node);
 
@@ -167,15 +164,11 @@ final class NativeClassTaintAnalyzer
                 $object_node,
                 $fetch_node,
                 '=',
-                $added_taints,
-                $removed_taints,
+                0,
+                0,
                 0,
                 TaintShadows::ALL,
             );
-        }
-
-        if ($taints !== 0) {
-            $graph->addSource($fetch_node->setTaints($taints));
         }
 
         return $type->addParentNodes([$fetch_node->id => $fetch_node]);
@@ -390,7 +383,7 @@ final class NativeClassTaintAnalyzer
         PhpParser\Node\Expr $object_expr,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$object_expr instanceof PhpParser\Node\Expr\PropertyFetch
             && !$object_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch

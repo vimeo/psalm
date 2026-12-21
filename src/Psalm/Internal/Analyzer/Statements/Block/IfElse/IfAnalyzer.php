@@ -11,7 +11,9 @@ use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -25,7 +27,10 @@ use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
+use Psalm\Storage\Assertion;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -42,15 +47,62 @@ use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
+use function is_int;
 use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 
 /**
  * @internal
  */
 final class IfAnalyzer
 {
+    /**
+     * The variables referenced by a condition, without those whose type the clauses holding before it settle
+     *
+     * @param list<Clause> $entry_clauses
+     * @param array<string, list<list<Assertion>>> $reconcilable_types
+     * @param array<string, array<int, array<int, Assertion>>> $active_types
+     * @param array<string, bool> $cond_referenced_var_ids
+     * @param bool $keep_vars_the_condition_asserts the entry clauses only get in the way when they assert
+     *                                              something of a variable the condition doesn't
+     * @return array<string, bool>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function withoutVarsOfEntryClauses(
+        array $entry_clauses,
+        array $reconcilable_types,
+        array $active_types,
+        array $cond_referenced_var_ids,
+        bool $keep_vars_the_condition_asserts,
+    ): array {
+        if (!array_any($entry_clauses, static fn(Clause $clause): bool => (bool) $clause->possibilities)) {
+            return $cond_referenced_var_ids;
+        }
+
+        $omit_keys = [];
+
+        foreach ($entry_clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                $omit_keys[$key] = $key;
+            }
+        }
+
+        $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
+
+        if ($keep_vars_the_condition_asserts) {
+            foreach ($reconcilable_types as $var_id => $anded_types) {
+                if (count(array_intersect_key($anded_types, $active_types[$var_id] ?? [])) === count($anded_types)) {
+                    unset($omit_keys[$var_id]);
+                }
+            }
+        }
+
+        return array_diff_key($cond_referenced_var_ids, $omit_keys);
+    }
+
     /**
      * @param  array<string, Union> $pre_assignment_else_redefined_vars
      * @return false|null
@@ -75,37 +127,14 @@ final class IfAnalyzer
             $active_if_types,
         );
 
-        if (array_any(
+        // the cases a switch falls through are checked by the conditions of the case they fall into
+        $cond_referenced_var_ids = self::withoutVarsOfEntryClauses(
             $outer_context->clauses,
-            static fn(Clause $clause): bool => (bool) $clause->possibilities,
-        )) {
-            $omit_keys = [];
-
-            foreach ($outer_context->clauses as $clause) {
-                foreach ($clause->possibilities as $key => $_) {
-                    $omit_keys[$key] = $key;
-                }
-            }
-
-            $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
-
-            // the outer clauses only get in the way when they assert something of the variable the condition doesn't,
-            // except for the cases a switch falls through, whose conditions the case they fall into checks
-            if (!$stmt->getAttribute('switchFallthrough')) {
-                foreach ($reconcilable_if_types as $var_id => $anded_types) {
-                    if (count(array_intersect_key($anded_types, $active_if_types[$var_id] ?? []))
-                        === count($anded_types)
-                    ) {
-                        unset($omit_keys[$var_id]);
-                    }
-                }
-            }
-
-            $cond_referenced_var_ids = array_diff_key(
-                $cond_referenced_var_ids,
-                $omit_keys,
-            );
-        }
+            $reconcilable_if_types,
+            $active_if_types,
+            $cond_referenced_var_ids,
+            !$stmt->getAttribute('switchFallthrough'),
+        );
 
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
@@ -114,7 +143,7 @@ final class IfAnalyzer
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -124,7 +153,7 @@ final class IfAnalyzer
                 $if_context->inside_loop,
                 $outer_context->check_variables
                     ? new CodeLocation(
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                             ? $stmt->cond->expr
                             : $stmt->cond,
@@ -143,6 +172,7 @@ final class IfAnalyzer
                     $changed_var_ids,
                     $types_before,
                     $cond_referenced_var_ids,
+                    $reconcilable_if_types,
                 );
             }
 
@@ -158,7 +188,7 @@ final class IfAnalyzer
 
         $old_if_context = clone $if_context;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
@@ -185,8 +215,7 @@ final class IfAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
 
-        $has_leaving_statements = $has_ending_statements
-            || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+        $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
@@ -344,6 +373,10 @@ final class IfAnalyzer
             }
         }
 
+        if (!$has_leaving_statements) {
+            $outer_context->mergeVariableChecks($if_context);
+        }
+
         if ($outer_context->collect_exceptions) {
             $outer_context->mergeExceptions($if_context);
         }
@@ -367,6 +400,7 @@ final class IfAnalyzer
      * @param array<string, bool> $reconciled_var_ids
      * @param array<string, Union> $types_before
      * @param array<string, bool> $cond_referenced_var_ids
+     * @param array<string, mixed> $asserted_types the types the condition asserted, by variable id
      */
     public static function forgetWhatDependsOnReconciledVars(
         StatementsAnalyzer $statements_analyzer,
@@ -374,8 +408,9 @@ final class IfAnalyzer
         array $reconciled_var_ids,
         array $types_before,
         array $cond_referenced_var_ids,
+        array $asserted_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $branch_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
             $branch_context->clauses,
@@ -394,6 +429,13 @@ final class IfAnalyzer
                 )
                     && !array_key_exists($var_id, $reconciled_var_ids)
                     && !array_key_exists($var_id, $cond_referenced_var_ids)
+                    // an asserted offset of an array keeps its type, unless the narrowed var is its index or it is
+                    // mixed. One of anything else (a string, a callable) is read again from what that was narrowed to
+                    && (!isset($asserted_types[$var_id])
+                        || str_contains($var_id, '[' . $changed_var_id . ']')
+                        || $branch_context->vars_in_scope[$var_id]->isMixed()
+                        || !isset($branch_context->vars_in_scope[$changed_var_id])
+                        || !$branch_context->vars_in_scope[$changed_var_id]->isArray())
                     && !Reconciler::narrowingKeepsDescendant(
                         $codebase,
                         $types_before[$changed_var_id] ?? null,
@@ -457,7 +499,7 @@ final class IfAnalyzer
 
         // if there was no assignment in the first expression it's safe to proceed
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording(is_trial: true);
+        $edits_before = IssueBuffer::startDiscardedRecording(is_trial: true);
 
         try {
             foreach ($exprs as $expr) {
@@ -493,8 +535,7 @@ final class IfAnalyzer
                 $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
             }
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
 
@@ -550,12 +591,11 @@ final class IfAnalyzer
         array $assigned_var_ids,
         array $possibly_assigned_var_ids,
         array $newly_reconciled_var_ids,
-        bool $update_new_vars = true,
         array $assigned_in_conditional_var_ids = [],
         array $branch_nodes = [],
         bool $detach_references = true,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope->addBranchReachingTheEnd($if_context);
 
@@ -563,6 +603,7 @@ final class IfAnalyzer
             $outer_context->detachReferencesReboundIn($if_context, $statements_analyzer, $branch_nodes);
         }
 
+        $branch_writes = new BranchWrites($branch_nodes, $statements_analyzer);
         $redefined_vars = $if_context->getRedefinedVars($outer_context->vars_in_scope);
 
         foreach ($redefined_vars as $var_id => $type) {
@@ -571,7 +612,16 @@ final class IfAnalyzer
             }
         }
 
-        foreach (array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope) as $new_var => $type) {
+        $new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
+
+        foreach ($new_vars as $new_var => $type) {
+            self::recordNewVarAssignment(
+                $if_scope,
+                $new_var,
+                $assigned_in_conditional_var_ids,
+                $branch_writes,
+            );
+
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
             // doesn't define `$a`, and the type of a variable possibly defined before the branch (by an earlier
             // iteration) or by its condition (which the paths skipping the branch evaluate too) isn't all in it
@@ -610,9 +660,7 @@ final class IfAnalyzer
         }
 
         if ($if_scope->new_vars === null) {
-            if ($update_new_vars) {
-                $if_scope->new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
-            }
+            $if_scope->new_vars = $new_vars;
         } else {
             foreach ($if_scope->new_vars as $new_var => $type) {
                 if (!$if_context->hasVariable($new_var)) {
@@ -655,7 +703,7 @@ final class IfAnalyzer
             } elseif (isset($outer_context->vars_in_scope[$var_id])
                 && !isset($assigned_in_conditional_var_ids[$var_id])
                 && self::isNarrowedMixed($codebase, $type, $outer_context->vars_in_scope[$var_id])
-                && !self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer)
+                && !$branch_writes->mayAssignAsAWhole($var_id)
             ) {
                 // with the data flow of the branch only: where the variable keeps the nodes it had before, another
                 // way past the if keeps them, and when every other branch leaves, a type narrowed away from taints
@@ -724,78 +772,163 @@ final class IfAnalyzer
     }
 
     /**
-     * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
-     * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
-     * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out, as the assignments the condition records are
-     *
-     * @param array<PhpParser\Node> $nodes
+     * Gives the mixed items of a shape that a statement only narrowed the type they had before it, as isNarrowedMixed()
+     * does for a variable: `array{i: string}` is `array{i: mixed}` again
      */
-    public static function mayAssignAsAWhole(
-        array $nodes,
-        string $var_id,
+    public static function widenCheckedMixedItems(
         StatementsAnalyzer $statements_analyzer,
-    ): bool {
-        $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer);
-
-        return (new PhpParser\NodeFinder())->findFirst(
-            array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
-            static fn(PhpParser\Node $node): bool => match (true) {
-                $node instanceof PhpParser\Node\Expr\CallLike => array_any(
-                    $node->getRawArgs(),
-                    static fn(PhpParser\Node $arg): bool => $arg instanceof PhpParser\Node\Arg
-                        && $statements_analyzer->node_data->isWrittenByReference($arg->value)
-                        && $is_target($arg->value),
-                ),
-                // an alias of it may be written whole too
-                $node instanceof PhpParser\Node\Expr\AssignRef => $is_target($node->var) || $is_target($node->expr),
-                $node instanceof PhpParser\Node\Expr\Assign,
-                $node instanceof PhpParser\Node\Expr\AssignOp,
-                $node instanceof PhpParser\Node\Expr\PreInc,
-                $node instanceof PhpParser\Node\Expr\PreDec,
-                $node instanceof PhpParser\Node\Expr\PostInc,
-                $node instanceof PhpParser\Node\Expr\PostDec => $is_target($node->var),
-                $node instanceof PhpParser\Node\Stmt\Foreach_ => $is_target($node->keyVar)
-                    || $is_target($node->valueVar),
-                $node instanceof PhpParser\Node\Stmt\Unset_,
-                $node instanceof PhpParser\Node\Stmt\Global_ => array_any($node->vars, $is_target),
-                $node instanceof PhpParser\Node\Stmt\Static_ => array_any(
-                    $node->vars,
-                    static fn(PhpParser\Node\StaticVar $static_var): bool => $is_target($static_var->var),
-                ),
-                $node instanceof PhpParser\Node\Expr\Closure => array_any(
-                    $node->uses,
-                    static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef && $is_target($use->var),
-                ),
-                default => false,
-            },
-        ) !== null;
-    }
-
-    /**
-     * Whether the expression is the variable, or a list() destructuring into it
-     */
-    private static function isTarget(
-        ?PhpParser\Node\Expr $expr,
+        Context $context,
+        Union $branch_type,
+        Union $outer_type,
         string $var_id,
-        StatementsAnalyzer $statements_analyzer,
-    ): bool {
-        if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
-            foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer)) {
-                    return true;
+        BranchWrites $stmt_writes,
+    ): Union {
+        $outer_atomics = $outer_type->getAtomicTypes();
+        $types = $branch_type->getAtomicTypes();
+
+        foreach ($types as $type_key => $atomic) {
+            $outer_atomic = $outer_atomics[$type_key] ?? null;
+
+            if ($atomic instanceof TKeyedArray) {
+                // the properties of disjoint shapes are those of all of them
+                if (!$outer_atomic instanceof TKeyedArray
+                    || $atomic->hasDisjointMembers()
+                    || $outer_atomic->hasDisjointMembers()
+                ) {
+                    continue;
+                }
+            } elseif (!$atomic instanceof TObjectWithProperties || !$outer_atomic instanceof TObjectWithProperties) {
+                continue;
+            }
+
+            $properties = $atomic->properties;
+
+            foreach ($properties as $key => $item_type) {
+                $outer_item_type = $outer_atomic->properties[$key] ?? null;
+
+                if ($outer_item_type === null || $item_type === $outer_item_type || $item_type->isMixed()) {
+                    continue;
+                }
+
+                $item_id = $atomic instanceof TKeyedArray
+                    ? $var_id . '[' . (is_int($key) ? $key : ExpressionIdentifier::quoteOffset($key)) . ']'
+                    : $var_id . '->' . $key;
+
+                if (!self::isNarrowedMixed($statements_analyzer->codebase, $item_type, $outer_item_type)) {
+                    $properties[$key] = self::widenCheckedMixedItems(
+                        $statements_analyzer,
+                        $context,
+                        $item_type,
+                        $outer_item_type,
+                        $item_id,
+                        $stmt_writes,
+                    );
+                } elseif (!isset($context->references_in_scope[$item_id])
+                    // the statement may write it through a reference to it
+                    && ($context->referenced_counts[$item_id] ?? 0) === 0
+                    && !$stmt_writes->mayAssignAsAWhole($item_id, true, true)
+                ) {
+                    $properties[$key] = $outer_item_type->setParentNodes($item_type->parent_nodes);
                 }
             }
 
-            return false;
+            if ($properties && $properties !== $atomic->properties) {
+                $types[$type_key] = $atomic->setProperties($properties);
+            }
         }
 
-        return $expr !== null
-            && ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            ) === $var_id;
+        return $types === $branch_type->getAtomicTypes() ? $branch_type : $branch_type->setTypes($types);
+    }
+
+    /**
+     * The type of an item first read in the statement when its branches only checked part of its mixed type: the
+     * atoms of the merged type the item already had before the statement
+     *
+     * @param array<string, Union> $pre_statement_vars
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typeOfCheckedMixedItem(
+        string $var_id,
+        Union $type,
+        bool $assigned_as_a_whole,
+        array $pre_statement_vars,
+    ): ?Union {
+        if (!str_contains($var_id, '[')
+            || !$type->hasMixed()
+            || $type->isMixed()
+            || $assigned_as_a_whole
+        ) {
+            return null;
+        }
+
+        $type_before = Reconciler::getPathType($var_id, $pre_statement_vars) ?? Type::getMixed();
+
+        if (!$type_before->hasMixed()) {
+            return null;
+        }
+
+        $types = array_intersect_key($type->getAtomicTypes(), $type_before->getAtomicTypes());
+
+        if ($types === []) {
+            return null;
+        }
+
+        return $type->setTypes($types);
+    }
+
+    /**
+     * @param array<string, Union> $new_vars
+     * @param callable[_](string): bool $assigned_as_a_whole
+     * @param array<string, Union> $pre_statement_vars
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function typesOfCheckedMixedItems(
+        array $new_vars,
+        callable $assigned_as_a_whole,
+        array $pre_statement_vars,
+    ): array {
+        foreach ($new_vars as $var_id => $type) {
+            $new_vars[$var_id] = self::typeOfCheckedMixedItem(
+                $var_id,
+                $type,
+                $assigned_as_a_whole($var_id),
+                $pre_statement_vars,
+            ) ?? $type;
+        }
+
+        return $new_vars;
+    }
+
+    /**
+     * Records whether the branch assigns a new array item, in its condition or its statements
+     *
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     */
+    private static function recordNewVarAssignment(
+        IfScope $if_scope,
+        string $var_id,
+        array $assigned_in_conditional_var_ids,
+        BranchWrites $branch_writes,
+    ): void {
+        if (!str_contains($var_id, '[')) {
+            return;
+        }
+
+        foreach ($assigned_in_conditional_var_ids as $assigned_var_id => $_) {
+            if ($assigned_var_id === $var_id
+                || str_starts_with($var_id, $assigned_var_id . '[')
+                || str_starts_with($var_id, $assigned_var_id . '->')
+                || str_starts_with($assigned_var_id, $var_id . '[')
+                || str_starts_with($assigned_var_id, $var_id . '->')
+            ) {
+                $if_scope->new_vars_with_assignments[$var_id] = true;
+                return;
+            }
+        }
+
+        if ($branch_writes->mayAssignAsAWhole($var_id, true, true)) {
+            $if_scope->new_vars_with_assignments[$var_id] = true;
+        }
     }
 }

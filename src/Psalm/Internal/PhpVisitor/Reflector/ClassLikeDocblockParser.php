@@ -28,7 +28,6 @@ use function explode;
 use function preg_match;
 use function reset;
 use function strlen;
-use function substr_count;
 use function trim;
 
 /**
@@ -265,25 +264,14 @@ final class ClassLikeDocblockParser
             $info->override_method_visibility = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $info->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $info->suppressed_issues = DocblockParser::getSuppressedIssues($parsed_docblock->tags['psalm-suppress'] ?? []);
 
         $imported_types = ($parsed_docblock->tags['phpstan-import-type'] ?? []) +
             ($parsed_docblock->tags['psalm-import-type'] ?? []);
 
         foreach ($imported_types as $offset => $imported_type_entry) {
             $info->imported_types[] = [
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'start_offset' => $offset,
                 'end_offset' => $offset + strlen($imported_type_entry),
                 'parts' => CommentAnalyzer::splitDocLine($imported_type_entry),
@@ -305,6 +293,26 @@ final class ClassLikeDocblockParser
             // the class's other templates, for its parameter types
             $param_template_map = $purity_template_map + array_fill_keys(array_column($info->templates, 0), true);
 
+            // the names of the class's type aliases, declared (`Row = …`) or imported (`Row from A [as Alias]`)
+            $type_alias_names = [];
+
+            foreach ([
+                ...$parsed_docblock->tags['psalm-type'] ?? [],
+                ...$parsed_docblock->tags['phpstan-type'] ?? [],
+            ] as $type_alias_entry) {
+                if (preg_match('/^\s*([a-zA-Z_]\w*)/', $type_alias_entry, $type_alias_matches)) {
+                    $type_alias_names[$type_alias_matches[1]] = true;
+                }
+            }
+
+            foreach ($info->imported_types as ['parts' => $parts]) {
+                $type_alias_name = ($parts[3] ?? null) === 'as' ? $parts[4] ?? null : $parts[0] ?? null;
+
+                if ($type_alias_name !== null && $type_alias_name !== '') {
+                    $type_alias_names[$type_alias_name] = true;
+                }
+            }
+
             $comment_lines = explode("\n", $comment->getText());
 
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
@@ -322,6 +330,7 @@ final class ClassLikeDocblockParser
                     $offset,
                     $purity_template_map,
                     $param_template_map,
+                    $type_alias_names,
                 );
 
                 $method_node->setAttribute(
@@ -392,12 +401,7 @@ final class ClassLikeDocblockParser
             $info->properties[] = [
                 'name' => $parsed['name'],
                 'type' => $parsed['type'],
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment->getText(),
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'tag' => $property_tag,
                 'start' => $offset,
                 'end' => $offset + $parsed['type_length'],

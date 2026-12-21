@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use PhpParser\Comment\Doc;
+use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Storage\NamedArguments;
 
@@ -22,10 +24,12 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strspn;
 use function substr;
+use function substr_count;
 use function trim;
 
 use const PREG_OFFSET_CAPTURE;
@@ -230,6 +234,53 @@ final class DocblockParser
                 $docblock->combined_tags['psalm-inheritors'] = $docblock->tags['phpstan-sealed'];
             }
         }
+    }
+
+    /**
+     * The line of the file the text at $offset (a position in the file, like the keys of ParsedDocblock::$tags) is on
+     *
+     * @psalm-pure
+     */
+    public static function getTagLineNumber(Doc $comment, int $offset): int
+    {
+        return $comment->getStartLine() + substr_count(
+            $comment->getText(),
+            "\n",
+            0,
+            $offset - $comment->getStartFilePos(),
+        );
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    public static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
+    }
+
+    /**
+     * The issues the `@psalm-suppress` tags of a docblock name, by their position in the file
+     *
+     * @param array<int, string> $suppress_entries the `psalm-suppress` tags of ParsedDocblock::$tags
+     * @return array<int, string>
+     * @psalm-pure
+     */
+    public static function getSuppressedIssues(array $suppress_entries): array
+    {
+        $suppressed_issues = [];
+
+        foreach ($suppress_entries as $offset => $suppress_entry) {
+            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
+                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
+            }
+        }
+
+        return $suppressed_issues;
     }
 
     /**

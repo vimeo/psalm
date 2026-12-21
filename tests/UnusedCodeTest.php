@@ -441,10 +441,17 @@ final class UnusedCodeTest extends TestCase
                     public static function make(): void {}
                 }
 
+                final class F {
+                    public function __construct(int $x) { echo $x; }
+
+                    public static function make(): void {}
+                }
+
                 new A();
                 echo (new C())->used, (new C())->getUsed();
                 new D();
                 E::make();
+                F::make();
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -458,6 +465,7 @@ final class UnusedCodeTest extends TestCase
 
         $this->assertSame(
             [
+                'PossiblyUnusedMethod __construct' => false,
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
                 'PossiblyUnusedProperty $one_line' => false,
@@ -582,7 +590,15 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(
-            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            [
+                'UndefinedClass 5',
+                'UnanalyzedCode 7',
+                'UnusedParam 11',
+                'UndefinedClass 18',
+                'UnanalyzedCode 21',
+                'UndefinedClass 29',
+                'UnanalyzedCode 32',
+            ],
             $issues,
         );
     }
@@ -1318,6 +1334,8 @@ final class UnusedCodeTest extends TestCase
                 'MissingDependency',
                 'PossiblyUnusedMethod',
                 'PossiblyUnusedMethod',
+                'UnanalyzedCode',
+                'UnanalyzedCode',
                 'UndefinedClass',
                 'UndefinedClass',
                 'UndefinedClass',
@@ -2094,6 +2112,26 @@ final class UnusedCodeTest extends TestCase
 
                     (new A)->foo()->bar()->foo();',
             ],
+            'classInTheParamTypeOfAMethodAnUnusedClassOverridesFirst' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Child extends Base {
+                        public function add($item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }
+
+                    class Base {
+                        /** @param Item|null $item */
+                        public function add($item): void {
+                            echo $item === null ? 3 : 4;
+                        }
+                    }
+
+                    (new Base)->add(null);',
+            ],
             'traitMethodReferencesAreAttributedToUsingClass' => [
                 'code' => '<?php
                     final class Helper {
@@ -2383,6 +2421,21 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     takesCallable([C::class, "foo"]);',
+            ],
+            'methodNamedByStringUsedAsCallableWithSignature' => [
+                'code' => '<?php
+                    final class C {
+                        public static function foo(int $i) : int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param callable(int):int $c */
+                    function takesCallable(callable $c) : int {
+                        return $c(1);
+                    }
+
+                    echo takesCallable("C::foo");',
             ],
             'methodUsedAsCallableArrayForArrayOrCallableParam' => [
                 'code' => '<?php
@@ -2723,6 +2776,18 @@ final class UnusedCodeTest extends TestCase
                     $a = [1, 2, 3];
 
                     array_map(function($i) { echo $i;}, $a);',
+            ],
+            'windowsConsoleFunctionsCalledAsAStatementAreNotUnused' => [
+                'code' => '<?php
+                    function install(callable $handler): void {
+                        sapi_windows_set_ctrl_handler($handler);
+                        sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    }
+
+                    install(static function (int $event): void {
+                        echo $event;
+                    });',
+                'ignored_issues' => [],
             ],
             'builtinFunctionsWithSideEffectsAreNotUnused' => [
                 'code' => '<?php
@@ -4412,6 +4477,18 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'UnusedProperty',
                 'php_version' => '8.0',
             ],
+            'privatePropertyReadByVariableNameHasPotentialReferences' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): mixed { return $this->$name; }
+                    }
+
+                    echo (string) (new A)->get("foo");',
+                'error_message' => 'Cannot find explicit references to private property A::$foo (but did find some potential references',
+                'php_version' => '8.0',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromASiblingScopeIsUnused' => [
                 'code' => '<?php
                     class Row {
@@ -4718,6 +4795,18 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     final class A { }',
                 'error_message' => 'UnusedClass',
+            ],
+            'classOnlyInTheParamTypeOfAnUnusedClass' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Box {
+                        public function add(?Item $item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
             ],
             'suppressedUnusedClassIsNotAnEntryPoint' => [
                 'code' => '<?php

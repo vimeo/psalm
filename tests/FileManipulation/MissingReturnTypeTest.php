@@ -19,6 +19,48 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'objectShapeKeepsItsIntersectionInTheReturnTypeAndWritesNoMethods' => [
+                'input' => '<?php
+                    interface I {}
+
+                    /** @param object{a: int}&I $o */
+                    function k(object $o) {
+                        return $o;
+                    }
+
+                    function g(object $o) {
+                        if (method_exists($o, "foo")) {
+                            return $o;
+                        }
+
+                        throw new Exception();
+                    }',
+                'output' => '<?php
+                    interface I {}
+
+                    /**
+                     * @param object{a: int}&I $o
+                     *
+                     * @psalm-return object{a:int}&I
+                     */
+                    function k(object $o): object {
+                        return $o;
+                    }
+
+                    /**
+                     * @psalm-return object{}
+                     */
+                    function g(object $o): object {
+                        if (method_exists($o, "foo")) {
+                            return $o;
+                        }
+
+                        throw new Exception();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'returnTypeWritesInFullAClassOfTheNamespaceNamedLikeAnImport' => [
                 'input' => '<?php
                     namespace App\\Entity {
@@ -456,6 +498,197 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'php_version' => '8.1',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
+            ],
+            'dontAddTheReturnTypeOfAClosureOnlyTheFirstLoopPassInfers' => [
+                'input' => '<?php
+                    function f(mixed $next): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = $next;
+                        }
+                    }',
+                'output' => '<?php
+                    function f(mixed $next): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = $next;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addTheReturnTypeOfAClosureOfAFinallyWithTheTypesOfAnException' => [
+                'input' => '<?php
+                    function g(): void {}
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            g();
+                            $x = "a";
+                        } finally {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                        }
+                    }',
+                'output' => '<?php
+                    function g(): void {}
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            g();
+                            $x = "a";
+                        } finally {
+                            $f = function () use ($x): string|int { return $x; };
+                            var_dump($f());
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'dontAddTheReturnTypeOfAClosureOfALoopThatIteratesNothing' => [
+                'input' => '<?php
+                    function f(): void {
+                        foreach ([] as $x) {
+                            $f = function () use ($x) { return $x; };
+                            echo $f();
+                        }
+                    }',
+                'output' => '<?php
+                    function f(): void {
+                        foreach ([] as $x) {
+                            $f = function () use ($x) { return $x; };
+                            echo $f();
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addTheReturnTypeOfAClosureTheLastLoopPassInfers' => [
+                'input' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x) { return $x; };
+                            var_dump($f());
+                            $x = "a";
+                        }
+                    }',
+                'output' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        foreach ([1, 2] as $_) {
+                            $f = function () use ($x): string|int { return $x; };
+                            var_dump($f());
+                            $x = "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWithTheBoundOfTheUnderscorePurity' => [
+                'input' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function same(Closure $f) {
+                        return $f;
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function box(Closure $f) {
+                        return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     */
+                    function viaCall(Closure $f) {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
+                    }',
+                'output' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function make(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Closure[impure]():int
+                     */
+                    function same(Closure $f): Closure {
+                        return $f;
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Box<Closure[impure]():int>
+                     */
+                    function box(Closure $f): Box {
+                        return new Box($f);
+                    }
+
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-return Box<Closure[impure]():int>
+                     */
+                    function viaCall(Closure $f): Box {
+                        return make($f);
+                    }
+
+                    /**
+                     * @param Box<Closure[_](): int> $box
+                     */
+                    function keep(Box $box) {
+                        return $box;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
             ],
             'addMissingReturnTypeWritesTheClosureClassOfANamespace' => [
                 'input' => '<?php

@@ -66,8 +66,8 @@ use function substr;
  */
 final class WrittenCode
 {
-    /** How many files are kept parsed: the search goes through the nodes of a file together */
-    private const KEPT_FILES = 20;
+    /** How many files are kept parsed: the searches of the sinks go back to the same files */
+    private const KEPT_FILES = 500;
 
     /** @var array<string, list<Stmt>> those of the files read last, the last one read at the end */
     private array $statements = [];
@@ -170,7 +170,9 @@ final class WrittenCode
             }
 
             if (!$node instanceof FunctionLike && !$node instanceof Stmt\ClassLike) {
-                $nodes = [...$nodes, ...self::getChildren($node)];
+                foreach (self::getChildren($node) as $child) {
+                    $nodes[] = $child;
+                }
             }
         }
 
@@ -549,9 +551,7 @@ final class WrittenCode
             return null;
         }
 
-        /** @var mixed $resolved_name */
-        $resolved_name = $call->name->getAttribute('resolvedName');
-        $function_id = strtolower(is_string($resolved_name) ? $resolved_name : $call->name->toString());
+        $function_id = strtolower($call->name->getAttribute('resolvedName') ?? $call->name->toString());
 
         return $this->isBuiltinFunction($function_id) && $this->getDeclaredFunction($call) === null
             ? $function_id
@@ -567,12 +567,9 @@ final class WrittenCode
             return null;
         }
 
-        /** @var mixed $resolved_name */
         $resolved_name = $call->name->getAttribute('resolvedName');
-        /** @var mixed $namespaced_name */
         $namespaced_name = $call->name->getAttribute('namespacedName');
 
-        /** @var mixed $name */
         foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
             $function_id = is_string($name) ? strtolower($name) : '';
 
@@ -926,17 +923,12 @@ final class WrittenCode
                 : null;
         }
 
-        /** @var mixed $resolved_name */
-        $resolved_name = $name->getAttribute('resolvedName');
-
-        return is_string($resolved_name) ? $resolved_name : $name->toString();
+        return $name->getAttribute('resolvedName') ?? $name->toString();
     }
 
     private function getGlobalConstant(Node\Name $name): ?WrittenExpr
     {
-        /** @var mixed $resolved_name */
         $resolved_name = $name->getAttribute('resolvedName');
-        /** @var mixed $namespaced_name */
         $namespaced_name = $name->getAttribute('namespacedName');
 
         foreach ([$resolved_name, $namespaced_name, $name->toString()] as $constant_name) {

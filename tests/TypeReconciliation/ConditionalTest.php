@@ -51,6 +51,96 @@ final class ConditionalTest extends TestCase
         return $lines;
     }
 
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerConditionKnownFromTheTypeOfAVariable')]
+    public function testConditionKnownFromTheTypeOfAVariableIsReportedOnce(string $code, array $expected): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @return DateTimeImmutable */
+            function docblock() { return new DateTimeImmutable(); }
+            final class Event {
+                public DateTimeImmutable $date;
+                public function __construct(DateTimeImmutable $date) { $this->date = $date; }
+            }
+            ' . $code);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ': ' . $issue->message;
+        }
+
+        self::assertSame($expected, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerConditionKnownFromTheTypeOfAVariable(): iterable
+    {
+        yield 'negatedVariable' => [
+            'function f(DateTimeImmutable $x): void { if (!$x) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOfADocblockType' => [
+            'function f(): void { $x = docblock(); if (!$x) { echo 1; } }',
+            ['DocblockTypeContradiction: Docblock-defined type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableInAnElseif' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if ($b) { echo 1; } elseif (!$x) { echo 2; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOnTheLeftOfAnAnd' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if (!$x && $b) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedVariableOnTheLeftOfAnOr' => [
+            'function f(DateTimeImmutable $x, bool $b): void { if (!$x || $b) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedProperty' => [
+            'function f(Event $e): void { if (!$e->date) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $e->date is never falsy'],
+        ];
+        yield 'variableNegatedTwice' => [
+            'function f(DateTimeImmutable $x): void { if (!!$x) { echo 1; } }',
+            ['RedundantCondition: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        yield 'negatedNull' => [
+            'function f(): void { $x = null; if (!$x) { echo 1; } }',
+            ['RedundantCondition: Type null for $x is always falsy'],
+        ];
+        yield 'null' => [
+            'function f(): void { $x = null; if ($x) { echo 1; } }',
+            ['TypeDoesNotContainType: Operand of type null is always falsy'],
+        ];
+        yield 'negatedCall' => [
+            'function g(): DateTimeImmutable { return new DateTimeImmutable(); }
+            function f(): void { if (!g()) { echo 1; } }',
+            ['TypeDoesNotContainType: Operand of type false is always falsy'],
+        ];
+        yield 'negatedAssignment' => [
+            'function g(): DateTimeImmutable { return new DateTimeImmutable(); }
+            function f(): void { if (!($x = g())) { echo 1; } }',
+            ['TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy'],
+        ];
+        // the else is another place where the type of the variable is known
+        yield 'negatedVariableInATernary' => [
+            'function f(DateTimeImmutable $x): void { echo !$x ? 1 : 2; }',
+            [
+                'TypeDoesNotContainType: Type DateTimeImmutable for $x is never falsy',
+                'RedundantCondition: Type DateTimeImmutable for $x is never falsy',
+            ],
+        ];
+    }
+
     public function testMixedVarNarrowedByAnElseifIsNotReportedWhereItIsAssigned(): void
     {
         self::assertSame(
@@ -446,7 +536,6 @@ final class ConditionalTest extends TestCase
             [
                 'UndefinedClass@4',
                 'UndefinedClass@8',
-                'MixedArgument@8',
                 'UndefinedClass@15',
             ],
             $issues,
@@ -1860,6 +1949,299 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'mixedArrayItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function item(array $config): array {
+                        if (is_string($config["items"])) {
+                            echo $config["items"];
+                        }
+
+                        return $config["items"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemNullCheckedInIfDoesNotKeepNull' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $options */
+                    function f(array $options, ?string $as): string {
+                        $options = ["as" => $options["as"] ?? $as];
+                        if ($options["as"] === null) {
+                            throw new RuntimeException("x");
+                        }
+
+                        return $options["as"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemIssetInLoopDoesNotKeepNull' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $data
+                     * @param list<string> $names
+                     */
+                    function f(array $data, array $names): void {
+                        foreach ($names as $name) {
+                            if (!isset($data[$name])) {
+                                continue;
+                            }
+
+                            echo $data[$name]->class;
+                            $data[$name] = rand(0, 1) ? new stdClass() : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedPropertyFetch'],
+            ],
+            'mixedArrayItemIssetInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $timers */
+                    function running(array $timers, string $name): int {
+                        if (isset($timers[$name]["start"])) {
+                            echo "running";
+                        }
+
+                        return count($timers[$name]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'mixedArrayItemCheckedInElseifDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                            return [];
+                        } elseif (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemCheckedInSwitchDoesNotNarrowAfterSwitch' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                echo 1;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemAssignedInIfKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function direct(array $c): void {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function reference(array $c): void {
+                        if (is_string($c["i"])) {
+                            $r = &$c["i"];
+                            $r = 1;
+                        }
+
+                        $after = $c["i"];
+                        /** @psalm-check-type-exact $after = 1|mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedArrayAccessItemCheckedInIfDoesNotNarrowAfterIf' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $c */
+                    function f(ArrayAccess $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemKnownNotEmptyInEveryBranchStaysNotEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function needs($m): void {
+                        echo gettype($m);
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): void {
+                        if (is_array($c[$k]) && $c[$k]) {
+                            echo 1;
+                        } elseif (!$c[$k]) {
+                            return;
+                        }
+
+                        needs($c[$k]);
+                    }',
+                'assertions' => [],
+            ],
+            'mixedArrayItemKnownBeforeTheIfStaysMixedAfterIt' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function afterIsset(array $c): array {
+                        if (!isset($c["i"])) {
+                            return [];
+                        }
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+                        return $c["i"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function afterAssignment(array $c, mixed $m): array {
+                        $c["i"] = $m;
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedItemOfShapeCheckedInElseifStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        } elseif (is_int($c["i"])) {
+                            echo 2;
+                        } else {
+                            echo 3;
+                        }
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'optionalMixedItemOfShapeCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{i?: mixed} $c */
+                    function f(array $c): array {
+                        if (isset($c["i"]) && is_string($c["i"])) {
+                            echo 1;
+                        }
+                        return $c["i"] ?? [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfNestedShapeCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{a: array{i: mixed}} $c */
+                    function f(array $c): array {
+                        if (is_string($c["a"]["i"])) {
+                            echo 1;
+                        }
+                        return $c["a"]["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfListCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param list{mixed, int} $c */
+                    function f(array $c): array {
+                        if (is_string($c[0])) {
+                            echo 1;
+                        }
+                        return $c[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedPropertyOfObjectShapeCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param object{i: mixed} $c */
+                    function f(object $c): array {
+                        if (is_string($c->i)) {
+                            echo 1;
+                        }
+                        return $c->i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemUnderAnIntKeyOfShapeCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{5: mixed, 7: int} $c */
+                    function f(array $c): array {
+                        if (is_string($c[5])) {
+                            echo $c[7];
+                        }
+                        return $c[5];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfShapeNoLongerReferencedCheckedInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c, int $o): array {
+                        $r = &$c["i"];
+                        $r = &$o;
+                        if (is_string($c["i"])) {
+                            echo $r;
+                        }
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'shapeReplacedWhereItsMixedItemIsNotAnInstanceKeepsTheNarrowedItem' => [
+                'code' => '<?php
+                    interface A {
+                        public function x(): int;
+                    }
+                    final class B implements A {
+                        public function x(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): int {
+                        if (!$c["i"] instanceof A) {
+                            $c = ["i" => new B()];
+                        }
+                        return $c["i"]->x();
+                    }',
+            ],
+            'itemOfOneOfTheShapesKeepsItsTypeAfterABranchCheckingTheShape' => [
+                'code' => '<?php
+                    /** @param array{tag: "a", i: mixed}|array{tag: "b", i: string} $c */
+                    function f(array $c): string {
+                        if (rand(0, 1)) {
+                            assert($c["tag"] === "b");
+                        }
+                        return $c["tag"] === "b" ? $c["i"] : "";
+                    }',
+            ],
             'mixedArgumentTakesTheExpandedNativeParamType' => [
                 'code' => '<?php
                     class A {
@@ -1904,7 +2286,7 @@ final class ConditionalTest extends TestCase
                             echo 1;
                         }
 
-                        /** @psalm-check-type-exact $e = non-empty-array<string, int> */
+                        /** @psalm-check-type-exact $e = array{default: int, ...<string, int>} */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition'],
@@ -4658,6 +5040,52 @@ final class ConditionalTest extends TestCase
                     }
                 ',
             ],
+            'thisNarrowedToAChildStaysLateStatic' => [
+                'code' => '<?php
+                    class Node {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        public function toChild(): static {
+                            if ($this instanceof ChildNode) {
+                                /** @psalm-check-type-exact $this = ChildNode&static */;
+                                return $this->fluent();
+                            }
+
+                            return $this;
+                        }
+
+                        public function toSelf(): static {
+                            if ($this instanceof Node) {
+                                /** @psalm-check-type-exact $this = Node&static */;
+                                return $this->fluent();
+                            }
+
+                            throw new LogicException();
+                        }
+                    }
+
+                    class ChildNode extends Node {}
+
+                    /** @template T */
+                    class Bag {
+                        public function toChild(): static {
+                            if ($this instanceof StringBag) {
+                                /** @psalm-check-type-exact $this = StringBag&static */;
+                                return $this;
+                            }
+
+                            return $this;
+                        }
+                    }
+
+                    /** @extends Bag<string> */
+                    class StringBag extends Bag {}',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType', 'RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'reconcileCallable' => [
                 'code' => '<?php
                     function reflectCallable(callable $callable): ReflectionFunctionAbstract {
@@ -4798,7 +5226,7 @@ final class ConditionalTest extends TestCase
                             $clips = [];
                         }
 
-                        $i = array_search($id, $clips);
+                        $i = array_search($id, $clips, false);
 
                         if ($i !== false) {
                             unset($clips[$i]);
@@ -4806,6 +5234,160 @@ final class ConditionalTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'MixedArrayAccess', 'MixedAssignment', 'MixedArrayOffset'],
+            ],
+            'looseComparisonWithAnEmptyArrayKeepsEmptyAndZeroStrings' => [
+                'code' => '<?php
+                    function describe2(string|array|null $value): string
+                    {
+                        if ($value == []) {
+                            return "empty";
+                        }
+
+                        return $value === "0" ? "zero string" : "other";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseComparisonWithAnEmptyArrayIsOnlyRedundantWhenAlwaysTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array{}|string $empty_or_string
+                     * @param null|array{}|string $null_empty_or_string
+                     * @param true|string $true_or_string
+                     * @param array|true $array_or_true
+                     */
+                    function f($empty_or_string, $null_empty_or_string, $true_or_string, $array_or_true): void {
+                        if ($empty_or_string == []) {}
+                        if ($null_empty_or_string == []) {}
+                        if ($true_or_string != []) {}
+                        if ($array_or_true != []) {}
+                    }',
+            ],
+            'looseComparisonOfATemplateBoundByAnArrayWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $v
+                     */
+                    function array_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $v
+                     */
+                    function list_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of ?array
+                     * @param T $v
+                     */
+                    function nullable_array_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of string|list<string>
+                     * @param T $v
+                     */
+                    function string_or_list_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    final class Wrapper {
+                        public function isEmpty(): bool {
+                            return $this != [];
+                        }
+                    }',
+            ],
+            'looseComparisonOfTypesDerivedFromATemplateWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param value-of<T> $v
+                     */
+                    function value_of($v): void {
+                        if ($v == []) {}
+                    }
+
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param key-of<T> $k
+                     * @param T[string] $item
+                     */
+                    function indexed($k, $item): void {
+                        if ($item == []) {}
+                    }
+
+                    /**
+                     * @template U of array
+                     * @template T of U
+                     * @param T $v
+                     */
+                    function nested_bound($v): void {
+                        if ($v != []) {
+                            /** @psalm-check-type $v = non-empty-array<array-key, mixed> */;
+                        }
+                    }',
+            ],
+            'looseInequalityOfTypesDerivedFromATemplateWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?int>
+                     * @param value-of<T> $v
+                     * @param key-of<T> $k
+                     * @param T[string] $item
+                     */
+                    function f($v, $k, $item): void {
+                        if ($v != []) {}
+                        if ($k != []) {}
+                        if ($item != []) {}
+                    }
+
+                    /**
+                     * @template T of array<string, string|list<int>>
+                     * @param value-of<T> $v
+                     */
+                    function g($v): void {
+                        if ($v != []) {}
+                    }',
+            ],
+            'looseComparisonWithAnEmptyArrayNarrowsToNullFalseOrTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return string|list<string> */
+                    function getValue(): string|array {
+                        return "";
+                    }
+
+                    function getMixed(): mixed {
+                        return null;
+                    }
+
+                    function getString(): ?string {
+                        return null;
+                    }
+
+                    $value = getValue();
+                    $not_empty = $value != [] ? $value : null;
+                    $empty = $value == [] ? $value : null;
+                    $mixed = getMixed();
+                    $empty_mixed = $mixed == [] ? $mixed : 1;
+                    $string = getString();
+                    $not_null = $string != [] ? $string : 1;
+                    $null = [] == $string ? $string : 1;',
+                'assertions' => [
+                    '$not_empty===' => 'non-empty-list<string>|null|string',
+                    '$empty===' => 'array<never, never>|null',
+                    '$empty_mixed===' => '1|array<never, never>|false|null',
+                    '$not_null===' => '1|string',
+                    '$null===' => '1|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'allowNonEmptyArrayComparison' => [
                 'code' => '<?php
@@ -4815,6 +5397,104 @@ final class ConditionalTest extends TestCase
                      */
                     function foo(array $a, array $b) : void {
                         if ($a === $b) {}
+                    }',
+            ],
+            'shapeCanBeIdenticalToAGenericArrayThatAllowsItsRequiredItems' => [
+                'code' => '<?php
+                    /** @param array<string, string> $expected */
+                    function sameRow(string $name, ?int $age, array $expected): bool {
+                        $row = ["name" => $name];
+                        if ($age !== null) {
+                            $row["age"] = $age;
+                        }
+
+                        return $row === $expected;
+                    }
+
+                    /** @param array<int, int> $expected */
+                    function sameIds(int|string $id, array $expected): bool {
+                        return [$id] === $expected;
+                    }
+
+                    /** @param array<string, string> $expected */
+                    function sameName(?string $name, array $expected): bool {
+                        return ["name" => $name] === $expected;
+                    }
+
+                    /**
+                     * @param array{name: string, age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowed(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array{name: string} */;
+                            /** @psalm-check-type-exact $expected = array{name: string} */;
+                        }
+                    }
+
+                    /**
+                     * @param array{age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowedToTheEmptyArray(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'listShapeWithoutAFittingOptionalItemIsTheEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param array<int, string> $expected
+                     */
+                    function narrowedToTheEmptyArray(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @param list{0: string, 1?: stdClass, 2?: string} $row
+                     * @param array<int, string> $expected
+                     */
+                    function narrowedBeforeTheFirstItemThatDoesNotFit(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = list{string} */;
+                        }
+                    }',
+            ],
+            'genericListCanBeIdenticalToAGenericArrayOfIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int|string> $ids
+                     * @param array<int, int> $expected
+                     */
+                    function sameIds(array $ids, array $expected): void {
+                        if ($ids === $expected) {
+                            /** @psalm-check-type-exact $ids = non-empty-list<int> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $ids
+                     * @param array<string, int> $expected
+                     */
+                    function bothEmpty(array $ids, array $expected): bool {
+                        return $ids === $expected;
+                    }',
+            ],
+            'nonEmptyGenericArraysCanBeIdenticalWhenTheirKeysAndValuesOverlap' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, string|null> $before
+                     * @param non-empty-array<string, string|int> $after
+                     */
+                    function unchanged(array $before, array $after): bool {
+                        return $before === $after;
                     }',
             ],
             'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
@@ -9757,6 +10437,27 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'looseEqualityOfAnIntWithANonNumericStringIsPossibleBeforePhp8' => [
+                'code' => '<?php
+                    function f(int $i, ?int $nullable): void {
+                        if ($i == "a") {}
+                        if ($i != "a") {}
+                        if ($nullable == "a") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'looseEqualityOfNullWithTheEmptyStringIsPossible' => [
+                'code' => '<?php
+                    function f(?int $nullable, null $null): void {
+                        if ($nullable == "") {}
+                        if ($null == "") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'looseEqualityWithAnIntFloatOrBoolKeepsTheOtherScalars' => [
                 'code' => '<?php
                     /** @param numeric $n */
@@ -10225,6 +10926,87 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'listShapeWithOptionalItemsThatDoNotFitCannotBeIdenticalToANonEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: stdClass, 1?: string} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'listShapeWithAFirstItemThatDoesNotFitCannotBeIdenticalToANonEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonEmptyShapeWithOptionalItemsThatDoNotFitCannotBeIdenticalToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: stdClass, b?: stdClass} $row
+                     * @param array<string, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        if (!$row) {
+                            return false;
+                        }
+
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'restOfAShapeDoesNotCoverItsDeclaredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{tag?: stdClass, ...<string, string>} $row
+                     * @param non-empty-array<"tag", string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'disjointShapesCannotBeIdenticalToAnArrayThatNoneOfThemFits' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, y: stdClass}|array{x: stdClass, y: string} $row
+                     * @param array<string, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'genericListCannotBeIdenticalToANonEmptyArrayOfStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ids
+                     * @param non-empty-array<string, int> $expected
+                     */
+                    function sameIds(array $ids, array $expected): bool {
+                        return $ids === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'nonEmptyGenericArraysCannotBeIdenticalWithoutACommonKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $a
+                     * @param non-empty-array<int, int> $b
+                     */
+                    function same(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
             'possiblyEmptyLiteralStringAfterFalsyBranch' => [
                 'code' => '<?php
                     /**
@@ -10799,6 +11581,164 @@ final class ConditionalTest extends TestCase
                 'error_levels' => ['MixedArgument'],
                 'php_version' => '8.0',
             ],
+            'partlyMixedArrayItemCheckedInIfKeepsItsOtherPart' => [
+                'code' => '<?php
+                    /** @param array<string, int|mixed> $c */
+                    function f(array $c): void {
+                        if (isset($c["i"]["start"])) {
+                            echo "set";
+                        }
+
+                        count($c["i"]);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'mixedArrayItemAssignedInSwitchCaseStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                $c["i"] = 5;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        /** @psalm-suppress MixedReturnStatement */
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedNestedArrayItemAssignedInIfConditionStaysUnioned' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): string {
+                        /** @psalm-suppress MixedArrayAssignment */
+                        if (!isset($c[$k][$k]) && ($c[$k][$k] = 5)) {
+                            echo "set";
+                        }
+
+                        /**
+                         * @psalm-suppress MixedArrayAccess
+                         * @psalm-suppress MixedReturnStatement
+                         */
+                        return $c[$k][$k];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedItemOfShapeWrittenInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 5;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'shapeWithMixedItemAssignedAsAWholeInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c = ["i" => 5];
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfShapeWrittenInIfConditionKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1) && ($c["i"] = 5)) {
+                            echo 1;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenInElseifConditionKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } elseif (rand(0, 1) && ($c["i"] = 5)) {
+                            echo 2;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenUnderAVariableKeyInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        $k = "i";
+                        if (rand(0, 1)) {
+                            $c[$k] = 5;
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenByAForeachByReferenceInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): array {
+                        if (rand(0, 1)) {
+                            foreach ($c as &$v) {
+                                $v = 5;
+                            }
+                        }
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemOfShapeWrittenThroughAReferenceToItInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{i: mixed} $c
+                     * @return array{i: array}
+                     */
+                    function f(array $c): array {
+                        $r = &$c["i"];
+                        if (rand(0, 1)) {
+                            $r = 5;
+                        }
+                        return $c;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['MoreSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
+            'mixedItemOfShapeBoundToAVariableWrittenInIfKeepsTheWrittenType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{i: mixed} $c
+                     * @return array{i: array}
+                     */
+                    function f(array $c, mixed $r): array {
+                        $c["i"] = &$r;
+                        if (rand(0, 1)) {
+                            $r = 5;
+                        }
+                        return $c;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['MoreSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
             'mixedOffsetAssignedAsAWholeInIfStaysUnioned' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -10919,6 +11859,46 @@ final class ConditionalTest extends TestCase
                         if ($s == $i) {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfAnIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(int $i): bool {
+                        return $i == "a";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfAnIntWithANonNumericStringIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i != "a") {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfATemplatedIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T as int
+                     * @param T $i
+                     */
+                    function f(int $i): void {
+                        if ("a" == $i) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfANullableIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $i): void {
+                        if ($i == "a") {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11353,6 +12333,22 @@ final class ConditionalTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'lateStaticNarrowedToAChildWithOtherTypeArgumentsIsAContradiction' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Bag {
+                        /** @param static<int> $other */
+                        public function test($other): void {
+                            if ($other instanceof Child) {}
+                        }
+                    }
+
+                    /** @extends Bag<string> */
+                    class Child extends Bag {}',
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11829,6 +12825,43 @@ final class ConditionalTest extends TestCase
                     }
                 ',
                 'error_message' => 'RedundantCondition',
+            ],
+            'looseComparisonOfACallableWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if ($c == []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'looseComparisonOfAnObjectWithAnEmptyArrayIsAlwaysTruthy' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if ($a != []) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Type A for $a is never falsy',
+            ],
+            'looseComparisonOfNonEmptyMixedWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function f($m): void {
+                        if ($m == []) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'looseComparisonOfNullWithAnEmptyArrayIsRedundant' => [
+                'code' => '<?php
+                    $n = null;
+                    if ($n == []) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'looseComparisonOfAStringWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if ($s == []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type string for $s is never array',
             ],
             'literalIntGreaterThanComparisonIsImpossible' => [
                 'code' => '<?php

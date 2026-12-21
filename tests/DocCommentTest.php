@@ -17,7 +17,7 @@ use function array_values;
 final class DocCommentTest extends BaseTestCase
 {
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function setUp(): void
@@ -279,6 +279,14 @@ final class DocCommentTest extends BaseTestCase
 
         $this->assertSame(['string'], array_values(DocComment::parsePreservingLength($b)->tags['return']));
         $this->assertSame(['int'], array_values(DocComment::parsePreservingLength($a)->tags['return']));
+    }
+
+    public function testSuppressListIsKeyedByTheOffsetOfEachIssue(): void
+    {
+        $this->assertSame(
+            [0 => 'InvalidArgument', 17 => 'UnusedVariable', 33 => 'MixedAssignment', 49 => 'MixedClone'],
+            DocComment::parseSuppressList('InvalidArgument, UnusedVariable, MixedAssignment,MixedClone because'),
+        );
     }
 
     public function testUnrecognisedPsalmTagIsReportedOnEveryParse(): void

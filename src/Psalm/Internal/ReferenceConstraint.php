@@ -24,7 +24,6 @@ final class ReferenceConstraint
      * @param ?Union $declared_type the type declared for what the variable is a reference to, which still limits it
      *                              once it was passed to a parameter of another type
      * @psalm-capabilities read-props
-     * @psalm-suppress ImpureMethodCall only mutates the builder it creates
      */
     public function __construct(
         ?Union $type = null,

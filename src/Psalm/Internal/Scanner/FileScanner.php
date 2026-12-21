@@ -11,6 +11,7 @@ use PhpParser\NodeTraverser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\FileSource;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\PhpVisitor\ReflectorVisitor;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
@@ -19,6 +20,7 @@ use Psalm\Storage\FileStorage;
 use function count;
 use function is_string;
 use function ltrim;
+use function preg_match;
 use function stripos;
 use function strtolower;
 
@@ -92,8 +94,10 @@ class FileScanner implements FileSource
             $file_storage,
             $stmts,
             stripos($contents, 'class_alias') !== false,
-            stripos($contents, 'define') !== false,
-            stripos($contents, 'global') !== false,
+            // not `defined`; what comes before the name may be an escape sequence: "\x5cdefine"
+            preg_match('/define\b/i', $contents) === 1,
+            // a `global` statement, which a comment may split, or a use of $GLOBALS
+            preg_match('~\bglobal\s*[$/#]|\$\{?GLOBALS\b~i', $contents) === 1,
         );
 
         $file_storage->deep_scan = $this->will_analyze;
@@ -352,8 +356,7 @@ class FileScanner implements FileSource
 
     private static function addDeclaredConstant(FileStorage $file_storage, string $name): void
     {
-        // the namespace of a constant is case-insensitive
-        $name = strtolower($name);
+        $name = CodeUseGraph::constantMemberId($name);
         $file_storage->declared_constants[$name] = ($file_storage->declared_constants[$name] ?? 0) + 1;
     }
 

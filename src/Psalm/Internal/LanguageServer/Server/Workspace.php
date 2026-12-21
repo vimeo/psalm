@@ -66,7 +66,7 @@ final class Workspace
         );
 
         $composerLockFile = realpath(Composer::getLockFilePath($this->codebase->config->base_dir));
-        if (in_array($composerLockFile, $realFiles)) {
+        if (in_array($composerLockFile, $realFiles, true)) {
             $this->server->logInfo('Composer.lock file changed. Reloading codebase');
             FileReferenceProvider::clearCache();
             $this->server->queueFileAnalysisWithOpenedFiles();

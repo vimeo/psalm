@@ -1339,5 +1339,7 @@ return [
     'apache_setenv' => Capabilities::IO,
     // windows console
     'sapi_windows_cp_set' => Capabilities::IO,
+    'sapi_windows_generate_ctrl_event' => Capabilities::IO,
+    'sapi_windows_set_ctrl_handler' => Capabilities::IO,
     'sapi_windows_vt100_support' => Capabilities::IO,
 ];

@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
@@ -69,6 +70,7 @@ use Psalm\Issue\PossiblyNullIterator;
 use Psalm\Issue\RawObjectIteration;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -150,6 +152,7 @@ final class ForeachAnalyzer
         MixedAssignment::class => true,
         MixedMethodCall::class => true,
         MixedPropertyFetch::class => true,
+        UnanalyzedCode::class => true,
         NoValue::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
@@ -215,7 +218,7 @@ final class ForeachAnalyzer
 
         $doc_comment = $stmt->getDocComment();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
@@ -296,6 +299,8 @@ final class ForeachAnalyzer
             );
         }
 
+        $entry_vars_in_scope = $context->vars_in_scope;
+
         $foreach_context = clone $context;
 
         if ($var_id && $foreach_context->hasVariable($var_id)) {
@@ -326,6 +331,8 @@ final class ForeachAnalyzer
 
         // nothing is iterated: the item is never, and what the body does with it is not reported
         $iterates_nothing = $value_type->isNever() || $key_type?->isNever() === true;
+
+        $function_fixes_before = FunctionDocblockManipulator::getManipulators();
 
         if ($iterates_nothing) {
             IssueBuffer::startRecording();
@@ -450,7 +457,7 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $loop_result = LoopAnalyzer::analyze(
+        LoopAnalyzer::analyze(
             $statements_analyzer,
             $stmt->stmts,
             [],
@@ -463,10 +470,10 @@ final class ForeachAnalyzer
 
         if ($iterates_nothing) {
             self::reportWhatIsNotDueToANeverItem();
-        }
-
-        if ($loop_result === false) {
-            return false;
+            // the types the closures of the body return are made of the item
+            FunctionDocblockManipulator::setManipulators($function_fixes_before);
+            // the body never runs
+            $statements_analyzer->resumeAnalysis();
         }
 
         if (!$inner_loop_context) {
@@ -510,6 +517,14 @@ final class ForeachAnalyzer
             $loop_scope,
             $vars_possibly_in_scope_before_loop,
         );
+
+        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
+
+        $context->mergeVariableChecks($inner_loop_context);
+
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
 
         if ($context->collect_exceptions) {
             $context->mergeExceptions($foreach_context);
@@ -754,7 +769,7 @@ final class ForeachAnalyzer
                 },
             ) !== null);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($offset_types as $offset_var_id => $types) {
             if ($may_change($offset_var_id)) {
@@ -869,7 +884,7 @@ final class ForeachAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $written_type = null;
 
@@ -956,6 +971,7 @@ final class ForeachAnalyzer
      * key is possibly undefined, of an unknown type, not one of the keys the items have, and not assigned in the loop.
      *
      * @param array<int|string, true>|null $written_keys the keys the loop assigns, null when it may assign any
+     * @psalm-capabilities read-props
      */
     private static function withoutKeysOfNarrowing(Union $written_type, Union $item_type, ?array $written_keys): Union
     {
@@ -1267,7 +1283,7 @@ final class ForeachAnalyzer
             }
         }
 
-        $functions = $statements_analyzer->getCodebase()->functions;
+        $functions = $statements_analyzer->codebase->functions;
         $function_name = $call->name->toString();
 
         foreach ([
@@ -1371,7 +1387,7 @@ final class ForeachAnalyzer
 
         $array_node = DataFlowNode::getForAssignment(
             $array_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+            new CodeLocation($statements_analyzer, $stmt->expr),
         );
 
         $graph->addNode($array_node);
@@ -1395,7 +1411,7 @@ final class ForeachAnalyzer
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $property_id = $object_atomic_type->value . '::$' . $stmt->expr->name->name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
@@ -1464,7 +1480,7 @@ final class ForeachAnalyzer
             return [$key_type, $value_type];
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $expr);
+        $location = new CodeLocation($statements_analyzer, $expr);
 
         $key_node = DataFlowNode::getForAssignment('foreach key', $location);
         $value_node = DataFlowNode::getForAssignment('foreach value', $location);
@@ -1494,7 +1510,7 @@ final class ForeachAnalyzer
         Union $type,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         [$key_type, $value_type] = self::taintObjectIteration($statements_analyzer, $expr, $type, null, null);
 
@@ -1652,11 +1668,17 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new NullIterator(
                     'Cannot iterate over null',
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-            return false;
+
+            // nothing is iterated
+            $always_non_empty_array = false;
+            $key_type = Type::getNever();
+            $value_type = Type::getNever();
+
+            return null;
         }
 
         if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
@@ -1665,7 +1687,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullIterator(
                     'Cannot iterate over nullable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1675,7 +1697,7 @@ final class ForeachAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyFalseIterator(
                     'Cannot iterate over falsable var ' . $iterator_type,
-                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                    new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -1885,7 +1907,11 @@ final class ForeachAnalyzer
                 }
 
                 $value_type = Type::combineUnionTypes($value_type, $intersection_value_type);
-                $key_type = Type::combineUnionTypes($key_type, $intersection_key_type);
+                // an iterable may be an array
+                $key_type = Type::combineUnionTypes(
+                    $key_type,
+                    ArrayAnalyzer::getReadKeyType($intersection_key_type),
+                );
 
                 ArrayFetchAnalyzer::taintArrayFetch(
                     $statements_analyzer,
@@ -1914,7 +1940,7 @@ final class ForeachAnalyzer
                     if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $iterator_atomic_type->value,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(true),
@@ -1981,7 +2007,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossibleRawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1989,7 +2015,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new RawObjectIteration(
                         'Possibly undesired iteration over regular object ' . reset($raw_object_types),
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2003,7 +2029,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2011,7 +2037,7 @@ final class ForeachAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidIterator(
                         $message,
-                        new CodeLocation($statements_analyzer->getSource(), $expr),
+                        new CodeLocation($statements_analyzer, $expr),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -2337,7 +2363,7 @@ final class ForeachAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return $changed ? $key_type->setTypes($atomic_types) : $key_type;
+        return ArrayAnalyzer::getReadKeyType($changed ? $key_type->setTypes($atomic_types) : $key_type);
     }
 
     /**
@@ -2762,7 +2788,7 @@ final class ForeachAnalyzer
 
         // the iterated expression was analysed and counted by the loop, which also may have side effects
         // (`$a ??= new B()`)
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
@@ -2786,8 +2812,8 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The type of the values a non-Traversable ArrayAccess object gives, from its ArrayAccess<TKey, TValue>
-     * parameters, or null if it doesn't give them.
+     * The type of the values an ArrayAccess object gives, from its ArrayAccess<TKey, TValue> parameters, or null if it
+     * doesn't give them.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -2801,7 +2827,7 @@ final class ForeachAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
 
-        if (!isset($storage->template_extended_params['ArrayAccess'])) {
+        if ($storage->name !== 'ArrayAccess' && !isset($storage->template_extended_params['ArrayAccess'])) {
             return null;
         }
 
@@ -2809,7 +2835,7 @@ final class ForeachAnalyzer
             'TValue',
             'ArrayAccess',
             $storage->name,
-            $storage->template_extended_params,
+            $storage->template_extended_params ?? [],
             $storage->template_types,
             $atomic_type instanceof TGenericObject ? $atomic_type->type_params : null,
         );

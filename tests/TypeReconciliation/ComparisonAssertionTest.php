@@ -375,8 +375,8 @@ final class ComparisonAssertionTest extends TestCase
                     '$zeroOrFalseFromBool===' => '0|false|null',
                     '$fiveOrTrue===' => '5|null|true',
                     '$emptyOrNull===' => "''|1|null",
-                    '$zeroStringWithoutNull===' => "'0'|1",
-                    '$zeroStringOrFalse===' => "'0'|false|null",
+                    '$zeroStringWithoutNull===' => '1|numeric-string',
+                    '$zeroStringOrFalse===' => 'false|null|numeric-string',
                     '$nonFalsyString===' => "'a'|null",
                     '$zeroFloatOrNull===' => '1|float(0)|null',
                     '$unchanged===' => '0|false|null',
@@ -602,6 +602,136 @@ final class ComparisonAssertionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'assignedNullsafeCallNotIdenticalToNullNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) !== null) {
+                            /** @psalm-check-type-exact $a = A */;
+                            echo $x, $a->i;
+                        } else {
+                            /** @psalm-check-type-exact $a = A|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallIdenticalToNullNarrowsTheReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) === null) {
+                            return;
+                        }
+
+                        echo $x, $a->i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallPassedToATypeCheckNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (is_string($x = $a?->s())) {
+                            echo $x, $a->i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallInstanceofNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->n()) instanceof A) {
+                            echo $x->i, $a->i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assigningTheNullsafeResultToTheReceiverNarrowsTheNewValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+
+                    function f(?A $a): void {
+                        if (($a = $a?->n()) !== null) {
+                            /** @psalm-check-type-exact $a = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'nullsafePropertyIdenticalToNullDoesNotNarrowTheReceiver' => [
                 'code' => '<?php
@@ -1264,6 +1394,112 @@ final class ComparisonAssertionTest extends TestCase
                         return $callable === $command;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'assignedNullsafeCallIdenticalToNullDoesNotNarrowTheReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $next = null;
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function n(): ?A {
+                            return $this->next;
+                        }
+                    }
+                    function f(?A $a): void {
+                        if (($x = $a?->s()) === null) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Item {
+                        public function drop(?Item &$other): int {
+                            $other = null;
+                            return 1;
+                        }
+                    }
+
+                    function f(?Item $item): void {
+                        if (($x = $item?->drop($item)) !== null) {
+                            echo $x, $item->drop($item);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if (($x = $a?->p) === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeFetchComparedWithACallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = 1;
+
+                        public function foo(): void {}
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+                        return 1;
+                    }
+
+                    function f(?A $a): void {
+                        if ($a?->p === clear($a)) {
+                            $a->foo();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $b = null;
+
+                        public function n(): ?A {
+                            return $this->b;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        if (($a = $a->b?->n()) !== null) {
+                            echo $a->b->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'nullsafePropertyNeverIdenticalToAValueStaysARedundantCondition' => [
                 'code' => '<?php

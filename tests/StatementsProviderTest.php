@@ -39,7 +39,7 @@ final class StatementsProviderTest extends TestCase
 
         $this->statements_provider = new StatementsProvider(
             $this->file_provider,
-            new ParserCacheProvider($this->testConfig, '', CacheMode::Memory),
+            new ParserCacheProvider($this->testConfig, CacheMode::Memory),
         );
     }
 

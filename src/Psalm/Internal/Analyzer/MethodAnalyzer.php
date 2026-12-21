@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
@@ -121,9 +122,8 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         }
 
         $original_method_id = $method_id;
-        $with_pseudo = true;
 
-        $method_id = $codebase_methods->getDeclaringMethodId($method_id, $with_pseudo);
+        $method_id = $codebase_methods->getDeclaringMethodId($method_id, true);
 
         if (!$method_id) {
             if (InternalCallMapHandler::inCallMap((string) $original_method_id)) {
@@ -133,39 +133,30 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             throw new LogicException('Declaring method for ' . $original_method_id . ' should not be null');
         }
 
-        $storage = $codebase_methods->getStorage($method_id, $with_pseudo);
-
-        if (!$storage->is_static) {
-            if ($self_call) {
-                if (!$is_context_dynamic) {
-                    if (IssueBuffer::accepts(
-                        new NonStaticSelfCall(
-                            'Method ' . $codebase_methods->getCasedMethodId($method_id) .
-                                ' is not static, but is called ' .
-                                'using self::',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    )) {
-                        return;
-                    }
-                } else {
-                    $is_dynamic_this_method = true;
-                }
-            } else {
-                if (IssueBuffer::accepts(
-                    new InvalidStaticInvocation(
-                        'Method ' . $codebase_methods->getCasedMethodId($method_id) .
-                            ' is not static, but is called ' .
-                            'statically',
-                        $code_location,
-                    ),
-                    $suppressed_issues,
-                )) {
-                    return;
-                }
-            }
+        if ($codebase_methods->getStorage($method_id, true)->is_static) {
+            return;
         }
+
+        if ($self_call && $is_context_dynamic) {
+            $is_dynamic_this_method = true;
+
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            $self_call
+                ? new NonStaticSelfCall(
+                    'Method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ' is not static, but is called using self::',
+                    $code_location,
+                )
+                : new InvalidStaticInvocation(
+                    'Method ' . $codebase_methods->getCasedMethodId($method_id)
+                        . ' is not static, but is called statically',
+                    $code_location,
+                ),
+            $suppressed_issues,
+        );
     }
 
     /**
@@ -340,62 +331,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             return true;
         }
 
-        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-
-        $appearing_method_class = null;
-        $appearing_class_storage = null;
-
-        if ($appearing_method_id) {
-            $appearing_method_class = $appearing_method_id->fq_class_name;
-
-            // if the calling class is the same, we know the method exists, so it must be visible
-            if ($appearing_method_class === $context->self) {
-                return true;
-            }
-
-            $appearing_class_storage = $codebase->classlike_storage_provider->get($appearing_method_class);
-        }
-
-        $declaring_method_class = $declaring_method_id->fq_class_name;
-
-        if ($source->getSource() instanceof TraitAnalyzer
-            && strtolower($declaring_method_class) === strtolower((string) $source->getFQCLN())
-        ) {
-            return true;
-        }
-
-        $storage = $codebase->methods->getStorage($declaring_method_id);
-
-        // a `use` adaptation (`foo as private`) changes the visibility of a trait method in the class using it
-        $visibility = $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name ?? '']
-            ?? $storage->visibility;
-
-        switch ($visibility) {
-            case ClassLikeAnalyzer::VISIBILITY_PUBLIC:
-                return true;
-
-            case ClassLikeAnalyzer::VISIBILITY_PRIVATE:
-                return $context->self && $appearing_method_class === $context->self;
-
-            case ClassLikeAnalyzer::VISIBILITY_PROTECTED:
-                if (!$context->self) {
-                    return false;
-                }
-
-                if ($appearing_method_class
-                    && $codebase->classExtends($appearing_method_class, $context->self)
-                ) {
-                    return true;
-                }
-
-                if ($appearing_method_class
-                    && !$codebase->classExtends($context->self, $appearing_method_class)
-                ) {
-                    return false;
-                }
-        }
-
-        return true;
+        return MethodVisibilityAnalyzer::getInaccessibleMethodMessage(
+            $method_id,
+            $declaring_method_id,
+            $context,
+            $source,
+            false,
+        ) === null;
     }
 
     /**

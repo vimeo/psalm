@@ -23,6 +23,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -31,7 +32,9 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
@@ -49,6 +52,15 @@ use const PHP_INT_MAX;
 final class SimpleTypeInferer
 {
     /**
+     * The storages hold the types of constants and default values, and serializing deeper ones can exhaust the stack
+     * (#11967)
+     */
+    private const MAX_ARRAY_NESTING = 128;
+
+    /** How many arrays are being inferred, one in another */
+    private static int $array_nesting = 0;
+
+    /**
      * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
      */
     public static function inferWithConstFallback(
@@ -57,7 +69,7 @@ final class SimpleTypeInferer
         ?Context $context,
     ): ?Union {
         $type = self::infer(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $statements_analyzer->node_data,
             $stmt,
             $statements_analyzer->getAliases(),
@@ -65,10 +77,40 @@ final class SimpleTypeInferer
         );
 
         if ($type === null && $stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $type = ConstFetchAnalyzer::getConstType($statements_analyzer, $stmt->name->toString(), true, $context);
+            $type = self::getFetchedConstType($statements_analyzer, $stmt, $context);
         }
 
         return $type;
+    }
+
+    private static function getFetchedConstType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ConstFetch $stmt,
+        ?Context $context,
+    ): ?Union {
+        [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName($statements_analyzer, $stmt);
+
+        return ConstFetchAnalyzer::getConstType($statements_analyzer, $const_name, $is_fully_qualified, $context);
+    }
+
+    /**
+     * The type of an argument that is not analysed yet, as in a params provider (#8905): what
+     * {@see self::inferWithConstFallback()} gives or, if none, the type in scope of the variable it is
+     */
+    public static function inferArgType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        ?Context $context,
+    ): ?Union {
+        $type = self::inferWithConstFallback($statements_analyzer, $stmt, $context);
+
+        if ($type !== null || $context === null) {
+            return $type;
+        }
+
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer);
+
+        return $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
     }
 
     /**
@@ -137,7 +179,7 @@ final class SimpleTypeInferer
 
             if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
                 return BinaryOpAnalyzer::getComparisonType(
-                    $stmt,
+                    $stmt::class,
                     self::infer(
                         $codebase,
                         $nodes,
@@ -177,12 +219,7 @@ final class SimpleTypeInferer
             if (!$stmt_left_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->left instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_left_type = ConstFetchAnalyzer::getConstType(
-                    $file_source,
-                    $stmt->left->name->toString(),
-                    true,
-                    null,
-                );
+                $stmt_left_type = self::getFetchedConstType($file_source, $stmt->left, null);
             }
 
             $stmt_right_type = self::infer(
@@ -198,12 +235,7 @@ final class SimpleTypeInferer
             if (!$stmt_right_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->right instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_right_type = ConstFetchAnalyzer::getConstType(
-                    $file_source,
-                    $stmt->right->name->toString(),
-                    true,
-                    null,
-                );
+                $stmt_right_type = self::getFetchedConstType($file_source, $stmt->right, null);
             }
 
             if (!$stmt_left_type || !$stmt_right_type) {
@@ -304,6 +336,57 @@ final class SimpleTypeInferer
             return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
+            $cond_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->cond,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            // an unknown condition is left to ConstantTypeResolver, which takes the branch of a literal one and
+            // combines both otherwise, once the constants it names are scanned
+            if ($cond_type === null) {
+                return null;
+            }
+
+            // the value of a short ternary is the condition when it is truthy
+            $if_type = $cond_type->isAlwaysFalsy() ? null : ($stmt->if === null
+                ? self::getTruthyPart($cond_type)
+                : self::infer(
+                    $codebase,
+                    $nodes,
+                    $stmt->if,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                ));
+
+            if ($cond_type->isAlwaysTruthy()) {
+                return $if_type;
+            }
+
+            $else_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->else,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            if ($cond_type->isAlwaysFalsy()) {
+                return $else_type;
+            }
+
+            return $if_type && $else_type ? Type::combineUnionTypes($if_type, $else_type) : null;
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
             $name = $stmt->name->toString();
             $name_lowercase = strtolower($name);
@@ -385,14 +468,6 @@ final class SimpleTypeInferer
                 && $class_name !== 'parent'
                 && ($class_name !== 'self' || $fq_classlike_name !== null)
             ) {
-                if (isset($existing_class_constants[$stmt->name->name])
-                    && $existing_class_constants[$stmt->name->name]->type
-                ) {
-                    if ($class_name === 'self') {
-                        return $existing_class_constants[$stmt->name->name]->type;
-                    }
-                }
-
                 if ($class_name === 'self') {
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
@@ -457,15 +532,25 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Array_) {
-            return self::inferArrayType(
-                $codebase,
-                $nodes,
-                $stmt,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
+            if (self::$array_nesting === self::MAX_ARRAY_NESTING) {
+                return Type::getArray();
+            }
+
+            self::$array_nesting++;
+
+            try {
+                return self::inferArrayType(
+                    $codebase,
+                    $nodes,
+                    $stmt,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                );
+            } finally {
+                self::$array_nesting--;
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
@@ -862,19 +947,25 @@ final class SimpleTypeInferer
                     $all_non_empty = false;
                 }
 
+                [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
+                    ? ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type)
+                    : [false, null];
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
+                        $array_creation_info->addItemValueTypes($property_value);
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
                         $array_creation_info->int_key_seen = true;
 
-                        // an optional item may be missing, so the length is unknown
-                        if ($property_value->possibly_undefined) {
+                        // an optional item may be missing, or a non-list shape's int keys may have unknown order and
+                        // count, so the length is unknown
+                        if ($property_value->possibly_undefined || $shape_int_offsets_unknown) {
                             $array_creation_info->int_offset_known = false;
                             $array_creation_info->can_create_objectlike = false;
                         }
@@ -888,14 +979,16 @@ final class SimpleTypeInferer
 
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
+                        $array_creation_info->addItemValueTypes($property_value);
+                        $property_value = $combined_int_value ?? $property_value;
                     }
-
-                    $array_creation_info->addItemValueTypes($property_value);
 
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
-                if ($unpacked_atomic_type->fallback_params !== null) {
+                if ($unpacked_atomic_type->fallback_params !== null
+                    && !$unpacked_atomic_type->fallback_params[0]->isNever()
+                ) {
                     $array_creation_info->can_create_objectlike = false;
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasString()) {
@@ -903,7 +996,7 @@ final class SimpleTypeInferer
                         $array_creation_info->all_list = false;
                     }
 
-                    if ($unpacked_atomic_type->fallback_params[0]->hasInt()) {
+                    if (ArrayAnalyzer::canHoldAnInt($unpacked_atomic_type->fallback_params[0])) {
                         $array_creation_info->item_key_atomic_types[] = new TInt();
                         $array_creation_info->int_offset_known = false;
                         $array_creation_info->int_key_seen = true;
@@ -962,5 +1055,25 @@ final class SimpleTypeInferer
         }
 
         return false;
+    }
+
+    /**
+     * What a condition of this type is when it is truthy
+     *
+     * @psalm-pure
+     */
+    public static function getTruthyPart(Union $type): ?Union
+    {
+        $parts = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFalsy() || $atomic instanceof TNull) {
+                continue;
+            }
+
+            $parts[] = $atomic instanceof TBool ? new TTrue() : $atomic;
+        }
+
+        return $parts === [] ? null : new Union($parts);
     }
 }

@@ -46,7 +46,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -77,13 +76,14 @@ final class IfElseAnalyzer
      *   throw new Exception -- effects: remove null from the type of x
      *
      * @return null|false
+     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\If_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
@@ -101,8 +101,7 @@ final class IfElseAnalyzer
                 [],
             );
 
-            $has_leaving_statements = $final_actions === [ScopeAnalyzer::ACTION_END]
-                || (count($final_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true));
+            $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
 
             if ($has_leaving_statements) {
                 $if_scope->post_leaving_if_context = clone $context;
@@ -189,7 +188,7 @@ final class IfElseAnalyzer
                     $context->inside_loop,
                     $context->check_variables
                         ? new CodeLocation(
-                            $statements_analyzer->getSource(),
+                            $statements_analyzer,
                             $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
                                 ? $stmt->cond->expr
                                 : $stmt->cond,
@@ -258,6 +257,7 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
             );
         }
+        $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs
@@ -294,9 +294,7 @@ final class IfElseAnalyzer
 
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
-        if (count($if_scope->if_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->if_actions, true)
-            && !$stmt->elseifs
-        ) {
+        if (ScopeAnalyzer::leavesScope($if_scope->if_actions) && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -321,6 +319,12 @@ final class IfElseAnalyzer
                 $if_conditional_scope,
                 $else_context->getRedefinedVars($context->vars_in_scope, true),
             );
+        }
+
+        // what follows only runs once the condition of every elseif has been evaluated to false
+        if ($stmt->elseifs && self::everyBranchLeaves($if_scope)) {
+            $context->phantom_files += $else_context->phantom_files;
+            $context->negated_phantom_files += $else_context->negated_phantom_files;
         }
 
         if ($context->loop_scope) {
@@ -359,46 +363,14 @@ final class IfElseAnalyzer
             $if_scope->assigned_var_ids ?: [],
         );
 
-        foreach ($if_scope->unknown_offsets as $var_id => $_) {
-            unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
-        }
-
-        if ($if_scope->new_vars) {
-            foreach ($if_scope->new_vars as $var_id => &$type) {
-                // a variable every branch assigns no longer holds what it held before: only the use of variables
-                // is tracked through the assignments made before then (a branch defining it by narrowing, like
-                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
-                // assigns flows through the type it gives the variable
-                if (isset($vars_possibly_in_scope_before_if[$var_id])
-                    && $statements_analyzer->data_flow_graph
-                    && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
-                        || !isset($if_scope->assigned_var_ids[$var_id]))
-                ) {
-                    $type = $type->addParentNodes(
-                        $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
-                    );
-                }
-
-                $context->vars_in_scope[$var_id] = $type;
-            }
-            unset($type);
-        }
-
-        foreach ($if_scope->partial_new_vars as $var_id => $type) {
-            if (isset($context->vars_in_scope[$var_id])) {
-                continue;
-            }
-
-            if (isset($if_scope->untyped_new_vars[$var_id])) {
-                // what the branches that don't type it assigned flows to the uses too
-                $type = Type::getMixed()->setParentNodes([
-                    ...$type->parent_nodes,
-                    ...$if_scope->untyped_new_vars[$var_id],
-                ]);
-            }
-
-            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
-        }
+        self::addNewVars(
+            $statements_analyzer,
+            $context,
+            $if_scope,
+            $pre_if_vars,
+            $vars_possibly_in_scope_before_if,
+            $assigned_in_conditional_var_ids,
+        );
 
         $vars_before_redefinitions = $context->vars_in_scope;
 
@@ -448,24 +420,14 @@ final class IfElseAnalyzer
         }
 
         if ($if_scope->possibly_redefined_vars) {
+            $stmt_writes = new BranchWrites([$stmt], $statements_analyzer);
+
             foreach ($if_scope->possibly_redefined_vars as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$type->failed_reconciliation
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
-                        $combined_type = Type::combineUnionTypes(
-                            $context->vars_in_scope[$var_id],
-                            $type,
-                            $codebase,
-                        );
-
-                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)
-                            && !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $combined_type)
-                        ) {
-                            $context->removeDescendents($var_id, $combined_type, $type, $statements_analyzer);
-                        }
-
-                        $context->vars_in_scope[$var_id] = $combined_type;
+                        self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt_writes);
                     } else {
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
@@ -522,18 +484,67 @@ final class IfElseAnalyzer
     }
 
     /**
-     * @param array<string, bool> $assigned_var_ids
-     * @psalm-pure
+     * Gives the context the variables that the branches reaching the end of the if type
+     *
+     * @param array<string, Union> $pre_if_vars
+     * @param array<string, bool> $vars_possibly_in_scope_before_if
+     * @param array<string, int> $assigned_in_conditional_var_ids
      */
-    private static function isUnderAssignedVar(string $var_id, array $assigned_var_ids): bool
-    {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if (str_starts_with($var_id, $assigned_var_id . '[') || str_starts_with($var_id, $assigned_var_id . '->')) {
-                return true;
+    private static function addNewVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        IfScope $if_scope,
+        array $pre_if_vars,
+        array $vars_possibly_in_scope_before_if,
+        array $assigned_in_conditional_var_ids,
+    ): void {
+        foreach ($if_scope->unknown_offsets as $var_id => $_) {
+            unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
+        }
+
+        if ($if_scope->new_vars) {
+            $new_vars = IfAnalyzer::typesOfCheckedMixedItems(
+                $if_scope->new_vars,
+                static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
+                    || isset($assigned_in_conditional_var_ids[$var_id])
+                    || BranchWrites::isItemOfAny($var_id, $assigned_in_conditional_var_ids),
+                $pre_if_vars,
+            );
+
+            foreach ($new_vars as $var_id => $type) {
+                // a variable every branch assigns no longer holds what it held before: only the use of variables
+                // is tracked through the assignments made before then (a branch defining it by narrowing, like
+                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
+                // assigns flows through the type it gives the variable
+                if (isset($vars_possibly_in_scope_before_if[$var_id])
+                    && $statements_analyzer->data_flow_graph
+                    && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
+                        || !isset($if_scope->assigned_var_ids[$var_id]))
+                ) {
+                    $type = $type->addParentNodes(
+                        $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
+                    );
+                }
+
+                $context->vars_in_scope[$var_id] = $type;
             }
         }
 
-        return false;
+        foreach ($if_scope->partial_new_vars as $var_id => $type) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            if (isset($if_scope->untyped_new_vars[$var_id])) {
+                // what the branches that don't type it assigned flows to the uses too
+                $type = Type::getMixed()->setParentNodes([
+                    ...$type->parent_nodes,
+                    ...$if_scope->untyped_new_vars[$var_id],
+                ]);
+            }
+
+            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+        }
     }
 
     /**
@@ -563,6 +574,36 @@ final class IfElseAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Merges the type that the branches may leave a variable with into the type it had before the `if`
+     */
+    private static function mergeTypeOfBranches(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $branch_type,
+        BranchWrites $stmt_writes,
+    ): void {
+        $type_before = $context->vars_in_scope[$var_id];
+        $branch_type = IfAnalyzer::widenCheckedMixedItems(
+            $statements_analyzer,
+            $context,
+            $branch_type,
+            $type_before,
+            $var_id,
+            $stmt_writes,
+        );
+        $combined_type = Type::combineUnionTypes($type_before, $branch_type, $statements_analyzer->codebase);
+
+        if (!$combined_type->equals($type_before, true, false)
+            && !self::isOfTheSameClasses($type_before, $combined_type)
+        ) {
+            $context->removeDescendents($var_id, $combined_type, $branch_type, $statements_analyzer);
+        }
+
+        $context->vars_in_scope[$var_id] = $combined_type;
     }
 
     /**
@@ -613,7 +654,7 @@ final class IfElseAnalyzer
 
             if ($end_types
                 && !isset($context->vars_in_scope[$var_id])
-                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
+                && BranchWrites::isItemOfAny($var_id, $if_scope->possibly_assigned_var_ids)
             ) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
@@ -986,6 +1027,7 @@ final class IfElseAnalyzer
             $codebase,
             $if_scope,
             $branch_point,
+            true,
         );
 
         $context->phantom_classes = [
@@ -1009,7 +1051,7 @@ final class IfElseAnalyzer
         // the first of the actions is that of the implicit else
         $branch_actions = array_slice($if_scope->final_actions, 1);
 
-        return $branch_actions && !in_array(ScopeAnalyzer::ACTION_NONE, $branch_actions, true);
+        return ScopeAnalyzer::leavesScope($branch_actions);
     }
 
     /**
@@ -1057,7 +1099,7 @@ final class IfElseAnalyzer
         IfScope $if_scope,
         PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);

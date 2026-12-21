@@ -70,6 +70,30 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'pureFunctionCallingBuiltinFunctions' => [
                 'code' => '<?php
                     namespace Bar;

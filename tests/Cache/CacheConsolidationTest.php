@@ -37,6 +37,7 @@ use function restore_error_handler;
 use function set_error_handler;
 use function sort;
 use function str_repeat;
+use function str_starts_with;
 use function strlen;
 use function substr;
 use function substr_replace;
@@ -88,7 +89,7 @@ final class CacheConsolidationTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -120,7 +121,10 @@ final class CacheConsolidationTest extends TestCase
         return $config;
     }
 
-    /** @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks */
+    /**
+     * @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks
+     * @return Cache<list<string>>
+     */
     private function newCache(bool $array_cache = true, ?string $compressor = null): Cache
     {
         return new Cache($this->newConfig($array_cache, $compressor), 'test_subdir');
@@ -564,7 +568,10 @@ final class CacheConsolidationTest extends TestCase
         return substr($data, $offset + $header_length, $length - $header_length);
     }
 
-    /** @param iterable<string, array{string, string}> $items */
+    /**
+     * @param Cache<list<string>> $cache
+     * @param iterable<string, array{string, string}> $items
+     */
     private function saveAll(Cache $cache, iterable $items): void
     {
         foreach ($items as $key => [$item, $hash]) {
@@ -718,7 +725,7 @@ final class CacheConsolidationTest extends TestCase
 
         [$data_file, $entries, $dictionary] = $this->readIndex();
         $this->assertNotNull($dictionary);
-        $dictionary[0][0] = $dictionary[0][0] === 'a' ? 'b' : 'a';
+        $dictionary[0][0] = str_starts_with($dictionary[0], 'a') ? 'b' : 'a';
         $serializer = $this->newConfig(true, 'zstd')->getCacheSerializer();
         file_put_contents($this->directory() . 'consolidated', $serializer->serialize([$data_file, $entries, $dictionary]));
 

@@ -61,11 +61,11 @@ final class DynamicPropertyTaints
             return Type::getMixed();
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $names = TaintStore::getNames($statements_analyzer, $name);
         $fetch_node = DataFlowNode::getForAssignment(
             ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->$property',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
         $graph->addNode($fetch_node);
         $parent_nodes = [$fetch_node->id => $fetch_node];
@@ -119,7 +119,7 @@ final class DynamicPropertyTaints
                 if ($added_taints !== 0 || $removed_taints !== 0) {
                     $properties_node = DataFlowNode::getForAssignment(
                         $class_storage->name . '::$property fetch',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
                     $graph->addNode($properties_node);
                     $graph->addPath($properties_node, $fetch_node, '=', $added_taints, $removed_taints);
@@ -188,7 +188,7 @@ final class DynamicPropertyTaints
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $object_types = self::getObjectTypes($object_type);
 
         if ($value !== null) {
@@ -203,7 +203,7 @@ final class DynamicPropertyTaints
             }
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $write_node = DataFlowNode::getForAssignment(
             ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->$property',
             $location,
@@ -356,7 +356,7 @@ final class DynamicPropertyTaints
         StatementsAnalyzer $statements_analyzer,
         TMixed|TObject|TNamedObject $atomic,
     ): ?ClassLikeStorage {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$atomic instanceof TNamedObject
             || !$codebase->classlike_storage_provider->has($atomic->value)
@@ -381,7 +381,7 @@ final class DynamicPropertyTaints
         Context $context,
         array $names,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (DataFlowNode::$body_suffix === null
             || $context->self === null
@@ -466,10 +466,10 @@ final class DynamicPropertyTaints
         );
 
         // the call is only one of those the name makes: what is wrong with it isn't reported
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         // the user's code was counted already
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
@@ -478,8 +478,7 @@ final class DynamicPropertyTaints
             $return_type = $statements_analyzer->node_data->getType($call);
         } finally {
             $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $node_data->rollbackTrial();
         }
 

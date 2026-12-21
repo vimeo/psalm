@@ -16,6 +16,7 @@ use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\LiteralCast;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -188,7 +189,7 @@ final class DatabaseTaints
                 $word = substr($word, 3);
             }
 
-            if ($word[0] === '$') {
+            if (str_starts_with($word, '$')) {
                 $offset = null;
                 foreach ($storage->params as $i => $param) {
                     if ($param->name === substr($word, 1)) {
@@ -1111,6 +1112,7 @@ final class DatabaseTaints
 
             $parsed = SqlStatement::parse($atomic_type->value);
 
+            /** @psalm-suppress LooseEqualityComparison the same reads, compared by value */
             if ($parsed === null || ($reads !== null && $parsed['reads'] != $reads)) {
                 return null;
             }
@@ -1118,7 +1120,7 @@ final class DatabaseTaints
             $reads = $parsed['reads'];
 
             foreach ($parsed['writes'] as $write) {
-                if (!in_array($write, $writes)) {
+                if (!in_array($write, $writes, false)) {
                     $writes[] = $write;
                 }
             }
@@ -1236,8 +1238,11 @@ final class DatabaseTaints
             }
 
             $argument_type = $statements_analyzer->node_data->getType($argument->value);
-            if ($argument_type !== null && $argument_type->isSingleLiteral()) {
-                $text .= sprintf('%' . $flags . $width . $precision . $type, $argument_type->getSingleLiteral()->value);
+            $literal = $argument_type !== null && $argument_type->isSingleLiteral()
+                ? self::getSprintfValue($type, $argument_type->getSingleLiteral()->value)
+                : null;
+            if ($literal !== null) {
+                $text .= sprintf('%' . $flags . $width . $precision . $type, $literal);
             } elseif ($type === 's' && $flags === '' && $width === '' && $precision === '') {
                 $text .= self::getText($statements_analyzer, $argument->value, $holes);
             } elseif ($type !== 'c' && $type !== 's' && strpos($flags, '\'') === false) {
@@ -1250,6 +1255,20 @@ final class DatabaseTaints
         }
 
         return $text . substr($format, $offset);
+    }
+
+    /**
+     * What a conversion of sprintf() formats for a literal, or null if it depends on the platform (`%d` of `INF`)
+     *
+     * @psalm-pure
+     */
+    private static function getSprintfValue(string $specifier, int|float|string $value): int|float|string|null
+    {
+        return match ($specifier) {
+            'b', 'c', 'd', 'o', 'u', 'x', 'X' => LiteralCast::toInt($value),
+            's' => LiteralCast::toString($value),
+            default => $value,
+        };
     }
 
     /**

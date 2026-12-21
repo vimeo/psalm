@@ -69,6 +69,7 @@ final class Reflection
         self::$builtin_functions = [];
     }
 
+    /** @param ReflectionClass<*> $reflected_class */
     public function registerClass(ReflectionClass $reflected_class): void
     {
         $class_name = $reflected_class->name;

@@ -38,12 +38,10 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
-use function strcspn;
 use function stripos;
 use function strlen;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 use const PATHINFO_EXTENSION;
@@ -70,8 +68,6 @@ final class FunctionLikeDocblockParser
     ): FunctionDocblockComment {
         // invalid @psalm annotations are already reported by the StatementsAnalyzer
         $parsed_docblock = DocComment::parsePreservingLength($comment, true);
-
-        $comment_text = $comment->getText();
 
         $info = new FunctionDocblockComment();
 
@@ -112,7 +108,6 @@ final class FunctionLikeDocblockParser
                     $param,
                     $offset,
                     $comment,
-                    $comment_text,
                     $cased_function_id,
                     $code_location,
                     $info,
@@ -139,12 +134,7 @@ final class FunctionLikeDocblockParser
 
                     $info->self_out = [
                         'type' => $line_parts[0],
-                        'line_number' => $comment->getStartLine() + substr_count(
-                            $comment_text,
-                            "\n",
-                            0,
-                            $offset - $comment->getStartFilePos(),
-                        ),
+                        'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                     ];
                 }
                 break;
@@ -175,12 +165,7 @@ final class FunctionLikeDocblockParser
 
                 $info->if_this_is = [
                     'type' => $line_parts[0],
-                    'line_number' => $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 ];
             }
         }
@@ -211,12 +196,7 @@ final class FunctionLikeDocblockParser
                 $info->globals[] = [
                     'name' => $parsed['name'],
                     'type' => $parsed['type'],
-                    'line_number' => $comment->getStartLine() + substr_count(
-                        $comment_text,
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                     'start' => $offset,
                     'end' => $offset + $parsed['type_length'],
                 ];
@@ -249,13 +229,7 @@ final class FunctionLikeDocblockParser
             $info->internal = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $info->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $info->suppressed_issues = DocblockParser::getSuppressedIssues($parsed_docblock->tags['psalm-suppress'] ?? []);
 
         if (isset($parsed_docblock->tags['throws'])) {
             foreach ($parsed_docblock->tags['throws'] as $offset => $throws_entry) {
@@ -280,12 +254,7 @@ final class FunctionLikeDocblockParser
                 $info->throws[] = [
                     $throws_class,
                     $offset,
-                    $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    DocblockParser::getTagLineNumber($comment, $offset),
                 ];
             }
         }
@@ -418,18 +387,6 @@ final class FunctionLikeDocblockParser
     }
 
     /**
-     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
-     *
-     * @psalm-pure
-     */
-    private static function getFirstWord(string $text): string
-    {
-        $text = trim($text);
-
-        return substr($text, 0, strcspn($text, " \t\r\n"));
-    }
-
-    /**
      * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
      * what reading it is a source of. Null without the annotation, and 0 for `@psalm-taint-source none` where
      * $allows_none (a property: none of the sources of the property it overrides or implements).
@@ -455,7 +412,7 @@ final class FunctionLikeDocblockParser
         $taints = 0;
 
         foreach ($sources as $source) {
-            $taint_type = self::getFirstWord($source);
+            $taint_type = DocblockParser::getFirstWord($source);
 
             if ($allows_none && $taint_type === 'none' && count($sources) === 1) {
                 return 0;
@@ -521,7 +478,7 @@ final class FunctionLikeDocblockParser
                 if (self::isPhpSapiAssertionTarget($line_parts[1])) {
                     $param_name = self::PHP_SAPI_ASSERTION_TARGET;
                 } else {
-                    $param_name = $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1];
+                    $param_name = str_starts_with($line_parts[1], '$') ? substr($line_parts[1], 1) : $line_parts[1];
                 }
 
                 $assertions[] = [
@@ -689,7 +646,7 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-taint-unescape'])) {
             foreach ($parsed_docblock->tags['psalm-taint-unescape'] as $param) {
-                $param = trim($param);
+                $param = DocblockParser::getFirstWord($param);
                 if ($param === '') {
                     $info->docblock_issues[] = new InvalidDocblock(
                         '@psalm-taint-unescape expects 1 argument in docblock for ' . $cased_function_id,
@@ -714,16 +671,14 @@ final class FunctionLikeDocblockParser
 
                     $info->conditionally_removed_taints[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
                 } else {
-                    $info->removed_taints[] = explode(' ', $param)[0];
+                    $info->removed_taints[] = DocblockParser::getFirstWord($param);
                 }
             }
         }
 
         if (isset($parsed_docblock->tags['psalm-assert-untainted'])) {
             foreach ($parsed_docblock->tags['psalm-assert-untainted'] as $param) {
-                $param = trim($param);
-
-                $info->assert_untainted_params[] = ['name' => $param];
+                $info->assert_untainted_params[] = ['name' => DocblockParser::getFirstWord($param)];
             }
         }
 
@@ -747,8 +702,6 @@ final class FunctionLikeDocblockParser
         CodeLocation $code_location,
         string $cased_function_id,
     ): void {
-        $comment_text = $comment->getText();
-
         foreach ($params as $offset => $param) {
             $parsed = CommentAnalyzer::parseVariableDocLine($param, true);
 
@@ -768,12 +721,7 @@ final class FunctionLikeDocblockParser
             $info_param = [
                 'name' => $parsed['name'],
                 'type' => $parsed['type'],
-                'line_number' => $comment->getStartLine() + substr_count(
-                    $comment_text,
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                ),
+                'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                 'start' => $offset,
                 'end' => $offset + $parsed['type_length'],
             ];
@@ -835,7 +783,7 @@ final class FunctionLikeDocblockParser
 
         $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
 
-        if ($line_parts[1][0] === '$') {
+        if (str_starts_with($line_parts[1], '$')) {
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
@@ -888,16 +836,14 @@ final class FunctionLikeDocblockParser
 
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
-            if ($line_parts[0][0] !== '{') {
-                if ($line_parts[0][0] === '$'
-                    && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
-                ) {
-                    throw new IncorrectDocblockException('Misplaced variable');
-                }
-
+            if (!str_starts_with($line_parts[0], '{')) {
                 $end = $offset + strlen($line_parts[0]);
 
                 $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                if (CommentAnalyzer::startsWithMisplacedVariable($line_parts[0])) {
+                    throw new IncorrectDocblockException('Misplaced variable');
+                }
 
                 if ($line_parts[0] === '') {
                     $info->docblock_issues[] = new InvalidDocblock(
@@ -911,13 +857,7 @@ final class FunctionLikeDocblockParser
                 $info->return_type = array_shift($line_parts);
                 $info->return_type_description = $line_parts ? implode(' ', $line_parts) : null;
 
-                $info->return_type_line_number
-                    = $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    );
+                $info->return_type_line_number = DocblockParser::getTagLineNumber($comment, $offset);
                 $info->return_type_start = $offset;
                 $info->return_type_end = $end;
             } else {
@@ -1037,22 +977,9 @@ final class FunctionLikeDocblockParser
     {
         $ret = [];
         foreach ($offsets as $offset) {
-            $ret[] = self::docblockLineNumber($comment, $offset);
+            $ret[] = DocblockParser::getTagLineNumber($comment, $offset);
         }
         return $ret;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function docblockLineNumber(PhpParser\Comment\Doc $comment, int $offset): int
-    {
-        return $comment->getStartLine() + substr_count(
-            $comment->getText(),
-            "\n",
-            0,
-            $offset - $comment->getStartFilePos(),
-        );
     }
 
     /**
@@ -1068,7 +995,6 @@ final class FunctionLikeDocblockParser
         string $param,
         int $offset,
         PhpParser\Comment\Doc $comment,
-        string $comment_text,
         string $cased_function_id,
         CodeLocation $code_location,
         FunctionDocblockComment $info,
@@ -1092,12 +1018,7 @@ final class FunctionLikeDocblockParser
         return [
             'name' => str_starts_with($parsed['name'], '...') ? substr($parsed['name'], 3) : $parsed['name'],
             'type' => $parsed['type'],
-            'line_number' => $comment->getStartLine() + substr_count(
-                $comment_text,
-                "\n",
-                0,
-                $offset - $comment->getStartFilePos(),
-            ),
+            'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
         ];
     }
 }

@@ -8,6 +8,7 @@ use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
+use Psalm\Tests\TemporaryDirectory;
 use ReflectionClass;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
@@ -33,8 +34,7 @@ use function str_contains;
 use function str_replace;
 use function strlen;
 use function substr_count;
-use function sys_get_temp_dir;
-use function tempnam;
+use function symlink;
 use function time;
 use function touch;
 use function unlink;
@@ -58,10 +58,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testVersionIsPrintedWithoutTheAutoloadersOfTheProject(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndVersion_');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{"require": {}}');
@@ -108,10 +105,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideThrowingAutoloaders')]
     public function testAProjectAutoloaderThatThrowsIsReported(string $boot): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndThrowingAutoloader_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/src', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndThrowingAutoloader_');
+        mkdir($project_dir . '/src');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{"autoload":{"files":["boot.php"]}}');
@@ -208,10 +203,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndExplain_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/vendor', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndExplain_');
+        mkdir($project_dir . '/vendor');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{');
@@ -254,12 +247,130 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('until it is 1', $output);
     }
 
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInitArguments')]
+    public function testInitReportsAConfigItCannotWrite(array $args): void
+    {
+        // a link to a file of a directory that doesn't exist: no such config, and it can't be created
+        if (!@symlink(self::$tmpDir . '/missing/psalm.xml', self::$tmpDir . '/psalm.xml')) {
+            $this->markTestSkipped('Cannot create a symlink');
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not write to psalm.xml' . PHP_EOL, $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitArguments(): iterable
+    {
+        yield 'level picked from the issues' => [[]];
+        yield 'level given' => [['src', '3']];
+    }
+
+    public function testInitCiReportsADirectoryItCannotCreate(): void
+    {
+        file_put_contents(self::$tmpDir . '/.github', '');
+
+        try {
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--init-ci'],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            unlink(self::$tmpDir . '/.github');
+        }
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not create directory ', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    public function testInitCiReportsAWorkflowItCannotWrite(): void
+    {
+        mkdir(self::$tmpDir . '/.github/workflows', 0777, true);
+
+        try {
+            if (!@symlink(
+                self::$tmpDir . '/missing/psalm.yml',
+                self::$tmpDir . '/.github/workflows/psalm.yml',
+            )) {
+                $this->markTestSkipped('Cannot create a symlink');
+            }
+
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--init-ci'],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            self::recursiveRemoveDirectory(self::$tmpDir . '/.github');
+        }
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not write to ', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideUnusableTcpAddresses')]
+    public function testTheLanguageServerReportsATcpAddressItCannotUse(array $args, string $expected): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-language-server',
+                '--config=' . self::$tmpDir . '/psalm.xml',
+                '--root=' . self::$tmpDir,
+                ...$args,
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString($expected, $process->getErrorOutput());
+        $this->assertStringEndsWith(PHP_EOL, $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideUnusableTcpAddresses(): iterable
+    {
+        yield 'no client listens there' => [['--tcp=127.0.0.1:1'], 'Could not connect to language client. Error '];
+        // an address reserved for documentation, which no machine has
+        yield 'address the server cannot listen on' => [
+            ['--tcp-server', '--tcp=192.0.2.1:0'],
+            'Could not listen on 192.0.2.1:0. Error ',
+        ];
+    }
+
     public function testInitReportsMissingAutoloadDirectoriesWithoutCrashing(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndMissingAutoload_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndMissingAutoload_');
 
         try {
             file_put_contents(
@@ -285,10 +396,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testEmptyComposerJsonIsAValidProject(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndEmptyComposerJson_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndEmptyComposerJson_');
 
         try {
             file_put_contents($project_dir . '/composer.json', '{}');
@@ -326,10 +434,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndCliPhpVersion_');
 
         try {
             mkdir($project_dir . '/src');
@@ -360,10 +465,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheScanCacheOfAnotherComposerPhpVersionIsNotReused(): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndComposerPhpVersion_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndComposerPhpVersion_');
 
         try {
             mkdir($project_dir . '/vendor');
@@ -395,6 +497,53 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertConstantDeclarationInTraitReported([false, true], $results);
     }
 
+    /** The statements of a file do not depend on the installed packages, what the storages hold can */
+    public function testTheParserCacheIsReusedAfterTheLockFileChanges(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndLockFile_');
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\nfunction f(): int {\n    return 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $runs = [];
+
+            foreach (['{"packages": []}', '{"packages": [], "content-hash": "another"}'] as $i => $lock_file) {
+                file_put_contents($project_dir . '/composer.lock', $lock_file);
+                $dump_path = $project_dir . '/perf' . $i . '.json';
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--threads=1', '--debug-performance=' . $dump_path],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+
+                /**
+                 * @var array{parser: array{parses: int}, files: list<array{op: string, path: string, storage?: string}>}
+                 */
+                $dump = json_decode((string) file_get_contents($dump_path), true, 512, JSON_THROW_ON_ERROR);
+                $scans = array_values(array_filter(
+                    $dump['files'],
+                    static fn(array $file): bool => $file['op'] === 'scan' && $file['path'] === 'src/a.php',
+                ));
+                $runs[] = ['parses' => $dump['parser']['parses'] > 0, 'storage' => $scans[0]['storage'] ?? null];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(
+            [['parses' => true, 'storage' => 'cold'], ['parses' => false, 'storage' => 'cold']],
+            $runs,
+        );
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, list<string>}>
@@ -412,10 +561,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('providerPluginDeclarations')]
     public function testTheStorageCachesFollowAChangeOfAPlugin(string $plugins, array $args): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPluginChange_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndPluginChange_');
 
         $visitor = static fn(string $hook_body): string => <<<PHP
             <?php
@@ -540,10 +686,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         string $config_path,
         string $root_from_config,
     ): void {
-        $work_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndRequiredPackage_');
-        assert($work_dir !== false);
-        unlink($work_dir);
-        mkdir($work_dir);
+        $work_dir = TemporaryDirectory::create('PsalmEndToEndRequiredPackage_');
 
         try {
             $package_dir = $work_dir . '/pkg';
@@ -605,10 +748,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideComposerPlatformChecks')]
     public function testThePlatformCheckOfTheProjectDoesNotStopPsalm(bool $check_triggers_an_error): void
     {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPlatformCheck_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir . '/src', 0777, true);
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndPlatformCheck_');
+        mkdir($project_dir . '/src');
         mkdir($project_dir . '/lib');
         mkdir($project_dir . '/inc');
 
@@ -1860,6 +2001,31 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 unlink($memory_limit_file);
             }
         }
+    }
+
+    #[DataProvider('provideCommandsWithAMemoryLimit')]
+    public function testRepeatedMemoryLimitIsAnError(string $command): void
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../' . $command, '--memory-limit=1G', '--memory-limit=2G'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame('Only one --memory-limit can be given' . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsWithAMemoryLimit(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
     }
 
     public function testRefactorHonoursUseIniDefaults(): void

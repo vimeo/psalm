@@ -66,6 +66,7 @@ use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
+use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Type\TaintKind;
@@ -256,6 +257,7 @@ final class Config
         'MixedArrayOffset',
         'MixedArrayTypeCoercion',
         'MixedAssignment',
+        'MixedClone',
         'MixedFunctionCall',
         'MixedMethodCall',
         'MixedOperand',
@@ -274,6 +276,18 @@ final class Config
      * @var array<int, lowercase-string>
      */
     private array $universal_object_crates;
+
+    /**
+     * The classes and interfaces whose instances `==` compares by value, where `===` compares the instances
+     *
+     * @var list<lowercase-string>
+     */
+    private array $classes_compared_by_value = [
+        'datetimeinterface',
+        'datetimezone',
+        'gmp',
+        'bcmath\number',
+    ];
 
     /**
      * @var static|null
@@ -508,11 +522,15 @@ final class Config
 
     public bool $ensure_array_int_offsets_exist = false;
 
+    public bool $ensure_string_offsets_exist = false;
+
     public bool $strict_optional_callable_params = false;
 
     public bool $ensure_override_attribute = true;
 
     public bool $suggest_purity_annotations = false;
+
+    public bool $report_missing_iterable_value_type = false;
 
     public bool $assume_getters_mutation_free = true;
 
@@ -622,6 +640,13 @@ final class Config
     /** @var array<string, mixed> */
     private array $predefined_constants = [];
 
+    /**
+     * The predefined constants as collected, whatever forgetPredefinedConstants() removed since
+     *
+     * @var array<string, mixed>
+     */
+    private array $collected_constants = [];
+
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
@@ -649,6 +674,13 @@ final class Config
     public ?string $error_baseline = null;
 
     public bool $include_php_versions_in_error_baseline = false;
+
+    /**
+     * Whether Plugin\Shepherd sends the results of the analysis to the endpoint
+     *
+     * @internal
+     */
+    public bool $report_to_shepherd = false;
 
     /**
      * @internal
@@ -990,6 +1022,8 @@ final class Config
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
+                0,
+                $e,
             );
         }
 
@@ -1488,9 +1522,11 @@ final class Config
             'includePhpVersionsInErrorBaseline' => 'include_php_versions_in_error_baseline',
             'ensureArrayStringOffsetsExist' => 'ensure_array_string_offsets_exist',
             'ensureArrayIntOffsetsExist' => 'ensure_array_int_offsets_exist',
+            'ensureStringOffsetsExist' => 'ensure_string_offsets_exist',
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',
             'suggestPurityAnnotations' => 'suggest_purity_annotations',
+            'reportMissingIterableValueType' => 'report_missing_iterable_value_type',
             'assumeGettersMutationFree' => 'assume_getters_mutation_free',
             'reportMixedIssues' => 'show_mixed_issues',
             'skipChecksOnUnresolvableIncludes' => 'skip_checks_on_unresolvable_includes',
@@ -1500,7 +1536,9 @@ final class Config
             'usePhpStormMetaPath' => 'use_phpstorm_meta_path',
             'loadLibraryStubs' => 'load_library_stubs',
             'loadLibraryPlugins' => 'load_library_plugins',
+            // a misspelling of the next one, which Psalm used to read instead of it
             'allowInternalNamedArgumentsCalls' => 'allow_internal_named_arg_calls',
+            'allowInternalNamedArgumentCalls' => 'allow_internal_named_arg_calls',
             'allowNamedArgumentCalls' => 'allow_named_arg_calls',
             'findUnusedPsalmSuppress' => 'find_unused_psalm_suppress',
             'markAllNonInternalCodeAsApi' => 'mark_all_non_internal_code_as_api',
@@ -1510,6 +1548,11 @@ final class Config
             'reportInfo' => 'report_info',
             'restrictReturnTypes' => 'restrict_return_types',
             'limitMethodComplexity' => 'limit_method_complexity',
+            'disallowLiteralKeysOnUnshapedArrays' => 'literal_array_key_check',
+            'allFunctionsGlobal' => 'all_functions_global',
+            'allConstantsGlobal' => 'all_constants_global',
+            'forceJit' => 'force_jit',
+            'inferPropertyTypesFromConstructor' => 'infer_property_types_from_constructor',
         ];
 
         foreach ($booleanAttributes as $xmlName => $internalName) {
@@ -1588,7 +1631,7 @@ final class Config
 
             if (!file_exists($autoloader_path)) {
                 // in here for legacy reasons where people put absolute paths but psalm resolved it relative
-                if ($autoloader[0] === '/') {
+                if (str_starts_with($autoloader, '/')) {
                     $autoloader_path = $autoloader;
                 }
 
@@ -1655,26 +1698,6 @@ final class Config
             $config->find_unused_variables = $config->find_unused_code;
         }
 
-        if (isset($config_xml['disallowLiteralKeysOnUnshapedArrays'])) {
-            $attribute_text = (string) $config_xml['disallowLiteralKeysOnUnshapedArrays'];
-            $config->literal_array_key_check = $attribute_text === 'true' || $attribute_text === '1';
-        }
-
-        if (isset($config_xml['allFunctionsGlobal'])) {
-            $attribute_text = (string) $config_xml['allFunctionsGlobal'];
-            $config->all_functions_global = $attribute_text === 'true' || $attribute_text === '1';
-        }
-
-        if (isset($config_xml['allConstantsGlobal'])) {
-            $attribute_text = (string) $config_xml['allConstantsGlobal'];
-            $config->all_constants_global = $attribute_text === 'true' || $attribute_text === '1';
-        }
-
-        if (isset($config_xml['forceJit'])) {
-            $attribute_text = (string) $config_xml['forceJit'];
-            $config->force_jit = $attribute_text === 'true' || $attribute_text === '1';
-        }
-
         if (isset($config_xml['findUnusedVariablesAndParams'])) {
             $attribute_text = (string) $config_xml['findUnusedVariablesAndParams'];
             $config->find_unused_variables = $attribute_text === 'true' || $attribute_text === '1';
@@ -1730,11 +1753,6 @@ final class Config
 
         if (isset($config_xml['minTypeCoverage'])) {
             $config->min_type_coverage = (float) $config_xml['minTypeCoverage'];
-        }
-
-        if (isset($config_xml['inferPropertyTypesFromConstructor'])) {
-            $attribute_text = (string) $config_xml['inferPropertyTypesFromConstructor'];
-            $config->infer_property_types_from_constructor = $attribute_text === 'true' || $attribute_text === '1';
         }
 
         if (isset($config_xml['triggerErrorExits'])) {
@@ -1877,6 +1895,12 @@ final class Config
             foreach ($config_xml->universalObjectCrates->class as $universal_object_crate) {
                 $classString = (string) $universal_object_crate['name'];
                 $config->addUniversalObjectCrate($classString);
+            }
+        }
+
+        if (isset($config_xml->classesComparedByValue->class)) {
+            foreach ($config_xml->classesComparedByValue->class as $class_compared_by_value) {
+                $config->addClassComparedByValue((string) $class_compared_by_value['name']);
             }
         }
 
@@ -2283,7 +2307,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file;
+     * - each plugin file, and the files under its directory when that directory is inside the project, where the
+     *   code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2302,8 +2327,9 @@ final class Config
             $base_dir = $this->base_dir;
         }
 
+        $plugin_entries = [];
         foreach ($this->plugin_paths as $path) {
-            $dependencies[] = $path . "\0" . (string) @hash_file('xxh128', $path);
+            $plugin_entries[] = [$path, false];
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2317,11 +2343,18 @@ final class Config
                 $file = $loader->findFile($class);
             }
 
-            $dependencies[] = $class;
-            if ($file === false) {
-                continue;
+            // a class that no Composer autoloader maps may still be loaded, or be autoloadable by another one
+            if ($file === false && class_exists($class)) {
+                $file = (new ReflectionClass($class))->getFileName();
             }
 
+            $dependencies[] = $class;
+            if ($file !== false) {
+                $plugin_entries[] = [$file, true];
+            }
+        }
+
+        foreach ($plugin_entries as [$file, $is_class]) {
             // the paths of Composer's autoloader go through vendor/composer/../.., and a directory can have a short
             // name on Windows
             $real_file = realpath($file);
@@ -2330,13 +2363,17 @@ final class Config
             }
 
             $plugin_files = [$file];
-            // with a plugin class among the files of the project, or at its root, every change to the project, or to
-            // the cache, would be a change to the plugin
-            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $base_dir)) {
+            // with a plugin among the files of the project, or at its root, every change to the project, or to
+            // the cache, would be a change to the plugin. A plugin file can be anywhere, so only one inside the
+            // project brings its directory.
+            $directory = dirname($file);
+            if (!$this->isInProjectDirs($file)
+                && !Path::isBasePath($directory, $base_dir)
+                && ($is_class || Path::isBasePath($base_dir, $directory))
+            ) {
                 $plugin_files = [];
-                /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
-                    new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
+                    new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
                     RecursiveIteratorIterator::CATCH_GET_CHILD,
                 );
@@ -2354,6 +2391,10 @@ final class Config
 
             foreach ($plugin_files as $plugin_file) {
                 $dependencies[] = $plugin_file . "\0" . (string) @hash_file('xxh128', $plugin_file);
+            }
+
+            if (!$is_class) {
+                continue;
             }
 
             for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
@@ -2602,11 +2643,18 @@ final class Config
             }
         }
 
+        // loads the classes: registerHooksFromClass() does not autoload
         new HtmlFunctionTainter();
         new JsonFunctionTainter();
 
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
+
+        if ($this->report_to_shepherd) {
+            // the analysed project's autoloader may map Psalm\ to another installation of Psalm
+            self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
+            $socket->registerHooksFromClass(Shepherd::class);
+        }
     }
 
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
@@ -2754,8 +2802,6 @@ final class Config
             return false;
         }
 
-        $dependent_files = [strtolower($file_path) => $file_path];
-
         $project_analyzer = ProjectAnalyzer::getInstance();
 
         // if the option is set and at least one file is passed via CLI
@@ -2765,30 +2811,10 @@ final class Config
             return false;
         }
 
-        $codebase = $project_analyzer->getCodebase();
-
-        if (!$this->hide_external_errors) {
-            try {
-                $file_storage = $codebase->file_storage_provider->get($file_path);
-                $dependent_files += $file_storage->required_by_file_paths;
-            } catch (InvalidArgumentException) {
-                // do nothing
-            }
-        }
-
-        $any_file_path_matched = false;
-
-        foreach ($dependent_files as $dependent_file_path) {
-            if (((!$project_analyzer->full_run && $codebase->analyzer->canReportIssues($dependent_file_path))
-                    || $project_analyzer->canReportIssues($dependent_file_path))
-                && ($file_path === $dependent_file_path || !$this->mustBeIgnored($dependent_file_path))
-            ) {
-                $any_file_path_matched = true;
-                break;
-            }
-        }
-
-        if (!$any_file_path_matched) {
+        if (!self::canReportIssuesOfFile($project_analyzer, $file_path)
+            && ($this->hide_external_errors
+                || !$this->isRequiredByReportedFile($project_analyzer, $file_path))
+        ) {
             return false;
         }
 
@@ -2797,6 +2823,35 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function canReportIssuesOfFile(ProjectAnalyzer $project_analyzer, string $file_path): bool
+    {
+        return (!$project_analyzer->full_run
+                && $project_analyzer->getCodebase()->analyzer->canReportIssues($file_path))
+            || $project_analyzer->canReportIssues($file_path);
+    }
+
+    private function isRequiredByReportedFile(ProjectAnalyzer $project_analyzer, string $file_path): bool
+    {
+        try {
+            $file_storage = $project_analyzer->getCodebase()->file_storage_provider->get($file_path);
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+
+        foreach ($file_storage->required_by_file_paths as $dependent_file_path) {
+            if (self::canReportIssuesOfFile($project_analyzer, $dependent_file_path)
+                && !$this->mustBeIgnored($dependent_file_path)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3059,7 +3114,7 @@ final class Config
             return null;
         }
 
-        if ($issue_type === 'PossiblyUndefinedArrayOffset') {
+        if ($issue_type === 'PossiblyUndefinedArrayOffset' || $issue_type === 'PossiblyUndefinedStringOffset') {
             return null;
         }
 
@@ -3902,7 +3957,51 @@ final class Config
 
     public function collectPredefinedConstants(): void
     {
-        $this->predefined_constants = get_defined_constants();
+        $this->collected_constants = get_defined_constants();
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function restorePredefinedConstants(): void
+    {
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * The autoloader defined these constants in this process, but no file declares them any more
+     *
+     * @internal
+     * @param list<string> $const_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedConstants(array $const_names): void
+    {
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
+        foreach ($const_names as $const_name) {
+            if (array_key_exists($const_name, $user_constants)) {
+                unset($this->predefined_constants[$const_name]);
+            }
+        }
+    }
+
+    /**
+     * The autoloader declared these functions in this process, but the file it included has changed
+     *
+     * @internal
+     * @param list<string> $function_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedFunctions(array $function_names): void
+    {
+        foreach ($function_names as $function_name) {
+            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+                unset($this->predefined_functions[$function_name]);
+            }
+        }
     }
 
     /**
@@ -4276,25 +4375,18 @@ final class Config
         );
 
         if ($autoload_included_files) {
-            $codebase->register_autoload_files = true;
-
-            // what the plugins queued is scanned with the project's files, in parallel, not here
-            $queued = $codebase->scanner->takeQueue();
-
             $progress->debug('Registering autoloaded files' . "\n");
+
+            $file_paths = [];
             foreach ($autoload_included_files as $file_path) {
                 $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
                 $progress->debug('   ' . $file_path . "\n");
-                $codebase->scanner->addFileToDeepScan($file_path);
+                $file_paths[$file_path] = $file_path;
             }
 
-            $codebase->scanner->scanFiles($codebase->classlikes);
-
-            $codebase->scanner->restoreQueue($queued);
+            $codebase->scanAutoloadedFiles($file_paths);
 
             $progress->debug('Finished registering autoloaded files' . "\n");
-
-            $codebase->register_autoload_files = false;
         }
     }
 
@@ -4308,6 +4400,70 @@ final class Config
             }
         }
         return false;
+    }
+
+    /**
+     * Finds files on disk for class-likes that were previously not found,
+     * bypassing Composer's internal $missingClasses cache.
+     *
+     * Note: classes only discoverable through a custom non-Composer autoloader
+     * (`autoloader=` script) are not detected.
+     *
+     * @internal
+     * @param list<string> $fq_classlike_names
+     * @return list<string>
+     */
+    public function findFilesForMissingClassLikes(array $fq_classlike_names): array
+    {
+        if ($fq_classlike_names === []) {
+            return [];
+        }
+
+        $loaders = [];
+        foreach ($this->autoloaders as $autoloader) {
+            $loader = new ClassLoader();
+            $loader->addClassMap($autoloader->getClassMap());
+            foreach ($autoloader->getPrefixesPsr4() as $prefix => $paths) {
+                $loader->setPsr4($prefix, $paths);
+            }
+            $loader->setPsr4('', $autoloader->getFallbackDirsPsr4());
+            foreach ($autoloader->getPrefixes() as $prefix => $paths) {
+                $loader->set($prefix, $paths);
+            }
+            $loader->set('', $autoloader->getFallbackDirs());
+            $loader->setUseIncludePath($autoloader->getUseIncludePath());
+            $loader->setClassMapAuthoritative($autoloader->isClassMapAuthoritative());
+            $loaders[] = $loader;
+        }
+
+        $found = [];
+        foreach ($fq_classlike_names as $fq_classlike_name) {
+            $file_path = null;
+            foreach ($loaders as $loader) {
+                $file = $loader->findFile($fq_classlike_name);
+                if ($file !== false && file_exists($file)) {
+                    $file_path = $file;
+                    break;
+                }
+            }
+
+            if ($file_path === null) {
+                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
+                    /** @psalm-suppress ArgumentTypeCoercion */
+                    $candidate = $provider::getClassFilePath($fq_classlike_name);
+                    if ($candidate !== null && file_exists($candidate)) {
+                        $file_path = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            if ($file_path !== null) {
+                $found[] = $file_path;
+            }
+        }
+
+        return $found;
     }
 
     public function getPotentialComposerFilePathForClassLike(string $class): ?string
@@ -4727,6 +4883,26 @@ final class Config
     public function getUniversalObjectCrates(): array
     {
         return $this->universal_object_crates;
+    }
+
+    /**
+     * Unlike a universal object crate, the class doesn't have to be loadable: an extension or an autoloader the
+     * project's code needs may be missing in the process running Psalm
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addClassComparedByValue(string $class): void
+    {
+        $this->classes_compared_by_value[] = strtolower(ltrim($class, '\\'));
+    }
+
+    /**
+     * @return list<lowercase-string>
+     * @psalm-mutation-free
+     */
+    public function getClassesComparedByValue(): array
+    {
+        return $this->classes_compared_by_value;
     }
 
     /**

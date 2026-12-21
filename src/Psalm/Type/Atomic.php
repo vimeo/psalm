@@ -44,7 +44,6 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -252,7 +251,7 @@ abstract class Atomic implements TypeNode, Stringable
 
             case 'iterable':
                 if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return new TIterable();
+                    return TIterable::withoutTypeParams();
                 }
 
                 break;
@@ -301,13 +300,13 @@ abstract class Atomic implements TypeNode, Stringable
             case 'associative-array':
                 return new TArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'non-empty-array':
                 return new TNonEmptyArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'callable-array':
@@ -343,10 +342,10 @@ abstract class Atomic implements TypeNode, Stringable
                 ], null, true);
 
             case 'list':
-                return Type::getListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-list':
-                return Type::getNonEmptyListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getNonEmptyListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-string':
             case 'non-empty-uppercase-string': // TODO implement TNonEmptyUppercaseString
@@ -483,6 +482,10 @@ abstract class Atomic implements TypeNode, Stringable
 
         if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
+        }
+
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
         }
 
         if (is_numeric($value[0])) {
@@ -645,48 +648,12 @@ abstract class Atomic implements TypeNode, Stringable
      */
     public function hasTraversableInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'traversable'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'Traversable',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'Traversable',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasTraversableInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'traversable', 'Traversable');
     }
 
     public function hasCountableInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'countable'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'Countable',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'Countable',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasCountableInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'countable', 'Countable');
     }
 
     public function isArrayAccessibleWithStringKey(Codebase $codebase): bool
@@ -706,25 +673,37 @@ abstract class Atomic implements TypeNode, Stringable
 
     public function hasArrayAccessInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'arrayaccess'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'ArrayAccess',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'ArrayAccess',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasArrayAccessInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'arrayaccess', 'ArrayAccess');
+    }
+
+    /**
+     * Whether the type is the interface, or a class or interface that implements or extends it, or is intersected
+     * with one
+     *
+     * @internal
+     * @psalm-assert-if-true TNamedObject $this
+     */
+    final protected function isOrImplements(Codebase $codebase, string $interface_lc, string $interface): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        if (strtolower($this->value) === $interface_lc
+            || ($codebase->classOrInterfaceExists($this->value)
+                && ($codebase->classImplements($this->value, $interface)
+                    || $codebase->interfaceExtends($this->value, $interface)))
+        ) {
+            return true;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isOrImplements($codebase, $interface_lc, $interface)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     #[Override]
@@ -774,6 +753,9 @@ abstract class Atomic implements TypeNode, Stringable
                     $type_orig = $type;
                     $result = $visitor->traverse($type);
                     $changed = $changed || $type !== $type_orig;
+                    if (!$result) {
+                        break;
+                    }
                 }
                 unset($type);
             } elseif ($value instanceof TypeNode) {
@@ -807,10 +789,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'|'disjoint_shapes'
-     *     |'disjoint_shapes_beside_empty'|'else_type'|'extra_types'|'fallback_params'|'if_type'|'offset'|'params'
-     *     |'properties'|'purity'|'return_type'|'subject_type'|'templates'|'type'|'type_params'|'types'|'value'
-     *     |'value_param'|'values'>
+     * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
+     *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
+     *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
+     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -939,6 +921,54 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
+     * Whether the other type is this one, or an array made of the same types. Two other objects that say the same may
+     * be said to differ
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($this::class !== $other::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TString && $other instanceof TString) {
+            return $this->is_php_binary === $other->is_php_binary
+                && ($this::class === TString::class
+                    || $this::class === TNonEmptyString::class
+                    || $this::class === TNonFalsyString::class
+                    || ($this::class === TLiteralString::class
+                        && $other instanceof TLiteralString
+                        && $this->value === $other->value));
+        }
+
+        if ($this instanceof TLiteralInt && $other instanceof TLiteralInt) {
+            return $this->value === $other->value;
+        }
+
+        if ($this instanceof TMixed && $other instanceof TMixed) {
+            return $this::class === TMixed::class
+                && $this->from_loop_isset === $other->from_loop_isset
+                && $this->is_number === $other->is_number;
+        }
+
+        return $this::class === TInt::class
+            || $this::class === TFloat::class
+            || $this::class === TBool::class
+            || $this::class === TTrue::class
+            || $this::class === TFalse::class
+            || $this::class === TNull::class;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isTruthy(): bool
@@ -989,10 +1019,6 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TIntRange && !$this->contains(0)) {
-            return true;
-        }
-
-        if ($this instanceof TLiteralClassString) {
             return true;
         }
 
@@ -1059,11 +1085,25 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        $may_be_falsy = static fn(Atomic $type): bool => $type->isObjectThatMayBeFalsy();
+        if (!$this instanceof TNamedObject && !$this instanceof TTemplateParam && !$this instanceof TIterable) {
+            return false;
+        }
 
-        return (($this instanceof TNamedObject || $this instanceof TTemplateParam || $this instanceof TIterable)
-                && array_any($this->extra_types, $may_be_falsy))
-            || ($this instanceof TTemplateParam && array_any($this->as->getAtomicTypes(), $may_be_falsy));
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isObjectThatMayBeFalsy()) {
+                return true;
+            }
+        }
+
+        if ($this instanceof TTemplateParam) {
+            foreach ($this->as->getAtomicTypes() as $bound_type) {
+                if ($bound_type->isObjectThatMayBeFalsy()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

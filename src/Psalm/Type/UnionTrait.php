@@ -75,6 +75,7 @@ use function array_unique;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function ksort;
 use function sort;
 use function str_contains;
@@ -97,18 +98,12 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        // Without properties, the type maps, cached ids and $checked already hold their defaults.
         if ($properties !== []) {
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            $this->literal_int_types = [];
-            $this->literal_string_types = [];
-            $this->literal_float_types = [];
-            $this->typed_class_strings = [];
+            // a new union is always unchecked, whatever $properties say
             $this->checked = false;
-            $this->id = null;
-            $this->exact_id = null;
         }
 
         $keyed_types = [];
@@ -143,8 +138,8 @@ trait UnionTrait
      * The properties that the constructor takes and that differ from their defaults, to make a union of the same
      * atomic types with the same flags.
      *
-     * Handing get_object_vars() to the constructor instead makes it assign every property dynamically, only to
-     * overwrite most of them again: the type maps, the cached ids and $checked are reset there.
+     * Don't hand get_object_vars() to the constructor instead: it would also copy the type maps and the cached ids,
+     * which the constructor does not reset.
      *
      * @return TProperties
      * @psalm-mutation-free
@@ -159,6 +154,10 @@ trait UnionTrait
 
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
+        }
+
+        if ($this->from_array_key) {
+            $properties['from_array_key'] = true;
         }
 
         if ($this->int_mask_bits !== null) {
@@ -484,6 +483,8 @@ trait UnionTrait
         }
 
         $php_types = [];
+        $class_types = [];
+        $iterable_types = ['array'];
 
         foreach ($types as $atomic_type) {
             $php_type = $atomic_type->toPhpString(
@@ -497,10 +498,26 @@ trait UnionTrait
                 return null;
             }
 
+            if ($atomic_type instanceof TNamedObject && $php_type !== 'object') {
+                $class_types[] = $php_type;
+
+                if ($atomic_type->value === 'Traversable' || isset($atomic_type->extra_types['Traversable'])) {
+                    $iterable_types[] = $php_type;
+                }
+            }
+
             // array-key is declared int|string
             foreach (explode('|', $php_type) as $php_member_type) {
                 $php_types[] = $php_member_type;
             }
+        }
+
+        // PHP rejects a class next to `object`, and `array` or `Traversable` next to `iterable`
+        if (in_array('object', $php_types, true)) {
+            $php_types = array_diff($php_types, $class_types);
+        }
+        if (in_array('iterable', $php_types, true)) {
+            $php_types = array_diff($php_types, $iterable_types);
         }
 
         $php_types = array_unique($php_types);
@@ -896,7 +913,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isNullable()) {
+            if ($type instanceof TTemplateParam && $type->canBeNull()) {
                 return true;
             }
         }
@@ -914,7 +931,7 @@ trait UnionTrait
         }
 
         foreach ($this->types as $type) {
-            if ($type instanceof TTemplateParam && $type->as->isFalsable()) {
+            if ($type instanceof TTemplateParam && $type->canBeFalse()) {
                 return true;
             }
         }
@@ -1192,6 +1209,20 @@ trait UnionTrait
         return isset($this->types['mixed'])
             && $this->types['mixed']::class === TMixed::class
             && !$this->types['mixed']->from_loop_isset
+            && count($this->types) === 1;
+    }
+
+    /**
+     * Whether the type is the `mixed` of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isMixedNumber(): bool
+    {
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
             && count($this->types) === 1;
     }
 
@@ -1842,6 +1873,10 @@ trait UnionTrait
             return false;
         }
 
+        if ($this->different || $other_type->different) {
+            return false;
+        }
+
         if ($ensure_parent_node_equality && $this->parent_nodes !== $other_type->parent_nodes) {
             // A value narrowed to a type that cannot carry taints only hides its parent nodes from
             // the taint graph (see Reconciler): its data flow is the same.
@@ -1856,10 +1891,6 @@ trait UnionTrait
             }
         }
 
-        if ($this->different || $other_type->different) {
-            return false;
-        }
-
         $other_atomic_types = $other_type->types;
 
         foreach ($this->types as $key => $atomic_type) {
@@ -1870,6 +1901,44 @@ trait UnionTrait
             if (!$atomic_type->equals($other_atomic_types[$key], $ensure_source_equality)
                 || $atomic_type->from_type_variable !== $other_atomic_types[$key]->from_type_variable
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the other union, possibly another object, has the same atomic types, flags and data-flow nodes
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        return $this === $other
+            || ($this->getNonDefaultProperties() === $other->getNonDefaultProperties()
+                && $this->hasSameTypesAs($other));
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasSameTypesAs(self $other): bool
+    {
+        if ($this->types === $other->types) {
+            return true;
+        }
+
+        if (count($this->types) !== count($other->types)) {
+            return false;
+        }
+
+        foreach ($this->types as $key => $type) {
+            $other_type = $other->types[$key] ?? null;
+
+            if ($other_type === null || !$type->isSameAs($other_type)) {
                 return false;
             }
         }
@@ -2074,13 +2143,8 @@ trait UnionTrait
             return $input_taints & ~TaintKind::BOOL_ONLY;
         }
 
-        // a plain string can't carry a NoSQL query (only arrays/objects can),
-        // so casting user input to string escapes the nosql taint
-        if ($atomic instanceof TString) {
-            return TaintKind::ARRAY_ONLY;
-        }
-
-        // neither can any other scalar, such as scalar or array-key
+        // a string or any other scalar (such as scalar or array-key) can't carry a NoSQL query (only arrays/objects
+        // can), so casting user input to string escapes the nosql taint
         if ($atomic instanceof Scalar) {
             return TaintKind::ARRAY_ONLY;
         }
@@ -2108,6 +2172,10 @@ trait UnionTrait
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
                 $taints_to_remove &= $property->getTaintsToRemove($input_taints);
+
+                if ($taints_to_remove === 0) {
+                    return 0;
+                }
             }
 
             if ($atomic->fallback_params !== null) {
