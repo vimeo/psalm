@@ -1638,16 +1638,10 @@ final class Codebase
         $method_id_lc = strtolower($method_id);
 
         // calls whose return value is used are recorded on the return node
-        $locations = $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeNode($method_id_lc))
-            + $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeReturnNode($method_id_lc));
-
-        uasort(
-            $locations,
-            static fn(CodeLocation $a, CodeLocation $b): int
-                => [$a->file_path, $a->raw_file_start] <=> [$b->file_path, $b->raw_file_start],
+        return self::sortLocations(
+            $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeNode($method_id_lc))
+                + $this->code_use_graph->getReferenceLocations(CodeUseGraph::functionLikeReturnNode($method_id_lc)),
         );
-
-        return $locations;
     }
 
     /**
@@ -1658,9 +1652,14 @@ final class Codebase
     {
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $property_name] = explode('::', $property_id);
+        $property_name = ltrim($property_name, '$');
+
+        // the uses of an inherited property are recorded on the class declaring it
+        $declaring_class = $this->classlikes->getStorageFor($fq_class_name)?->declaring_property_ids[$property_name]
+            ?? $fq_class_name;
 
         return $this->code_use_graph->getReferenceLocations(
-            CodeUseGraph::propertyNode(strtolower($fq_class_name), ltrim($property_name, '$')),
+            CodeUseGraph::propertyNode(strtolower($declaring_class), $property_name),
         );
     }
 
@@ -1688,9 +1687,54 @@ final class Codebase
         /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
         [$fq_class_name, $const_name] = explode('::', $const_id);
 
-        return $this->code_use_graph->getReferenceLocations(
-            CodeUseGraph::classConstantNode(strtolower($fq_class_name), $const_name),
+        $declaration = $this->getClassConstantLocation($fq_class_name, $const_name);
+        $locations = [];
+        $seen = [];
+        $class_names = [strtolower($fq_class_name)];
+
+        // a use is recorded on the class it names, which may only inherit the constant
+        while ($class_names !== []) {
+            $class_name_lc = array_pop($class_names);
+
+            if (isset($seen[$class_name_lc])
+                || $this->getClassConstantLocation($class_name_lc, $const_name) !== $declaration
+            ) {
+                continue;
+            }
+
+            $seen[$class_name_lc] = true;
+            $locations += $this->code_use_graph->getReferenceLocations(
+                CodeUseGraph::classConstantNode($class_name_lc, $const_name),
+            );
+            $storage = $this->classlikes->getStorageFor($class_name_lc);
+            $class_names = [...$class_names, ...array_keys($storage?->dependent_classlikes ?? [])];
+        }
+
+        return self::sortLocations($locations);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getClassConstantLocation(string $fq_class_name, string $const_name): ?CodeLocation
+    {
+        return ($this->classlikes->getStorageFor($fq_class_name)?->constants[$const_name] ?? null)?->location;
+    }
+
+    /**
+     * @param array<string, CodeLocation> $locations
+     * @return array<string, CodeLocation>
+     * @psalm-pure
+     */
+    private static function sortLocations(array $locations): array
+    {
+        uasort(
+            $locations,
+            static fn(CodeLocation $a, CodeLocation $b): int
+                => [$a->file_path, $a->raw_file_start] <=> [$b->file_path, $b->raw_file_start],
         );
+
+        return $locations;
     }
 
     /**
@@ -2146,6 +2190,7 @@ final class Codebase
     public function invalidateInformationForFile(string $file_path): void
     {
         $this->removeInformationForFile($file_path);
+        $this->file_reference_provider->clearTypeCoverageForFile($file_path);
         $this->deleted_files[$file_path] = true;
     }
 
@@ -2649,31 +2694,13 @@ final class Codebase
 
         [, , $argument_map] = $this->analyzer->getMapsForFile($file_path);
 
-        $reference = null;
-        $argument_number = null;
+        $argument = self::getInnermostArgument($argument_map, $offset);
 
-        if (!$argument_map) {
+        if ($argument === null) {
             return null;
         }
 
-        ksort($argument_map);
-
-        foreach ($argument_map as $start_pos => [$end_pos, $possible_reference, $possible_argument_number]) {
-            if ($offset < $start_pos) {
-                break;
-            }
-
-            if ($offset > $end_pos) {
-                continue;
-            }
-
-            $reference = $possible_reference;
-            $argument_number = $possible_argument_number;
-        }
-
-        if ($reference === null || $argument_number === null) {
-            return null;
-        }
+        [$start_pos, $end_pos, $reference, $argument_number] = $argument;
 
         $range = new Range(
             PositionConverter::fromOffset($start_pos, $file_contents),
@@ -2681,6 +2708,29 @@ final class Codebase
         );
 
         return [$reference, $argument_number, $range];
+    }
+
+    /**
+     * The argument at an offset, that of the inner call in `foo(bar(|))`
+     *
+     * @param array<int, array{0: int, 1: non-empty-string, 2: int}> $argument_map
+     * @return array{int, int, non-empty-string, int}|null its start, its end, the function and the argument number
+     * @psalm-pure
+     */
+    private static function getInnermostArgument(array $argument_map, int $offset): ?array
+    {
+        $argument = null;
+
+        foreach ($argument_map as $start_pos => [$end_pos, $reference, $argument_number]) {
+            if ($offset >= $start_pos
+                && $offset <= $end_pos
+                && ($argument === null || $start_pos > $argument[0])
+            ) {
+                $argument = [$start_pos, $end_pos, $reference, $argument_number];
+            }
+        }
+
+        return $argument;
     }
 
     /**
@@ -2887,20 +2937,18 @@ final class Codebase
         if (!$reference_map && !$type_map && !$argument_map) {
             return null;
         }
-        foreach ($argument_map as $start_pos => [$end_pos, $function, $argument_num]) {
-            if ($offset < $start_pos || $offset > $end_pos) {
-                continue;
-            }
-            // First parameter to a function-like
-            $function_storage = $this->getFunctionStorageForSymbol($file_path, $function . '()');
-            if (!$function_storage || !$function_storage->params || !isset($function_storage->params[$argument_num])) {
-                return null;
-            }
 
-            return $function_storage->params[$argument_num]->type;
+        $argument = self::getInnermostArgument($argument_map, $offset);
+
+        if ($argument === null) {
+            return null;
         }
 
-        return null;
+        [, , $function, $argument_number] = $argument;
+
+        $function_storage = $this->getFunctionStorageForSymbol($file_path, $function . '()');
+
+        return ($function_storage?->params[$argument_number] ?? null)?->type;
     }
 
     /**
@@ -3171,18 +3219,7 @@ final class Codebase
             }
         }
 
-        if (!$aliases) {
-            foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-                if ($namespace_start < $offset) {
-                    $aliases = $namespace_aliases;
-                    break;
-                }
-            }
-
-            if (!$aliases) {
-                $aliases = $file_storage->aliases;
-            }
-        }
+        $aliases ??= Functions::getNamespaceAliases($file_storage, $offset) ?? $file_storage->aliases;
 
         foreach ($matching_classlike_names as $fq_class_name) {
             $extra_edits = [];
@@ -3253,7 +3290,7 @@ final class Codebase
         if ($aliases) {
             $namespace_map += $aliases->uses_flipped;
             if ($aliases->namespace) {
-                $namespace_map[$aliases->namespace] = '';
+                $namespace_map[strtolower($aliases->namespace)] = '';
             }
         }
 
@@ -3271,8 +3308,10 @@ final class Codebase
             $in_namespace_map = false;
             foreach ($namespace_map as $namespace_name => $namespace_alias) {
                 if (str_starts_with($function_lowercase, $namespace_name . '\\')) {
-                    $function_name = $namespace_alias . '\\' . substr($function_name, strlen($namespace_name) + 1);
+                    $function_name = ($namespace_alias === '' ? '' : $namespace_alias . '\\')
+                        . substr($function_name, strlen($namespace_name) + 1);
                     $in_namespace_map = true;
+                    break;
                 }
             }
             // If the function is not use'd, and it's not a global function

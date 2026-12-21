@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -21,7 +22,10 @@ use Psalm\Tests\TestConfig;
 use Psalm\Type;
 
 use function array_keys;
+use function explode;
 use function in_array;
+use function strlen;
+use function substr;
 
 final class CompletionTest extends TestCase
 {
@@ -866,6 +870,8 @@ final class CompletionTest extends TestCase
     {
         $this->codebase->config->throw_exception = false;
 
+        [$before, $after] = explode('|', $code);
+        $code = $before . $after;
         $this->addFile('somefile.php', $code);
 
         $this->codebase->file_provider->openFile('somefile.php');
@@ -1114,6 +1120,76 @@ final class CompletionTest extends TestCase
 
         $completion_items = $codebase->getCompletionItemsForPartialSymbol($completion_data[0], $completion_data[2], 'somefile.php');
         $this->assertCount(0, $completion_items);
+    }
+
+    /**
+     * @param list<string> $expected_labels
+     */
+    #[DataProvider('providerFunctionNamesInNamespaces')]
+    public function testCompletionForFunctionNamesIsRelativeToTheNamespaceAndItsUses(
+        string $code,
+        array $expected_labels,
+    ): void {
+        $codebase = $this->codebase;
+        $codebase->config->throw_exception = false;
+
+        [$before, $after] = explode('|', $code);
+        $code = $before . $after;
+        $this->addFile('somefile.php', $code);
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $codebase->getCompletionDataAtPosition(
+            'somefile.php',
+            PositionConverter::fromOffset(strlen($before), $code),
+        );
+        $this->assertNotNull($completion_data);
+
+        $labels = [];
+        foreach ($codebase->getCompletionItemsForPartialSymbol(
+            $completion_data[0],
+            $completion_data[2],
+            'somefile.php',
+        ) as $completion_item) {
+            $labels[] = $completion_item->label;
+        }
+
+        $this->assertSame($expected_labels, $labels);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerFunctionNamesInNamespaces(): iterable
+    {
+        yield 'a namespace and one of its parents are used' => [
+            '<?php
+                namespace App\Utils\Strings { function implodeAll(): void {} }
+                namespace Bar {
+                    use App\Utils;
+                    use App\Utils\Strings;
+                    implodeA|; }',
+            ['Strings\implodeAll'],
+        ];
+        yield 'the current namespace' => [
+            '<?php
+                namespace Bar;
+                function implodeAll(): void {}
+                implodeA|;',
+            ['implodeAll'],
+        ];
+        yield 'the uses of the second namespace of the file' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Foo { use App\Utils as First; }
+                namespace Bar {
+                    use App\Utils as Second;
+                    implodeA|; }',
+            ['Second\implodeAll'],
+        ];
     }
 
     public function testGetMatchingFunctionNames(): void
@@ -1536,6 +1612,55 @@ final class CompletionTest extends TestCase
 
         $type = $codebase->getTypeContextAtPosition('somefile.php', new Position(5, 24));
         $this->assertSame('string', (string) $type);
+    }
+
+    /**
+     * @param array{string, int, string} $expected_argument the function, the argument number and the code of it
+     */
+    #[DataProvider('providerNestedCalls')]
+    public function testTheArgumentOfTheInnermostCallIsUsed(
+        string $call,
+        string $expected_type,
+        array $expected_argument,
+    ): void {
+        $codebase = $this->codebase;
+        $codebase->config->throw_exception = false;
+
+        $prefix = "<?php\nfunction outer(string \$a, bool \$b): string { return ''; }\n"
+            . "function inner(int \$a, float \$b): string { return ''; }\n";
+        [$before, $after] = explode('|', $call);
+        $contents = $prefix . $before . $after . ';';
+        $this->addFile('somefile.php', $contents);
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $position = PositionConverter::fromOffset(strlen($prefix . $before), $contents);
+
+        $this->assertSame($expected_type, (string) $codebase->getTypeContextAtPosition('somefile.php', $position));
+
+        $argument = $codebase->getFunctionArgumentAtPosition('somefile.php', $position);
+        $this->assertNotNull($argument);
+        [$function, $argument_number, $range] = $argument;
+        $start = PositionConverter::toOffset($range->start, $contents);
+        $end = PositionConverter::toOffset($range->end, $contents);
+        $this->assertSame(
+            $expected_argument,
+            [$function, $argument_number, substr($contents, $start, $end - $start)],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array{string, int, string}}>
+     * @psalm-pure
+     */
+    public static function providerNestedCalls(): iterable
+    {
+        yield 'the inner call' => ['outer(inner(|), true)', 'int', ['inner', 0, '']];
+        yield 'the second argument of the inner call' => ['outer(inner(1, |), true)', 'float', ['inner', 1, ' ']];
+        yield 'after the inner call' => ['outer(inner(1, 1.0), |)', 'bool', ['outer', 1, ' ']];
+        yield 'before the inner call' => ['outer(|inner(1, 1.0))', 'string', ['outer', 0, 'inner(1, 1.0)']];
     }
 
     public function testTypeContextCountsUtf16CodeUnits(): void
