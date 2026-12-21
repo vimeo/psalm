@@ -27,6 +27,13 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
     /** @var array<string, true> */
     public array $written_variables = [];
 
+    /**
+     * Those only captured by reference by closures that don't read them
+     *
+     * @var array<string, true>
+     */
+    public array $captured_variables = [];
+
     /** Whether `include`, `eval()`, `get_defined_vars()`, `compact($name)` or `$$name` may read any variable */
     public bool $reads_every_variable = false;
 
@@ -112,7 +119,9 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
                     $closure_reads ??= self::collect($node->stmts);
 
                     if (!$closure_reads->mayReadAny(['$' . $use->var->name => true])) {
-                        $this->written_nodes[spl_object_id($use->var)] = true;
+                        $this->captured_variables['$' . $use->var->name] = true;
+
+                        continue;
                     }
                 }
 
@@ -164,6 +173,7 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
 
     /**
      * @param Expr $names a name, or an array of names, that may be nested
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function addCompactedVariables(Expr $names): void
     {

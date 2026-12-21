@@ -1352,6 +1352,27 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 5', 'UndefinedClass 11'],
             ],
+            'variablesThatAClosureNotAnalysedOnlyWritesByReferenceAreNotUnused' => [
+                '<?php
+                    /** @return mixed */
+                    function increments() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { $n++; });
+                    }
+
+                    /** @return mixed */
+                    function assigns() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { $n = 1; });
+                    }
+
+                    /** @return mixed */
+                    function iterates() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { foreach ([1] as $n) {} });
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 5', 'UndefinedClass 11', 'UnanalyzedCode 11', 'UndefinedClass 17', 'UnanalyzedCode 17'],
+            ],
             'whatAThrowOfAMissingClassReadsIsNotUnused' => [
                 '<?php
                     function f(int $p): void {

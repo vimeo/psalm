@@ -44,7 +44,10 @@ final class UnanalyzedCodeReferences
         ReadVariablesVisitor $variables,
         Context $context,
     ): void {
-        $used_variables = $variables->reads_every_variable ? $context->vars_in_scope : $variables->read_variables;
+        // creating a closure uses what it captures, by reference too
+        $used_variables = $variables->reads_every_variable
+            ? $context->vars_in_scope
+            : $variables->read_variables + $variables->captured_variables;
 
         // what is written to a reference is read elsewhere
         $used_variables += array_intersect_key(
