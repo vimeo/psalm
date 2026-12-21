@@ -519,26 +519,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                $analyze_trait_use = function () use (
+                $this->analyzeTraitUse(
+                    $this->source->getAliases(),
                     $stmt,
                     $project_analyzer,
                     $storage,
                     $class_context,
                     $global_context,
-                    &$constructor_analyzer,
-                ): void {
-                    $this->analyzeTraitUse(
-                        $this->source->getAliases(),
-                        $stmt,
-                        $project_analyzer,
-                        $storage,
-                        $class_context,
-                        $global_context,
-                        $constructor_analyzer,
-                    );
-                };
-
-                InheritedMethodTaints::analyzeTraitBody($codebase, $storage->name, $analyze_trait_use);
+                    $constructor_analyzer,
+                );
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 if (!$storage->is_enum
                     && array_any(
@@ -738,7 +727,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             }
 
                             InheritedMethodTaints::analyzeTraitBody(
-                                $codebase,
                                 $storage->name,
                                 fn() => $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context),
                             );
@@ -2745,13 +2733,25 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             foreach ($trait_node->stmts as $trait_stmt) {
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $trait_method_analyzer = $this->analyzeClassMethod(
+                    $analyze_trait_method = fn(): ?MethodAnalyzer => $this->analyzeClassMethod(
                         $trait_stmt,
                         $storage,
                         $trait_analyzer,
                         $class_context,
                         $global_context,
                     );
+
+                    $has_nodes_of_its_own = $codebase->taint_flow_graph !== null
+                        && TraitMethodClassDependence::dependsOnClass(
+                            $trait_stmt,
+                            $trait_node,
+                            $trait_storage,
+                            $storage,
+                        );
+
+                    $trait_method_analyzer = $has_nodes_of_its_own
+                        ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
+                        : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {
                         $constructor_analyzer = $trait_method_analyzer;
