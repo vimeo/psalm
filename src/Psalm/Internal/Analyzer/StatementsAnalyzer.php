@@ -519,11 +519,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                 try {
                     if (Perf\Collector::$enabled) {
-                        $perf_outer_child_ns = Perf\Collector::$child_ns;
-                        Perf\Collector::$child_ns = 0;
-                        $perf_start_ns = Perf\Collector::nowNs();
+                        $perf_start = Perf\Collector::statementStart();
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
-                        Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                        Perf\Collector::statementEnd($this, $stmt, $perf_start);
                     } else {
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                     }
