@@ -88,7 +88,7 @@ final class IssueData
      * The fields the JSON and XML reports show
      *
      * @internal
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      * @psalm-mutation-free
      */
     public function toReportArray(): array
