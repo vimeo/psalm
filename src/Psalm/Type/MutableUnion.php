@@ -38,13 +38,6 @@ final class MutableUnion implements TypeNode
     use UnionTrait;
 
     /**
-     * A builder holds the unfolded types, see Union::$recursive_parts
-     *
-     * @var non-empty-list<Atomic>|null
-     */
-    private ?array $recursive_parts = null;
-
-    /**
      * @var non-empty-array<string, Atomic>
      */
     private array $types;

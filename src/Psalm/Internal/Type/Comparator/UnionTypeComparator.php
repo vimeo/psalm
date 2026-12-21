@@ -54,6 +54,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
 use function array_diff_key;
@@ -167,32 +168,16 @@ final class UnionTypeComparator
         ];
     }
 
-    /**
-     * Does the input param type match the given param type
-     */
-    public static function isContainedBy(
+    private static function isRecursiveContainedBy(
         Codebase $codebase,
         Union $input_type,
         Union $container_type,
-        bool $ignore_null = false,
-        bool $ignore_false = false,
-        ?TypeComparisonResult $union_comparison_result = null,
-        bool $allow_interface_equality = false,
-        bool $allow_float_int_equality = true,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
     ): bool {
-        if ($input_type->getRecursiveParts() === null && $container_type->getRecursiveParts() === null) {
-            return self::isContainedByUnfolded(
-                $codebase,
-                $input_type,
-                $container_type,
-                $ignore_null,
-                $ignore_false,
-                $union_comparison_result,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-            );
-        }
-
         // shapes being combined in the body of an alias are kept apart unless they are written the same
         if (TypeExpander::isUnfoldingAny()) {
             return $input_type->getId() === $container_type->getId();
@@ -225,7 +210,7 @@ final class UnionTypeComparator
         $is_contained = false;
 
         try {
-            $is_contained = self::isContainedByUnfolded(
+            $is_contained = self::isContainedBy(
                 $codebase,
                 $input_type,
                 $container_type,
@@ -234,6 +219,7 @@ final class UnionTypeComparator
                 $result,
                 $allow_interface_equality,
                 $allow_float_int_equality,
+                true,
             );
 
             if (!$is_contained) {
@@ -254,7 +240,12 @@ final class UnionTypeComparator
         }
     }
 
-    private static function isContainedByUnfolded(
+    /**
+     * Does the input param type match the given param type
+     *
+     * @param bool $is_unfolded whether recursive types are already being compared by what they hold
+     */
+    public static function isContainedBy(
         Codebase $codebase,
         Union $input_type,
         Union $container_type,
@@ -263,7 +254,21 @@ final class UnionTypeComparator
         ?TypeComparisonResult $union_comparison_result = null,
         bool $allow_interface_equality = false,
         bool $allow_float_int_equality = true,
+        bool $is_unfolded = false,
     ): bool {
+        if (($input_type instanceof RecursiveUnion || $container_type instanceof RecursiveUnion) && !$is_unfolded) {
+            return self::isRecursiveContainedBy(
+                $codebase,
+                $input_type,
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                $union_comparison_result,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+        }
+
         if ($container_type->isVanillaMixed()) {
             return true;
         }
@@ -1727,7 +1732,7 @@ final class UnionTypeComparator
         Union $type2,
         bool $allow_interface_equality = true,
     ): bool {
-        if ($type1->getRecursiveParts() === null && $type2->getRecursiveParts() === null) {
+        if (!$type1 instanceof RecursiveUnion && !$type2 instanceof RecursiveUnion) {
             return self::canUnfoldedTypesBeIdentical($codebase, $type1, $type2, $allow_interface_equality);
         }
 
