@@ -522,7 +522,7 @@ final class FunctionLikeNodeScanner
 
         if ($classlike_storage && $method_name_lc === '__construct') {
             foreach ($stmt->getParams() as $param) {
-                if (!$param->flags || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                if (!$param->isPromoted() || !$param->var instanceof PhpParser\Node\Expr\Variable) {
                     continue;
                 }
 
@@ -1780,7 +1780,7 @@ final class FunctionLikeNodeScanner
             $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
             // the docblock of a promoted parameter is its property's, see start()
-            if ($param->flags === 0) {
+            if (!$param->isPromoted()) {
                 $param_storage->taint_source_types = $this->getTaintSources($param, $storage, false) ?? 0;
             }
 

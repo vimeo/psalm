@@ -24,6 +24,7 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strspn;
@@ -248,6 +249,18 @@ final class DocblockParser
             0,
             $offset - $comment->getStartFilePos(),
         );
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    public static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
     }
 
     /**
