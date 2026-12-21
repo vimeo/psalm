@@ -317,6 +317,24 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, $process->getExitCode());
     }
 
+    public function testPsalmReportsInvalidUtf8ToShepherdAndWritesTheOtherReports(): void
+    {
+        $this->initProject();
+        file_put_contents(
+            self::$tmpDir . '/src/Latin1.php',
+            "<?php\nfunction latin1(): int\n{\n    return 'caf\xe9';\n}\n",
+        );
+
+        $report = $this->runPsalmAndReadTheRawReport(
+            ['--no-cache', '--report=' . self::$tmpDir . '/issues.json', self::$tmpDir . '/src/Latin1.php'],
+            self::githubActions(),
+        );
+
+        $this->assertStringContainsString("return 'caf<Invalid UTF-8: 0xe9>';", $report);
+        // written after the report is sent
+        $this->assertFileExists(self::$tmpDir . '/issues.json');
+    }
+
     /**
      * Google Apps Script answers the POST with a 302 to the result, which curl fetches with a GET.
      * Google rejects that GET with HTTP 400 when it still carries the Content-Length of the POST body.
