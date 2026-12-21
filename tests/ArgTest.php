@@ -1173,6 +1173,26 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackIntoAByRefParamThenAByRefVariadic' => [
+                'code' => '<?php
+                    /**
+                     * @param-out float $a
+                     * @param-out bool $r
+                     */
+                    function f(int &$a, int|string &...$r): void {}
+
+                    $list = [1, "x", "y"];
+                    f(...$list);
+
+                    $named = ["a" => 1, "x" => "x"];
+                    f(...$named);',
+                'assertions' => [
+                    '$list===' => 'list{float, bool, bool}',
+                    '$named===' => 'array{a: float, x: bool}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackArraysOfUnknownLengthIntoByRefParams' => [
                 'code' => '<?php
                     /** @param-out float $a */
@@ -1201,6 +1221,24 @@ final class ArgTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'unpackTemplateBoundToAShapeIntoAByRefParam' => [
+                'code' => '<?php
+                    /** @param-out string $x */
+                    function change(int &$x): void {
+                        $x = "a";
+                    }
+
+                    /**
+                     * @template T of list{int}
+                     * @param T $args
+                     * @return list{string}
+                     */
+                    function f(array $args): array {
+                        change(...$args);
+
+                        return $args;
+                    }',
             ],
             'unpackTemplatedByRefArg' => [
                 'code' => '<?php
