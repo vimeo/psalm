@@ -14218,6 +14218,21 @@ final class TaintTest extends TestCase
                         $mapper->find($id);
                     }',
             ],
+            'dontTaintAMethodNamedAsAPrivateOneOfItsParentThroughACallOfThePrivateOne' => [
+                'code' => '<?php
+                    class A {
+                        private function m(string $x): void { strlen($x); }
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { echo $x; }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    (new A())->run();
+                    (new B())->go();',
+            ],
             'dontTaintAnInheritedMethodThroughAnInterfaceTheSubclassOverridingItImplements' => [
                 'code' => '<?php // --taint-analysis
                     interface Shower {
@@ -22107,6 +22122,22 @@ final class TaintTest extends TestCase
                     function show(Shower $shower): void { $shower->show(...pair()); }
 
                     show(new EchoShower());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'parentCallTaintsADeclaredSinkOfAMethodWhoseBodyIsAnalyzedForTheSubclass' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-taint-sink html $x */
+                        public function m(string $x): void { $this->log($x); }
+                        protected function log(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        protected function log(string $x): void { strlen($x); }
+                        public function go(): void { parent::m((string) $_GET["a"]); }
+                    }
+
+                    (new B())->go();',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedElementIsASink' => [

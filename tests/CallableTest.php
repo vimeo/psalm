@@ -7418,6 +7418,28 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'nonStaticCallbackNamedByAParentClassIsCalledOnThis' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                        protected function prot(int $i): int { return $i; }
+
+                        public function take(callable $c): void {}
+                    }
+
+                    final class Child extends Base {
+                        /** @return list<int> */
+                        public function run(): array {
+                            $this->take([Base::class, "inst"]);
+
+                            return [
+                                ...array_map([Base::class, "inst"], [1]),
+                                ...array_map("Base::inst", [1]),
+                                ...array_map([Base::class, "prot"], [1]),
+                            ];
+                        }
+                    }',
+            ],
             'callableClassConstantArrayMethodClassContextStaticNonPublic' => [
                 'code' => '<?php
                 class Foo {
@@ -10821,6 +10843,77 @@ final class CallableTest extends TestCase
                 $foo = new Foo();
                 run(array($foo, "hello"));',
                 'error_message' => 'InvalidArgument',
+            ],
+            'nonPublicMethodOfAFullyQualifiedStringGivenToANullableCallable' => [
+                'code' => '<?php
+                    class Foo {
+                        private static function bar(): void {}
+                    }
+
+                    function foo(?callable $c): void {}
+
+                    foo("\Foo::bar");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:25 - Argument 1 of foo expects a public static callable, but a non-public',
+            ],
+            'nonStaticCallbackNamedByAParentClassInAStaticMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return list<int> */
+                        public static function run(): array {
+                            return array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAParentClassGivenToAFunction' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    function take(callable $c): void {}
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            take([Base::class, "inst"]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAnotherClass' => [
+                'code' => '<?php
+                    class Other {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child {
+                        /** @return list<int> */
+                        public function run(): array {
+                            return array_map([Other::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'abstractCallbackNamedByAParentClass' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function inst(int $i): int;
+                    }
+
+                    final class Child extends Base {
+                        public function inst(int $i): int { return $i; }
+
+                        /** @return list<int> */
+                        public function run(): array {
+                            return array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
             ],
             'callableMethodOutOfClassContextNonStaticNonPublic' => [
                 'code' => '<?php
