@@ -936,6 +936,13 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         $property_name = $stmt->name->name;
+
+        // a mixed property isn't marked uninitialised when the constructor starts (ClassAnalyzer), so its first write
+        // can't be told apart from a second one
+        if ($declaring_class_storage->properties[$property_name]->type?->isMixed() ?? true) {
+            return false;
+        }
+
         $type = $context->vars_in_scope['$this->' . $property_name] ?? null;
 
         // a property with no value where the write happens (never) isn't initialised there, and `??=` writes one
