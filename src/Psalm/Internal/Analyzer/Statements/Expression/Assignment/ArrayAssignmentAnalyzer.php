@@ -2896,29 +2896,6 @@ final class ArrayAssignmentAnalyzer
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
             self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
-
-            if ($root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
-                foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
-                    $statements_analyzer,
-                    $context,
-                    $root_var,
-                    $root_var_id,
-                ) as $alias_id => $_) {
-                    $item_id = $alias_id . implode('', $var_id_additions);
-                    $item_type = $context->vars_in_scope[$item_id] ?? null;
-
-                    self::removeAliasedOffsets($codebase, $context, $alias_id, $written_offsets);
-
-                    if ($item_type !== null) {
-                        InstancePropertyAssignmentAnalyzer::addTypeToPossibleAlias(
-                            $context,
-                            $item_id,
-                            $item_type,
-                            $assignment_type,
-                        );
-                    }
-                }
-            }
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
@@ -2965,6 +2942,75 @@ final class ArrayAssignmentAnalyzer
             $var_id_additions,
             $write_below,
         );
+
+        if ($root_var_id !== null && $root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
+            self::addItemsToPossibleAliases(
+                $statements_analyzer,
+                $context,
+                $root_var,
+                $root_var_id,
+                $var_id_additions,
+                $written_offsets,
+            );
+        }
+    }
+
+    /**
+     * The property holding the written array may be one of an object another variable holds (`$other->p['k'] = 1`
+     * where `$other` may be `$this`): its items on the way to the written one hold what they held or what they hold
+     * after the write, and the others the write may overwrite aren't known any more
+     *
+     * @param list<string> $var_id_additions
+     * @param list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
+     */
+    private static function addItemsToPossibleAliases(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\PropertyFetch $root_var,
+        string $root_var_id,
+        array $var_id_additions,
+        array $written_offsets,
+    ): void {
+        foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
+            $statements_analyzer,
+            $context,
+            $root_var,
+            $root_var_id,
+        ) as $alias_id => $_) {
+            $types_before_write = $context->vars_in_scope;
+
+            self::removeAliasedOffsets($statements_analyzer->codebase, $context, $alias_id, $written_offsets);
+
+            $item = '';
+
+            foreach ($written_offsets as $depth => $written_offset) {
+                // an appended item is a new one
+                if ($written_offset === null) {
+                    break;
+                }
+
+                $item .= $var_id_additions[$depth] ?? '';
+                $type_before_write = $types_before_write[$alias_id . $item] ?? null;
+                $written_type = $context->vars_in_scope[$root_var_id . $item] ?? null;
+
+                if ($type_before_write === null) {
+                    continue;
+                }
+
+                if ($written_type === null) {
+                    $context->remove($alias_id . $item, false);
+                } else {
+                    InstancePropertyAssignmentAnalyzer::addTypeToPossibleAlias(
+                        $statements_analyzer->codebase,
+                        $context,
+                        $alias_id . $item,
+                        $type_before_write,
+                        $written_type,
+                        null,
+                    );
+                }
+            }
+        }
     }
 
     /**

@@ -779,6 +779,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\UnaryPlusMinusAnalyzer::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins::class,
         \Psalm\Internal\Analyzer\Statements\Expression\YieldAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\YieldFromAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\FreshObjectFinder::class,

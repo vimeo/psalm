@@ -5846,6 +5846,101 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'appendingToThePropertyOfAnotherObjectKeepsItsAliasAnArray' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c, C $other): void {
+                        $c->ints = [1];
+                        $other->ints[] = 2;
+
+                        foreach ($c->ints as $int) {
+                            echo $int;
+                        }
+                    }
+                    function nested(C $c, C $other): void {
+                        if (!isset($c->lists["k"])) {
+                            return;
+                        }
+
+                        $other->lists["k"][] = "a";
+
+                        foreach ($c->lists["k"] as $string) {
+                            echo $string;
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfTwoObjectsInALoopKeepsWhatItIsDeclaredToHold' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    /** @param "a"|"b" $letter */
+                    function letter(string $letter): void {
+                        echo $letter;
+                    }
+                    /** @param list<array{C, C}> $pairs */
+                    function f(array $pairs): void {
+                        foreach ($pairs as [$a, $b]) {
+                            $a->letter = "a";
+                            $b->letter = "b";
+                            letter($a->letter);
+                            $a->ints = [1];
+                            $b->ints = [2];
+                            echo count($a->ints);
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnotherObjectTheFunctionCreatesKeepsTheType' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $given): int {
+                        $a = new C();
+                        $b = new C();
+                        $all = [$a, $b];
+                        $a->p = "a";
+                        $given->p = "g";
+                        $b->p = null;
+
+                        return strlen($a->p) + strlen($given->p) + count($all);
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -6378,6 +6473,58 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'NullArgument',
                 'error_levels' => ['MixedAssignment'],
+            ],
+            'assigningNullToThePropertyOfAnObjectThatMayBeTheCreatedOneMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c): int {
+                        $c->next = new C();
+                        $c->next->p = "a";
+                        $next = $c->next;
+                        $next->p = null;
+
+                        return strlen($c->next->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAReassignedParameterMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        /** @var "a"|"b" */
+                        public string $letter = "a";
+                        /** @var ?list<int> */
+                        public ?array $ints = null;
+                        /** @var array<string, list<string>> */
+                        public array $lists = [];
+                        public ?C $next = null;
+
+                        public function __construct() {
+                            echo "new";
+                        }
+                    }
+                    function f(C $c, C $other): int {
+                        $new = new C();
+                        $new->p = "a";
+                        $other = $new;
+                        $other->p = null;
+
+                        return strlen($new->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'notIdenticalToTrueOfATemplateBoundedByInt' => [
                 'code' => '<?php
