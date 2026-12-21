@@ -528,7 +528,9 @@ final class TypeExpander
         $fleshed_out_type->from_static_property = $return_type->from_static_property;
         $fleshed_out_type->from_global_state = $return_type->from_global_state;
         $fleshed_out_type->explicit_never = $return_type->explicit_never;
-        $fleshed_out_type->had_template = $return_type->had_template;
+        // an evaluated conditional is one of its branches: as a type argument, it accepts each of them
+        $fleshed_out_type->had_template = $return_type->had_template
+            || ($evaluate_conditional_types && $return_type->hasConditional());
         $fleshed_out_type->parent_nodes = $return_type->parent_nodes;
         $fleshed_out_type->int_mask_bits = $int_mask_bits !== null && IntMask::fits($fleshed_out_type, $int_mask_bits)
             ? $int_mask_bits

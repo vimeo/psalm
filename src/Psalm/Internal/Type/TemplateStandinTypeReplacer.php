@@ -4090,12 +4090,14 @@ final class TemplateStandinTypeReplacer
                         $mapped_offsets[count($new_input_params)] = $candidate_offsets[0];
                     }
 
-                    if (!$input_type_part instanceof TGenericObject
-                        && !$input_type_part instanceof TIterable
-                        && $input_template_types !== null
-                        && $input_template_types !== []
-                        && ($candidate_offsets !== []
-                            || self::holdsTemplateOf($extended_input_param_type, $input_template_types))
+                    // a class that extends a generic one without type arguments leaves its template unbound
+                    if (($candidate_offsets === [] && $extended_input_param_type->hasTemplate())
+                        || (!$input_type_part instanceof TGenericObject
+                            && !$input_type_part instanceof TIterable
+                            && $input_template_types !== null
+                            && $input_template_types !== []
+                            && ($candidate_offsets !== []
+                                || self::holdsTemplateOf($extended_input_param_type, $input_template_types)))
                     ) {
                         $input_unbound_offsets[count($new_input_params)] = true;
                     }

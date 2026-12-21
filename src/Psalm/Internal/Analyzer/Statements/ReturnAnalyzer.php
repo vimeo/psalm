@@ -247,7 +247,8 @@ final class ReturnAnalyzer
                     $stmt_type = $stmt_type->setParentNodes($stmt_expr_type->parent_nodes);
                 }
             } elseif ($stmt_expr_type) {
-                $stmt_type = $stmt_expr_type;
+                $stmt_type = self::getSelfOutTypeOfThis($statements_analyzer, $stmt->expr, $stmt_expr_type)
+                    ?? $stmt_expr_type;
 
                 if ($stmt_type->isNever()) {
                     IssueBuffer::maybeAdd(
@@ -563,6 +564,44 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The type arguments `@psalm-self-out` gives `$this` once the method has returned, for a `return $this`
+     */
+    private static function getSelfOutTypeOfThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $this_type,
+    ): ?Union {
+        $source = $statements_analyzer->getSource();
+        $storage = $source instanceof FunctionLikeAnalyzer
+            ? $source->getFunctionLikeStorage($statements_analyzer)
+            : null;
+
+        if (!$storage instanceof MethodStorage
+            || $storage->self_out_type === null
+            || !MethodCallPurityAnalyzer::isReceiverThis($expr)
+            || !$this_type->isSingleAtomic()
+        ) {
+            return null;
+        }
+
+        $this_object = $this_type->getSingleAtomic();
+        $self_out_type = TypeExpander::expandUnion(
+            $statements_analyzer->codebase,
+            $storage->self_out_type,
+            $source->getFQCLN(),
+            $source->getFQCLN(),
+            $source->getParentFQCLN(),
+        );
+        $self_out_object = $self_out_type->isSingleAtomic() ? $self_out_type->getSingleAtomic() : null;
+
+        return $this_object instanceof TGenericObject
+            && $self_out_object instanceof TGenericObject
+            && $self_out_object->value === $this_object->value
+            ? $this_type->setTypes([$this_object->setTypeParams($self_out_object->type_params)])
+            : null;
     }
 
     /**
