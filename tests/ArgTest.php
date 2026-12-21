@@ -1016,6 +1016,111 @@ final class ArgTest extends TestCase
                     $test = [1, 2];
                     foo(...$test);',
             ],
+            'unpackIteratorsWhoseValuesFitTheParameters' => [
+                'code' => '<?php
+                    function ints(int ...$a): void {}
+                    function intAndString(int $a, int|string $b): void {}
+
+                    /**
+                     * @param Generator<int, int> $generator
+                     * @param iterable<array-key, int> $iterable
+                     * @param list<int>|ArrayIterator<int, int> $union
+                     * @param Traversable<int, mixed> $unknown
+                     * @param list<int>|Traversable<int, mixed> $partlyUnknown
+                     */
+                    function foo(
+                        Generator $generator,
+                        iterable $iterable,
+                        array|ArrayIterator $union,
+                        Traversable $unknown,
+                        array|Traversable $partlyUnknown,
+                    ): void {
+                        ints(...$generator);
+                        intAndString(...$generator);
+                        ints(...$iterable);
+                        ints(...$union);
+                        ints(...$unknown);
+                        ints(...$partlyUnknown);
+                        ints(...new EmptyIterator());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateIsBoundByAllTheMembersOfAnUnpackedUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$a
+                     * @return list<T>
+                     */
+                    function listOf(...$a): array {
+                        return array_values($a);
+                    }
+
+                    /** @return list<int>|ArrayIterator<int, string> */
+                    function arrayOrIterator() {
+                        return [1];
+                    }
+
+                    /** @return Generator<int, float>|ArrayIterator<int, string> */
+                    function twoIterators() {
+                        return new ArrayIterator(["a"]);
+                    }
+
+                    $a = listOf(...arrayOrIterator());
+                    $b = listOf(...twoIterators());',
+                'assertions' => [
+                    '$a===' => 'list<int|string>',
+                    '$b===' => 'list<float|string>',
+                ],
+            ],
+            'unpackingMixedValuesKeepsTheKeysOfTheArray' => [
+                'code' => '<?php
+                    function ints(int ...$a): void {}
+
+                    /** @var array{a: mixed, b: mixed} */
+                    $shape = ["a" => 1, "b" => 2];
+                    ints(...$shape);
+
+                    /** @var array{a?: mixed} */
+                    $optional = [];
+                    ints(...$optional);
+
+                    /** @var array<string, mixed> */
+                    $map = [];
+                    ints(...$map);
+
+                    /** @var non-empty-list<mixed> */
+                    $list = [1];
+                    ints(...$list);',
+                'assertions' => [
+                    '$shape===' => "non-empty-array<'a'|'b', int>",
+                    '$optional===' => "array<'a', int>",
+                    '$map===' => 'array<string, int>',
+                    '$list===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'unpackingMixedValuesIntoSeveralParametersKeepsTheTypeOfTheArray' => [
+                'code' => '<?php
+                    function stringThenInts(string $s, int ...$a): void {}
+                    function ints(int ...$a): void {}
+
+                    /** @var non-empty-list<mixed> */
+                    $list = ["a", 1];
+                    stringThenInts(...$list);
+
+                    /** @var list<mixed>|ArrayIterator<int, string> */
+                    $union = new ArrayIterator(["a"]);
+                    ints(...$union);',
+                'assertions' => [
+                    '$list===' => 'non-empty-list<mixed>',
+                    '$union===' => 'ArrayIterator<int, string>|list<mixed>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'PossiblyInvalidArgument', 'InvalidScalarArgument'],
+            ],
             'namedArgumentWithVariadicParamName' => [
                 'code' => '<?php
                     function write(string $message, string ...$args): void {
@@ -2952,6 +3057,38 @@ final class ArgTest extends TestCase
                     $test = [1, 2];
                     foo(...$test);',
                 'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:28 - Tried to unpack non-iterable array<int, int>|object',
+            ],
+            'unpackIteratorOfAnotherType' => [
+                'code' => '<?php
+                    function foo(int ...$a): void {}
+
+                    /** @param Generator<int, string> $test */
+                    function bar(Generator $test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:32 - Argument 1 of foo expects int, but string provided',
+            ],
+            'unpackIterableOfNullableValues' => [
+                'code' => '<?php
+                    function foo(int ...$a): void {}
+
+                    /** @param iterable<int, ?int> $test */
+                    function bar(iterable $test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+            ],
+            'unpackArrayOrIteratorOfAnotherType' => [
+                'code' => '<?php
+                    function foo(int ...$a): void {}
+
+                    /** @param list<int>|ArrayIterator<int, string> $test */
+                    function bar($test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:32 - Argument 1 of foo expects int, but int|string provided',
             ],
             'unpackArrayOrInt' => [
                 'code' => '<?php
