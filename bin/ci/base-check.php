@@ -1,0 +1,210 @@
+<?php
+
+/**
+ * Lists the test cases a pull request adds or changes that pass without its change to Psalm.
+ *
+ * Usage: php bin/ci/base-check.php <base-ref>
+ *
+ * Run it in a checkout of the pull request. It finds the provider cases and test methods that tests/ adds or
+ * changes compared to <base-ref>, puts back src/, stubs/ and dictionaries/ of <base-ref>, and runs each of those
+ * cases alone. The ones that pass are written to $GITHUB_STEP_SUMMARY (stdout without it) and annotated as
+ * warnings: a case for a bug fix or a feature should fail there, while one guarding an edge case may pass on both.
+ *
+ * It leaves the checkout changed and always exits 0, unless it is called wrongly.
+ */
+
+declare(strict_types=1);
+
+if ($argc !== 2) {
+    fwrite(STDERR, 'Usage: ' . $argv[0] . ' <base-ref>' . PHP_EOL);
+    exit(1);
+}
+
+$base = $argv[1];
+$source_paths = ['src', 'stubs', 'dictionaries'];
+$max_cases = 200;
+chdir(dirname(__DIR__, 2));
+
+/**
+ * @param list<string> $command
+ * @return array{int, string}
+ */
+$run = static function (array $command): array {
+    $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    if ($process === false) {
+        return [-1, ''];
+    }
+
+    $output = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($process), $output];
+};
+
+/**
+ * @param list<string> $arguments
+ * @return list<string> the lines of the output
+ */
+$git = static function (array $arguments) use ($run): array {
+    [$status, $output] = $run(['git', ...$arguments]);
+    if ($status !== 0) {
+        fwrite(STDERR, 'git ' . implode(' ', $arguments) . ' failed' . PHP_EOL);
+        exit(1);
+    }
+
+    return array_values(array_filter(explode("\n", $output)));
+};
+
+/**
+ * The provider cases (`'name' => [` in a `provide*` method) and test methods of a test file, with the line they
+ * start on and their body without that line, so that a case that is only renamed keeps its body.
+ *
+ * @return array<string, array{line: int, body: string}> keyed by "@name" for cases and the name for methods
+ */
+$getCases = static function (string $code): array {
+    $lines = explode("\n", $code);
+    $cases = [];
+    $method = '';
+
+    foreach ($lines as $i => $line) {
+        if (preg_match('/^    (?:(?:public|protected|private|static|final) )*function (\w+)\(/', $line, $matches)) {
+            $method = $matches[1];
+            if (!str_starts_with($method, 'test')) {
+                continue;
+            }
+
+            $end = '    }';
+            $key = $method;
+        } elseif (str_starts_with($method, 'provide')
+            && preg_match('/^( +)(yield )?\'([^\']+)\' => \[$/', $line, $matches)
+        ) {
+            $end = $matches[1] . ($matches[2] === '' ? '],' : '];');
+            $key = '@' . $matches[3];
+        } else {
+            continue;
+        }
+
+        $body = [];
+        for ($j = $i + 1; isset($lines[$j]); $j++) {
+            $body[] = $lines[$j];
+            if (rtrim($lines[$j]) === $end) {
+                break;
+            }
+        }
+
+        $cases[$key] = ['line' => $i + 1, 'body' => implode("\n", $body)];
+    }
+
+    return $cases;
+};
+
+$writeSummary = static function (string $markdown): void {
+    $summary = getenv('GITHUB_STEP_SUMMARY');
+    if ($summary !== false && $summary !== '') {
+        file_put_contents($summary, $markdown, FILE_APPEND);
+    } else {
+        echo $markdown;
+    }
+};
+
+if ($git(['diff', '--name-only', $base, 'HEAD', '--', ...$source_paths]) === []) {
+    $writeSummary("No change to `src/`, `stubs/` or `dictionaries/`, so no test case to run on the base branch.\n");
+    exit(0);
+}
+
+$selected = [];
+foreach ($git(['diff', '--name-only', '--diff-filter=AM', $base, 'HEAD', '--', 'tests']) as $file) {
+    if (!str_ends_with($file, 'Test.php') || str_starts_with($file, 'tests/fixtures/')) {
+        continue;
+    }
+
+    [$status, $base_code] = $run(['git', 'show', $base . ':' . $file]);
+    $base_cases = $status === 0 ? $getCases($base_code) : [];
+    $base_bodies = array_flip(array_column($base_cases, 'body'));
+
+    foreach ($getCases((string) file_get_contents($file)) as $key => $case) {
+        $unchanged = isset($base_cases[$key])
+            ? $base_cases[$key]['body'] === $case['body']
+            // only renamed
+            : isset($base_bodies[$case['body']]);
+        if (!$unchanged) {
+            $selected[] = ['file' => $file, 'key' => $key, 'line' => $case['line']];
+        }
+    }
+}
+
+if ($selected === []) {
+    $writeSummary("The pull request adds or changes no test case.\n");
+    exit(0);
+}
+
+// the source of the base branch: the files the pull request adds go away, the others get their old content
+foreach ($git(['diff', '--name-only', '--diff-filter=A', $base, 'HEAD', '--', ...$source_paths]) as $added) {
+    unlink($added);
+}
+foreach ($source_paths as $path) {
+    if ($git(['ls-tree', '--name-only', $base, $path]) !== []) {
+        $git(['checkout', $base, '--', $path]);
+    }
+}
+
+$passing = [];
+$not_run = [];
+$log = tempnam(sys_get_temp_dir(), 'base-check');
+
+foreach (array_slice($selected, 0, $max_cases) as $case) {
+    if ($case['key'][0] === '@') {
+        // TaintTest's provider cases run through the shards in tests/Taint
+        $target = $case['file'] === 'tests/TaintTest.php' ? 'tests/Taint' : $case['file'];
+        $filter = $case['key'];
+    } else {
+        $target = $case['file'];
+        $filter = '/\b' . $case['key'] . '( with data set .*)?$/';
+    }
+
+    @unlink($log);
+    $run([PHP_BINARY, 'vendor/bin/phpunit', $target, '--filter', $filter, '--no-progress', '--log-junit', $log]);
+
+    $document = new DOMDocument();
+    $suite = @$document->load($log) ? $document->getElementsByTagName('testsuite')->item(0) : null;
+    $count = static fn(string $attribute): int => (int) $suite?->getAttribute($attribute);
+
+    if ($count('tests') === 0 || $count('errors') > 0 || $count('skipped') > 0) {
+        $not_run[] = $case;
+    } elseif ($count('failures') === 0) {
+        $passing[] = $case;
+    }
+}
+
+$describe = static fn(array $case): string => '`' . ltrim($case['key'], '@') . '` in `'
+    . $case['file'] . ':' . $case['line'] . '`';
+
+$tested = min(count($selected), $max_cases);
+$markdown = "### Test cases that pass on the base branch\n\n";
+if ($passing === []) {
+    $markdown .= "None: each of the $tested added or changed test cases fails or doesn't run without this pull"
+        . " request's change to Psalm.\n";
+} else {
+    $markdown .= count($passing) . " of the $tested added or changed test cases pass without this pull request's"
+        . ' change to Psalm. A case that guards an edge case may pass on both sides, but one for the fix or the'
+        . " feature itself should fail there: check that it asserts the change.\n\n";
+    foreach ($passing as $case) {
+        $markdown .= '- ' . $describe($case) . "\n";
+        echo '::warning file=' . $case['file'] . ',line=' . $case['line'] . ',title=Passes on the base branch::'
+            . ltrim($case['key'], '@') . " passes without this pull request's change to Psalm\n";
+    }
+}
+
+if ($not_run !== []) {
+    $markdown .= "\nDidn't run on the base branch (an error, such as a use of an API the pull request adds,"
+        . " a skip, or no such case):\n\n";
+    foreach ($not_run as $case) {
+        $markdown .= '- ' . $describe($case) . "\n";
+    }
+}
+
+if (count($selected) > $max_cases) {
+    $markdown .= "\n" . (count($selected) - $max_cases) . " more cases weren't run.\n";
+}
+
+$writeSummary($markdown);
