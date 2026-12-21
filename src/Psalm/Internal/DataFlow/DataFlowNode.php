@@ -21,6 +21,7 @@ use function max;
 use function preg_match;
 use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -103,6 +104,11 @@ final class DataFlowNode implements Stringable
     private const STACK_TRACE = 'stack trace of ';
 
     /**
+     * In the suffix of the ids of the nodes at the locations of the body of a trait, followed by the class using it
+     */
+    public const TRAIT_USER = ' used by ';
+
+    /**
      * @psalm-mutation-free
      */
     private function __construct(
@@ -127,15 +133,15 @@ final class DataFlowNode implements Stringable
 
     /**
      * Taint analysis of the body of an inherited method for a class inheriting it (see InheritedMethodTaints): the
-     * suffix of the ids of the nodes at its locations, null elsewhere
+     * suffix of the ids of its nodes, null elsewhere
      */
     public static ?string $body_suffix = null;
 
     /**
-     * Taint analysis of the body of a trait, which is analyzed for each class using it: the suffix of the ids of the
-     * nodes at its locations, empty elsewhere
+     * Taint analysis of a body analyzed for several classes, that of an inherited method or of a trait (see
+     * InheritedMethodTaints): the suffix of the ids of the nodes at its locations, empty elsewhere
      */
-    public static string $trait_suffix = '';
+    public static string $location_suffix = '';
 
     /**
      * Method id (lowercase) => the suffix of the ids of the nodes of its parameters and return value: those of
@@ -179,7 +185,7 @@ final class DataFlowNode implements Stringable
     public static function getSpecializationKey(CodeLocation $specialization_location): string
     {
         return strtolower($specialization_location->file_name) . ':' . $specialization_location->raw_file_start
-            . self::getLocationSuffix();
+            . self::$location_suffix;
     }
 
     /**
@@ -952,15 +958,26 @@ final class DataFlowNode implements Stringable
             }
         }
 
-        return self::getLocationSuffix();
+        return self::$location_suffix;
     }
 
     /**
-     * The suffix of the nodes at the locations of a body analyzed for several classes: that of the class it is for
+     * The id of a node at a location of the body of a trait without the suffix of the class using the trait, followed
+     * by that suffix, null if $id is the id of another node
+     *
+     * @return array{string, string}|null
+     * @psalm-pure
      */
-    private static function getLocationSuffix(): string
+    public static function splitTraitUser(string $id): ?array
     {
-        return (self::$body_suffix ?? '') . self::$trait_suffix;
+        if (!str_contains($id, self::TRAIT_USER)
+            // the offset the suffix follows
+            || preg_match('/(?<=\d)(?:' . self::TRAIT_USER . '[\w\\\\\x80-\xff]+)+/', $id, $matches) !== 1
+        ) {
+            return null;
+        }
+
+        return [str_replace($matches[0], '', $id), $matches[0]];
     }
 
     /**

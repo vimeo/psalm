@@ -146,12 +146,11 @@ final class InheritedMethodTaints
         $context->vars_in_scope['$__inherited_body_for'] = new Union([new TNamedObject($class)]);
 
         $old_body_suffix = DataFlowNode::$body_suffix;
-        $old_trait_suffix = DataFlowNode::$trait_suffix;
+        $old_location_suffix = DataFlowNode::$location_suffix;
         $method_id_lc = strtolower((string) $declaring_method_id);
         $old_method_suffix = DataFlowNode::$method_suffixes[$method_id_lc] ?? null;
 
-        DataFlowNode::$body_suffix = $suffix;
-        DataFlowNode::$trait_suffix = '';
+        DataFlowNode::$body_suffix = DataFlowNode::$location_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
         $edits_before = IssueBuffer::startDiscardedRecording();
 
@@ -160,7 +159,7 @@ final class InheritedMethodTaints
         } finally {
             IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
-            DataFlowNode::$trait_suffix = $old_trait_suffix;
+            DataFlowNode::$location_suffix = $old_location_suffix;
 
             if ($old_method_suffix === null) {
                 unset(DataFlowNode::$method_suffixes[$method_id_lc]);
@@ -178,17 +177,17 @@ final class InheritedMethodTaints
      */
     public static function analyzeTraitBody(Codebase $codebase, string $class, callable $analyze): void
     {
-        $old_trait_suffix = DataFlowNode::$trait_suffix;
+        $old_location_suffix = DataFlowNode::$location_suffix;
 
         if ($codebase->taint_flow_graph !== null) {
-            // an anonymous class in the body of a trait may use another one
-            DataFlowNode::$trait_suffix .= ' for ' . $class;
+            // an anonymous class in the body of a trait or of an inherited method may use a trait
+            DataFlowNode::$location_suffix .= DataFlowNode::TRAIT_USER . $class;
         }
 
         try {
             $analyze();
         } finally {
-            DataFlowNode::$trait_suffix = $old_trait_suffix;
+            DataFlowNode::$location_suffix = $old_location_suffix;
         }
     }
 
@@ -272,17 +271,17 @@ final class InheritedMethodTaints
     public static function outsideOfBodies(callable $create): mixed
     {
         $old_body_suffix = DataFlowNode::$body_suffix;
-        $old_trait_suffix = DataFlowNode::$trait_suffix;
+        $old_location_suffix = DataFlowNode::$location_suffix;
         $old_method_suffixes = DataFlowNode::$method_suffixes;
         DataFlowNode::$body_suffix = null;
-        DataFlowNode::$trait_suffix = '';
+        DataFlowNode::$location_suffix = '';
         DataFlowNode::$method_suffixes = [];
 
         try {
             return $create();
         } finally {
             DataFlowNode::$body_suffix = $old_body_suffix;
-            DataFlowNode::$trait_suffix = $old_trait_suffix;
+            DataFlowNode::$location_suffix = $old_location_suffix;
             DataFlowNode::$method_suffixes = $old_method_suffixes;
         }
     }
