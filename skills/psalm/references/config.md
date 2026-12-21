@@ -22,8 +22,9 @@ autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
 `UnanalyzedCode` means that Psalm stopped at the issue reported just before it, often the `UndefinedClass` of a
 dependency that isn't installed: nothing is checked from there to the end of the function, or only to the end of the
-statement when the message says so (a `return`, a `throw` or the last statement). Fix that issue, then run Psalm again,
-as the code that wasn't checked may have issues of its own.
+statement when the message says so (a `return`, a `throw` or the last statement). A class whose parent or interface is
+missing isn't checked either, nor is the body of a function with a missing class in the type of a parameter. Fix that issue,
+then run Psalm again, as the code that wasn't checked may have issues of its own.
 
 ## Extensions
 
@@ -58,6 +59,12 @@ anyway.
 `<globals><var name="x" type="int|null"/></globals>` declares the type of a global variable. In a function,
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
+
+## Named arguments
+
+`allowInternalNamedArgumentCalls="false"` reports named arguments in calls to `@internal` functions and methods
+(`NamedArgumentNotAllowed`), so their parameters can be renamed: `ParamNameMismatch` isn't reported for them.
+`@arguments-by-name` on one of them allows them again.
 
 ## Classes compared by value
 

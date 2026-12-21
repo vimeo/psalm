@@ -53,6 +53,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
@@ -130,7 +132,11 @@ final class ExpressionAnalyzer
             return true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::work('expressions');
+        }
+
+        $codebase = $statements_analyzer->codebase;
         $event_dispatcher = $codebase->config->eventDispatcher;
 
         if ($event_dispatcher->before_expression_checks !== []
@@ -207,7 +213,6 @@ final class ExpressionAnalyzer
         if (!$context->inside_conditional
             && ($stmt instanceof PhpParser\Node\Expr\BinaryOp
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
-                || $stmt instanceof PhpParser\Node\Expr\Assign
                 || $stmt instanceof PhpParser\Node\Expr\BooleanNot
                 || $stmt instanceof PhpParser\Node\Expr\Empty_
                 || $stmt instanceof PhpParser\Node\Expr\Isset_
@@ -217,14 +222,15 @@ final class ExpressionAnalyzer
 
             if ($assertions === null) {
                 $negate = $context->inside_negation;
+                $negated_expr = $stmt;
 
-                while ($stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-                    $stmt = $stmt->expr;
+                while ($negated_expr instanceof PhpParser\Node\Expr\BooleanNot) {
+                    $negated_expr = $negated_expr->expr;
                     $negate = !$negate;
                 }
 
                 AssertionFinder::scrapeAssertions(
-                    $stmt,
+                    $negated_expr,
                     $context->self,
                     $statements_analyzer,
                     $codebase,
@@ -257,7 +263,7 @@ final class ExpressionAnalyzer
     ): void {
         $type = $statements_analyzer->node_data->getType($stmt);
         $atomic = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $method_id = null;
         $separator = $atomic instanceof TLiteralString ? strpos($atomic->value, '::') : false;
@@ -299,7 +305,7 @@ final class ExpressionAnalyzer
             $codebase->methodExists(
                 $method_id,
                 $context->calling_method_id,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
                 true,
@@ -328,7 +334,7 @@ final class ExpressionAnalyzer
             && $operand instanceof PhpParser\Node\Expr\Variable
             && is_string($operand->name)
             && $context
-            && str_contains(self::getReferencedId($context, '$' . $operand->name), '[')
+            && str_contains($context->getReferencedVarId('$' . $operand->name), '[')
         ) {
             $type = $type->getBuilder();
             $type->removeType('null');
@@ -377,23 +383,6 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * What a variable is bound to by reference, through references to references
-     *
-     * @psalm-mutation-free
-     */
-    private static function getReferencedId(Context $context, string $var_id): string
-    {
-        $seen = [];
-
-        while (isset($context->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
-            $seen[$var_id] = true;
-            $var_id = $context->references_in_scope[$var_id];
-        }
-
-        return $var_id;
-    }
-
-    /**
      * Whether the operands of an expression of the condition all hold where it does, so that what they assign or
      * narrow reaches the if body: those of an `&&`, of an `||` under a `!`, of a comparison to `true`, not those of a
      * `xor`, of a negated `&&` or of a call argument
@@ -411,21 +400,13 @@ final class ExpressionAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
         ) {
-            return self::isTrueConst($stmt->left) || self::isTrueConst($stmt->right);
+            return AssertionFinder::isBoolLiteral($stmt->left, true)
+                || AssertionFinder::isBoolLiteral($stmt->right, true);
         }
 
         return $stmt instanceof PhpParser\Node\Expr\BooleanNot
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function isTrueConst(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($expr->name->toString()) === 'true';
     }
 
     /**
@@ -488,7 +469,7 @@ final class ExpressionAnalyzer
         }
 
         if (($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_00_00
+            && $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
             && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedCall($statements_analyzer, $stmt, $context))
                 !== null
         ) {
@@ -500,7 +481,7 @@ final class ExpressionAnalyzer
             || $stmt instanceof PartialApplication
         ) {
             // the method runs when the closure made of it is called
-            $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+            $code_use_graph = $statements_analyzer->codebase->code_use_graph;
             $code_use_graph->enterEscapingCode();
             try {
                 return match (true) {
@@ -690,7 +671,7 @@ final class ExpressionAnalyzer
                 IssueBuffer::maybeAdd(
                     new UnsupportedReferenceUsage(
                         "This reference cannot be analyzed by Psalm",
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -775,7 +756,7 @@ final class ExpressionAnalyzer
             return YieldFromAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $analysis_php_version_id = $codebase->analysis_php_version_id;
 
         if ($stmt instanceof PhpParser\Node\Expr\Match_ && $analysis_php_version_id >= 8_00_00) {
@@ -808,7 +789,7 @@ final class ExpressionAnalyzer
             new UnrecognizedExpression(
                 'Psalm does not understand ' . $stmt::class . ' for PHP ' .
                 $codebase->getMajorAnalysisPhpVersion() . '.' . $codebase->getMinorAnalysisPhpVersion(),
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
@@ -853,30 +834,10 @@ final class ExpressionAnalyzer
         array $suppressed,
         PhpParser\Node $node,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
-        $new_issues = [];
+        $codebase = $statements_analyzer->codebase;
+        $new_issues = DocblockParser::getSuppressedIssues($suppressed);
 
-        foreach ($suppressed as $offset => $suppress_entry) {
-            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
-                $new_issues[$issue_offset + $offset] = $issue_type;
-            }
-        }
-
-        if ($codebase->track_unused_suppressions
-            && (
-                count($new_issues) === 1 // UnusedPsalmSuppress by itself should be marked as unused
-                || !$codebase->config->suppressesIssueType($new_issues, 'UnusedPsalmSuppress')
-            )
-        ) {
-            foreach ($new_issues as $offset => $issue_type) {
-                IssueBuffer::addUnusedSuppression(
-                    $statements_analyzer->getFilePath(),
-                    $offset,
-                    $issue_type,
-                    $codebase->taint_flow_graph !== null,
-                );
-            }
-        }
+        IssueBuffer::addUnusedDocblockSuppressions($codebase, $statements_analyzer->getFilePath(), $new_issues);
 
         $codebase->taint_flow_graph?->addSuppressions(
             $new_issues,
@@ -943,17 +904,10 @@ final class ExpressionAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeExpressionAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeExpressionAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-
-        if ($file_manipulations !== []) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-
-        return null;
+        return $result;
     }
 
     private static function dispatchAfterExpressionAnalysis(
@@ -970,16 +924,9 @@ final class ExpressionAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterExpressionAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterExpressionAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-
-        if ($file_manipulations !== []) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-
-        return null;
+        return $result;
     }
 }

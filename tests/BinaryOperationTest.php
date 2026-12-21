@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Expr\BooleanNot;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
@@ -868,6 +870,42 @@ final class BinaryOperationTest extends TestCase
             ['$a == $b', '$s == $t', '($a == $b) == ($s == $t)', '$a + 1', '($a + 1) * $b', '$s . $t', '$s . $t . $s'],
             $hook::$after,
         );
+    }
+
+    public function testPluginsSeeANegationAfterItsAnalysis(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BooleanNot || $expr instanceof Variable && $expr->name === 'a') {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(bool $a): void {
+                    $x = !$a;
+                    $y = !!$a;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['$a', '!$a', '$a', '!$a', '!!$a'], $hook::$after);
     }
 
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void

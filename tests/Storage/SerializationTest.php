@@ -68,6 +68,18 @@ final class SerializationTest extends TestCase
             $storage->setParams([new FunctionLikeParameter('a', true)]);
             return $storage;
         }];
+        yield 'FunctionLikeParameter without default values' => [static fn(): object => new FunctionLikeParameter(
+            'a',
+            true,
+            new Union([new TString()]),
+            new Union([new TString()]),
+            is_optional: false,
+            is_nullable: true,
+            is_variadic: true,
+            default_type: new Union([new TInt()]),
+            out_type: new Union([new TInt()]),
+            closure_this_type: new Union([new TNamedObject('Foo')]),
+        )];
         yield 'ClassLikeStorage' => [static function (): object {
             $storage = new ClassLikeStorage('Foo');
             $storage->parent_class = 'bar';
@@ -219,6 +231,7 @@ final class SerializationTest extends TestCase
     {
         $this->assertSame(["\0" . Union::class . "\0types"], array_keys((new Union([new TString()]))->__serialize()));
         $this->assertSame(['name'], array_keys((new ClassLikeStorage('Foo'))->__serialize()));
+        $this->assertSame(['name'], array_keys((new FunctionLikeParameter('foo', false))->__serialize()));
 
         $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
         $this->assertContains("\0*\0protected", $fixture_keys);
