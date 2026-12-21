@@ -77,10 +77,20 @@ final class SimpleTypeInferer
         );
 
         if ($type === null && $stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $type = ConstFetchAnalyzer::getConstType($statements_analyzer, $stmt->name->toString(), true, $context);
+            $type = self::getFetchedConstType($statements_analyzer, $stmt, $context);
         }
 
         return $type;
+    }
+
+    private static function getFetchedConstType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ConstFetch $stmt,
+        ?Context $context,
+    ): ?Union {
+        [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName($statements_analyzer, $stmt);
+
+        return ConstFetchAnalyzer::getConstType($statements_analyzer, $const_name, $is_fully_qualified, $context);
     }
 
     /**
@@ -209,12 +219,7 @@ final class SimpleTypeInferer
             if (!$stmt_left_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->left instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_left_type = ConstFetchAnalyzer::getConstType(
-                    $file_source,
-                    $stmt->left->name->toString(),
-                    true,
-                    null,
-                );
+                $stmt_left_type = self::getFetchedConstType($file_source, $stmt->left, null);
             }
 
             $stmt_right_type = self::infer(
@@ -230,12 +235,7 @@ final class SimpleTypeInferer
             if (!$stmt_right_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->right instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_right_type = ConstFetchAnalyzer::getConstType(
-                    $file_source,
-                    $stmt->right->name->toString(),
-                    true,
-                    null,
-                );
+                $stmt_right_type = self::getFetchedConstType($file_source, $stmt->right, null);
             }
 
             if (!$stmt_left_type || !$stmt_right_type) {
