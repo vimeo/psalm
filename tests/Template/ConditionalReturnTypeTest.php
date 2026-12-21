@@ -1720,6 +1720,20 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalTypeArgumentAcceptsEachOfItsBranches' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @param Box<int> $ints
+                     * @param Box<string> $strings
+                     * @return Box<($key is null ? int : string)>
+                     */
+                    function choose(Box $ints, Box $strings, ?int $key = null): Box {
+                        return $key === null ? $ints : $strings;
+                    }',
+            ],
             'conditionalReturnTypeOfAnInterfaceIsBoundByTheArgumentOfAnUndocumentedImplementation' => [
                 'code' => '<?php
                     interface Dispatcher {

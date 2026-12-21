@@ -4271,6 +4271,11 @@ final class ArgumentAnalyzer
         $receiver_template_result->readonly = true;
         $receiver_template_result->of_receiver = true;
 
+        // the body of an ancestor collected for a subclass (a constructor it calls) has `$this` of the subclass, and
+        // the templates of the subclass
+        $this_type = $context->collect_initializations ? $context->vars_in_scope['$this'] ?? null : null;
+        $this_object = $this_type?->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
         $bound_param_type = TemplateStandinTypeReplacer::replace(
             $param_type,
             $receiver_template_result,
@@ -4278,7 +4283,7 @@ final class ArgumentAnalyzer
             $statements_analyzer,
             $arg_value_type,
             $argument_offset,
-            $context->self,
+            $this_object instanceof TNamedObject ? $this_object->value : $context->self,
             $context->calling_function_id ?: $context->calling_method_id,
         );
 

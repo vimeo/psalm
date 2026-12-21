@@ -7677,6 +7677,117 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newThroughAnInheritedConstructorBindsTheTemplateNestedInItsParam' => [
+                'code' => '<?php
+                    class Model {}
+                    final class User extends Model {}
+
+                    /** @template T of Model */
+                    final class Builder {}
+
+                    /** @template TRelated of Model */
+                    class Relation {
+                        /** @param Builder<TRelated> $query */
+                        public function __construct(Builder $query) {}
+                    }
+
+                    /**
+                     * @template TChild of Model
+                     * @extends Relation<TChild>
+                     */
+                    final class HasMany extends Relation {}
+
+                    /**
+                     * @template T of Model
+                     * @param Builder<T> $query
+                     * @return HasMany<T>
+                     */
+                    function ofTemplate(Builder $query): HasMany {
+                        return new HasMany($query);
+                    }
+
+                    /**
+                     * @param Builder<User> $query
+                     * @return HasMany<User>
+                     */
+                    function ofUser(Builder $query): HasMany {
+                        return new HasMany($query);
+                    }',
+            ],
+            'parentConstructorOfAnAncestorTakesTheTemplateOfTheSubclass' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    final class Builder {}
+
+                    /** @template TRelated of Model */
+                    abstract class Relation {
+                        /** @param Builder<TRelated> $query */
+                        public function __construct(Builder $query) {}
+                    }
+
+                    /**
+                     * @template TMany of Model
+                     * @extends Relation<TMany>
+                     */
+                    abstract class HasOneOrMany extends Relation {
+                        protected string $key;
+
+                        /** @param Builder<TMany> $query */
+                        public function __construct(Builder $query) {
+                            $this->key = "id";
+                            parent::__construct($query);
+                        }
+                    }
+
+                    /**
+                     * @template TChild of Model
+                     * @extends HasOneOrMany<TChild>
+                     */
+                    final class HasMany extends HasOneOrMany {
+                        /** @param Builder<TChild> $query */
+                        public function __construct(Builder $query) {
+                            parent::__construct($query);
+                        }
+                    }',
+            ],
+            'templateLeftUnboundByAChildClassFitsAnInvariantParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Enumerable {
+                        /** @return static<mixed> */
+                        public function pluck();
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Enumerable<T>
+                     */
+                    abstract class Collection implements Enumerable {
+                        /** @return static<mixed> */
+                        abstract public function pluck();
+                    }
+
+                    abstract class Middlewares extends Collection {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'returnedThisHasTheTypeArgumentsOfTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<T|U>
+                         * @return self<T|U>
+                         */
+                        public function add($item): self {
+                            return $this;
+                        }
+                    }',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
@@ -8962,6 +9073,23 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:42',
+            ],
+            'returnedThisDoesNotHaveOtherTypeArgumentsThanTheSelfOutType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @template U
+                         * @param U $item
+                         * @psalm-self-out self<U>
+                         * @return self<T|U>
+                         */
+                        public function replace($item): self {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'restrictTemplateInputWithTClassBadInput' => [
                 'code' => '<?php
