@@ -3215,7 +3215,7 @@ final class AssertionReconciler extends Reconciler
      * is final
      */
     private static function filterAtomicWithAnother(
-        Atomic &$type_1_atomic,
+        Atomic $type_1_atomic,
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool &$any_scalar_type_match_found,
@@ -3318,7 +3318,7 @@ final class AssertionReconciler extends Reconciler
     }
 
     private static function narrowAtomicWithAnother(
-        Atomic &$type_1_atomic,
+        Atomic $type_1_atomic,
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool &$any_scalar_type_match_found,

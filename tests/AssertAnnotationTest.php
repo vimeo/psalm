@@ -4871,6 +4871,54 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertedCallableOrObjectShapeInAShapeKeepsStatic' => [
+                'code' => '<?php
+                    /** @psalm-assert array{callable} $pair */
+                    function assertCallable(array $pair): void {}
+
+                    /** @psalm-assert array{object{a: int}} $pair */
+                    function assertHasA(array $pair): void {}
+
+                    class P {
+                        /** @param array{static} $pair */
+                        public function first(array $pair): static {
+                            assertCallable($pair);
+
+                            return $pair[0];
+                        }
+
+                        /** @param array{static} $pair */
+                        public function second(array $pair): static {
+                            assertHasA($pair);
+
+                            return $pair[0];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedIterableKeepsAnEqualValueType' => [
+                'code' => '<?php
+                    interface A {}
+                    interface I {}
+                    interface J {}
+                    interface K {}
+
+                    /** @psalm-assert iterable<J, A|K> $items */
+                    function assertItems(iterable $items): void {}
+
+                    /** @return iterable<I, A|K> */
+                    function getItems(): iterable {
+                        return [];
+                    }
+
+                    $items = getItems();
+                    assertItems($items);',
+                'assertions' => [
+                    '$items===' => 'iterable<I&J, A|K>',
+                ],
+            ],
             'assertListIsIterableOfStrings' => [
                 'code' => '<?php
                     /**
