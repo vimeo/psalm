@@ -1432,11 +1432,6 @@
       <code><![CDATA[$include_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockParser.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty($since_match[4])]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeDocblockScanner.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$aliases->namespace]]></code>

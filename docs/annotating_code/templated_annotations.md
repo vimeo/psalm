@@ -134,7 +134,7 @@ function f(Container $container, string $name): void {
 
 ## Template inheritance
 
-A class that extends a templated class gives the type arguments of its parent with `@extends` (or `@template-extends`, `@phpstan-extends`, `@psalm-extends`). When a docblock has several for the same parent, `@psalm-extends` is used. `@psalm-implements` and `@psalm-use` do the same for `@implements` and `@use`. An argument can be a template of the child (`TypedList` below). Without the tag, Psalm reports [MissingTemplateParam](../running_psalm/issues/MissingTemplateParam.md) and each template of the parent stands for its constraint.
+A class that extends a templated class gives the type arguments of its parent with `@extends` (or `@template-extends`). An argument can be a template of the child (`TypedList` below). Without the tag, Psalm reports [MissingTemplateParam](../running_psalm/issues/MissingTemplateParam.md) and each template of the parent stands for its constraint.
 
 ```php
 <?php
@@ -215,6 +215,16 @@ $users = new UserRepository();
 $user = $users->find(1); // User|null
 $users->save(1, new User()); // no issue
 $users->save(2, new DateTime()); // InvalidArgument
+```
+
+Each tag also has a `@psalm-` spelling (`@psalm-extends`, `@psalm-implements`, `@psalm-use`), used when a docblock has several:
+
+```php
+/**
+ * @phpstan-extends Collection<int, object>
+ * @psalm-extends Collection<int, User>
+ */
+final class UserList extends Collection {} // Collection<int, User>
 ```
 
 ### Static methods
