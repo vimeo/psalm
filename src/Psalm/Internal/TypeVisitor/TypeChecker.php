@@ -629,7 +629,10 @@ final class TypeChecker extends TypeVisitor
 
             if ($expected_template_name !== null) {
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
-                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param, $class_storage->name)) {
+                    // a bare class name is filled in with the bounds, which may name each other
+                    if ($atomic->getProjection($i) === TypeArgumentProjection::Omitted
+                        || TemplateDefaults::isLeftToBound($type_param, $expected_type_param)
+                    ) {
                         continue;
                     }
 
