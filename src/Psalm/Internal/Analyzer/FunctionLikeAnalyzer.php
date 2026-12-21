@@ -2931,6 +2931,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getPromotedProperty(
         Codebase $codebase,
         FunctionLikeStorage $storage,
@@ -2939,6 +2942,33 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $param->promoted_property && $storage instanceof MethodStorage && $storage->defining_fqcln !== null
             ? $codebase->classlike_storage_provider->get($storage->defining_fqcln)->properties[$param->name] ?? null
             : null;
+    }
+
+    /**
+     * Checks the classes of the native type of a parameter with another type, which replaces the rest of it
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private function checkSignatureClasses(FunctionLikeParameter $param, array $suppressed_issues): bool
+    {
+        if ($param->signature_type === null || $param->signature_type_location === null) {
+            return true;
+        }
+
+        $codebase = $this->codebase;
+        $signature_classes = array_filter(
+            $param->signature_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
+        );
+
+        return !$signature_classes || (new Union($signature_classes))->check(
+            $this->source,
+            $param->signature_type_location,
+            $this->suppressed_issues + $suppressed_issues,
+            [],
+            false,
+        );
     }
 
     /**
@@ -3316,51 +3346,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if (!$has_template_types && !$inherited_type) {
-                if ($param_type->isVoid()) {
-                    IssueBuffer::maybeAdd(
-                        new ParadoxicalCondition(
-                            'Parameter cannot be void',
-                            $function_param->type_location,
-                        ),
-                        $this->suppressed_issues,
-                    );
-                }
-
-                if ($param_type->isNever()) {
-                    IssueBuffer::maybeAdd(
-                        new ParadoxicalCondition(
-                            'Parameter cannot be never',
-                            $function_param->type_location,
-                        ),
-                        $this->suppressed_issues,
-                    );
-                }
+            if (!$has_template_types && !$inherited_type && ($param_type->isVoid() || $param_type->isNever())) {
+                IssueBuffer::maybeAdd(
+                    new ParadoxicalCondition(
+                        'Parameter cannot be ' . ($param_type->isVoid() ? 'void' : 'never'),
+                        $function_param->type_location,
+                    ),
+                    $this->suppressed_issues + $type_suppressed_issues,
+                );
             }
 
             if (($inherited_type
                     || $inherits_docblock_type
                     || ($function_param->type_location !== $function_param->signature_type_location
                         && $function_param->type?->getId() !== $function_param->signature_type?->getId()))
-                && $function_param->signature_type_location
-                && $function_param->signature_type
+                && !$this->checkSignatureClasses($function_param, $type_suppressed_issues)
             ) {
-                // only the classes: the docblock type replaces the native one everywhere else
-                $signature_classes = array_filter(
-                    $function_param->signature_type->getAtomicTypes(),
-                    static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
-                );
-
-                if ($signature_classes && (new Union($signature_classes))->check(
-                    $this->source,
-                    $function_param->signature_type_location,
-                    $this->suppressed_issues + $type_suppressed_issues,
-                    [],
-                    false,
-                ) === false) {
-                    $check_stmts = false;
-                }
+                $check_stmts = false;
             }
 
             if ($function_param->by_ref) {

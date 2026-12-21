@@ -160,6 +160,18 @@ final class TypeIssueLocationTest extends TestCase
             ],
         ];
 
+        yield 'unknown native type contradicted by the docblock of the overridden method' => [
+            '<?php
+                /** @implements ArrayAccess<int, int> */
+                abstract class A implements ArrayAccess {
+                    public function offsetSet(mixed $offset, Missing $value): void {}
+                }',
+            [
+                '4 UndefinedClass: Missing',
+                '4 MethodSignatureMismatch: $value',
+            ],
+        ];
+
         yield 'type of a promoted parameter with issues its docblock suppresses' => [
             '<?php
                 final class A {
@@ -183,13 +195,18 @@ final class TypeIssueLocationTest extends TestCase
                          * @psalm-suppress UndefinedDocblockClass, UndefinedClass, MismatchingDocblockParamType, MismatchingDocblockPropertyType
                          */
                         private Missing $mismatch,
+                        /**
+                         * @var never
+                         * @psalm-suppress ParadoxicalCondition
+                         */
+                        private $never,
                         /** @var Missing */
                         private $reported,
                         /** @psalm-suppress InvalidParamDefault */
                         private int $default = "a",
                     ) {}
                 }',
-            ['23 UndefinedDocblockClass: Missing'],
+            ['28 UndefinedDocblockClass: Missing'],
         ];
 
         yield '@param of a promoted parameter' => [
