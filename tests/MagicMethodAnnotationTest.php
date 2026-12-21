@@ -2453,6 +2453,60 @@ final class MagicMethodAnnotationTest extends TestCase
                     /** @var I2 $i */
                     consumeString($i->foo());',
             ],
+            'magicStaticMethodInheritanceOnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @method static int make()
+                     * @method static string name()
+                     */
+                    interface I {
+                        public static function __callStatic(string $name, array $arguments): mixed;
+                    }
+
+                    /** @method static float name() */
+                    interface I2 extends I {}
+
+                    interface I3 extends I2 {}
+
+                    abstract class C implements I3 {}
+
+                    /**
+                     * @param class-string<I2> $i2
+                     * @param class-string<I3> $i3
+                     * @param class-string<C> $c
+                     */
+                    function make(string $i2, string $i3, string $c): array {
+                        return [$i2::make(), $i3::make(), $c::make(), $i3::name(), $c::name()];
+                    }
+
+                    /** @var class-string<I2> $class */
+                    $made = $class::make();
+                    /** @var class-string<I3> $child */
+                    $name = $child::name();',
+                'assertions' => [
+                    '$made===' => 'int',
+                    '$name===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodOfAnInterfaceWinsOverTheStaticMethodTagOfAParentInterface' => [
+                'code' => '<?php
+                    /** @method static string make() */
+                    interface Tagged {}
+
+                    interface Declaring {
+                        public static function make(): int;
+                    }
+
+                    interface Both extends Declaring, Tagged {}
+
+                    /** @var class-string<Both> $class */
+                    $made = $class::make();',
+                'assertions' => [
+                    '$made===' => 'int',
+                ],
+            ],
             'magicStaticMethodInheritance' => [
                 'code' => '<?php
                     /**
