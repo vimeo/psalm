@@ -576,6 +576,13 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
+Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
+
+```
+composer.json      {"require": {"php": "^8.1"}}
+build/psalm.xml    PHP 8.1
+```
+
 #### skipChecksOnUnresolvableIncludes
 ```xml
 <psalm
