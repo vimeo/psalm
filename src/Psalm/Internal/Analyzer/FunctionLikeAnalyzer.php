@@ -408,8 +408,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
+        $this->suppressed_issues = $this->getSource()->getSuppressedIssues() + $storage->suppressed_issues;
+        if ($this instanceof MethodAnalyzer && $context->self !== null) {
+            $this->suppressed_issues += $codebase->classlike_storage_provider->get($context->self)->suppressed_issues;
+        }
+
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue);
+            IssueBuffer::maybeAdd($docblock_issue, $this->getSuppressedIssues());
         }
 
         $this->checkOverloadsAgainstSignature($storage);
@@ -445,11 +450,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $cased_method_id,
             $overridden_method_ids,
         ] = $function_information;
-
-        $this->suppressed_issues = $this->getSource()->getSuppressedIssues() + $storage->suppressed_issues;
-        if ($appearing_class_storage) {
-            $this->suppressed_issues += $appearing_class_storage->suppressed_issues;
-        }
 
         if (($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
             && $storage->is_static
@@ -792,6 +792,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         'Incorrect param name $' . $param_name . ' in docblock for ' . $cased_method_id,
                         $param_location,
                     ),
+                    $this->getSuppressedIssues(),
                 );
             } elseif ($codebase->find_unused_code) {
                  IssueBuffer::maybeAdd(
@@ -800,6 +801,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                          . ' does not have a counterpart in signature parameter list',
                          $param_location,
                      ),
+                     $this->getSuppressedIssues(),
                  );
             }
         }
@@ -823,11 +825,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
                 // a method without parameters can't be passed named arguments
                 if ($overridden_storage->params && $overridden_storage->allowsNamedArguments()) {
-                    IssueBuffer::maybeAdd(new MethodSignatureMismatch(
-                        'Method ' . (string) $method_id . ' should accept named arguments'
-                            . ' as ' . (string) $overridden_method_id . ' does',
-                        $storage->location,
-                    ));
+                    IssueBuffer::maybeAdd(
+                        new MethodSignatureMismatch(
+                            'Method ' . (string) $method_id . ' should accept named arguments'
+                                . ' as ' . (string) $overridden_method_id . ' does',
+                            $storage->location,
+                        ),
+                        $this->getSuppressedIssues(),
+                    );
                 }
             }
         }
@@ -4642,7 +4647,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            MethodAnalyzer::checkMethodSignatureMustOmitReturnType($storage, $codeLocation);
+            MethodAnalyzer::checkMethodSignatureMustOmitReturnType(
+                $storage,
+                $codeLocation,
+                $this->getSuppressedIssues(),
+            );
             MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
             MethodAnalyzer::checkSoftDeprecatedMagicMethod(
                 $storage,
@@ -4656,6 +4665,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $storage,
                     $appearing_class_storage,
                     $codebase->analysis_php_version_id,
+                    $this->getSuppressedIssues(),
                 );
             }
 
