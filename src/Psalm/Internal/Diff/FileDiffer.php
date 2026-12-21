@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Diff;
 
-use Exception;
-
-use function array_reverse;
+use function array_pop;
 use function count;
 use function explode;
 use function min;
 use function strlen;
-use function substr;
+use function strspn;
 
 /**
  * Borrows from https://github.com/nikic/PHP-Parser/blob/master/lib/PhpParser/Internal/Differ.php
@@ -27,18 +25,23 @@ use function substr;
 final class FileDiffer
 {
     /**
+     * The time and memory of the diff grow with the square of the lines it removes and adds
+     */
+    private const MAX_EDITED_LINES = 500;
+
+    /**
      * @param list<string>    $a
      * @param list<string>    $b
-     * @return array{0:non-empty-list<array<int, int>>, 1: int, 2: int}
+     * @return array{0:non-empty-list<array<int, int>>, 1: int, 2: int}|null
      * @psalm-pure
      */
     private static function calculateTrace(
         array $a,
         array $b,
-    ): array {
+    ): ?array {
         $n = count($a);
         $m = count($b);
-        $max = $n + $m;
+        $max = min($n + $m, self::MAX_EDITED_LINES);
         /** @var array<int, int> $v */
         $v = [1 => 0];
         $trace = [];
@@ -53,7 +56,7 @@ final class FileDiffer
 
                 $y = $x - $k;
 
-                while ($x < $n && $y >= 0 && $y < $m && $a[$x] === $b[$y]) {
+                while ($x < $n && $y < $m && $a[$x] === $b[$y]) {
                     ++$x;
                     ++$y;
                 }
@@ -64,200 +67,66 @@ final class FileDiffer
                 }
             }
         }
-        throw new Exception('Should not happen');
+
+        return null;
     }
 
     /**
-     * @param list<array<int, int>> $trace
-     * @param list<string> $a
-     * @param list<string> $b
-     * @return list<DiffElem>
+     * The changed ranges, as [start in $a_code, end in $a_code, start in $b_code, end in $b_code, lines added so far],
+     * or null if more than MAX_EDITED_LINES lines were removed or added
+     *
+     * @return list<array{int, int, int, int, int}>|null
      * @psalm-pure
      */
-    private static function extractDiff(array $trace, int $x, int $y, array $a, array $b): array
-    {
-        $result = [];
-        for ($d = count($trace) - 1; $d >= 0; --$d) {
-            $v = $trace[$d];
-            $k = $x - $y;
-
-            if ($k === -$d || ($k !== $d && $v[$k - 1] < $v[$k + 1])) {
-                $prevK = $k + 1;
-            } else {
-                $prevK = $k - 1;
-            }
-
-            $prevX = $v[$prevK];
-            $prevY = $prevX - $prevK;
-
-            while ($x > $prevX && $y > $prevY) {
-                $result[] = new DiffElem(
-                    DiffElem::TYPE_KEEP,
-                    $a[$x - 1],
-                    $b[$y - 1],
-                );
-                --$x;
-                --$y;
-            }
-
-            if ($d === 0) {
-                break;
-            }
-
-            while ($x > $prevX) {
-                $result[] = new DiffElem(DiffElem::TYPE_REMOVE, $a[$x - 1], null);
-                --$x;
-            }
-
-            while ($y > $prevY) {
-                $result[] = new DiffElem(DiffElem::TYPE_ADD, null, $b[$y - 1]);
-                --$y;
-            }
-        }
-
-        return array_reverse($result);
-    }
-
-    /**
-     * @return array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}>
-     * @psalm-pure
-     */
-    public static function getDiff(string $a_code, string $b_code): array
+    public static function getDiff(string $a_code, string $b_code): ?array
     {
         $a = explode("\n", $a_code);
         $b = explode("\n", $b_code);
-        [$trace, $x, $y] = self::calculateTrace($a, $b);
+        $path = self::calculateTrace($a, $b);
 
-        $diff = self::coalesceReplacements(self::extractDiff($trace, $x, $y, $a, $b));
+        if ($path === null) {
+            return null;
+        }
+
+        [$trace, $x, $y] = $path;
 
         $a_offset = 0;
-
         $b_offset = 0;
-
-        $last_diff_type = null;
-
-        /** @var array{0:int, 1:int, 2:int, 3:int, 4:int, 5:string}|null */
-        $last_change = null;
-
-        $changes = [];
-        $i = 0;
         $line_diff = 0;
+        $last_type = null;
+        $changes = [];
 
-        foreach ($diff as $diff_elem) {
-            $diff_type = $diff_elem->type;
+        foreach (self::coalesceReplacements(AstDiffer::extractDiff($trace, $x, $y, $a, $b)) as $diff_elem) {
+            $type = $diff_elem->type;
+            /** @var string|null $diff_elem->old */
+            $old = $diff_elem->old === null ? '' : $diff_elem->old . "\n";
+            /** @var string|null $diff_elem->new */
+            $new = $diff_elem->new === null ? '' : $diff_elem->new . "\n";
 
-            if ($diff_type !== $last_diff_type) {
-                $last_change = null;
+            if ($type !== DiffElem::TYPE_KEEP) {
+                if ($type === DiffElem::TYPE_REMOVE) {
+                    --$line_diff;
+                } elseif ($type === DiffElem::TYPE_ADD) {
+                    ++$line_diff;
+                }
+
+                $same_length = strspn($old ^ $new, "\0");
+                $a_start = $a_offset + $same_length;
+                $b_start = $b_offset + $same_length;
+                $a_end = $a_offset + strlen($old);
+                $b_end = $b_offset + strlen($new);
+
+                if ($type === $last_type && $same_length === 0 && $changes !== []) {
+                    // the change goes on with this line
+                    [$a_start, , $b_start] = array_pop($changes);
+                }
+
+                $changes[] = [$a_start, $a_end, $b_start, $b_end, $line_diff];
             }
 
-            if ($diff_type === DiffElem::TYPE_REMOVE) {
-                /** @var string $diff_elem->old */
-                $diff_text = $diff_elem->old . "\n";
-
-                $text_length = strlen($diff_text);
-
-                --$line_diff;
-
-                if ($last_change === null) {
-                    ++$i;
-                    $last_change = [
-                        $a_offset,
-                        $a_offset + $text_length,
-                        $b_offset,
-                        $b_offset,
-                        $line_diff,
-                        '',
-                    ];
-                    $changes[$i - 1] = $last_change;
-                } else {
-                    $last_change[1] += $text_length;
-                    $last_change[4] = $line_diff;
-                    $changes[$i - 1] = $last_change;
-                }
-
-                $a_offset += $text_length;
-            } elseif ($diff_type === DiffElem::TYPE_ADD) {
-                /** @var string $diff_elem->new */
-                $diff_text = $diff_elem->new . "\n";
-
-                $text_length = strlen($diff_text);
-
-                ++$line_diff;
-
-                if ($last_change === null) {
-                    ++$i;
-                    $last_change = [
-                        $a_offset,
-                        $a_offset,
-                        $b_offset,
-                        $b_offset + $text_length,
-                        $line_diff,
-                        $diff_text,
-                    ];
-                    $changes[$i - 1] = $last_change;
-                } else {
-                    $last_change[3] += $text_length;
-                    $last_change[4] = $line_diff;
-                    $last_change[5] .= $diff_text;
-
-                    $changes[$i - 1] = $last_change;
-                }
-
-                $b_offset += $text_length;
-            } elseif ($diff_type === DiffElem::TYPE_REPLACE) {
-                /** @var string $diff_elem->old */
-                $old_diff_text = $diff_elem->old . "\n";
-
-                /** @var string $diff_elem->new */
-                $new_diff_text = $diff_elem->new . "\n";
-
-                $old_text_length = strlen($old_diff_text);
-                $new_text_length = strlen($new_diff_text);
-
-                $max_same_count = min($old_text_length, $new_text_length);
-
-                for ($j = 0; $j < $max_same_count; ++$j) {
-                    if ($old_diff_text[$j] !== $new_diff_text[$j]) {
-                        break;
-                    }
-
-                    ++$a_offset;
-                    ++$b_offset;
-                    --$old_text_length;
-                    --$new_text_length;
-                }
-
-                $new_diff_text = substr($new_diff_text, $j);
-
-                if ($last_change === null || $j) {
-                    ++$i;
-                    $last_change = [
-                        $a_offset,
-                        $a_offset + $old_text_length,
-                        $b_offset,
-                        $b_offset + $new_text_length,
-                        $line_diff,
-                        $new_diff_text,
-                    ];
-                    $changes[$i - 1] = $last_change;
-                } else {
-                    $last_change[1] += $old_text_length;
-                    $last_change[3] += $new_text_length;
-                    $last_change[5] .= $new_diff_text;
-                    $changes[$i - 1] = $last_change;
-                }
-
-                $a_offset += $old_text_length;
-                $b_offset += $new_text_length;
-            } else {
-                /** @psalm-suppress MixedArgument */
-                $same_text_length = strlen($diff_elem->new) + 1;
-
-                $a_offset += $same_text_length;
-                $b_offset += $same_text_length;
-            }
-
-            $last_diff_type = $diff_elem->type;
+            $a_offset += strlen($old);
+            $b_offset += strlen($new);
+            $last_type = $type;
         }
 
         return $changes;

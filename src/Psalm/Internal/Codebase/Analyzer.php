@@ -1243,7 +1243,8 @@ final class Analyzer
     }
 
     /**
-     * The file and line offsets by which an entry starting at $from moves, or null if its code was deleted
+     * The file and line offsets by which an entry of a changed file starting at $from moves, or null if its code was
+     * deleted or changed
      *
      * @param array<int, array{int, int}> $deletion_ranges
      * @param array<int, array{int, int, int, int}> $diff_map
@@ -1264,7 +1265,7 @@ final class Analyzer
             }
         }
 
-        return [0, 0];
+        return null;
     }
 
     /**
