@@ -14015,6 +14015,23 @@ final class TaintTest extends TestCase
                         $shower->show((string) $_GET["x"], "safe");
                     }',
             ],
+            'dontTaintTheParameterOfAnImplementationAtThePositionOfANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $title;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show(html: (string) $_GET["x"], title: "safe");
+                    }',
+            ],
             'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
                 'code' => '<?php // --taint-analysis
                     trait Handles {
@@ -36533,6 +36550,24 @@ final class TaintTest extends TestCase
 
                     function show(Shower $shower): void {
                         $shower->show((string) $_GET["x"], "safe");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnImplementationOfTheNameOfTheArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $html;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show(html: (string) $_GET["x"], title: "safe");
                     }',
                 'error_message' => 'TaintedHtml',
             ],
