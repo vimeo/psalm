@@ -13996,6 +13996,70 @@ final class TaintTest extends TestCase
                         $mapper->find($id);
                     }',
             ],
+            'dontTaintAnInheritedMethodThroughAnInterfaceTheSubclassOverridingItImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $in): void;
+                    }
+
+                    class Base {
+                        public function show(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    final class SafeShower extends Base implements Shower {
+                        #[Override]
+                        public function show(string $in): void {}
+                    }
+
+                    final class OtherBase extends Base {}
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"]);
+                    }
+
+                    (new OtherBase())->show("safe");',
+            ],
+            'dontTaintAnotherParameterOfAnInheritedMethodNamedAsTheOneOfTheInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class Base {
+                        public static int $calls = 0;
+
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            self::$calls++;
+                            echo $html;
+                        }
+                    }
+
+                    final class SwappedShower extends Base implements Shower {}
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"], "safe");
+                    }',
+            ],
+            'dontTaintTheParameterOfAnImplementationAtThePositionOfANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $title;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show(html: (string) $_GET["x"], title: "safe");
+                    }',
+            ],
             'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
                 'code' => '<?php // --taint-analysis
                     trait Handles {
@@ -17082,6 +17146,29 @@ final class TaintTest extends TestCase
                         $wrapper->wrap($safe);
                         echo $safe;
                     }',
+            ],
+            'byRefParamOutOfAnInheritedPureMethodIsNotFilledByCallsThroughTheInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Loader {
+                        public function load(string $in, string &$out): void;
+                    }
+
+                    class Base {
+                        final public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    final class BaseLoader extends Base implements Loader {}
+
+                    function load(Loader $loader): void {
+                        $out = "";
+                        $loader->load((string) $_GET["x"], $out);
+                    }
+
+                    $out = "";
+                    (new BaseLoader())->load("safe", $out);
+                    echo $out;',
             ],
             'getoptOptionCastToInt' => [
                 'code' => '<?php
@@ -36054,6 +36141,163 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintByRefParamOfAnInheritedMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Loader {
+                        public function load(string $in, string &$out): void;
+                    }
+
+                    class Base {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    final class BaseLoader extends Base implements Loader {}
+
+                    function show(Loader $loader): void {
+                        $out = "";
+                        $loader->load((string) $_GET["x"], $out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnInheritedMethodThroughAnInterfaceExtendedByTheOneTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Reader {
+                        public function read(string &$out): void;
+                    }
+
+                    interface FileReader extends Reader {}
+
+                    abstract class Base {
+                        public function read(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    final class BaseReader extends Base implements FileReader {}
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader->read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnInheritedFinalMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Loader {
+                        public function load(string $in, string &$out): void;
+                    }
+
+                    class Base {
+                        final public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    final class BaseLoader extends Base implements Loader {}
+
+                    function show(Loader $loader): void {
+                        $out = "";
+                        $loader->load((string) $_GET["x"], $out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnInheritedTraitMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Reader {
+                        public function read(string &$out): void;
+                    }
+
+                    trait Reads {
+                        public function read(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    class Base {
+                        use Reads;
+                    }
+
+                    final class BaseReader extends Base implements Reader {}
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader->read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnAliasedTraitMethodThroughAnInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Reader {
+                        public function read(string &$out): void;
+                    }
+
+                    trait Fetches {
+                        public function fetch(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    final class FetchReader implements Reader {
+                        use Fetches { fetch as read; }
+                    }
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader->read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnAliasedTraitMethodThroughAnAbstractParent' => [
+                'code' => '<?php // --taint-analysis
+                    abstract class Reader {
+                        abstract public function read(string &$out): void;
+                    }
+
+                    trait Fetches {
+                        public function fetch(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    final class FetchReader extends Reader {
+                        use Fetches { fetch as read; }
+                    }
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader->read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintByRefParamOfAnInheritedStaticMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Reader {
+                        public static function read(string &$out): void;
+                    }
+
+                    class Base {
+                        public static function read(string &$out): void {
+                            $out = (string) $_GET["x"];
+                        }
+                    }
+
+                    final class BaseReader extends Base implements Reader {}
+
+                    function show(Reader $reader): void {
+                        $out = "";
+                        $reader::read($out);
+                        echo $out;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintValuePassedByRefToAnAbstractMethod' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Normalizer {
@@ -36171,6 +36415,187 @@ final class TaintTest extends TestCase
                     function show(Reader $reader): void {
                         $reader->read();
                         echo $reader->fetch();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnInheritedMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Loader {
+                        public function load(string $in): string;
+                    }
+
+                    class Base {
+                        public int $calls = 0;
+
+                        public function load(string $in): string {
+                            $this->calls++;
+                            return $in;
+                        }
+                    }
+
+                    final class BaseLoader extends Base implements Loader {}
+
+                    function show(Loader $loader): void {
+                        echo $loader->load((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheSinkOfAnInheritedMethodThroughAnInterfaceExtendedByTheOneTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $in): void;
+                    }
+
+                    interface HtmlShower extends Shower {}
+
+                    abstract class Base {
+                        public function show(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    final class BaseShower extends Base implements HtmlShower {}
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnInheritedTraitMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $in): void;
+                    }
+
+                    trait Shows {
+                        public function show(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    class Base {
+                        use Shows;
+                    }
+
+                    final class BaseShower extends Base implements Shower {}
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnAliasedTraitMethodThroughAnInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $in): void;
+                    }
+
+                    trait Prints {
+                        public function print(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    final class PrintShower implements Shower {
+                        use Prints { print as show; }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnInheritedStaticMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public static function show(string $in): void;
+                    }
+
+                    class Base {
+                        public static function show(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    final class BaseShower extends Base implements Shower {}
+
+                    function show(Shower $shower): void {
+                        $shower::show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnInheritedVariadicMethodThroughAnInterfaceOnlyTheSubclassImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string ...$in): void;
+                    }
+
+                    class Base {
+                        public function show(string ...$in): void {
+                            echo implode("", $in);
+                        }
+                    }
+
+                    final class BaseShower extends Base implements Shower {}
+
+                    function show(Shower $shower): void {
+                        $shower->show("safe", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnInheritedMethodThroughAParentAnIntermediateClassOverrides' => [
+                'code' => '<?php // --taint-analysis
+                    class Base {
+                        public function show(string $in): void {}
+                    }
+
+                    class HtmlBase extends Base {
+                        #[Override]
+                        public function show(string $in): void {
+                            echo $in;
+                        }
+                    }
+
+                    final class Page extends HtmlBase {}
+
+                    function show(Base $base): void {
+                        $base->show((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnImplementationAtThePositionOfTheArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $title;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show((string) $_GET["x"], "safe");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnImplementationOfTheNameOfTheArgument' => [
+                'code' => '<?php // --taint-analysis
+                    interface Shower {
+                        public function show(string $html, string $title): void;
+                    }
+
+                    class SwappedShower implements Shower {
+                        /** @psalm-suppress ParamNameMismatch */
+                        public function show(string $title, string $html): void {
+                            echo $html;
+                        }
+                    }
+
+                    function show(Shower $shower): void {
+                        $shower->show(html: (string) $_GET["x"], title: "safe");
                     }',
                 'error_message' => 'TaintedHtml',
             ],

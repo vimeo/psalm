@@ -2040,13 +2040,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $overridden_method_ids = array_map(strval(...), $overridden_method_ids);
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        // specialized like the by-reference parameter out nodes of its calls (see
-        // ArgumentsAnalyzer::getByRefParamOutNodes())
-        $specialization_location = $storage->specialize_call
-            || TaintFlowGraph::getSpeculativelySpecializedCallee($codebase, $storage) !== null
-                ? $storage->location
-                : null;
-
         // the classes a method overridden is called through (see getCasedBodyMethodId())
         foreach ($class_storage->parent_classes + $class_storage->class_implements as $ancestor) {
             $ancestor_method_id = new MethodIdentifier($ancestor, strtolower((string) $storage->cased_name));
@@ -2058,33 +2051,119 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            $overridden_storage = $codebase->methods->getStorage($declaring_method_id);
-            $overridden_cased_method_id = self::getCasedBodyMethodId($codebase, $ancestor_method_id);
+            self::linkByRefParamsOut(
+                $codebase,
+                $codebase->taint_flow_graph,
+                $storage,
+                $cased_method_id,
+                $codebase->methods->getStorage($declaring_method_id),
+                self::getCasedBodyMethodId($codebase, $ancestor_method_id),
+            );
+        }
+    }
 
-            foreach ($storage->params as $offset => $param) {
-                if (!$param->by_ref
-                    || !isset($overridden_storage->params[$offset])
-                    || !$overridden_storage->params[$offset]->by_ref
+    /**
+     * As taintOverriddenByRefParamsOut(), for what the analysis of the body of a method doesn't know it implements or
+     * overrides: the methods of the interfaces of a class inheriting it, and those of the alias a class using its trait
+     * gives it.
+     */
+    public static function taintByRefParamsOutOfInheritedMethods(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): void {
+        if (!$codebase->taint_flow_graph) {
+            return;
+        }
+
+        $overridden_methods = [];
+
+        foreach ($class_storage->class_implements as $interface) {
+            $interface_storage = $codebase->classlikes->getStorageFor($interface);
+            $overridden_methods[$interface] = array_keys($interface_storage->methods ?? []);
+        }
+
+        if ($class_storage->trait_alias_map !== []) {
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $overridden_methods[$parent_class] = array_keys($class_storage->trait_alias_map);
+            }
+        }
+
+        foreach ($overridden_methods as $ancestor => $method_names) {
+            foreach ($method_names as $method_name) {
+                $ancestor_method_id = new MethodIdentifier($ancestor, $method_name);
+                $overridden_method_id = $codebase->methods->getDeclaringMethodId($ancestor_method_id);
+
+                if ($overridden_method_id === null
+                    // the analysis of a method the class declares links it
+                    || isset($class_storage->methods[$method_name])
+                    || !isset($class_storage->overridden_method_ids[$method_name][$overridden_method_id->fq_class_name])
                 ) {
                     continue;
                 }
 
-                $out_node = DataFlowNode::getForMethodArgumentOut(
-                    $cased_method_id,
-                    $offset,
-                    $storage,
-                    $specialization_location,
-                );
-                $overridden_out_node = DataFlowNode::getForMethodArgumentOut(
-                    $overridden_cased_method_id,
-                    $offset,
-                    $overridden_storage,
-                );
+                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+                $method_id = new MethodIdentifier($class_storage->name, $method_name);
+                $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-                $codebase->taint_flow_graph->addNode($out_node);
-                $codebase->taint_flow_graph->addNode($overridden_out_node);
-                $codebase->taint_flow_graph->addPath($out_node, $overridden_out_node, 'param-out');
+                if ($declaring_method_id === null
+                    || !array_any(
+                        $overridden_storage->params,
+                        static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                    )
+                ) {
+                    continue;
+                }
+
+                self::linkByRefParamsOut(
+                    $codebase,
+                    $codebase->taint_flow_graph,
+                    $codebase->methods->getStorage($declaring_method_id),
+                    self::getCasedBodyMethodId($codebase, $method_id),
+                    $overridden_storage,
+                    self::getCasedBodyMethodId($codebase, $ancestor_method_id),
+                );
             }
+        }
+    }
+
+    private static function linkByRefParamsOut(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        FunctionLikeStorage $overridden_storage,
+        string $overridden_cased_method_id,
+    ): void {
+        // specialized like the by-reference parameter out nodes of its calls (see
+        // ArgumentsAnalyzer::getByRefParamOutNodes())
+        $specialization_location = $storage->specialize_call
+            || TaintFlowGraph::getSpeculativelySpecializedCallee($codebase, $storage) !== null
+                ? $storage->location
+                : null;
+
+        foreach ($storage->params as $offset => $param) {
+            if (!$param->by_ref
+                || !isset($overridden_storage->params[$offset])
+                || !$overridden_storage->params[$offset]->by_ref
+            ) {
+                continue;
+            }
+
+            $out_node = DataFlowNode::getForMethodArgumentOut(
+                $cased_method_id,
+                $offset,
+                $storage,
+                $specialization_location,
+            );
+            $overridden_out_node = DataFlowNode::getForMethodArgumentOut(
+                $overridden_cased_method_id,
+                $offset,
+                $overridden_storage,
+            );
+
+            $graph->addNode($out_node);
+            $graph->addNode($overridden_out_node);
+            $graph->addPath($out_node, $overridden_out_node, 'param-out');
         }
     }
 
