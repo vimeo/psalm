@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer;
 
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
-use function get_object_vars;
 use function str_pad;
 
 use const STR_PAD_LEFT;
@@ -94,7 +93,8 @@ final class IssueData
      */
     public function toReportArray(): array
     {
-        $fields = get_object_vars($this);
+        // get_object_vars() would leave a copy of the properties in memory for each issue
+        $fields = (array) $this;
         unset(
             $fields['dupe_key'],
             $fields['group_key'],
