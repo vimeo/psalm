@@ -38,7 +38,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
-use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
@@ -55,7 +54,6 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
 use Psalm\Storage\Assertion;
@@ -148,6 +146,7 @@ abstract class CallAnalyzer
      */
     public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 
+    /** @param FunctionLikeAnalyzer<*> $source */
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
         string $method_name,
@@ -330,6 +329,14 @@ abstract class CallAnalyzer
 
                 $context->calling_method_id = $old_calling_method_id;
 
+                // the properties the method initialized are assigned by the call (a finally block hands them to the
+                // returns of the constructor it runs for)
+                foreach ($context->vars_in_scope as $var => $type) {
+                    if (str_starts_with($var, '$this->') && $type->initialized && !isset($local_vars_in_scope[$var])) {
+                        $context->assigned_var_ids[$var] ??= 0;
+                    }
+                }
+
                 foreach ($local_vars_in_scope as $var => $type) {
                     $context->vars_in_scope[$var] = $type;
                 }
@@ -423,17 +430,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
-
-            if ($arg->name !== null) {
-                foreach ($function_storage->params as $named_param) {
-                    if ($named_param->name === $arg->name->name) {
-                        $param = $named_param;
-                        break;
-                    }
-                }
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($function_storage->params, $arg, $offset);
             $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
 
             if ($mutations === null) {
@@ -451,6 +448,57 @@ abstract class CallAnalyzer
             }
 
             self::forgetWrittenProperties($statements_analyzer, $context, $arg_var_id, $mutations);
+        }
+    }
+
+    /**
+     * The items of an array that are references share their value with the variable they were bound to, so the callee
+     * that gets the array may write that variable
+     */
+    public static function forgetVarsBoundByReferenceInto(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $arg,
+    ): void {
+        if ($context->references_in_scope === [] && $context->references_possibly_bound_to === []) {
+            return;
+        }
+
+        $arg_id = ExpressionIdentifier::getExtendedVarId($arg, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($arg_id === null) {
+            return;
+        }
+
+        $item_prefix = $arg_id . '[';
+        $bound_ids = [];
+
+        foreach ($context->references_in_scope as $item_id => $referenced_id) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids[$referenced_id] = true;
+            }
+
+            // the variable was bound to the item: `$e = &$context['k']`
+            if (str_starts_with($referenced_id, $item_prefix)) {
+                $bound_ids[$item_id] = true;
+            }
+        }
+
+        foreach ($context->references_possibly_bound_to as $item_id => $referenced_ids) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids += $referenced_ids;
+            }
+        }
+
+        foreach ($bound_ids as $bound_id => $_) {
+            if (!isset($context->vars_in_scope[$bound_id])) {
+                continue;
+            }
+
+            $bound_type = $context->vars_in_scope[$bound_id];
+
+            $context->removeDescendents($bound_id, $bound_type, null, $statements_analyzer);
+            $context->vars_in_scope[$bound_id] = $bound_type->isArray() ? Type::getArray() : Type::getMixed();
         }
     }
 
@@ -485,21 +533,28 @@ abstract class CallAnalyzer
     }
 
     /**
-     * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
-     * the variables they captured
+     * Forgets what is known of the properties that calling what $callable may be writes: those of the objects held by
+     * the variables a closure captured, and of the object of a method (`[$object, 'method']`, `$object->method(...)`)
      */
-    public static function forgetCapturedPropertiesWrittenByClosure(
+    public static function forgetPropertiesWrittenByCallable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $callable,
     ): void {
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if ($closure instanceof TKeyedArray
+                || ($closure instanceof TClosure && !str_ends_with($closure->callable_id ?? '', ':-:closure'))
+            ) {
+                self::forgetPropertiesWrittenByCallableMethod($statements_analyzer, $context, $callable, $closure);
+                continue;
+            }
+
             if (!$closure instanceof TClosure || $closure->callable_id === null) {
                 continue;
             }
 
             // a closure declared in another file captured none of the variables of this one
-            $storage = $statements_analyzer->getCodebase()->file_storage_provider
+            $storage = $statements_analyzer->codebase->file_storage_provider
                 ->get($statements_analyzer->getFilePath())
                 ->functions[$closure->callable_id] ?? null;
 
@@ -509,8 +564,11 @@ abstract class CallAnalyzer
 
             if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
                 foreach ($storage->captured_vars as $var_name => $_) {
-                    // the closure may unset a property of the object, itself or through what it passes it to
-                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    // the closure may unset a property of the object, itself or through what it passes it to: any
+                    // closure can reach `$this`, which says nothing of what it does to it
+                    if ($var_name !== 'this') {
+                        $context->forgetFoundProperty('$' . $var_name . '->{}');
+                    }
                 }
             }
 
@@ -521,9 +579,74 @@ abstract class CallAnalyzer
             );
 
             foreach ($written as $var_name => $mutations) {
+                // a property the constructor initialised stays initialised
+                if ($var_name === 'this' && $context->collect_initializations) {
+                    continue;
+                }
+
                 self::forgetWrittenProperties($statements_analyzer, $context, '$' . $var_name, $mutations);
             }
         }
+    }
+
+    /**
+     * The object of the method is the one $callable names. Of a callable held by a variable, only its class is known:
+     * it may be `$this`.
+     */
+    private static function forgetPropertiesWrittenByCallableMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+        TKeyedArray|TClosure $callable_type,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $callable_id = $callable_type instanceof TKeyedArray
+            ? (string) CallableTypeComparator::getCallableMethodIdFromTKeyedArray($callable_type, $codebase)
+            : $callable_type->callable_id ?? '';
+
+        $storage = str_contains($callable_id, '::')
+            ? ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $callable_id)
+            : null;
+
+        if (!$storage instanceof MethodStorage) {
+            return;
+        }
+
+        if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
+            $object = $callable->var;
+        } elseif ($callable instanceof PhpParser\Node\Expr\Array_) {
+            $object = $callable->items[0]->value ?? null;
+        } else {
+            $object = null;
+        }
+
+        if ($object !== null) {
+            $object_id = ExpressionIdentifier::getExtendedVarId(
+                $object,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        } else {
+            $class_name = MethodIdentifier::wrap($callable_id)->fq_class_name;
+            $object_id = isset($context->vars_in_scope['$this'])
+                && $context->self !== null
+                && (strtolower($context->self) === strtolower($class_name)
+                    || $codebase->classExtendsOrImplements($context->self, $class_name))
+                    ? '$this'
+                    : null;
+        }
+
+        // a property the constructor initialised stays initialised
+        if ($object_id === null || ($object_id === '$this' && $context->collect_initializations)) {
+            return;
+        }
+
+        self::forgetWrittenProperties(
+            $statements_analyzer,
+            $context,
+            $object_id,
+            ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
+        );
     }
 
     /**
@@ -558,7 +681,7 @@ abstract class CallAnalyzer
                         if ($atomic instanceof TObjectWithProperties) {
                             foreach ($atomic->properties as $held_name => $_) {
                                 $held_type = self::replacePropertyInCreationShape(
-                                    $statements_analyzer->getCodebase(),
+                                    $statements_analyzer->codebase,
                                     $held_type,
                                     (string) $held_name,
                                 );
@@ -572,7 +695,7 @@ abstract class CallAnalyzer
 
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $context->vars_in_scope[$var_id],
                     explode('->', $name, 2)[0],
                 );
@@ -640,7 +763,7 @@ abstract class CallAnalyzer
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$method_id) {
             return ArgumentsAnalyzer::analyze(
@@ -667,7 +790,7 @@ abstract class CallAnalyzer
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
 
-        $fq_class_name = strtolower($codebase->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $codebase->classlikes->getUnAliasedNameLc($fq_class_name);
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -721,7 +844,7 @@ abstract class CallAnalyzer
                 $context->mergeFunctionExceptions(
                     $method_storage,
                     $code_location,
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
             }
         }
@@ -788,7 +911,109 @@ abstract class CallAnalyzer
             );
         }
 
+        if ($method_storage !== null) {
+            self::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $code_location,
+                $template_result,
+                $codebase,
+            );
+        }
+
         return true;
+    }
+
+    /**
+     * A call throws what it binds the templates its callee declares as thrown to (`@throws E`), not their bound
+     */
+    public static function bindThrownTemplates(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        CodeLocation $code_location,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): void {
+        $hash = $code_location->getHash();
+
+        $throw_templates = $storage->throw_templates;
+
+        foreach ($storage->inherited_throw_templates as $bound_class => $templates) {
+            $throw_templates[$bound_class] = [...($throw_templates[$bound_class] ?? []), ...$templates];
+        }
+
+        foreach ($throw_templates as $bound_class => $templates) {
+            if (!isset($context->possibly_thrown_exceptions[$bound_class][$hash])) {
+                continue;
+            }
+
+            $thrown_classes = [];
+
+            foreach ($templates as [$template_name, $defining_entity]) {
+                $lower_bounds = $template_result->lower_bounds[$template_name][$defining_entity] ?? null;
+                $template_classes = $lower_bounds !== null
+                    ? self::getThrownClasses(
+                        TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
+                    )
+                    : null;
+
+                if ($template_classes === null) {
+                    continue 2;
+                }
+
+                $thrown_classes = [...$thrown_classes, ...$template_classes];
+            }
+
+            unset($context->possibly_thrown_exceptions[$bound_class][$hash]);
+
+            if ($context->possibly_thrown_exceptions[$bound_class] === []) {
+                unset($context->possibly_thrown_exceptions[$bound_class]);
+            }
+
+            foreach ($thrown_classes as [$thrown_class, $thrown_templates]) {
+                $context->possibly_thrown_exceptions[$thrown_class][$hash] = $code_location;
+
+                foreach ($thrown_templates as [$template_name, $defining_entity]) {
+                    $statements_analyzer->markThrownAsTemplate($hash, $thrown_class, $template_name, $defining_entity);
+                }
+            }
+        }
+    }
+
+    /**
+     * The classes of the exceptions of the given type, those of the bound of a template included, each with the
+     * templates met on the way to it; null when it isn't only objects of classes
+     *
+     * @param list<array{string, string}> $templates the templates the type is the bound of
+     * @return list<array{string, list<array{string, string}>}>|null
+     * @psalm-pure
+     */
+    private static function getThrownClasses(Union $type, array $templates = []): ?array
+    {
+        $classes = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $bound = self::getThrownClasses(
+                    $atomic->as,
+                    [...$templates, [$atomic->param_name, $atomic->defining_class]],
+                );
+
+                if ($bound === null) {
+                    return null;
+                }
+
+                $classes = [...$classes, ...$bound];
+            } elseif ($atomic instanceof TNamedObject) {
+                $classes[] = [$atomic->value, $templates];
+            } else {
+                return null;
+            }
+        }
+
+        return $classes;
     }
 
     /**
@@ -834,17 +1059,10 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $param_offsets[$argument_offset] = $argument_offset;
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_params, $arg, $argument_offset);
 
-            if ($arg->name !== null) {
-                unset($param_offsets[$argument_offset]);
-
-                foreach ($method_params as $offset => $method_param) {
-                    if ($method_param->name === $arg->name->name) {
-                        $param_offsets[$argument_offset] = $offset;
-                        break;
-                    }
-                }
+            if ($param_offset !== null) {
+                $param_offsets[$argument_offset] = $param_offset;
             }
         }
 
@@ -853,11 +1071,10 @@ abstract class CallAnalyzer
 
         foreach ($param_offsets as $argument_offset => $i) {
             $arg = $args[$argument_offset];
-            $param = $method_params[$i] ?? null;
+            $param = $method_params[$i];
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if ($argument_counts[$i] > 1
-                || $param === null
                 || $param->type === null
                 || $param->by_ref
                 || $param->is_variadic
@@ -873,19 +1090,8 @@ abstract class CallAnalyzer
             $declared_types = [$param->type];
 
             foreach ($declared_params as [$other_class_storage, $other_params]) {
-                $other_param = $other_params[$i] ?? null;
-
                 // the other declaration may name its parameters in another order
-                if ($arg->name !== null) {
-                    $other_param = null;
-
-                    foreach ($other_params as $candidate_param) {
-                        if ($candidate_param->name === $arg->name->name) {
-                            $other_param = $candidate_param;
-                            break;
-                        }
-                    }
-                }
+                $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
                     || $other_param->by_ref
@@ -927,8 +1133,7 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
-        // only existing offsets were replaced
-        return array_values($method_params);
+        return $method_params;
     }
 
     /**
@@ -954,58 +1159,57 @@ abstract class CallAnalyzer
                 && $declaring_class_storage !== $calling_class_storage
                 && $calling_class_storage->template_extended_params
             ) {
-                foreach ($calling_class_storage->template_extended_params as $class_name => $type_map) {
-                    foreach ($type_map as $template_name => $type) {
-                        if ($class_name === $declaring_class_storage->name) {
-                            $output_type = null;
+                $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
+                    ?? [];
 
-                            foreach ($type->getAtomicTypes() as $atomic_type) {
-                                if ($atomic_type instanceof TTemplateParam) {
-                                    $output_type_candidate = self::getGenericParamForOffset(
-                                        $atomic_type->defining_class,
-                                        $atomic_type->param_name,
-                                        $calling_class_storage->template_extended_params,
-                                        $class_template_params + $template_types,
-                                    );
-                                } else {
-                                    // the templates of the calling class in it are what the receiver bound them to, or
-                                    // else what they stand for
-                                    $output_type_candidate = new Union([$atomic_type]);
-                                    $receiver_result = new TemplateResult([], []);
+                foreach ($extended_params as $template_name => $type) {
+                    $output_type = null;
 
-                                    foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
-                                        $receiver_result->lower_bounds[$template_type->param_name]
-                                            [$template_type->defining_class] = [new TemplateBound(
-                                                self::getGenericParamForOffset(
-                                                    $template_type->defining_class,
-                                                    $template_type->param_name,
-                                                    $calling_class_storage->template_extended_params,
-                                                    $class_template_params + $template_types
-                                                        + [$template_type->param_name => [
-                                                            $template_type->defining_class => $template_type->as,
-                                                        ]],
-                                                ),
-                                            )];
-                                    }
+                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                        if ($atomic_type instanceof TTemplateParam) {
+                            $output_type_candidate = self::getGenericParamForOffset(
+                                $atomic_type->defining_class,
+                                $atomic_type->param_name,
+                                $calling_class_storage->template_extended_params,
+                                $class_template_params + $template_types,
+                            );
+                        } else {
+                            // the templates of the calling class in it are what the receiver bound them to, or
+                            // else what they stand for
+                            $output_type_candidate = new Union([$atomic_type]);
+                            $receiver_result = new TemplateResult([], []);
 
-                                    if ($receiver_result->lower_bounds !== []) {
-                                        $output_type_candidate = TemplateInferredTypeReplacer::replace(
-                                            $output_type_candidate,
-                                            $receiver_result,
-                                            $codebase,
-                                        );
-                                    }
-                                }
-
-                                $output_type = Type::combineUnionTypes(
-                                    $output_type_candidate,
-                                    $output_type,
-                                );
+                            foreach ($output_type_candidate->getTemplateTypes() as $template_type) {
+                                $receiver_result->lower_bounds[$template_type->param_name]
+                                    [$template_type->defining_class] = [new TemplateBound(
+                                        self::getGenericParamForOffset(
+                                            $template_type->defining_class,
+                                            $template_type->param_name,
+                                            $calling_class_storage->template_extended_params,
+                                            $class_template_params + $template_types
+                                                + [$template_type->param_name => [
+                                                    $template_type->defining_class => $template_type->as,
+                                                ]],
+                                        ),
+                                    )];
                             }
 
-                            $template_types[$template_name][$declaring_class_storage->name] = $output_type;
+                            if ($receiver_result->lower_bounds !== []) {
+                                $output_type_candidate = TemplateInferredTypeReplacer::replace(
+                                    $output_type_candidate,
+                                    $receiver_result,
+                                    $codebase,
+                                );
+                            }
                         }
+
+                        $output_type = Type::combineUnionTypes(
+                            $output_type_candidate,
+                            $output_type,
+                        );
                     }
+
+                    $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
             } elseif ($declaring_class_storage->template_types) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
@@ -1125,7 +1329,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_) {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 
@@ -1182,7 +1389,7 @@ abstract class CallAnalyzer
             $function_id = $callable->name->toString();
 
             if (!$callable->name instanceof Name\FullyQualified) {
-                $functions = $statements_analyzer->getCodebase()->functions;
+                $functions = $statements_analyzer->codebase->functions;
                 $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
                     $function_id,
                     $statements_analyzer,
@@ -1310,7 +1517,7 @@ abstract class CallAnalyzer
         $cased_function_id = $function_id;
         $function_id = strtolower($function_id);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->functions->functionExists($statements_analyzer, $function_id)) {
             /** @var non-empty-lowercase-string */
@@ -1345,9 +1552,9 @@ abstract class CallAnalyzer
         // unaffected), but a native function introduced in a later PHP version is undefined when
         // analysing an older version without a polyfill. The issue is reported without treating
         // the call as unknown, so its stubbed signature is still used for the rest of analysis.
-        try {
-            $function_storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
-        } catch (UnexpectedValueException) {
+        $function_storage = $codebase->functions->findStorage($statements_analyzer, $function_id);
+
+        if ($function_storage === null) {
             return true;
         }
 
@@ -1429,10 +1636,10 @@ abstract class CallAnalyzer
 
             $has_named_arg = true;
 
-            foreach ($storage->params as $param_offset => $param) {
-                if ($param->name === $arg->name->name) {
-                    $arg_offsets[$param_offset] ??= $arg_offset;
-                }
+            $param_offset = $storage->getParamOffset($arg->name->name);
+
+            if ($param_offset !== null) {
+                $arg_offsets[$param_offset] ??= $arg_offset;
             }
         }
 
@@ -1685,8 +1892,7 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            $union = new Union([$atomic_type]);
-            (new TraitSelfResolver($self_class))->traverse($union);
+            $union = (new Union([$atomic_type]))->replaceClassLike('self', $self_class);
 
             foreach ($union->getAtomicTypes() as $resolved_atomic_type) {
                 $rules[] = $rule->setAtomicType($resolved_atomic_type);
@@ -1789,14 +1995,12 @@ abstract class CallAnalyzer
         Context $context,
         ?Union $return_type_candidate,
     ): ?Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $event_dispatcher = $codebase->config->eventDispatcher;
 
         if (!$event_dispatcher->hasAfterMethodCallAnalysisHandlers()) {
             return $return_type_candidate;
         }
-
-        $file_manipulations = [];
 
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -1813,17 +2017,13 @@ abstract class CallAnalyzer
                 $context,
                 $statements_analyzer,
                 $codebase,
-                $file_manipulations,
+                [],
                 $return_type_candidate,
             );
 
             $event_dispatcher->dispatchAfterMethodCallAnalysis($event);
-            $file_manipulations = $event->getFileReplacements();
+            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
             $return_type_candidate = $event->getReturnTypeCandidate();
-        }
-
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
         }
 
         return $return_type_candidate;
@@ -1858,7 +2058,7 @@ abstract class CallAnalyzer
         TNamedObject|TTemplateParam|null $static_type,
         string|TNamedObject|TTemplateParam|null $context_static_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
@@ -2217,7 +2417,7 @@ abstract class CallAnalyzer
         Context $context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ([true, false] as $if_true) {
             $assertions = $if_true ? $if_true_assertions : $if_false_assertions;
@@ -2272,7 +2472,7 @@ abstract class CallAnalyzer
     ): void {
         if ($asserted_type === null
             || UnionTypeComparator::canExpressionTypesBeIdentical(
-                $statements_analyzer->getCodebase(),
+                $statements_analyzer->codebase,
                 $assertion_type,
                 $asserted_type,
             )
@@ -2283,7 +2483,7 @@ abstract class CallAnalyzer
         IssueBuffer::maybeAdd(
             new TypeDoesNotContainType(
                 $asserted_type->getId() . ' is not contained by ' . $assertion_type->getId(),
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
                 $asserted_type->getId() . ' ' . $assertion_type->getId(),
             ),
             $statements_analyzer->getSuppressedIssues(),
@@ -2449,8 +2649,7 @@ abstract class CallAnalyzer
                                         $atomic_type,
                                         AssertionFinder::getComparand(
                                             $atomic_type,
-                                            '*' . (int) $expr->getAttribute('startFilePos')
-                                                . ':' . (int) $expr->getAttribute('endFilePos')
+                                            ExpressionIdentifier::getPositionId($expr)
                                                 . ':' . $assertion_type_atomic->param_name,
                                         ),
                                     );
@@ -2681,7 +2880,7 @@ abstract class CallAnalyzer
                     if (isset($template_result->lower_bounds[$template_name][$defining_id])) {
                         $lower_bound_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                             $template_result->lower_bounds[$template_name][$defining_id],
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                         );
 
                         $upper_bound_type = $upper_bound->type;
@@ -2694,7 +2893,7 @@ abstract class CallAnalyzer
                         }
 
                         $is_contained_by = UnionTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $lower_bound_type,
                             $upper_bound_type,
                             false,
@@ -2709,13 +2908,13 @@ abstract class CallAnalyzer
                             // `@use` of the class gives the template
                             $storage = $source->getFunctionLikeStorage($statements_analyzer);
                             $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $storage,
                                 $context,
                                 $upper_bound_type,
                             );
                             $bound_lower_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                                 $storage,
                                 $context,
                                 $lower_bound_type,
@@ -2728,7 +2927,7 @@ abstract class CallAnalyzer
                                 $lower_bound_type = $bound_lower_bound_type;
                                 $union_comparison_result = new TypeComparisonResult();
                                 $is_contained_by = UnionTypeComparator::isContainedBy(
-                                    $statements_analyzer->getCodebase(),
+                                    $statements_analyzer->codebase,
                                     $lower_bound_type,
                                     $upper_bound_type,
                                     false,
@@ -2808,7 +3007,7 @@ abstract class CallAnalyzer
 
                                 IssueBuffer::maybeAdd(
                                     UnionTypeComparator::canBeContainedBy(
-                                        $statements_analyzer->getCodebase(),
+                                        $statements_analyzer->codebase,
                                         $lower_bound_type,
                                         $upper_bound_type,
                                         true,
@@ -2833,8 +3032,8 @@ abstract class CallAnalyzer
         }
 
         // Attempt to identify invalid lower bounds
-        foreach ($template_result->lower_bounds as $template_name => $lower_bounds) {
-            foreach ($lower_bounds as $lower_bounds) {
+        foreach ($template_result->lower_bounds as $template_name => $lower_bounds_by_class) {
+            foreach ($lower_bounds_by_class as $lower_bounds) {
                 if (count($lower_bounds) > 1) {
                     $bounds_with_equality = array_filter(
                         $lower_bounds,
@@ -2850,15 +3049,15 @@ abstract class CallAnalyzer
                         static fn(TemplateBound $bound): Union => TypeVariableResolver::resolveForMessage(
                             TypeVariableTracker::resolveTypeVariables(
                                 $bound->type,
-                                $statements_analyzer->getCodebase(),
+                                $statements_analyzer->codebase,
                             ),
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                         ),
                         $bounds_with_equality,
                     );
 
                     $are_compatible = self::areEqualityBoundsCompatible(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $bounds_with_equality,
                         $equality_types,
                     );
@@ -2886,7 +3085,7 @@ abstract class CallAnalyzer
                                     $comparison_result = new TypeComparisonResult();
 
                                     if (!UnionTypeComparator::isContainedBy(
-                                        $statements_analyzer->getCodebase(),
+                                        $statements_analyzer->codebase,
                                         $lower_bound->type,
                                         $bound_with_equality->type,
                                         union_comparison_result: $comparison_result,
@@ -2992,9 +3191,10 @@ abstract class CallAnalyzer
 
     /**
      * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
-     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression. An empty
+     * string, which no identifier can hold, stays the expression.
      *
-     * @return non-empty-list<Identifier>|null
+     * @return non-empty-list<Identifier|PhpParser\Node\Expr>|null
      */
     public static function getLiteralMethodNames(
         StatementsAnalyzer $statements_analyzer,
@@ -3017,7 +3217,9 @@ abstract class CallAnalyzer
                 return null;
             }
 
-            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+            $names[] = $atomic->value === ''
+                ? $stmt->name
+                : new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
         }
 
         return $names;
@@ -3033,42 +3235,29 @@ abstract class CallAnalyzer
         PhpParser\Node\Expr $name,
         Context $context,
     ): void {
-        $taint_flow_graph = $statements_analyzer->taint_flow_graph;
         $name_type = $statements_analyzer->node_data->getType($name);
-        $codebase = $statements_analyzer->getCodebase();
 
-        if (!$taint_flow_graph
+        if (!$statements_analyzer->taint_flow_graph
             || $name_type === null
             || $name_type->parent_nodes === []
             || !self::canBeMethodName($name_type)
-            || $codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
         ) {
             return;
         }
 
-        $sink = DataFlowNode::getForCallableArg(
-            'dynamic-method-call',
-            'variable-method-call',
-            0,
-            new CodeLocation($statements_analyzer->getSource(), $name),
-            TaintKind::INPUT_CALLABLE,
+        $statements_analyzer->addValueSink(
+            $stmt,
+            $context,
+            $name_type,
+            DataFlowNode::getForCallableArg(
+                'dynamic-method-call',
+                'variable-method-call',
+                0,
+                new CodeLocation($statements_analyzer, $name),
+                TaintKind::INPUT_CALLABLE,
+            ),
+            'call',
         );
-
-        $taint_flow_graph->addSink($sink);
-
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-        $taints = $added_taints & ~$removed_taints;
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($sink->setTaints($taints));
-        }
-
-        foreach ($name_type->parent_nodes as $parent_node) {
-            $taint_flow_graph->addPath($parent_node, $sink, 'call', $added_taints, $removed_taints);
-        }
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -13,6 +14,7 @@ use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
@@ -38,6 +40,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_slice;
 use function count;
 use function is_string;
 
@@ -57,10 +61,14 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give the rows or the value column; one in the place of the index is an unknown one
+        if (array_any(array_slice($call_args, 0, 2), static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer
             || count($call_args) < 2
         ) {
@@ -251,11 +259,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 }
             }
 
-            if ($input_array instanceof TKeyedArray) {
-                $row_type = $input_array->getGenericValueType();
-            } elseif ($input_array instanceof TArray) {
-                $row_type = $input_array->type_params[1];
-            }
+            $row_type = ArrayType::infer($input_array)?->value;
 
             $row_shape = self::getRowShape(
                 $row_type,
@@ -264,8 +268,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 $code_location,
             );
 
-            $input_array_not_empty = $input_array instanceof TNonEmptyArray ||
-                ($input_array instanceof TKeyedArray && $input_array->isNonEmpty());
+            $input_array_not_empty = ArrayType::isNonEmpty($input_array);
         }
 
 
@@ -514,15 +517,9 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         $codebase = $statements_source->getCodebase();
 
         foreach ($array_type->getAtomicTypes() as $array_atomic) {
-            if ($array_atomic instanceof TArray) {
-                $row_types = $array_atomic->type_params[1]->getAtomicTypes();
-            } elseif ($array_atomic instanceof TKeyedArray) {
-                $row_types = $array_atomic->getGenericValueType()->getAtomicTypes();
-            } else {
-                continue;
-            }
+            $array = ArrayType::infer($array_atomic);
 
-            foreach ($row_types as $row_atomic) {
+            foreach ($array?->value->getAtomicTypes() ?? [] as $row_atomic) {
                 if (!$row_atomic instanceof TNamedObject
                     || !$codebase->classOrInterfaceExists($row_atomic->value)
                 ) {

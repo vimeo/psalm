@@ -45,7 +45,6 @@ use function str_starts_with;
 use function strlen;
 use function strpos;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -54,6 +53,11 @@ use function trim;
 final class CommentAnalyzer
 {
     public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\+\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
+
+    /**
+     * A regex part that skips a quoted literal (`\'` and `\\` are escaped in it), for the alternative that follows it
+     */
+    private const QUOTED_LITERAL = '(?:\'(?:[^\'\\\\]|\\\\.)*+\'?|"(?:[^"\\\\]|\\\\.)*+"?)(*SKIP)(*FAIL)';
 
     /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
@@ -174,8 +178,6 @@ final class CommentAnalyzer
             $var_type_tokens = null;
             $original_type = null;
 
-            $comment_text = $comment->getText();
-
             $var_line_number = $comment->getStartLine();
 
             foreach ($parsed_docblock->combined_tags['var'] as $offset => $var_line) {
@@ -199,10 +201,7 @@ final class CommentAnalyzer
 
                     $line_parts[0] = self::sanitizeDocblockType($line_parts[0]);
 
-                    if ($line_parts[0] === ''
-                        || ($line_parts[0][0] === '$'
-                            && !preg_match('/^\$this *(\||$)/', $line_parts[0]))
-                    ) {
+                    if ($line_parts[0] === '' || self::startsWithMisplacedVariable($line_parts[0])) {
                         throw new IncorrectDocblockException('Misplaced variable');
                     }
 
@@ -216,18 +215,13 @@ final class CommentAnalyzer
                             ),
                             $source,
                         );
-                    } catch (TypeParseTreeException) {
-                        throw new DocblockParseException($line_parts[0] . ' is not a valid type');
+                    } catch (TypeParseTreeException $e) {
+                        throw new DocblockParseException($line_parts[0] . ' is not a valid type', 0, $e);
                     }
 
                     $original_type = $line_parts[0];
 
-                    $line_number = $comment->getStartLine() + substr_count(
-                        $comment_text,
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    );
+                    $line_number = DocblockParser::getTagLineNumber($comment, $offset);
 
                     $var_line_number = $line_number;
 
@@ -263,6 +257,8 @@ final class CommentAnalyzer
                         ':' .
                         $comment->getStartLine() .
                         ')',
+                        0,
+                        $e,
                     );
                 }
 
@@ -328,7 +324,7 @@ final class CommentAnalyzer
 
         if (isset($parsed_docblock->tags['psalm-taint-escape'])) {
             foreach ($parsed_docblock->tags['psalm-taint-escape'] as $param) {
-                $param = trim($param);
+                $param = DocblockParser::getFirstWord($param);
                 if ($param === '') {
                     throw new DocblockParseException('@psalm-taint-escape expects the kind of taint it escapes');
                 }
@@ -349,13 +345,9 @@ final class CommentAnalyzer
             $var_comment->internal = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $var_comment->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $var_comment->suppressed_issues = DocblockParser::getSuppressedIssues(
+            $parsed_docblock->tags['psalm-suppress'] ?? [],
+        );
     }
 
     /**
@@ -363,11 +355,28 @@ final class CommentAnalyzer
      */
     public static function sanitizeDocblockType(string $docblock_type): string
     {
-        $docblock_type = (string) preg_replace('@^[ \t]*\*@m', '', $docblock_type);
-        $docblock_type = (string) preg_replace('/,[\n\s]+}/', '}', $docblock_type);
-        $docblock_type = (string) preg_replace('/[ \t]+/', ' ', $docblock_type);
+        // the `*` margin follows a line break, so a type may start with `*`: `*_SUFFIX`
+        $docblock_type = (string) preg_replace('/\n[ \t]*\*/', "\n", $docblock_type);
+
+        // a quoted literal keeps the trailing comma of a shape and the runs of spaces that are dropped elsewhere
+        $docblock_type = (string) preg_replace(
+            ['/' . self::QUOTED_LITERAL . '|,\s+}/s', '/' . self::QUOTED_LITERAL . '|[ \t]+/s'],
+            ['}', ' '],
+            $docblock_type,
+        );
 
         return trim(str_replace("\n", '', $docblock_type));
+    }
+
+    /**
+     * Whether a docblock type starts with a variable, as in `@return $x`, rather than with `$this`, which is a
+     * type of its own: `$this`, `$this[]`, `$this|null` (and `$this::FOO`, which the type parser rejects)
+     *
+     * @psalm-pure
+     */
+    public static function startsWithMisplacedVariable(string $type): bool
+    {
+        return str_starts_with($type, '$') && preg_match('/^\$this *(?:\[ *\] *)*(?:\||::|$)/', $type) !== 1;
     }
 
     /**
@@ -403,9 +412,7 @@ final class CommentAnalyzer
 
         $type = self::sanitizeDocblockType($line_parts[0]);
 
-        if ($type === ''
-            || ($type[0] === '$' && !preg_match('/^\$this *(\||$)/', $type))
-        ) {
+        if ($type === '' || self::startsWithMisplacedVariable($type)) {
             throw new IncorrectDocblockException('Misplaced variable');
         }
 
@@ -532,11 +539,12 @@ final class CommentAnalyzer
                 }
 
                 // a description may start with `<` or `[` too, so the space stays a break unless the brackets
-                // hold only type syntax and are followed by the end of the type or by the name of the parameter.
+                // hold only type syntax and are followed, after any more `[]` (`int [] []`), by the end of the type or
+                // by the name of the parameter.
                 // `<p>` at the end of a line is the tag of an HTML description if a later `</p>` closes it
                 if (($next_char === '<' || $next_char === '[')
                     && preg_match(
-                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])(?: ?\[ ?\])*+'
                         . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
                         $return_block,
                         $matches,
@@ -703,7 +711,7 @@ final class CommentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $var,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $parsed_docblock = $statements_analyzer->getParsedDocblock();
 
         if (!$parsed_docblock) {
@@ -740,7 +748,7 @@ final class CommentAnalyzer
             IssueBuffer::maybeAdd(
                 new InvalidDocblock(
                     $e->getMessage(),
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -761,7 +769,7 @@ final class CommentAnalyzer
         if (!is_string($var->name)) {
             return null;
         }
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $comment_type = null;
         $var_id = '$' . $var->name;
 
@@ -774,7 +782,7 @@ final class CommentAnalyzer
                 TypeChecker::checkDeferredIntersections(
                     $var_comment->type,
                     $statements_analyzer,
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
                     $context,
                 );
@@ -793,7 +801,7 @@ final class CommentAnalyzer
                 /** @psalm-suppress UnusedMethodCall */
                 $var_comment_type->check(
                     $statements_analyzer,
-                    new CodeLocation($statements_analyzer->getSource(), $var),
+                    new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
                 );
 

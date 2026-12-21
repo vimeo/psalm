@@ -540,11 +540,14 @@ final class NodeDataProvider implements NodeTypeProvider
             && isset($this->evaluated[$node], $this->node_types[$node]);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function isPureCompatible(Expr $node): bool
     {
         $node_type = $this->getType($node);
 
-        return ($node_type && $node_type->reference_free) || $node->getAttribute('pure', false);
+        return $node_type !== null && $node_type->reference_free;
     }
 
     public function clearNodeOfTypeAndAssertions(Expr $node): void

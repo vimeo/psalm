@@ -32,7 +32,6 @@ final class ShutdownScannerTask implements Task
         $project_analyzer = ProjectAnalyzer::getInstance();
         $project_analyzer->progress->debug('Collecting data from forked scanner process' . PHP_EOL);
 
-        $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
         $statements_provider = $codebase->statements_provider;
         $class_storages = $codebase->classlike_storage_provider->getAll();
@@ -45,6 +44,7 @@ final class ShutdownScannerTask implements Task
             'classlikes_data' => $codebase->classlikes->getThreadData(),
             'scanner_data' => $codebase->scanner->getThreadData(),
             'issues' => IssueBuffer::getIssuesData(),
+            'issue_handlers' => $codebase->config->getIssueHandlerSuppressions(),
             'changed_members' => $statements_provider->getChangedMembers(),
             'unchanged_signature_members' => $statements_provider->getUnchangedSignatureMembers(),
             'diff_map' => $statements_provider->getDiffMap(),

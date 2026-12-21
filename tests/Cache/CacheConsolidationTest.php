@@ -121,7 +121,10 @@ final class CacheConsolidationTest extends TestCase
         return $config;
     }
 
-    /** @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks */
+    /**
+     * @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks
+     * @return Cache<list<string>>
+     */
     private function newCache(bool $array_cache = true, ?string $compressor = null): Cache
     {
         return new Cache($this->newConfig($array_cache, $compressor), 'test_subdir');
@@ -565,7 +568,10 @@ final class CacheConsolidationTest extends TestCase
         return substr($data, $offset + $header_length, $length - $header_length);
     }
 
-    /** @param iterable<string, array{string, string}> $items */
+    /**
+     * @param Cache<list<string>> $cache
+     * @param iterable<string, array{string, string}> $items
+     */
     private function saveAll(Cache $cache, iterable $items): void
     {
         foreach ($items as $key => [$item, $hash]) {

@@ -235,20 +235,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
-                $template_expression_visitor = new ContainsTemplateExpressionVisitor();
-
-                if ($closure_atomic_type->return_type) {
-                    $template_expression_visitor->traverse($closure_atomic_type->return_type);
-                }
-
                 // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
                 // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
                 $computed_from_templates_id = null;
 
                 if ($closure_atomic_type instanceof TClosure
-                    && $template_expression_visitor->matches()
                     && $closure_atomic_type->callable_id !== null
                     && !str_contains($closure_atomic_type->callable_id, '::')
+                    && $closure_atomic_type->return_type
+                    && (new ContainsTemplateExpressionVisitor())->isIn($closure_atomic_type->return_type)
                     && $statements_source->getCodebase()->functions->functionExists(
                         $statements_source,
                         $closure_atomic_type->callable_id,
@@ -303,6 +298,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     && isset($function_call_arg->value->items[0])
                     && isset($function_call_arg->value->items[1])
                     && $function_call_arg->value->items[1]->value instanceof PhpParser\Node\Scalar\String_
+                    && $function_call_arg->value->items[1]->value->value !== ''
                     && $function_call_arg->value->items[0]->value instanceof PhpParser\Node\Expr\Variable
                     && ($variable_type
                         = $statements_source->node_data->getType($function_call_arg->value->items[0]->value))
@@ -397,7 +393,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
                 $expanded_arg_type = $expanded_arg_type === null
                     ? $arg_type_part
-                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->getCodebase());
+                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->codebase);
             }
 
             $arg_types = $expanded_arg_type->getAtomicTypes();
@@ -469,9 +465,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 
@@ -565,7 +559,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             // the issues of the call are those of the closure and of its type
-            IssueBuffer::startRecording();
+            $edits_before = IssueBuffer::startDiscardedRecording();
             $return_nodes += self::getReturnTypeFromMappingIds(
                 $statements_analyzer,
                 [$builtin_id],
@@ -573,8 +567,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_args[0],
                 array_slice($call_args, 1),
             )->parent_nodes;
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
 
         if ($callables === []) {
@@ -625,10 +618,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [];
         }
 
-        $location = new CodeLocation($statements_analyzer, $event->getStmt());
-        $fetched_keys_node = DataFlowNode::getForAssignment('array_map keys', $location);
-        $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
-        $has_keys = false;
+        $location = null;
+        $fetched_keys_node = null;
+        $array_node = null;
 
         foreach ($array_args as $array_arg) {
             $array_type = $statements_analyzer->node_data->getType($array_arg->value);
@@ -636,11 +628,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 continue;
             }
 
-            $has_keys = true;
+            $location ??= new CodeLocation($statements_analyzer, $event->getStmt());
+            $fetched_keys_node ??= DataFlowNode::getForAssignment('array_map keys', $location);
             $graph->addNode($fetched_keys_node);
 
             if ($array_arg->unpack) {
                 // the arrays are the elements of the unpacked one, whose keys name parameters
+                $array_node ??= DataFlowNode::getForAssignment('array_map unpacked array', $location);
                 $graph->addNode($array_node);
 
                 foreach ($array_type->parent_nodes as $parent_node) {
@@ -655,14 +649,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // what the keys cannot hold, given their type
             $removed_taints = $key_type === null || $array_type->containsFromTypeVariable()
                 ? 0
-                : $key_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+                : $key_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
             foreach ($array_type->parent_nodes as $parent_node) {
                 $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
             }
         }
 
-        if (!$has_keys) {
+        if ($location === null || $fetched_keys_node === null) {
             return [];
         }
 
@@ -858,7 +852,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $context->inside_call = true;
 
         // the user's code was counted already
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $analyzer = $codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
@@ -981,7 +975,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * @param list<PhpParser\Node\Arg> $array_args
      * @param int|null $fake_var_discriminator Set the fake variable id to a known value with the discriminator
      *                                         as a substring, and don't clear it from the context.
-     * @param array<string, array<array<int, Assertion>>>|null $assertions
+     * @param list<array<string, array<array<int, Assertion>>>>|null $assertions Filled with what holds when each
+     *                                                                           function returns true.
      */
     public static function getReturnTypeFromMappingIds(
         StatementsAnalyzer $statements_source,
@@ -1018,6 +1013,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $fake_var_discriminator = $function_call_arg->getStartFilePos();
                 $clean_context = true;
             }
+
+            // what a function asserts on its argument doesn't hold when another one is called instead
+            self::cleanContext($context, $fake_var_discriminator, 'offset_var__');
+
+            $function_assertions = $assertions === null ? null : [];
 
             foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                 $fake_args = [];
@@ -1072,15 +1072,21 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 }
 
                 $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-                $function_id_return_type = self::executeFakeCall($statements_source, $call, $context, $assertions)
-                    ?? Type::getMixed();
+                $function_id_return_type = self::executeFakeCall(
+                    $statements_source,
+                    $call,
+                    $context,
+                    $function_assertions,
+                ) ?? Type::getMixed();
             }
 
             if ($clean_context) {
                 self::cleanContext($context, $fake_var_discriminator);
             }
 
-            $fake_var_discriminator = null;
+            if ($assertions !== null) {
+                $assertions[] = $function_assertions ?? [];
+            }
 
             $mapping_return_type = Type::combineUnionTypes(
                 $function_id_return_type,
@@ -1133,10 +1139,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         return $receiver_types === [] ? $receiver_type : $receiver_type->setTypes($receiver_types);
     }
 
-    public static function cleanContext(Context $context, int $fake_var_discriminator): void
-    {
+    public static function cleanContext(
+        Context $context,
+        int $fake_var_discriminator,
+        string $fake_var_suffix = '',
+    ): void {
         foreach ($context->vars_in_scope as $var_in_scope => $_) {
-            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_")) {
+            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_{$fake_var_suffix}")) {
                 unset($context->vars_in_scope[$var_in_scope]);
             }
         }

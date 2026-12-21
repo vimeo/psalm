@@ -116,6 +116,15 @@ final class ScalarTypeComparator
             return false;
         }
 
+        // the name of a function is never numeric
+        if ($container_type_part instanceof TCallableString
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TCallableString
+            && StringRefinement::isNumeric($input_type_part)
+        ) {
+            return false;
+        }
+
         if ($input_type_part instanceof TString
             && $container_type_part instanceof TString
             && (StringRefinement::isCombinedRefinement($input_type_part)
@@ -214,15 +223,10 @@ final class ScalarTypeComparator
                 || $container_type_part instanceof TNonEmptyLowercaseString)
             && $input_type_part instanceof TString
         ) {
-            if (($input_type_part instanceof TLowercaseString
+            if ($input_type_part instanceof TNonEmptyLowercaseString
+                || ($input_type_part instanceof TLowercaseString
                     && $container_type_part instanceof TLowercaseString)
-                || ($input_type_part instanceof TNonEmptyLowercaseString
-                    && $container_type_part instanceof TNonEmptyLowercaseString)
             ) {
-                return true;
-            }
-
-            if ($input_type_part instanceof TNonEmptyLowercaseString) {
                 return true;
             }
 
@@ -287,12 +291,13 @@ final class ScalarTypeComparator
             if ($first_type instanceof TTemplateParam) {
                 $object_type = $first_type->as->getSingleAtomic();
 
-                $input_type_part = new TTemplateParamClass(
-                    $first_type->param_name,
-                    $first_type->as->getId(),
-                    $object_type instanceof TNamedObject ? $object_type : null,
-                    $first_type->defining_class,
-                );
+                $input_type_part = TTemplateParamClass::ofTemplateBoundedByTemplate($first_type)
+                    ?? new TTemplateParamClass(
+                        $first_type->param_name,
+                        $first_type->as->getId(),
+                        $object_type instanceof TNamedObject ? $object_type : null,
+                        $first_type->defining_class,
+                    );
             } else {
                 $input_type_part = new TClassString(
                     'object',
@@ -629,27 +634,8 @@ final class ScalarTypeComparator
         if ($container_type_part instanceof TCallableString
             && $input_type_part instanceof TLiteralString
         ) {
-            $input_callable = CallableTypeComparator::getCallableFromAtomic($codebase, $input_type_part);
-            $container_callable = CallableTypeComparator::getCallableFromAtomic($codebase, $container_type_part);
-
-            if ($input_callable && $container_callable) {
-                if (CallableTypeComparator::isContainedBy(
-                    $codebase,
-                    $input_callable,
-                    $container_callable,
-                    $atomic_comparison_result ?? new TypeComparisonResult(),
-                ) === false
-                ) {
-                    return false;
-                }
-            }
-
-            if (!$input_callable) {
-                //we could not find a callable for the input type, so the input is not contained in the container
-                return false;
-            }
-
-            return true;
+            // a callable-string has no signature to compare: the literal only has to name a callable
+            return CallableTypeComparator::getCallableFromAtomic($codebase, $input_type_part) !== null;
         }
 
         if ($container_type_part::class === TNonEmptyString::class

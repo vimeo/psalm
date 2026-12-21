@@ -1488,6 +1488,68 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal', 'UnusedParam'],
                 'php_version' => '8.1',
             ],
+            'selfOfATraitAssertionKeepsItsIntersectionTypeArgumentsAndConstants' => [
+                'code' => '<?php
+                    interface Marked {
+                        public function mark(): int;
+                    }
+
+                    /** @template T */
+                    trait Checks {
+                        /** @psalm-assert-if-true self&Marked $other */
+                        public static function isMarked(object $other): bool {
+                            return $other instanceof self && $other instanceof Marked;
+                        }
+
+                        /** @psalm-assert-if-true self<int> $other */
+                        public static function isOfInt(object $other): bool {
+                            return $other instanceof self;
+                        }
+
+                        /** @psalm-assert-if-true self::TYPE_* $type */
+                        public static function isType(int $type): bool {
+                            return $type === 1 || $type === 2;
+                        }
+
+                        /** @psalm-assert-if-true class-string<self> $class */
+                        public static function isClass(string $class): bool {
+                            return is_a($class, self::class, true);
+                        }
+                    }
+
+                    /** @template T */
+                    class Foo {
+                        /** @use Checks<T> */
+                        use Checks;
+
+                        const TYPE_A = 1;
+                        const TYPE_B = 2;
+                    }
+
+                    function check(object $a, object $b, int $type, string $class): void {
+                        if (Foo::isMarked($a)) {
+                            echo $a->mark();
+                        }
+
+                        if (Foo::isOfInt($b)) {
+                            /** @psalm-check-type-exact $b = Foo<int> */
+                            echo 2;
+                        }
+
+                        if (Foo::isType($type)) {
+                            /** @psalm-check-type-exact $type = 1|2 */
+                            echo 3;
+                        }
+
+                        if (Foo::isClass($class)) {
+                            /** @psalm-check-type-exact $class = class-string<Foo> */
+                            echo 4;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'assertObjectShapeOnObject' => [
                 'code' => '<?php
                     /** @psalm-assert object{a: int} $obj */
@@ -2321,6 +2383,50 @@ final class AssertAnnotationTest extends TestCase
                     function check(Box $box, object $other): void {
                         if ($box->same($other)) {
                             /** @psalm-check-type-exact $other = Box<int> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticWithTemplateArgumentsInAnAssertion' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public int $value) {}
+
+                        /** @psalm-assert-if-true static<T> $other */
+                        public function same(object $other): bool {
+                            return $other instanceof static && $other->value === $this->value;
+                        }
+                    }
+
+                    /** @template T of int */
+                    trait Sameness {
+                        /** @psalm-assert-if-true static<T> $other */
+                        public function sameAs(object $other): bool {
+                            return $other instanceof static;
+                        }
+                    }
+
+                    /** @template T of int */
+                    final class Counter {
+                        /** @use Sameness<T> */
+                        use Sameness;
+                    }
+
+                    /** @param Box<1> $box */
+                    function checkBox(Box $box, object $other): void {
+                        if ($box->same($other)) {
+                            /** @psalm-check-type-exact $other = Box<1> */;
+                        }
+                    }
+
+                    /** @param Counter<1> $counter */
+                    function checkCounter(Counter $counter, object $other): void {
+                        if ($counter->sameAs($other)) {
+                            /** @psalm-check-type-exact $other = Counter<1> */;
                         }
                     }',
                 'assertions' => [],
@@ -6944,6 +7050,262 @@ final class AssertAnnotationTest extends TestCase
                     '$iterable===' => 'non-empty-list<string>',
                 ],
             ],
+            'privateParentMethodDoesNotGiveItsAssertionToAMethodOfTheSameName' => [
+                'code' => '<?php
+                    class P {
+                        /** @psalm-assert string $x */
+                        private function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function go(mixed $x): string {
+                            $this->check($x);
+                            return $x;
+                        }
+                    }
+
+                    class C extends P {
+                        public function check(mixed $x): void {}
+                    }
+
+                    function get(): mixed {
+                        return 1;
+                    }
+
+                    $x = get();
+                    (new C())->check($x);',
+                'assertions' => [
+                    '$x===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'privateTraitAliasOfTheParentDoesNotGiveItsAssertionToAMethodOfTheSameName' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert string $x */
+                        private function secret(mixed $x): void {
+                            $this->check($x);
+                        }
+                    }
+
+                    class P {
+                        use T { check as private aliasCheck; secret as aliasSecret; }
+
+                        public function go(mixed $x, mixed $y): void {
+                            $this->aliasCheck($x);
+                            $this->aliasSecret($y);
+                        }
+                    }
+
+                    class C extends P {
+                        public function aliasCheck(mixed $x): void {}
+                        public function aliasSecret(mixed $x): void {}
+                    }
+
+                    function get(): mixed {
+                        return 1;
+                    }
+
+                    $x = get();
+                    (new C())->aliasCheck($x);
+                    $y = get();
+                    (new C())->aliasSecret($y);
+
+                    class Mid extends P {}
+
+                    class D extends Mid {
+                        public function aliasCheck(mixed $x): void {}
+                        public function aliasSecret(mixed $x): void {}
+                    }
+
+                    $x2 = get();
+                    (new D())->aliasCheck($x2);
+                    $y2 = get();
+                    (new D())->aliasSecret($y2);',
+                'assertions' => [
+                    '$x===' => 'mixed',
+                    '$y===' => 'mixed',
+                    '$x2===' => 'mixed',
+                    '$y2===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.3',
+            ],
+            'constructorDoesNotInheritTheAssertionOfTheParentConstructor' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-assert string $x */
+                        public function __construct(mixed $x) {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    class B extends A {
+                        public function __construct(mixed $x) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(mixed $x, mixed $y) {
+                            parent::__construct($x);
+                            /** @psalm-check-type-exact $x = mixed */;
+                            A::__construct($y);
+                            /** @psalm-check-type-exact $y = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAMethodTheParentTakesFromATraitIsInherited' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    class P {
+                        use T;
+                    }
+
+                    class C extends P {
+                        #[Override]
+                        public function check(mixed $x): void {
+                            parent::check($x);
+                        }
+                    }
+
+                    function f(C $c, mixed $x): string {
+                        $c->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAGenericParentInterfaceMethodIsInheritedByTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @psalm-assert T $x */
+                        public function check(mixed $x): void;
+                    }
+
+                    /** @extends I<int> */
+                    interface J extends I {
+                        #[Override]
+                        public function check(mixed $x): void;
+                    }
+
+                    function f(J $j, mixed $x): int {
+                        $j->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAParentInterfaceMethodIsInheritedByTheInterface' => [
+                'code' => '<?php
+                    interface I {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void;
+                        /** @psalm-assert-if-true int $x */
+                        public function is(mixed $x): bool;
+                    }
+
+                    interface J extends I {
+                        #[Override]
+                        public function check(mixed $x): void;
+                        #[Override]
+                        public function is(mixed $x): bool;
+                    }
+
+                    function f(J $j, mixed $x, mixed $y): string {
+                        if ($j->is($y)) {
+                            echo $y + 1;
+                        }
+
+                        $j->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionIsInheritedFromAGrandparentAndAnInterfaceOfTheParent' => [
+                'code' => '<?php
+                    interface I {
+                        /** @psalm-assert-if-true int $x */
+                        public function is(mixed $x): bool;
+                    }
+
+                    abstract class A {
+                        /** @psalm-assert string $x */
+                        abstract public function check(mixed $x): void;
+                    }
+
+                    abstract class B extends A implements I {}
+
+                    class C extends B {
+                        #[Override]
+                        public function check(mixed $x): void {}
+                        #[Override]
+                        public function is(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    class D extends C {}
+
+                    function f(D $d, mixed $x, mixed $y): string {
+                        if ($d->is($y)) {
+                            echo $y + 1;
+                        }
+
+                        $d->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfAnAbstractTraitMethodIsInheritedByTheMethodImplementingIt' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert string $x */
+                        abstract public function check(mixed $x): void;
+                    }
+
+                    class C {
+                        use T;
+
+                        public function check(mixed $x): void {}
+                    }
+
+                    function f(C $c, mixed $x): string {
+                        $c->check($x);
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'assertFromInheritedDocBlock' => [
                 'code' => '<?php
                     namespace Namespace1 {
@@ -8333,6 +8695,72 @@ final class AssertAnnotationTest extends TestCase
                         return is_object($value);
                     }',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticWithTooManyTemplateParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @psalm-assert static<int, string> $other */
+                        public function assertSame(object $other): void {}
+                    }',
+                'error_message' => 'Box<int, string>&static has too many template params, expecting 1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalAssertionOfStaticWithMissingTemplateParams' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    final class Map {
+                        /** @psalm-assert-if-true static<int> $other */
+                        public function isSame(object $other): bool {
+                            return $other instanceof static;
+                        }
+                    }',
+                'error_message' => 'Map has missing template params, expecting 2',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticWithATemplateParamOutsideItsBound' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    final class Box {
+                        /** @psalm-assert static<string> $other */
+                        public function assertSame(object $other): void {}
+                    }',
+                'error_message' => 'Extended template param T of Box<string>&static expects type int, type string given',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticInATraitHasTheTemplateParamsOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Sameness {
+                        /** @psalm-assert static<int> $other */
+                        public function assertSame(object $other): void {}
+                    }
+
+                    final class Counter {
+                        use Sameness;
+                    }',
+                'error_message' => 'Counter<int>&static has too many template params, expecting 0',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfParentWithTooManyTemplateParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class Child extends Base {
+                        /** @psalm-assert parent<int, string> $other */
+                        public function assertBase(object $other): void {}
+                    }',
+                'error_message' => 'Base<int, string> has too many template params, expecting 1',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

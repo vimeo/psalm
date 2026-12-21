@@ -7,24 +7,23 @@ namespace Psalm\Tests\Internal;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psalm\Config;
 use Psalm\Internal\CliUtils;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\LongProgress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Tests\EndToEnd\PsalmRunnerTrait;
+use Psalm\Tests\TemporaryDirectory;
 
 use function array_keys;
 use function chdir;
 use function file_put_contents;
 use function getcwd;
 use function getenv;
-use function mkdir;
 use function putenv;
 use function realpath;
 use function rmdir;
 use function stream_isatty;
-use function sys_get_temp_dir;
-use function tempnam;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -149,6 +148,11 @@ final class CliUtilsTest extends TestCase
         yield 'withTheValuesOfRefactorOptionsAfterAnEqualsSign' => [
             null,
             [$psalm, '--move=Ns\A::foo', '--into=Ns\B'],
+        ];
+
+        yield 'withTheValuesOfLanguageServerOptionsAfterASpace' => [
+            null,
+            ['psalm-language-server', '--tcp', '127.0.0.1:1234', '--use-baseline', 'missing.xml'],
         ];
 
         yield 'withTheValueOfAnOptionAfterASpaceAndPaths' => [
@@ -408,11 +412,70 @@ final class CliUtilsTest extends TestCase
         ];
     }
 
+    /**
+     * @param list<string> $args
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideOperands')]
+    public function testOperandsAreTheArgumentsThatAreNeitherOptionsNorTheirValues(array $args, array $expected): void
+    {
+        self::assertSame($expected, CliUtils::getOperands($args, ['i', 'm', 'r:'], ['init', 'no-cache', 'root:']));
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideOperands(): iterable
+    {
+        yield 'no argument' => [['--init'], []];
+        yield 'flags' => [['--init', '--no-cache', '-m', 'src', '3'], ['src', '3']];
+        yield 'values after a space' => [['--init', '--root', 'project', '-r', 'project', 'src'], ['src']];
+        yield 'values in the same argument' => [['--init', '--root=project', '-rproject', 'src'], ['src']];
+        yield 'a group of short options' => [['-im', 'src'], ['src']];
+        yield 'options after the operands' => [['src', '3', '--init'], ['src', '3']];
+        yield 'after the terminator' => [['--init', 'src', '--', '-m', '3'], ['src', '-m', '3']];
+    }
+
+    #[DataProvider('provideCodebaseFlags')]
+    public function testTheCommandsThatAlterCodeHaveTheCodebaseFlagsOfTheConfig(string $value, bool $expected): void
+    {
+        $config = Config::loadFromXML(
+            __DIR__ . '/../fixtures/DummyProject',
+            '<?xml version="1.0"?>
+            <psalm
+                allFunctionsGlobal="' . $value . '"
+                allConstantsGlobal="' . $value . '"
+                disallowLiteralKeysOnUnshapedArrays="' . $value . '"
+            >
+                <projectFiles>
+                    <directory name="." />
+                </projectFiles>
+            </psalm>',
+        );
+        $config->cache_directory = null;
+
+        $codebase = CliUtils::createAlterProjectAnalyzer($config, ['no-progress' => false], __DIR__, false)
+            ->getCodebase();
+
+        self::assertSame($expected, $codebase->all_functions_global);
+        self::assertSame($expected, $codebase->all_constants_global);
+        self::assertSame($expected, $codebase->literal_array_key_check);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function provideCodebaseFlags(): iterable
+    {
+        yield 'on' => ['true', true];
+        yield 'off' => ['false', false];
+    }
+
     public function testEverythingAfterTheTerminatorIsAPath(): void
     {
-        $dir = (string)tempnam(sys_get_temp_dir(), 'CliUtilsTest_');
-        unlink($dir);
-        mkdir($dir);
+        $dir = TemporaryDirectory::create('CliUtilsTest_');
         $file = $dir . DIRECTORY_SEPARATOR . '--target.php';
         file_put_contents($file, "<?php\n");
         $cwd = (string)getcwd();

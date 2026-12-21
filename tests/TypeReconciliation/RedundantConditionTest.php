@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
@@ -17,6 +18,7 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -24,6 +26,177 @@ final class RedundantConditionTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function redundantOperandsOfAnAndProvider(): iterable
+    {
+        $header = '<?php
+                /**
+                 * @param int<0, 10> $num
+                 * @param string $col_type
+                 * @param object $object
+                 */
+                function f(int $num, $col_type, string $other, $object, string $method, bool $c): int {
+                    ';
+        $footer = '
+                    return 0;
+                }';
+
+        yield 'parenthesised operands' => [
+            $header . 'if (($num <= 20) && ($num >= 0)) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'parenthesised left operand' => [
+            $header . 'if (($num <= 20) && $num >= 0) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && $num >= 0] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'parenthesised right operand' => [
+            $header . 'if ($num <= 20 && ($num >= 0)) {return 1;}' . $footer,
+            [
+                '[$num <= 20 && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'operands without parentheses' => [
+            $header . 'if ($num <= 20 && $num >= 0) {return 1;}' . $footer,
+            [
+                '[$num <= 20 && $num >= 0] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'only the left operand is redundant' => [
+            $header . 'if (($num <= 20) && ($num >= 5)) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'three parenthesised operands' => [
+            $header . 'if (($num <= 20) && ($num >= 0) && ($num < 30)) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0) && ($num < 30)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'parenthesised operands of an && on the right' => [
+            $header . 'if ($c && (($num <= 20) && ($num >= 0))) {return 1;}' . $footer,
+            [
+                '[$c && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+            ],
+        ];
+        yield 'parenthesised operands of an && on the right of the left operand' => [
+            $header . 'if (($c && (($num <= 20) && ($num >= 0))) && ($num < 30)) {return 1;}' . $footer,
+            [
+                '[$c && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($c && (($num <= 20) && ($num >= 0))) && ($num < 30)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always < 30',
+            ],
+        ];
+        yield 'an operand before them that narrows the same variable' => [
+            $header . 'if (($num > 5) && (($num <= 20) && ($num >= 0))) {return 1;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<6, 10> for $num is always <= 20',
+                '[($num > 5) && (($num <= 20) && ($num >= 0))] RedundantConditionGivenDocblockType Docblock-defined type int<6, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'isset of a property checked before' => [
+            '<?php
+                final class E {
+                    private array $values;
+                    private string $fqcn;
+
+                    public function __construct(array $values, string $fqcn) {
+                        if (rand(0, 1)) {
+                            $this->values = $values;
+                        } else {
+                            $this->fqcn = $fqcn;
+                        }
+                    }
+
+                    public function f(): int {
+                        if (!isset($this->values) && !isset($this->fqcn)) {
+                            return 0;
+                        }
+
+                        if (isset($this->values) && isset($this->fqcn)) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+                }',
+            [
+                '[!isset($this->values) && !isset($this->fqcn)] RedundantPropertyInitializationCheck Property $this->fqcn with type string should already be set in the constructor',
+                '[!isset($this->values)] RedundantPropertyInitializationCheck Property $this->values with type array<array-key, mixed> should already be set in the constructor',
+                '[isset($this->values) && isset($this->fqcn)] RedundantPropertyInitializationCheck Property $this->fqcn with type string should already be set in the constructor',
+                '[isset($this->values)] RedundantPropertyInitializationCheck Property $this->values with type array<array-key, mixed> should already be set in the constructor',
+            ],
+        ];
+        yield 'comparison with null' => [
+            $header . 'if ((null !== $col_type) && ($other !== $col_type)) {return 1;}' . $footer,
+            [
+                '[null !== $col_type] RedundantConditionGivenDocblockType Docblock-defined type string can never be null',
+            ],
+        ];
+        yield 'or in parentheses' => [
+            $header . 'if ((is_object($object) || class_exists($object)) && method_exists($object, $method)) {return 1;}'
+                . $footer,
+            [
+                '[is_object($object)] RedundantConditionGivenDocblockType Docblock-defined type object for $object is always object',
+            ],
+        ];
+        yield 'elseif' => [
+            $header . 'if ($c) {return 1;} elseif (($num <= 20) && ($num >= 0)) {return 2;}' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+        yield 'ternary' => [
+            $header . 'return (($num <= 20) && ($num >= 0)) ? 1 : 2;' . $footer,
+            [
+                '[$num <= 20] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20',
+                '[($num <= 20) && ($num >= 0)] RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('redundantOperandsOfAnAndProvider')]
+    public function testRedundantOperandsOfAnAndAreReportedOnce(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => '[' . $issue->selected_text . '] ' . $issue->type . ' '
+                . $issue->message,
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Redundant'),
+            ),
+        );
+        sort($issues);
+
+        self::assertSame($expected, $issues);
+    }
 
     public function testAssertOfATypeCheckFunctionIsReportedOnce(): void
     {
@@ -572,6 +745,141 @@ final class RedundantConditionTest extends TestCase
                     function boundOfAMixedTemplate($u): void {
                         if ($u !== true) {
                             echo 1;
+                        }
+                    }',
+            ],
+            'notIdenticalToACallOfSeveralLiteralsDoesNotExcludeTheSharedOne' => [
+                'code' => '<?php
+                    /** @return "draft"|"sent" */
+                    function lastStatus(): string {
+                        return random_int(0, 1) ? "draft" : "sent";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if ($status === lastStatus()) {
+                            return;
+                        }
+
+                        if ($status === "draft") {
+                            echo "still a draft";
+                        }
+                    }',
+            ],
+            'callOfSeveralLiteralsNotIdenticalToAValueDoesNotExcludeTheSharedOne' => [
+                'code' => '<?php
+                    /** @return "draft"|"sent" */
+                    function lastStatus(): string {
+                        return random_int(0, 1) ? "draft" : "sent";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if (lastStatus() === $status) {
+                            return;
+                        }
+
+                        if ($status === "draft") {
+                            echo "still a draft";
+                        }
+                    }',
+            ],
+            'notIdenticalToACallOfARangeDoesNotExcludeTheSharedLiteral' => [
+                'code' => '<?php
+                    /** @return int<0, 5>|"none" */
+                    function level(): int|string {
+                        return random_int(0, 1) ? random_int(0, 5) : "none";
+                    }
+
+                    /** @param 3|"max" $value */
+                    function f(int|string $value): void {
+                        if ($value === level()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $value = 3|"max" */
+                        echo $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notIdenticalToACallOfOneLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @return "draft" */
+                    function firstStatus(): string {
+                        return "draft";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if ($status === firstStatus()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $status = "paid" */
+                        echo $status;
+                    }',
+            ],
+            'offsetNotIdenticalToAPropertyOfOneLiteralExcludesIt' => [
+                'code' => '<?php
+                    final class Order {
+                        /** @var "draft" */
+                        public string $status = "draft";
+                    }
+
+                    function order(): Order {
+                        return new Order();
+                    }
+
+                    /** @param array{status: "draft"|"paid"} $row */
+                    function f(array $row): void {
+                        if ($row["status"] === order()->status) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $row = array{status: "paid"} */
+                        echo $row["status"];
+                    }',
+            ],
+            'propertyOfOneLiteralNotIdenticalToAnOffsetExcludesIt' => [
+                'code' => '<?php
+                    final class Order {
+                        /** @var "draft" */
+                        public string $status = "draft";
+                    }
+
+                    function order(): Order {
+                        return new Order();
+                    }
+
+                    /** @param array{status: "draft"|"paid"} $row */
+                    function f(array $row): void {
+                        if (order()->status === $row["status"]) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $row = array{status: "paid"} */
+                        echo $row["status"];
+                    }',
+            ],
+            'notIdenticalToAVariableOfSeveralLiteralsExcludesTheSharedOneOnceTheVariableIsKnown' => [
+                'code' => '<?php
+                    /**
+                     * @param "draft"|"paid" $a
+                     * @param "draft"|"sent" $b
+                     */
+                    function f(string $a, string $b): void {
+                        if ($a === $b) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $a = "draft"|"paid" */
+                        echo $a;
+
+                        if ($b === "draft") {
+                            /** @psalm-check-type-exact $a = "paid" */
+                            echo $a;
                         }
                     }',
             ],
@@ -1739,6 +2047,260 @@ final class RedundantConditionTest extends TestCase
                         if ($tokens[$i] !== 2) {}
                         return false;
                     }',
+            ],
+            'itemKeyAssignedInATernaryBranchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($k = $j) : 'q';
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInAMatchArmMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, int $i): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = match ($i) {
+                            1 => ($k = $j),
+                            default => 'q',
+                        };
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemKeyAssignedInACoalesceFallbackMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, ?string $n): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $n ?? ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInACatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } catch (Exception) {
+                            $k = $j;
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemKeyAssignedInAFinallyMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } finally {
+                            $k = $j;
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'itemKeyAssignedInAnIfInAFinallyMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = 'q';
+
+                        try {
+                            echo 1;
+                        } finally {
+                            if ($b) {
+                                $k = $j;
+                            }
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'itemKeyAssignedInAThreeArmMatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, int $i): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = match ($i) {
+                            1 => 'r',
+                            2 => ($k = $j),
+                            default => 'q',
+                        };
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemKeyAssignedInAChainedCoalesceMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, ?string $n, ?string $m): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $n ?? $m ?? ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInANestedTernaryMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b, bool $c): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($c ? ($k = $j) : 'r') : 'q';
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'itemKeyAssignedInTheTernaryBranchThatCompletesMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? throw new Exception() : ($k = $j);
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemKeyPossiblyAssignedInACatchMayHoldAnotherValueAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        try {
+                            echo 1;
+                        } catch (Exception) {
+                            if ($b) {
+                                $k = $j;
+                            }
+                        }
+                        if (($a[$k] ?? null) === [1]) {
+                            echo 'x';
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'invalidateAfterAssign' => [
                 'code' => '<?php
@@ -3498,6 +4060,1519 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfThisThatACallableArrayPassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map([$this, "add"], $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallablePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map($this->add(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnArrowFunctionPassedToACallWritesThroughAMethod' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAClosurePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(function (int $i): int {
+                                $this->negative = true;
+                                return $i;
+                            }, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACallableArrayInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = [$this, "add"];
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableInAVariableWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatACalledCallableArrayWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            [$this, "add"](-1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatCallUserFuncWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $negative = false;
+
+                        private function add(int $i): int {
+                            if ($i < 0) {
+                                $this->negative = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            call_user_func([$this, "add"], -1);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAnObjectThatItsMethodPassedAsACallableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    /** @param list<int> $list */
+                    function f(Counter $array, Counter $first_class, array $list): void {
+                        $array->negative = false;
+                        $first_class->negative = false;
+                        array_map([$array, "add"], $list);
+                        array_map($first_class->add(...), $list);
+                        if ($array->negative) {
+                            echo "negative";
+                        }
+                        if ($first_class->negative) {
+                            echo "negative";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAnInheritedMethodInAVariableWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+                    final class Child extends Counter {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $add = $this->add(...);
+                            array_map($add, $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisThatAFirstClassCallableOfSelfOrParentWrites' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        private bool $zero = false;
+
+                        private function check(int $i): int {
+                            $this->zero = $i === 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            $this->zero = false;
+                            array_map(parent::add(...), $list);
+                            array_map(self::check(...), $list);
+                            if ($this->negative) {
+                                echo "negative";
+                            }
+                            if ($this->zero) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenABuiltinOnlyReadsTheCallable' => [
+                'code' => '<?php
+                    final class Holder {
+                        private ?string $value = null;
+
+                        public function reset(): void {
+                            $this->value = null;
+                        }
+
+                        public function run(): int {
+                            $this->value = "a";
+                            if (!is_callable([$this, "reset"]) || count([$this, "reset"]) !== 2) {
+                                return 0;
+                            }
+                            return strlen($this->value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyOfThisThatACallableGivenToTheOneCallUserFuncCallsWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $called = false;
+
+                        public function mark(): void {
+                            $this->called = true;
+                        }
+
+                        /** @param callable(): void $callback */
+                        public static function apply(callable $callback): void {
+                            $callback();
+                        }
+
+                        public function run(): void {
+                            $this->called = false;
+                            call_user_func([self::class, "apply"], [$this, "mark"]);
+                            if ($this->called) {
+                                echo "called";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfThisThatAClosurePassesThisToAWriterOf' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->list = [];
+                            array_map(function (int $i): int {
+                                turnOn($this);
+                                array_push($this->list, $i);
+                                return $i;
+                            }, $list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                            if ($this->list) {
+                                echo "list";
+                            }
+                        }
+                    }
+
+                    function turnOn(State $state): void {
+                        $state->on = true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAnArrowFunctionOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => $this->mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodAssigns' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(function (int $i): int {
+                                $this->on = true;
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallableArrayOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map([$this, "mark"], $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAFirstClassCallableOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map($this->mark(...), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureInAVariableOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = fn(int $i): int => $this->mark($i);
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallableArrayInAVariableOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = [$this, "mark"];
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureCalledByACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            (fn(int $i): int => $this->mark($i))($list[0] ?? 0);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallableArrayCalledByACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            [$this, "mark"]($list[0] ?? 0);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackOfAMethodTheCalledOneCallsWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function inner(array $list): void {
+                            array_map(fn(int $i): int => $this->mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $this->inner($list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureNestedInTheOnePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param callable():void $callback */
+                        private function call(callable $callback): void {
+                            $callback();
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => $i, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->call(function () use ($list): void {
+                                $this->call(function () use ($list): void {
+                                    $this->mark($list[0] ?? 0);
+                                });
+                            });
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallableArrayInTheClosurePassedToACallWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param callable():void $callback */
+                        private function call(callable $callback): void {
+                            $callback();
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => $i, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->call(function () use ($list): void {
+                                array_map([$this, "mark"], $list);
+                            });
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodPassesThisToAWriterOf' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(function (int $i): int {
+                                turnOn($this);
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }
+
+                    function turnOn(State $state): void {
+                        $state->on = true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodPassesToAMethodOfThis' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+
+                        private function turnOn(State $state): void {
+                            $state->on = true;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(function (int $i): int {
+                                $this->turnOn($this);
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAnAncestorMethod' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => Counter::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfSelf' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => self::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfStatic' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => static::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureOfACalledMethodWritesThroughAMethodOfParent' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        public function mark(int $i): int {
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => parent::mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosurePassedToACallWritesThroughAMethodOfParent' => [
+                'code' => '<?php
+                    class Counter {
+                        public bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    final class Child extends Counter {
+                        public function mark(int $i): int {
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            array_map(fn(int $i): int => parent::mark($i), $list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatAClosureCapturedByTheOneOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = function (int $i): int {
+                                $this->on = true;
+                                return $i;
+                            };
+                            array_map(fn(int $i): int => $mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatOneOfTwoCallbacksOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $add = fn(int $i): int => $i + 1;
+                            array_map($list === [1] ? $add : fn(int $i): int => $this->mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackAssignedInABranchOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            if ($list === [1]) {
+                                $mark = fn(int $i): int => $this->mark($i);
+                            } else {
+                                $mark = fn(int $i): int => $i + 1;
+                            }
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackAssignsTwoCallsAwayWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(function (int $i): int {
+                                $this->on = true;
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        private function outer(array $list): void {
+                            $this->helper($list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->outer($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByTheConstructorAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later(function (): void {
+                                $this->value = 1;
+                            });
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByTheConstructorAssignsThroughAMethodMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later(function (): void {
+                                $this->init();
+                            });
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatACallableArrayPassedByTheConstructorAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            later([$this, "init"]);
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'typedPropertyThatAClosurePassedByAMethodTheConstructorCallsAssignsMayBeUnset' => [
+                'code' => '<?php
+                    /** @var list<callable():void> */
+                    $callbacks = [];
+
+                    /** @param callable():void $callback */
+                    function later(callable $callback): void {
+                        global $callbacks;
+                        $callbacks[] = $callback;
+                    }
+
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    final class Lazy {
+                        public int $value;
+
+                        public function __construct() {
+                            $this->register();
+                        }
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+
+                        private function register(): void {
+                            later(function (): void {
+                                $this->value = 1;
+                            });
+                        }
+                    }
+
+                    function read(Lazy $lazy): int {
+                        return $lazy->value ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackReassignedToWhatACallMakesOfItWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        /**
+                         * @param callable():void $callback
+                         * @return callable():void
+                         */
+                        private function call(callable $callback): callable {
+                            $callback();
+                            return $callback;
+                        }
+
+                        private function helper(): void {
+                            $mark = function (): void {
+                                $this->on = true;
+                            };
+                            $mark = $this->call($mark);
+                            $mark();
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACopyOfAClosureOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        private function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = fn(int $i): int => $this->mark($i);
+                            $copy = $mark;
+                            $mark = null;
+                            array_map($copy, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackReassignedInATryOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        private function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $mark = [$this, "mark"];
+                            try {
+                                if (random_int(0, 1) === 1) {
+                                    $mark = fn(int $i): int => $i + 1;
+                                }
+                            } catch (Exception) {
+                                $mark = fn(int $i): int => $i;
+                            }
+                            array_map($mark, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertiesTheConstructorSetsStaySetWhenACallbackOfACalledMethodWritesThem' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $sum;
+                        private int $last;
+
+                        /** @param list<int> $list */
+                        public function __construct(array $list) {
+                            $this->sum = 0;
+                            $this->last = 0;
+                            $this->addAll($list);
+                            echo $this->last + $this->sum;
+                        }
+
+                        /** @param list<int> $list */
+                        private function addAll(array $list): void {
+                            array_map([$this, "add"], $list);
+                            array_map(function (int $i): int {
+                                $this->last = $i;
+                                return $i;
+                            }, $list);
+                        }
+
+                        private function add(int $i): int {
+                            $this->sum += $i;
+                            return $this->sum;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAHeldObjectThatAClosureOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class State {
+                        public bool $on = false;
+                        public bool $ready = false;
+                    }
+
+                    final class Holder {
+                        private State $state;
+
+                        public function __construct() {
+                            $this->state = new State();
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $this->state->ready = true;
+                            array_map(function (int $i): int {
+                                $this->state->on = true;
+                                return $i;
+                            }, $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->state->on = false;
+                            $this->helper($list);
+                            if ($this->state->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAParameterThatACallbackOfTheCalledFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $closure = false;
+                        public bool $callable = false;
+                        public bool $first_class = false;
+
+                        public function mark(int $i): int {
+                            $this->callable = $i < 0;
+                            return $i;
+                        }
+
+                        public function markFirstClass(int $i): int {
+                            $this->first_class = $i < 0;
+                            return $i;
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function apply(Counter $counter, array $list): void {
+                        array_map(function (int $i) use ($counter): int {
+                            $counter->closure = true;
+                            return $i;
+                        }, $list);
+                        array_map([$counter, "mark"], $list);
+                        array_map($counter->markFirstClass(...), $list);
+                    }
+
+                    /** @param list<int> $list */
+                    function run(Counter $counter, array $list): void {
+                        $counter->closure = false;
+                        $counter->callable = false;
+                        $counter->first_class = false;
+                        apply($counter, $list);
+                        if ($counter->closure) {
+                            echo "closure";
+                        }
+                        if ($counter->callable) {
+                            echo "callable";
+                        }
+                        if ($counter->first_class) {
+                            echo "first class";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackOfACalledTraitMethodWrites' => [
+                'code' => '<?php
+                    trait Marks {
+                        private bool $on = false;
+
+                        private function mark(int $i): int {
+                            $this->on = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => $this->mark($i), $list);
+                        }
+                    }
+
+                    final class Counter {
+                        use Marks;
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertiesTheConstructorSetsStaySetWhenACallableWritesThem' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $sum;
+                        private int $last;
+
+                        /** @param list<int> $list */
+                        public function __construct(array $list) {
+                            if ($list) {
+                                $this->sum = 1;
+                                $this->last = 1;
+                            } else {
+                                $this->sum = 0;
+                                $this->last = 0;
+                            }
+                            array_map([$this, "add"], $list);
+                            array_map(function (int $i): int {
+                                $this->last = $i;
+                                return $i;
+                            }, $list);
+                        }
+
+                        public function add(int $i): int {
+                            $this->sum += $i;
+                            return $this->sum;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyFoundOnThisStaysFoundAfterAClosureIsPassedToACall' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            if (property_exists($this, "dynamic")) {
+                                array_map(fn(int $i): int => $i + 1, $list);
+                                /** @psalm-suppress MixedArgument */
+                                echo $this->dynamic;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -3686,6 +5761,26 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemKeyNotAssignedInATernaryBranchKeepsItsType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, non-empty-list<int>> */
+                    function items(): array {
+                        return ['b' => [1]];
+                    }
+
+                    function f(string $k, string $j, bool $b): void {
+                        $a = items();
+                        $a[$k] = [];
+                        $x = $b ? ($j = 'a') : 'q';
+
+                        if (($a[$k] ?? null) === [1]) {
+                            echo $x;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
                 'code' => '<?php
                     /** @param non-empty-array<int, string> $errors */
@@ -3930,6 +6025,307 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyThatAMethodPassedAsACallableDoesNotWriteStaysNarrowed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+                        public bool $done = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->done = false;
+                            array_map([$this, "add"], $list);
+                            array_map($this->add(...), $list);
+                            array_map(fn(int $i): int => $this->add($i), $list);
+                            if ($this->done) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenTheMethodOfAnotherObjectIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(Counter $other, array $list): void {
+                            $this->negative = false;
+                            array_map([$other, "add"], $list);
+                            array_map($other->add(...), $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfThisStaysNarrowedWhenAStaticClosureIsPassed' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $negative = false;
+
+                        public function add(int $i): int {
+                            $this->negative = $i < 0;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->negative = false;
+                            array_map(static fn(int $i): int => $i + 1, $list);
+                            if ($this->negative) {
+                                echo "written";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall'],
+                'php_version' => '8.1',
+            ],
+            'propertyThatACallbackOfACalledMethodDoesNotWriteStaysNarrowed' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        private int $count = 0;
+
+                        private function other(int $i): int {
+                            $this->count++;
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            array_map(fn(int $i): int => $this->other($i), $list);
+                            array_map([$this, "other"], $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodOnlyReturnsTheClosureWritingIt' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @return Closure(int):int */
+                        private function getMarker(): Closure {
+                            return fn(int $i): int => $this->mark($i);
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $this->getMarker();
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodPassesTheMethodOfAnotherObject' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            $other = new Counter();
+                            array_map([$other, "mark"], $list);
+                            array_map(fn(int $i): int => $other->mark($i), $list);
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodPassesAnArrayWithKeys' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(): void {
+                            $this->on = true;
+                        }
+
+                        /** @param array<string, mixed>|callable():void|int $value */
+                        private function take(array|callable|int $value): void {
+                            echo is_int($value) ? "int" : "other";
+                        }
+
+                        private function helper(): void {
+                            $this->take(["object" => $this, "method" => "mark"]);
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodPassesAVariableThatHeldACallable' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(): void {
+                            $this->on = true;
+                        }
+
+                        /** @param array<string, mixed>|callable():void|int $value */
+                        private function take(array|callable|int $value): void {
+                            echo is_int($value) ? "int" : "other";
+                        }
+
+                        private function helper(): void {
+                            $callback = [$this, "mark"];
+                            $callback = 0;
+                            $this->take($callback);
+                        }
+
+                        public function run(): void {
+                            $this->on = false;
+                            $this->helper();
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyStaysNarrowedWhenACalledMethodOnlyChecksTheCallable' => [
+                'code' => '<?php
+                    final class Counter {
+                        private bool $on = false;
+
+                        public function mark(int $i): int {
+                            if ($i < 0) {
+                                $this->on = true;
+                            }
+
+                            return $i;
+                        }
+
+                        /** @param list<int> $list */
+                        private function helper(array $list): void {
+                            if (is_callable([$this, "mark"]) && count([$this, "mark"]) === 2) {
+                                echo count($list);
+                            }
+                        }
+
+                        /** @param list<int> $list */
+                        public function run(array $list): void {
+                            $this->on = false;
+                            $this->helper($list);
+                            if ($this->on) {
+                                echo "on";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
+            ],
+            'propertyOfAParameterStaysNarrowedWhenAClosureWritesItsOwnParameter' => [
+                'code' => '<?php
+                    final class Counter {
+                        public bool $on = false;
+                    }
+
+                    /** @param list<Counter> $list */
+                    function apply(Counter $counter, array $list): void {
+                        array_map(static function (Counter $counter): void {
+                            $counter->on = true;
+                        }, $list);
+                    }
+
+                    /** @param list<Counter> $list */
+                    function run(Counter $counter, array $list): void {
+                        $counter->on = false;
+                        apply($counter, $list);
+                        if ($counter->on) {
+                            echo "on";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UnusedFunctionCall', 'UnusedMethodCall', 'RedundantCondition'],
+                'php_version' => '8.1',
             ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php
@@ -5563,6 +7959,18 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A always contains A',
             ],
+            'instanceofOfANeverValueIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $x): void {
+                        if (!is_array($x)) {
+                            return;
+                        }
+                        if ($x instanceof DateTimeImmutable) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Type never'
+                    . ' for $x is never DateTimeImmutable',
+                'error_levels' => ['RedundantCondition'],
+            ],
             'arrayIsListOfANonEmptyArrayOfStringKeysIsImpossible' => [
                 'code' => '<?php
                     /** @return non-empty-array<string, string> */
@@ -5574,6 +7982,54 @@ final class RedundantConditionTest extends TestCase
                         echo "never";
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - non-empty-array<string, string> does not contain list<mixed',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfADocblockListShortenedByAnotherCountIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1?: int, 2?: bool} $row */
+                    function f(array $row): void {
+                        if (count($row) === 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfADocblockListShortenedByASmallerCountIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $row */
+                    function f(array $row): void {
+                        if (count($row) >= 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfACountedDocblockListIsRedundantGivenItsDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $row */
+                    function f(array $row): void {
+                        if (count($row) !== 3) {
+                            return;
+                        }
+
+                        if (array_is_list($row)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

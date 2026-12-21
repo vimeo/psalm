@@ -123,7 +123,7 @@ final class UnsetAnalyzer
 
                 if ($container_type !== null && $container_type->hasString()) {
                     // PHP throws an Error for a string, whatever the offset is
-                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    $issue_location = new CodeLocation($statements_analyzer, $var);
                     IssueBuffer::maybeAdd(
                         $container_type->isString()
                             ? new InvalidArrayAssignment(
@@ -156,7 +156,7 @@ final class UnsetAnalyzer
                         new ImpureVariable(
                             'Cannot modify global ' . $var_id . ' in a '
                                 . Capabilities::toString($context->capabilities) . ' context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -177,7 +177,7 @@ final class UnsetAnalyzer
                     );
                 }
 
-                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $var_id);
+                FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
@@ -216,7 +216,7 @@ final class UnsetAnalyzer
                         $root_var_id,
                         $old_type,
                         new Union(self::removeOffset(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $old_type,
                             $key_type,
                         )),
@@ -289,7 +289,7 @@ final class UnsetAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)) {
             return;
@@ -473,7 +473,7 @@ final class UnsetAnalyzer
         Union $child_type,
         array $path,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         while ($child_expr instanceof PhpParser\Node\Expr\ArrayDimFetch && $child_expr->dim) {
             $parent_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -517,6 +517,7 @@ final class UnsetAnalyzer
      * computed from its own type. Null when $array_type holds no array
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function replaceElement(
         Codebase $codebase,
@@ -616,6 +617,8 @@ final class UnsetAnalyzer
     /**
      * The element $old_type of an array, replaced by $element_type, the type of that element in the context: reading
      * it where it's missing gives null, but unsetting from it doesn't create it
+     *
+     * @psalm-pure
      */
     private static function replaceWithElement(Union $old_type, Union $element_type): Union
     {
@@ -637,6 +640,7 @@ final class UnsetAnalyzer
      * $type once the element under the keys $path is unset in it
      *
      * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function removePath(Codebase $codebase, Union $type, array $path): Union
     {
@@ -679,7 +683,7 @@ final class UnsetAnalyzer
 
         $node = DataFlowNode::getForAssignment(
             $root_var_id,
-            new CodeLocation($statements_analyzer->getSource(), $var->var),
+            new CodeLocation($statements_analyzer, $var->var),
         );
 
         $graph->addNode($node);

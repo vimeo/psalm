@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
+use Psalm\Storage\Assertion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -26,12 +27,15 @@ use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
+use function implode;
 use function in_array;
+use function sort;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -41,6 +45,11 @@ use function str_starts_with;
  */
 final class AndAnalyzer
 {
+    /**
+     * The assertions of the left operand that the `&&` checked against the types before it, by variable
+     */
+    public const CHECKED_LEFT_ASSERTIONS = 'checkedLeftAssertions';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -140,16 +149,22 @@ final class AndAnalyzer
             ...array_fill_keys(array_keys($vars_assigned_in_left), 0),
         ];
 
-        $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
-
         // the left side always runs, so what its assignments made stale is stale after it too
         $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+        $left_changed_var_ids = [...$left_assigned_var_ids, ...$left_removed_vars];
 
-        self::forgetWhatAssignmentsMadeStale(
-            $context,
-            $left_context->vars_in_scope,
-            [...$left_assigned_var_ids, ...$left_removed_vars],
-        );
+        $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_changed_var_ids);
+
+        self::forgetWhatAssignmentsMadeStale($context, $left_context->vars_in_scope, $left_changed_var_ids);
+
+        // what the left side only assigns on some paths (in an arm of a ternary) may have changed too
+        foreach ($left_removed_vars as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $left_context->vars_in_scope[$var_id])
+                && !isset($vars_assigned_in_left[$var_id])
+            ) {
+                $context->vars_in_scope[$var_id] = $left_context->vars_in_scope[$var_id];
+            }
+        }
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
 
@@ -196,8 +211,12 @@ final class AndAnalyzer
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
                 Reconciler::reconcileKeyedTypes(
                     $left_type_assertions,
-                    // the types of the variables the condition assigns already assume the part before it
-                    self::removeAssignedVarIds($active_left_assertions, $left_assigned_var_ids),
+                    self::checkLeftAssertions(
+                        $stmt,
+                        $active_left_assertions,
+                        $left_changed_var_ids,
+                        $left_referenced_var_ids,
+                    ),
                     $right_context->vars_in_scope,
                     $context->references_in_scope,
                     $changed_var_ids,
@@ -221,9 +240,9 @@ final class AndAnalyzer
         // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
         $right_context->phantom_classes = [
             ...$context->phantom_classes,
-            ...array_diff_key(
+            ...GuardedClasses::notCheckedIn(
                 array_diff_key($right_context->phantom_classes, $context->phantom_classes),
-                GuardedClasses::checkedIn($stmt->left),
+                $stmt->left,
             ),
             ...GuardedClasses::unknownWhenResult($stmt->left, true, $codebase),
         ];
@@ -419,29 +438,38 @@ final class AndAnalyzer
 
             $context->vars_assigned_in_and = [...$vars_assigned_in_and, ...$vars_assigned_in_right];
 
-            // the left operand always runs: what it assigns holds whenever this `&&` is evaluated, even in a negation
-            $left_core = $stmt->left;
-
-            while ($left_core instanceof PhpParser\Node\Expr\BooleanNot) {
-                $left_core = $left_core->expr;
-            }
-
-            $vars_assigned_always = [];
-
-            if (self::isAnd($left_core)) {
-                $vars_assigned_always = $left_context->vars_assigned_always_in_and;
-            } else {
-                foreach ($left_context->vars_in_scope as $var_id => $type) {
-                    if (isset($left_context->assigned_var_ids[$var_id])) {
-                        $vars_assigned_always[$var_id] = $type;
-                    }
-                }
-            }
-
-            $context->vars_assigned_always_in_and = $vars_assigned_always;
+            $context->vars_assigned_always_in_and = self::getVarsAssignedAlwaysInAnd($stmt->left, $left_context);
         }
 
         return true;
+    }
+
+    /**
+     * What the left operand of an `&&` assigns: it always runs, so this holds whenever the `&&` is evaluated, even in a
+     * negation
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsAssignedAlwaysInAnd(PhpParser\Node\Expr $left, Context $left_context): array
+    {
+        while ($left instanceof PhpParser\Node\Expr\BooleanNot) {
+            $left = $left->expr;
+        }
+
+        if (self::isAnd($left)) {
+            return $left_context->vars_assigned_always_in_and;
+        }
+
+        $vars_assigned_always = [];
+
+        foreach ($left_context->vars_in_scope as $var_id => $type) {
+            if (isset($left_context->assigned_var_ids[$var_id])) {
+                $vars_assigned_always[$var_id] = $type;
+            }
+        }
+
+        return $vars_assigned_always;
     }
 
     /**
@@ -523,5 +551,78 @@ final class AndAnalyzer
         }
 
         return $referenced_var_ids;
+    }
+
+    /**
+     * The assertions of the left operand that the `&&` checks, without those an `&&` on the left reported already.
+     * The pass of the whole condition (IfAnalyzer) leaves all of them to this `&&`.
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_left_assertions
+     * @param array<string, int> $left_changed_var_ids
+     * @param array<string, bool> $left_referenced_var_ids
+     * @return array<string, array<int, array<int, Assertion>>>
+     */
+    private static function checkLeftAssertions(
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        array $active_left_assertions,
+        array $left_changed_var_ids,
+        array $left_referenced_var_ids,
+    ): array {
+        // the types of the variables the condition assigns already assume the part before it
+        $checked_left_assertions = self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids);
+
+        // the Reconciler reports only about the variables the operand references
+        $stmt->setAttribute(
+            self::CHECKED_LEFT_ASSERTIONS,
+            array_intersect_key($checked_left_assertions, $left_referenced_var_ids),
+        );
+
+        return self::removeAssertionsCheckedByTheAnd($stmt->left, $checked_left_assertions);
+    }
+
+    /**
+     * The active assertions of a condition without those of the left operand of its `&&`s that the `&&`s checked
+     * already, at that operand. The pass of the condition, or of an outer `&&`, takes them from the `&&` this way once
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_assertions
+     * @return array<string, array<int, array<int, Assertion>>>
+     */
+    public static function removeAssertionsCheckedByTheAnd(PhpParser\Node\Expr $cond, array $active_assertions): array
+    {
+        if (!$cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            && !$cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return $active_assertions;
+        }
+
+        /** @var array<string, array<int, array<int, Assertion>>> $checked_assertions */
+        $checked_assertions = $cond->getAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
+        // read once, so that a later analysis of the node in which the `&&` checks nothing doesn't find it
+        $cond->setAttribute(self::CHECKED_LEFT_ASSERTIONS, []);
+
+        foreach ($checked_assertions as $var_id => $checked_orred_assertions) {
+            $checked_ids = array_map(self::getOrredAssertionsId(...), $checked_orred_assertions);
+
+            foreach ($active_assertions[$var_id] ?? [] as $offset => $orred_assertions) {
+                if (in_array(self::getOrredAssertionsId($orred_assertions), $checked_ids, true)) {
+                    unset($active_assertions[$var_id][$offset]);
+                }
+            }
+        }
+
+        // an `&&` on the right checked its left operand when it was reached
+        return self::removeAssertionsCheckedByTheAnd($cond->right, $active_assertions);
+    }
+
+    /**
+     * @param array<int, Assertion> $orred_assertions
+     * @psalm-pure
+     */
+    private static function getOrredAssertionsId(array $orred_assertions): string
+    {
+        $ids = array_map(static fn(Assertion $assertion): string => (string) $assertion, $orred_assertions);
+        sort($ids);
+
+        return implode('|', $ids);
     }
 }

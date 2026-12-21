@@ -162,8 +162,12 @@ jobs:
           path: psalm-head
           persist-credentials: false
 
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ needs.plan.outputs.php_version }}
           ini-file: production
@@ -222,8 +226,12 @@ jobs:
           sparse-checkout: bin/perf
           persist-credentials: false
 
+      # setup-php downloads PHP with curl, which waits 5 minutes for a server that doesn't answer before trying a mirror
+      - name: Limit how long curl waits for a connection
+        run: echo 'connect-timeout = 10' | sudo tee /root/.curlrc
+
       - name: Set up PHP
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ needs.plan.outputs.php_version }}
           coverage: none

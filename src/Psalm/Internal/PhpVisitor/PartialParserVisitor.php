@@ -41,7 +41,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
     private readonly int $a_file_contents_length;
 
     /**
-     * @param array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $offset_map
+     * @param list<array{int, int, int, int, int}> $offset_map
      * @psalm-mutation-free
      */
     public function __construct(
@@ -55,8 +55,9 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         $this->non_method_changes = count($offset_map);
     }
 
+    /** @return int|PhpParser\Node|list<PhpParser\Node>|null */
     #[Override]
-    public function enterNode(PhpParser\Node $node, bool &$traverseChildren = true): int|PhpParser\Node|null
+    public function enterNode(PhpParser\Node $node): int|PhpParser\Node|array|null
     {
         /** @var array{startFilePos: int, endFilePos: int, startLine: int} */
         $attrs = $node->getAttributes();
@@ -282,11 +283,10 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
 
                         $error_handler->clearErrors();
 
-                        $traverseChildren = false;
+                        assert($replacement_stmts !== []);
 
-                        assert(!empty($replacement_stmts));
-
-                        return reset($replacement_stmts);
+                        // in an array, so that the traverser doesn't enter the new method
+                        return [reset($replacement_stmts)];
                     }
 
                     $this->must_rescan = true;
@@ -328,25 +328,11 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
         if ($start_offset !== 0 || $end_offset !== 0 || $line_offset !== 0) {
             if ($start_offset !== 0) {
                 if ($cs) {
-                    $new_comments = [];
-
-                    foreach ($cs as $c) {
-                        if ($c instanceof PhpParser\Comment\Doc) {
-                            $new_comments[] = new PhpParser\Comment\Doc(
-                                $c->getText(),
-                                $c->getStartLine() + $line_offset,
-                                $c->getStartFilePos() + $start_offset,
-                            );
-                        } else {
-                            $new_comments[] = new PhpParser\Comment(
-                                $c->getText(),
-                                $c->getStartLine() + $line_offset,
-                                $c->getStartFilePos() + $start_offset,
-                            );
-                        }
-                    }
-
-                    $node->setAttribute('comments', $new_comments);
+                    $node->setAttribute('comments', OffsetShifterVisitor::shiftComments(
+                        $cs,
+                        $line_offset,
+                        static fn(int $pos): int => $pos + $start_offset,
+                    ));
 
                     $node->setAttribute('startFilePos', $attrs['startFilePos'] + $start_offset);
                 } else {
