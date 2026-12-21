@@ -851,7 +851,13 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($return_node);
 
-        self::taintUsingStorage($storage, $graph, $return_node, $statements_analyzer->codebase->getInputTaints());
+        self::taintUsingCallableStorage(
+            $statements_analyzer->codebase,
+            $callable_id,
+            $storage,
+            $graph,
+            $return_node,
+        );
 
         // @psalm-flow: connect the actual argument nodes directly to the return. The
         // per-function argument nodes taintUsingFlows() relies on are not created for a
@@ -865,14 +871,17 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
-                    $graph->addPath(
+                    self::addReturnFlow(
+                        $storage,
+                        $graph,
+                        $target_id,
+                        $i,
                         $parent_node,
-                        $return_node,
                         $path_type,
-                        0,
-                        0,
-                        0,
-                        self::getRestoredTaints($target_id, $args),
+                        $return_node,
+                        $statements_analyzer->codebase->getInputTaints(),
+                        $storage->removed_taints,
+                        restored_taints: self::getRestoredTaints($target_id, $args),
                     );
                 }
             }
@@ -1274,11 +1283,12 @@ final class FunctionCallReturnTypeFetcher
                 $callable_specialization_location,
             );
             $graph->addNode($callable_return_node);
-            self::taintUsingStorage(
+            self::taintUsingCallableStorage(
+                $statements_analyzer->codebase,
+                $callable_id,
                 $callable_storage,
                 $graph,
                 $callable_return_node,
-                $statements_analyzer->codebase->getInputTaints(),
             );
             $graph->addPath($callable_return_node, $return_node, 'callable-return');
         } else {
@@ -2042,6 +2052,29 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $nodes;
+    }
+
+    /**
+     * Adds the sources a call of the function-like $callable_id names returns into $return_node
+     */
+    private static function taintUsingCallableStorage(
+        Codebase $codebase,
+        string $callable_id,
+        FunctionLikeStorage $storage,
+        TaintFlowGraph $graph,
+        DataFlowNode $return_node,
+    ): void {
+        if ($storage instanceof MethodStorage) {
+            MethodCallReturnTypeFetcher::taintUsingStorage(
+                $codebase,
+                MethodIdentifier::wrap($callable_id),
+                $storage,
+                $graph,
+                $return_node,
+            );
+        } else {
+            self::taintUsingStorage($storage, $graph, $return_node, $codebase->getInputTaints());
+        }
     }
 
     /**
@@ -3489,9 +3522,14 @@ final class FunctionCallReturnTypeFetcher
                             $graph,
                             $function_id,
                             $i,
-                            $arg_index,
+                            self::addArgumentNode(
+                                $function_storage,
+                                $graph,
+                                $function_id,
+                                $arg_index,
+                                $specialization_location,
+                            ),
                             $element_path_type,
-                            $specialization_location,
                             $element_node,
                             $input_taints,
                             $removed_taints,
@@ -3512,9 +3550,14 @@ final class FunctionCallReturnTypeFetcher
                     $graph,
                     $function_id,
                     $i,
-                    $arg_index,
+                    self::addArgumentNode(
+                        $function_storage,
+                        $graph,
+                        $function_id,
+                        $arg_index,
+                        $specialization_location,
+                    ),
                     $call_path_type ?? $path_type,
-                    $specialization_location,
                     $function_call_node,
                     $input_taints,
                     $removed_taints,
@@ -3553,9 +3596,8 @@ final class FunctionCallReturnTypeFetcher
                     $graph,
                     $function_id,
                     $i,
-                    $i,
+                    self::addArgumentNode($function_storage, $graph, $function_id, $i, $specialization_location),
                     $call_path_type ?? $path_type,
-                    $specialization_location,
                     $function_call_node,
                     $input_taints,
                     $removed_taints,
@@ -3565,7 +3607,28 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * The path of a `@psalm-flow` of the parameter at $param_offset from the node of the argument at $arg_index
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function addArgumentNode(
+        FunctionLikeStorage $function_storage,
+        TaintFlowGraph $graph,
+        string $function_id,
+        int $arg_index,
+        ?CodeLocation $specialization_location,
+    ): DataFlowNode {
+        $argument_node = DataFlowNode::getForMethodArgument(
+            $function_id,
+            $arg_index,
+            $function_storage,
+            $specialization_location,
+        );
+        $graph->addNode($argument_node);
+
+        return $argument_node;
+    }
+
+    /**
+     * The path of a `@psalm-flow` of the parameter at $param_offset from the node $argument_node of its argument
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -3574,9 +3637,8 @@ final class FunctionCallReturnTypeFetcher
         TaintFlowGraph $graph,
         string $function_id,
         int $param_offset,
-        int $arg_index,
+        DataFlowNode $argument_node,
         string $path_type,
-        ?CodeLocation $specialization_location,
         DataFlowNode $function_call_node,
         int $input_taints,
         int $removed_taints,
@@ -3590,22 +3652,13 @@ final class FunctionCallReturnTypeFetcher
             ? $removed_taints & ~$function_storage->removed_taints
             : $removed_taints;
 
-        $function_param_sink = DataFlowNode::getForMethodArgument(
-            $function_id,
-            $arg_index,
-            $function_storage,
-            $specialization_location,
-        );
-
         if (DecodingCalls::isHarmlessEncoder($function_id)) {
             $added_taints |= TaintKind::ENCODED_INPUT;
             $path_removed_taints |= $input_taints | TaintShadows::of($input_taints);
         }
 
-        $graph->addNode($function_param_sink);
-
         $graph->addPath(
-            $function_param_sink,
+            $argument_node,
             $function_call_node,
             $path_type,
             $added_taints | $function_storage->added_taints,
@@ -3943,7 +3996,7 @@ final class FunctionCallReturnTypeFetcher
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function addReturnKeySources(
+    private static function addReturnKeySources(
         FunctionLikeStorage $function_storage,
         TaintFlowGraph $graph,
         DataFlowNode $return_node,
