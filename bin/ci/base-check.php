@@ -16,6 +16,8 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
+
 if ($argc !== 2) {
     fwrite(STDERR, 'Usage: ' . $argv[0] . ' <base-ref>' . PHP_EOL);
     exit(1);
@@ -25,6 +27,7 @@ $base = $argv[1];
 $source_paths = ['src', 'stubs', 'dictionaries'];
 $max_cases = 200;
 chdir(dirname(__DIR__, 2));
+require 'vendor/autoload.php';
 
 /**
  * @param list<string> $command
@@ -67,7 +70,8 @@ $getCases = static function (string $code): array {
     $cases = [];
     $method = '';
 
-    foreach ($lines as $i => $line) {
+    for ($i = 0; isset($lines[$i]); $i++) {
+        $line = $lines[$i];
         if (preg_match('/^    (?:(?:public|protected|private|static|final) )*function (\w+)\(/', $line, $matches)) {
             $method = $matches[1];
             if (!str_starts_with($method, 'test')) {
@@ -95,9 +99,42 @@ $getCases = static function (string $code): array {
         }
 
         $cases[$key] = ['line' => $i + 1, 'body' => implode("\n", $body)];
+        // the lines of a case (`'assertions' => [`) are no cases of their own
+        $i = $j;
     }
 
     return $cases;
+};
+
+/**
+ * The test methods of the test class of a file that each of its providers gives its cases to
+ *
+ * @return array<string, list<string>>
+ */
+$getProviderTests = static function (string $file): array {
+    $code = (string) file_get_contents($file);
+    if (!preg_match('/^namespace ([\w\\\\]+);/m', $code, $namespace)
+        || !preg_match('/^(?:(?:final|abstract|readonly) )*class (\w+)/m', $code, $class)
+        || !class_exists($namespace[1] . '\\' . $class[1])
+    ) {
+        return [];
+    }
+
+    $tests = [];
+    foreach ((new ReflectionClass($namespace[1] . '\\' . $class[1]))->getMethods() as $method) {
+        $providers = array_map(
+            static fn(ReflectionAttribute $attribute): mixed => $attribute->getArguments()[0] ?? null,
+            $method->getAttributes(DataProvider::class),
+        );
+        preg_match_all('/@dataProvider\s+(\w+)/', (string) $method->getDocComment(), $matches);
+        foreach ([...$providers, ...$matches[1]] as $provider) {
+            if (is_string($provider)) {
+                $tests[$provider][] = $method->getName();
+            }
+        }
+    }
+
+    return $tests;
 };
 
 $writeSummary = static function (string $markdown): void {
@@ -124,16 +161,47 @@ foreach ($git(['diff', '--name-only', '--diff-filter=AM', $base, 'HEAD', '--', '
     $base_cases = $status === 0 ? $getCases($base_code) : [];
     $base_bodies = array_flip(array_column($base_cases, 'body'));
 
+    $provider_tests = $getProviderTests($file);
+
     foreach ($getCases((string) file_get_contents($file)) as $key => $case) {
         $unchanged = isset($base_cases[$key])
             ? $base_cases[$key]['body'] === $case['body']
             // only renamed
             : isset($base_bodies[$case['body']]);
-        // the cases of several providers with the same name run together
-        $name = strstr($key, '@') ?: $key;
-        if (!$unchanged && !isset($selected[$file . ' ' . $name])) {
-            $selected[$file . ' ' . $name] = ['file' => $file, 'key' => $name, 'line' => $case['line']];
+        if ($unchanged) {
+            continue;
         }
+
+        [$provider, $name] = str_contains($key, '@') ? explode('@', $key, 2) : [null, $key];
+
+        if ($provider === null) {
+            $target = $file;
+            $filter = '/::' . $name . '( with data set .*)?$/';
+        } else {
+            // TaintTest's valid and invalid cases run through the shards in tests/Taint, in both modes
+            $target = $file === 'tests/TaintTest.php'
+                && in_array($provider, ['providerValidCodeParse', 'providerInvalidCodeParse'], true)
+                ? 'tests/Taint'
+                : $file;
+            $tests = $target === 'tests/Taint'
+                ? [$provider === 'providerValidCodeParse' ? 'testValidCode\w*' : 'testInvalidCode\w*']
+                : array_map(
+                    static fn(string $test): string => preg_quote($test, '/'),
+                    $provider_tests[$provider] ?? [],
+                );
+            // the data-set name as PHPUnit prints it, which a `#` or a `?` in it can't be given in `@name`
+            $filter = $tests === []
+                ? null
+                : '/::(?:' . implode('|', $tests) . ') with data set "' . preg_quote($name, '/') . '"$/';
+        }
+
+        $selected[] = [
+            'file' => $file,
+            'key' => $name,
+            'line' => $case['line'],
+            'target' => $target,
+            'filter' => $filter,
+        ];
     }
 }
 
@@ -157,17 +225,23 @@ $not_run = [];
 $log = tempnam(sys_get_temp_dir(), 'base-check');
 
 foreach (array_slice($selected, 0, $max_cases) as $case) {
-    if ($case['key'][0] === '@') {
-        // TaintTest's provider cases run through the shards in tests/Taint
-        $target = $case['file'] === 'tests/TaintTest.php' ? 'tests/Taint' : $case['file'];
-        $filter = $case['key'];
-    } else {
-        $target = $case['file'];
-        $filter = '/\b' . $case['key'] . '( with data set .*)?$/';
+    if ($case['filter'] === null) {
+        $not_run[] = $case;
+
+        continue;
     }
 
     @unlink($log);
-    $run([PHP_BINARY, 'vendor/bin/phpunit', $target, '--filter', $filter, '--no-progress', '--log-junit', $log]);
+    $run([
+        PHP_BINARY,
+        'vendor/bin/phpunit',
+        $case['target'],
+        '--filter',
+        $case['filter'],
+        '--no-progress',
+        '--log-junit',
+        $log,
+    ]);
 
     $document = new DOMDocument();
     $suite = @$document->load($log) ? $document->getElementsByTagName('testsuite')->item(0) : null;
@@ -185,7 +259,7 @@ foreach (array_slice($selected, 0, $max_cases) as $case) {
     }
 }
 
-$describe = static fn(array $case): string => '`' . ltrim($case['key'], '@') . '` in `'
+$describe = static fn(array $case): string => '`' . $case['key'] . '` in `'
     . $case['file'] . ':' . $case['line'] . '`';
 
 $tested = min(count($selected), $max_cases);
@@ -200,7 +274,7 @@ if ($passing === []) {
     foreach ($passing as $case) {
         $markdown .= '- ' . $describe($case) . "\n";
         echo '::warning file=' . $case['file'] . ',line=' . $case['line'] . ',title=Passes on the base branch::'
-            . ltrim($case['key'], '@') . " passes without this pull request's change to Psalm\n";
+            . $case['key'] . " passes without this pull request's change to Psalm\n";
     }
 }
 
