@@ -402,6 +402,24 @@ class Step extends Node {} // no issue: `parent` is Node, also where another cla
 abstract class Item {} // InvalidDocblock: an alias that refers to itself can't use static, so Link is mixed
 ```
 
+Psalm declares the recursive types of PHP itself on `Psalm\RecursiveTypes`, an interface that only exists for Psalm. `RequestInput` is a value of `$_GET`, `$_POST`, `$_COOKIE` and `$_REQUEST`:
+
+```php
+<?php
+/**
+ * @psalm-import-type RequestInput from Psalm\RecursiveTypes
+ */
+final class Search {
+    /** @param RequestInput $value */
+    public static function first(string|array $value): string {
+        return is_string($value) ? $value : self::first(reset($value)); // no issue
+    }
+}
+
+echo Search::first($_GET['q'] ?? ''); // no issue
+echo trim($_GET['q'] ?? ''); // PossiblyInvalidArgument: `?q[]=a` gives an array
+```
+
 ## Variable templates
 
 In a conditional return type, a parameter name stands for the type of the argument passed for it:

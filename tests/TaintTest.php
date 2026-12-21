@@ -43443,6 +43443,20 @@ final class TaintTest extends TestCase
                     echo $_FILES["upload"]["name"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintNestedUploadedFileName' => [
+                'code' => '<?php
+                    $names = $_FILES["upload"]["name"];
+                    foreach (is_array($names) ? $names : [] as $name) {
+                        echo is_array($name) ? ($name["a"] ?? "") : "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNestedUploadedFileType' => [
+                'code' => '<?php
+                    $types = $_FILES["upload"]["type"];
+                    echo is_array($types) ? ($types[0] ?? "") : "";',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintUploadedFileNameThroughVariable' => [
                 'code' => '<?php
                     foreach ($_FILES as $file) {

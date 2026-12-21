@@ -124,8 +124,107 @@ final class SuperGlobalsTest extends TestCase
                 $cookies = $_COOKIE;
             ',
             'assertions' => [
-                '$cookies===' => 'array<int|non-empty-string, non-empty-array<int|non-empty-string, array<int|non-empty-string, mixed>|string>|string>',
+                '$cookies===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>',
             ],
+        ];
+
+        yield 'requestValuesAreTypedAtAnyDepth' => [
+            'code' => '<?php
+                $deep = $_GET["a"]["b"]["c"]["d"] ?? null;
+                $post = $_POST["a"]["b"]["c"]["d"] ?? null;
+                $request = $_REQUEST["a"]["b"]["c"]["d"] ?? null;
+
+                $value = $_COOKIE;
+                while (is_array($value)) {
+                    $value = reset($value);
+                }
+
+                function show(): void {
+                    foreach ($_GET as $values) {
+                        if (is_array($values)) {
+                            foreach ($values as $items) {
+                                foreach (is_array($items) ? $items : [] as $item) {
+                                    echo is_string($item) ? $item : count($item);
+                                }
+                            }
+                        }
+                    }
+                }
+            ',
+            'assertions' => [
+                '$deep===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$post===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$request===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$value===' => 'false|string',
+            ],
+        ];
+
+        yield 'requestInputCanBeImported' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function first(array|string $value): string {
+                        return is_string($value) ? $value : self::first(reset($value));
+                    }
+                }
+
+                echo Input::first($_GET["x"] ?? "");
+                echo Input::first(["a" => ["b" => ["c"]]]);
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'uploadedFilesOfAFieldNestingArrays' => [
+            'code' => '<?php
+                function save(): void {
+                    $file = $_FILES["one"];
+                    if ($file["error"] === UPLOAD_ERR_OK && is_string($file["tmp_name"])) {
+                        move_uploaded_file($file["tmp_name"], "one");
+                    }
+
+                    $names = $_FILES["many"]["name"];
+                    foreach (is_array($names) ? $names : [$names] as $name) {
+                        echo is_string($name) ? $name : count($name);
+                    }
+
+                    // <input type="file" name="7">
+                    echo isset($_FILES[7]) ? 1 : 0;
+                }
+
+                $size = $_FILES["many"]["size"][0] ?? null;
+                $error = $_FILES["many"]["error"]["a"]["b"] ?? null;
+            ',
+            'assertions' => [
+                '$size===' => 'int<0, max>|non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::UploadedSizes>|null',
+                '$error===' => 'int<0, 8>|non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::UploadedErrors>|null',
+            ],
+        ];
+
+        yield 'uploadedFilesHaveAFullPathSincePhp81' => [
+            'code' => '<?php
+                $path = $_FILES["many"]["full_path"][0] ?? null;
+            ',
+            'assertions' => [
+                '$path===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'requestParseBodyGivesThePostAndTheFiles' => [
+            'code' => '<?php
+                [$post, $files] = request_parse_body();
+                $name = $files["a"]["name"]["b"] ?? null;
+            ',
+            'assertions' => [
+                '$post===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>',
+                '$name===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
         ];
 
         yield 'ENV has scalar entries only' => [
@@ -460,6 +559,37 @@ final class SuperGlobalsTest extends TestCase
             ',
             'error_message' => 'PossiblyUndefinedVariable',
             'error_levels' => ['DeprecatedSyntax'],
+        ];
+
+        yield 'nestedRequestValueMayBeAnArray' => [
+            'code' => '<?php
+                echo trim($_GET["a"]["b"]["c"] ?? "");
+            ',
+            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - Argument 1 of trim expects string, but possibly different type non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string provided',
+        ];
+
+        yield 'requestInputHoldsNoInt' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function show(array|string $value): void {
+                        var_dump($value);
+                    }
+                }
+
+                Input::show(["a" => ["b" => ["c" => 1]]]);
+            ',
+            'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
+            'error_levels' => ['ForbiddenCode'],
+            'php_version' => '8.0',
+        ];
+
+        yield 'uploadedFileMayBeAnArrayOfFiles' => [
+            'code' => '<?php
+                move_uploaded_file($_FILES["f"]["tmp_name"], "f");
+            ',
+            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:36 - Argument 1 of move_uploaded_file expects string, but possibly different type Psalm\RecursiveTypes::RequestInput provided',
         ];
 
         yield 'superGlobalPassedByReferenceKeepsItsType' => [
