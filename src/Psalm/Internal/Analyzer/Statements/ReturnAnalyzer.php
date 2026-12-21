@@ -23,7 +23,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -581,7 +580,7 @@ final class ReturnAnalyzer
                 new MixedReturnStatement(
                     'Could not infer a return type',
                     $location,
-                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $stmt_type, $location),
+                    $statements_analyzer->variable_use_graph?->getOriginLocation($stmt_type, $location),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
-use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -2115,8 +2114,6 @@ final class TypeCombiner
                     self::scrapeStringProperties($literal_key, $literal, $combination, $codebase, $literal_limit);
                 }
             } else {
-                $shared_classlikes = $codebase ? self::getSharedTypes($combination, $codebase) : [];
-
                 $literals = $combination->strings ?? [];
                 $had_literals = $combination->strings !== null;
 
@@ -2167,7 +2164,12 @@ final class TypeCombiner
                         ? self::getClassLikes($codebase, $type->value)
                         : [];
 
-                    $mutual = array_intersect_key($type_classlikes, $shared_classlikes);
+                    $mutual = $codebase && $type_classlikes
+                        ? array_intersect_key(
+                            $type_classlikes,
+                            self::getSharedTypes($literals, $combination->class_string_types ?? [], $codebase),
+                        )
+                        : [];
 
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
@@ -2870,16 +2872,18 @@ final class TypeCombiner
     }
 
     /**
+     * @param array<string, TLiteralString> $strings
+     * @param array<string, TNamedObject|TObject> $class_string_types
      * @return array<string, bool>
      * @psalm-mutation-free
      */
-    private static function getSharedTypes(TypeCombination $combination, Codebase $codebase): array
+    private static function getSharedTypes(array $strings, array $class_string_types, Codebase $codebase): array
     {
         /** @var array<string, bool>|null */
         $shared_classlikes = null;
 
-        if ($combination->strings) {
-            foreach ($combination->strings as $string_type) {
+        if ($strings) {
+            foreach ($strings as $string_type) {
                 $classlikes = self::getClassLikes($codebase, $string_type->value);
 
                 if ($shared_classlikes === null) {
@@ -2890,8 +2894,8 @@ final class TypeCombiner
             }
         }
 
-        if ($combination->class_string_types) {
-            foreach ($combination->class_string_types as $value_type) {
+        if ($class_string_types) {
+            foreach ($class_string_types as $value_type) {
                 if ($value_type instanceof TNamedObject) {
                     $classlikes = self::getClassLikes($codebase, $value_type->value);
 
@@ -2913,11 +2917,11 @@ final class TypeCombiner
      */
     private static function getClassLikes(Codebase $codebase, string $fq_classlike_name): array
     {
-        try {
-            $class_storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
-        } catch (InvalidArgumentException) {
+        if (!$codebase->classlike_storage_provider->has($fq_classlike_name)) {
             return [];
         }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
 
         $classlikes = [];
 
@@ -3120,6 +3124,8 @@ final class TypeCombiner
 
     /**
      * Two sealed shapes that differ in one key hold together what one shape with both types under that key does.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function mergeShapesDifferingInOneKey(
         TKeyedArray $a,
@@ -3409,17 +3415,21 @@ final class TypeCombiner
 
             $objectlike_keys = [];
             $class_string_keys = array_filter($combination->objectlike_class_string_keys);
+            // the values of the entries are lost in a mixed value type
+            $value_is_mixed = $generic_type_params[1]->isMixed();
 
             foreach ($combination->objectlike_entries as $property_name => $property_type) {
-                $objectlike_generic_type = Type::combineUnionTypes(
-                    $property_type,
-                    $objectlike_generic_type,
-                    $codebase,
-                    $overwrite_values,
-                    true,
-                    self::LITERAL_LIMIT,
-                    false,
-                );
+                if (!$value_is_mixed) {
+                    $objectlike_generic_type = Type::combineUnionTypes(
+                        $property_type,
+                        $objectlike_generic_type,
+                        $codebase,
+                        $overwrite_values,
+                        true,
+                        self::LITERAL_LIMIT,
+                        false,
+                    );
+                }
 
                 if (is_int($property_name)) {
                     $objectlike_keys[$property_name] = new TLiteralInt($property_name, $from_docblock);
@@ -3430,7 +3440,7 @@ final class TypeCombiner
                 }
             }
 
-            if ($combination->objectlike_value_type) {
+            if ($combination->objectlike_value_type && !$value_is_mixed) {
                 $objectlike_generic_type = Type::combineUnionTypes(
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
@@ -3459,7 +3469,7 @@ final class TypeCombiner
                 $allow_mixed_union,
             );
 
-            if (!$generic_type_params[1]->isMixed()) {
+            if (!$value_is_mixed) {
                 $generic_type_params[1] = Type::combineUnionTypes(
                     $generic_type_params[1],
                     $objectlike_generic_type,

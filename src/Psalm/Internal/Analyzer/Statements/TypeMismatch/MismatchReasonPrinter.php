@@ -13,6 +13,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_slice;
 use function count;
 use function implode;
@@ -43,32 +44,38 @@ final class MismatchReasonPrinter
         bool $ignore_false = true,
     ): MismatchExplanation {
         // only the comparison of an array shape names a part that does not fit
-        foreach ($container_type->getAtomicTypes() as $container_type_part) {
-            if ($container_type_part instanceof TKeyedArray) {
-                $reasons = self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false);
-                [$lines, $names_each_key] = self::getLines($reasons);
-
-                if ($reasons === null || $lines === []) {
-                    break;
-                }
-
-                $input_shape = $input_type->isSingleAtomic() ? $input_type->getSingleAtomic() : null;
-
-                return new MismatchExplanation(
-                    "\n  " . implode("\n  ", $lines),
-                    $names_each_key
-                        && !self::leaveOutOthers($reasons)
-                        && $input_shape instanceof TKeyedArray
-                        && !$input_shape->isGenericList()
-                        && !$input_shape->is_callable
-                        && !$input_shape->hasDisjointMembers()
-                        ? ($input_shape->is_list ? 'list{…}' : 'array{…}')
-                        : null,
-                );
-            }
+        if (!array_any(
+            $container_type->getAtomicTypes(),
+            static fn(Atomic $container_type_part): bool => $container_type_part instanceof TKeyedArray,
+        )) {
+            return new MismatchExplanation();
         }
 
-        return new MismatchExplanation();
+        $reasons = self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false);
+
+        if ($reasons === null) {
+            return new MismatchExplanation();
+        }
+
+        [$lines, $names_each_key] = self::getLines($reasons);
+
+        if ($lines === []) {
+            return new MismatchExplanation();
+        }
+
+        $input_shape = $input_type->isSingleAtomic() ? $input_type->getSingleAtomic() : null;
+
+        return new MismatchExplanation(
+            "\n  " . implode("\n  ", $lines),
+            $names_each_key
+                && !self::leaveOutOthers($reasons)
+                && $input_shape instanceof TKeyedArray
+                && !$input_shape->isGenericList()
+                && !$input_shape->is_callable
+                && !$input_shape->hasDisjointMembers()
+                ? ($input_shape->is_list ? 'list{…}' : 'array{…}')
+                : null,
+        );
     }
 
     /**
