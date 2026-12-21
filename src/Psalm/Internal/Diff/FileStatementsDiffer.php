@@ -304,6 +304,7 @@ final class FileStatementsDiffer extends AstDiffer
             [self::getRange($a)],
         ];
     }
+
     /**
      * A regex matching the code that uses a name whose import was added, removed or changed
      *
