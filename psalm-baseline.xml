@@ -1708,7 +1708,6 @@
   </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
     <ImplicitToStringCast>
-      <code><![CDATA[$array_arg_atomic_type->type_params[1]]]></code>
       <code><![CDATA[$carry_param->type]]></code>
       <code><![CDATA[$item_param->type]]></code>
       <code><![CDATA[$reduce_return_type]]></code>
