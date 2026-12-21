@@ -1186,6 +1186,39 @@ final class IssueSuppressionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'abstractPropertyWithoutItsSetHookAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $x { get; set; }
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess */
+                    trait T {
+                        public int $x { get => 1; }
+                    }
+
+                    final class B extends A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'overrideOfAMissingPropertyAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOverride */
+                    trait T {
+                        #[Override]
+                        public int $x = 1;
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'readonlyPropertyRedeclaredAtClassLevel' => [
                 'code' => '<?php
                     class A {

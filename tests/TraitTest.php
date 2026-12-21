@@ -1203,6 +1203,50 @@ final class TraitTest extends TestCase
                         }
                     }',
             ],
+            'propertyHookOfAGenericTrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private mixed $value;
+
+                        /** @var T */
+                        public mixed $hooked {
+                            get => $this->value;
+                        }
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @template U */
+                    trait Outer {
+                        /** @use Box<U> */
+                        use Box;
+                    }
+
+                    class_alias(Box::class, BoxAlias::class);
+
+                    final class Direct {
+                        /** @use Box<int> */
+                        use Box;
+                    }
+
+                    final class Nested {
+                        /** @use Outer<int> */
+                        use Outer;
+                    }
+
+                    final class Aliased {
+                        /** @use BoxAlias<int> */
+                        use BoxAlias;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'methodOfTheClassIsNotMadePrivateByTheVisibilityOfANestedTrait' => [
                 'code' => '<?php
                     trait Inner {
@@ -4347,6 +4391,32 @@ final class TraitTest extends TestCase
                         use Outer;
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookOfAGenericTraitReturnsAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private mixed $value;
+
+                        /** @var T */
+                        public mixed $hooked {
+                            get => "five";
+                        }
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<int> */
+                        use Box;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
