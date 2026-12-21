@@ -1338,8 +1338,9 @@ final class Populator
     private function repopulateStaleClassLikes(): void
     {
         do {
-            $repopulated = false;
+            $repopulated_storages = [];
 
+            // all of them first: those that extend each other would give what they lacked back to one another
             foreach ($this->stale_class_storages as $dependency => $storages) {
                 if (!$this->classlike_storage_provider->has($dependency)) {
                     continue;
@@ -1347,18 +1348,17 @@ final class Populator
 
                 unset($this->stale_class_storages[$dependency]);
 
-                // all of them first: those that extend each other would give the dependency back to one another
-                foreach ($storages as $storage) {
+                foreach ($storages as $fq_classlike_name_lc => $storage) {
                     unset($storage->invalid_dependencies[$dependency]);
                     $storage->populated = false;
-                }
-
-                foreach ($storages as $storage) {
-                    $this->populateClassLikeStorage($storage);
-                    $repopulated = true;
+                    $repopulated_storages[$fq_classlike_name_lc] = $storage;
                 }
             }
-        } while ($repopulated);
+
+            foreach ($repopulated_storages as $storage) {
+                $this->populateClassLikeStorage($storage);
+            }
+        } while ($repopulated_storages !== []);
     }
 
     /**

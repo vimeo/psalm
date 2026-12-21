@@ -4,3 +4,5 @@ namespace Vendor;
 class StubbedClass {}
 
 interface StubbedInterface {}
+
+interface OtherStubbedInterface {}
