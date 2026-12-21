@@ -127,10 +127,10 @@ final class ArrayFunctionArgumentsAnalyzer
                     null,
                     null,
                 );
-                $unresolved_static = new ContainsStaticVisitor(true);
-                $unresolved_static->traverse($value_out_type);
-
-                if ($value_param->is_variadic || $value_out_type->getTemplateTypes() || $unresolved_static->matches()) {
+                if ($value_param->is_variadic
+                    || $value_out_type->getTemplateTypes()
+                    || (new ContainsStaticVisitor(true))->isIn($value_out_type)
+                ) {
                     return null;
                 }
 

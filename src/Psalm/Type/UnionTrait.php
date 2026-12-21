@@ -368,10 +368,7 @@ trait UnionTrait
                 $this->exact_id = $id;
             }
         } else {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverseArray($this->types);
-
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isInAny($this->types)) {
                 /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
                 $this->id = $id;
             }
@@ -836,11 +833,7 @@ trait UnionTrait
      */
     public function canContainObjectType(Codebase $codebase): bool
     {
-        $object_type_visitor = new CanContainObjectTypeVisitor($codebase);
-
-        $object_type_visitor->traverseArray($this->types);
-
-        return $object_type_visitor->matches();
+        return (new CanContainObjectTypeVisitor($codebase))->isInAny($this->types);
     }
 
     /**
@@ -1742,11 +1735,7 @@ trait UnionTrait
      */
     public function containsClassLike(string $fq_class_like_name): bool
     {
-        $classlike_visitor = new ContainsClassLikeVisitor($fq_class_like_name);
-
-        $classlike_visitor->traverseArray($this->types);
-
-        return $classlike_visitor->matches();
+        return (new ContainsClassLikeVisitor($fq_class_like_name))->isInAny($this->types);
     }
 
     /**
@@ -1765,11 +1754,7 @@ trait UnionTrait
     /** @psalm-mutation-free */
     public function containsAnyLiteral(): bool
     {
-        $literal_visitor = new ContainsLiteralVisitor();
-
-        $literal_visitor->traverseArray($this->types);
-
-        return $literal_visitor->matches();
+        return (new ContainsLiteralVisitor())->isInAny($this->types);
     }
 
     /**
@@ -2073,10 +2058,7 @@ trait UnionTrait
      */
     public function containsFromTypeVariable(): bool
     {
-        $visitor = new ContainsFromTypeVariableVisitor();
-        $visitor->traverseArray($this->types);
-
-        return $visitor->matches();
+        return (new ContainsFromTypeVariableVisitor())->isInAny($this->types);
     }
 
     /**

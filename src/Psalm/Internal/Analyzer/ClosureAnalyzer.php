@@ -1240,11 +1240,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
 
         if ($analysed_closures !== null && !$context->collect_initializations) {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverse($closure_type);
-
             // the names of type variables only mean something in the analysis that made them
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isIn($closure_type)) {
                 $analysed_closures->types[$closure_analyzer->getClosureId()] = $closure_type;
             }
         }

@@ -4114,13 +4114,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         // a type computed from the templates, as a conditional one, keeps the bounds
-        $template_expression_visitor = new ContainsTemplateExpressionVisitor();
-
-        if ($types !== []) {
-            $template_expression_visitor->traverseArray($types);
-        }
-
-        if ($template_expression_visitor->matches()) {
+        if ((new ContainsTemplateExpressionVisitor())->isInAny($types)) {
             return $closure;
         }
 

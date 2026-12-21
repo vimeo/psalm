@@ -161,6 +161,25 @@ final class TemplateResult
     }
 
     /**
+     * Binds the templates of the ancestors of a class to what it extends them with
+     *
+     * @param array<string, array<string, Union>> $extended_params see ClassLikeStorage::$template_extended_params
+     * @psalm-pure
+     */
+    public static function fromExtendedParams(array $extended_params): self
+    {
+        $lower_bounds = [];
+
+        foreach ($extended_params as $template_class => $type_map) {
+            foreach ($type_map as $template_name => $extended_type) {
+                $lower_bounds[$template_name][$template_class] = $extended_type;
+            }
+        }
+
+        return new self([], $lower_bounds);
+    }
+
+    /**
      * Whether the bindings are those of another object than the one code of $class runs for: the receiver of a
      * call or the object a `new` of $class constructs
      *

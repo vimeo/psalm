@@ -157,10 +157,7 @@ final class StaticAnalyzer
 
         $template_collector = new TemplateTypeCollector(true);
         $template_collector->traverse($default_type);
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($default_type);
-
-        if ($template_collector->getTemplateTypes() !== [] || $static_visitor->matches()) {
+        if ($template_collector->getTemplateTypes() !== [] || (new ContainsStaticVisitor())->isIn($default_type)) {
             return null;
         }
 
