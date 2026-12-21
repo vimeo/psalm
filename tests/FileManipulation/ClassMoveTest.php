@@ -261,6 +261,189 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInTheBoundOfATemplate' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @template-covariant U as list<A>|null the type
+                     */
+                    interface I {}
+
+                    /** @template T as A */
+                    trait Tr {
+                        /**
+                         * @template W of A|null
+                         * @param W $w
+                         */
+                        public function tr($w): void {}
+                    }
+
+                    /**
+                     * @template T of A
+                     * @psalm-template V of array{
+                     *     a: A,
+                     * }
+                     * @template O of object
+                     */
+                    final class C {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param T $t
+                     * @param class-string<U> $u
+                     * @return T
+                     */
+                    function f($t, string $u) {
+                        return $t;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @template T of B
+                     * @template-covariant U as list<B>|null the type
+                     */
+                    interface I {}
+
+                    /** @template T as B */
+                    trait Tr {
+                        /**
+                         * @template W of B|null
+                         * @param W $w
+                         */
+                        public function tr($w): void {}
+                    }
+
+                    /**
+                     * @template T of B
+                     * @psalm-template V of array{a: B}
+                     * @template O of object
+                     */
+                    final class C {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of B
+                     * @template U of T
+                     * @param T $t
+                     * @param class-string<U> $u
+                     * @return T
+                     */
+                    function f($t, string $u) {
+                        return $t;
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInEachTypeOfTheTemplatesAsWritten' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D extends A {}
+
+                    /** @template T of A*/
+                    interface Glued {}
+
+                    /**
+                     * @template T of A=D
+                     * @template U of A = A the type
+                     * @template V = A
+                     * @template W of array{"=": A} = array{"=": D}
+                     */
+                    interface Defaults {}
+
+                    /**
+                     * @template T of object
+                     * @psalm-template T of A
+                     */
+                    interface TwoForms {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D extends B {}
+
+                    /** @template T of B*/
+                    interface Glued {}
+
+                    /**
+                     * @template T of B=D
+                     * @template U of B = B the type
+                     * @template V = B
+                     * @template W of array{\'=\': B} = array{"=": D}
+                     */
+                    interface Defaults {}
+
+                    /**
+                     * @template T of object
+                     * @psalm-template T of B
+                     */
+                    interface TwoForms {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'moveClassKeepsTheTypeAliasesInTheBoundsOfItsTemplates' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /** @psalm-type Imported = array{y: int} */
+                    class Types {}
+
+                    /**
+                     * @psalm-type Al = array{x: int}
+                     * @psalm-import-type Imported from Types
+                     * @template T of Al
+                     * @template U of Imported
+                     * @template V of A
+                     */
+                    final class C {
+                        /**
+                         * @template O of Al
+                         * @param O $o
+                         */
+                        public function f($o): void {}
+                    }',
+                'output' => '<?php
+                    namespace Other;
+
+                    class A {}
+
+                    /** @psalm-type Imported = array{y: int} */
+                    class Types {}
+
+                    /**
+                     * @psalm-type Al = array{x: int}
+                     * @psalm-import-type Imported from Types
+                     * @template T of Al
+                     * @template U of Imported
+                     * @template V of \Ns\A
+                     */
+                    final class C {
+                        /**
+                         * @template O of Al
+                         * @param O $o
+                         */
+                        public function f($o): void {}
+                    }',
+                'migrations' => [
+                    'Ns\C' => 'Other\C',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;

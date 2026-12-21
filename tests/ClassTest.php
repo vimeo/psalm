@@ -3357,6 +3357,26 @@ final class ClassTest extends TestCase
                     class FooClass extends BaseClass {}
                     PHP,
             ],
+            'inheritorsNamedByATypeAliasAreAllowed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass|BarClass
+                     * @psalm-inheritors Allowed
+                     */
+                    interface BaseInterface {}
+                    class FooClass implements BaseInterface {}
+                    class BarClass implements BaseInterface {}
+
+                    /**
+                     * @psalm-import-type Allowed from BaseInterface as Imported
+                     * @psalm-inheritors Imported|ChildInterface
+                     */
+                    interface OtherInterface {}
+                    class BazClass extends FooClass implements OtherInterface {}
+                    interface ChildInterface extends OtherInterface {}
+                    PHP,
+            ],
             'unionInheritorIsAllowed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5115,6 +5135,19 @@ final class ClassTest extends TestCase
                     PHP,
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
+            ],
+            'classCannotExtendIfNotInInheritorsNamedByATypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass
+                     * @psalm-inheritors Allowed
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
             ],
             'classCannotExtendIfNotInInheritorsUsingPhpstanSealed' => [
                 'code' => <<<'PHP'

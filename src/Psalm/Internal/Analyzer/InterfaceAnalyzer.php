@@ -77,6 +77,15 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
+        if ($codebase->alter_code) {
+            $codebase->classlikes->handleTemplatesInMigration(
+                $codebase,
+                $this,
+                $this->class->getDocComment(),
+                null,
+            );
+        }
+
         $class_context = $this->createClassLikeContext($global_context);
 
         foreach ($this->class->extends as $extended_interface) {

@@ -3105,7 +3105,11 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool $is_loose_equality,
-    ): ?TTemplateParam {
+    ): TTemplateParam|TTemplateParamClass|null {
+        if ($type_1_atomic instanceof TTemplateParamClass && $type_2_atomic instanceof TTemplateParamClass) {
+            return self::intersectTemplateClassStrings($type_1_atomic, $type_2_atomic, $codebase);
+        }
+
         if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TTemplateParam) {
             return null;
         }
@@ -3132,6 +3136,32 @@ final class AssertionReconciler extends Reconciler
         return $overlap === null || $overlap->isNever()
             ? $type_1_atomic
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
+    }
+
+    /**
+     * The class-string of two templates is that of the first one bounded by the second one, which is of both: `T of U`
+     */
+    private static function intersectTemplateClassStrings(
+        TTemplateParamClass $type_1_atomic,
+        TTemplateParamClass $type_2_atomic,
+        Codebase $codebase,
+    ): ?TTemplateParamClass {
+        if (!AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)) {
+            return null;
+        }
+
+        $template_2 = $type_2_atomic->getTemplateParam();
+        $bound = Type::intersectUnionTypes(
+            $type_1_atomic->getTemplateParam()->as,
+            $template_2->as,
+            $codebase,
+            false,
+            false,
+        );
+
+        return $bound === null || $bound->isNever()
+            ? $type_1_atomic
+            : $type_1_atomic->replaceTemplateBound(new Union([$template_2->replaceAs($bound)]));
     }
 
     /**

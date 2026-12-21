@@ -2487,6 +2487,171 @@ final class ClassTemplateExtendsTest extends TestCase
                         $child->take($x);
                     }',
             ],
+            'inheritedTypeComputedFromATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, scalar>
+                     * @template K of string
+                     */
+                    abstract class Base {
+                        /** @var list<value-of<T>> */
+                        public array $values = [];
+
+                        /** @param value-of<T> $v */
+                        abstract public function value($v): int;
+
+                        /** @param list<key-of<T>> $v */
+                        abstract public function keys($v): string;
+
+                        /** @param T[K] $v */
+                        abstract public function item($v): int;
+
+                        /** @param (T is array{a: int} ? value-of<T> : string) $v */
+                        abstract public function conditional($v): int;
+                    }
+
+                    /** @extends Base<array{a: int}, "a"> */
+                    class C extends Base {
+                        public function value($v): int {
+                            /** @psalm-check-type-exact $v = int */
+                            return $v;
+                        }
+
+                        public function keys($v): string {
+                            /** @psalm-check-type-exact $v = list<"a"> */
+                            return $v[0] ?? "";
+                        }
+
+                        public function item($v): int {
+                            /** @psalm-check-type-exact $v = int */
+                            return $v;
+                        }
+
+                        public function conditional($v): int {
+                            /** @psalm-check-type-exact $v = int */
+                            return $v;
+                        }
+
+                        public function first(): int {
+                            return $this->values[0] ?? 0;
+                        }
+                    }',
+            ],
+            'inheritedPropertiesOfATemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param properties-of<T> $v */
+                        abstract public function set($v): int;
+                    }
+
+                    final class Row {
+                        public int $id = 0;
+                    }
+
+                    /** @extends Base<Row> */
+                    class C extends Base {
+                        public function set($v): int {
+                            /** @psalm-check-type-exact $v = array{id: int} */
+                            return $v["id"];
+                        }
+                    }',
+            ],
+            'inheritedConditionalTypeOnATemplateGivenAUnionIsOfBothBranches' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param (T is int ? 1 : "a") $v */
+                        abstract public function set($v): void;
+                    }
+
+                    /** @extends Base<int|string> */
+                    class Both extends Base {
+                        public function set($v): void {
+                            /** @psalm-check-type-exact $v = 1|"a" */;
+                        }
+                    }
+
+                    /** @extends Base<float> */
+                    class Neither extends Base {
+                        public function set($v): void {
+                            /** @psalm-check-type-exact $v = "a" */;
+                        }
+                    }',
+            ],
+            'inheritedTypeComputedFromATemplatePassedThroughAClassInBetween' => [
+                'code' => '<?php
+                    /** @template T of array<string, scalar> */
+                    abstract class Base {
+                        /** @param value-of<T> $v */
+                        abstract public function value($v): int;
+
+                        /** @param (T is array{a: int} ? int : string) $v */
+                        abstract public function conditional($v): void;
+                    }
+
+                    /**
+                     * @template U of array<string, scalar>
+                     * @extends Base<U>
+                     */
+                    abstract class Middle extends Base {
+                        public function conditional($v): void {}
+                    }
+
+                    /** @extends Middle<array{a: int}> */
+                    class C extends Middle {
+                        public function value($v): int {
+                            return $v;
+                        }
+
+                        public function conditional($v): void {
+                            /** @psalm-check-type-exact $v = int */;
+                        }
+                    }
+
+                    /** @param Middle<array{a: int}> $middle */
+                    function f(Middle $middle): int {
+                        $middle->conditional(1);
+                        return $middle->value(1);
+                    }',
+            ],
+            'inheritedOffsetOfATemplateOfTheMethodKeepsIt' => [
+                'code' => '<?php
+                    /** @template T of array<string, scalar> */
+                    abstract class Base {
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         * @param T[K] $v
+                         */
+                        abstract public function set($k, $v): void;
+                    }
+
+                    /** @extends Base<array{a: int, b: string}> */
+                    class C extends Base {
+                        public function set($k, $v): void {}
+                    }
+
+                    (new C)->set("a", 1);
+                    (new C)->set("b", "x");',
+            ],
+            'inheritedClassStringOfAnIntersectionWithATemplateKeepsItsMembers' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param class-string<Countable&T> $x */
+                        abstract public function set($x): void;
+                    }
+
+                    /** @extends Base<A> */
+                    class C extends Base {
+                        public function set($x): void {
+                            /** @psalm-check-type-exact $x = class-string<Countable&A> */;
+                        }
+                    }',
+            ],
             'inheritedIntersectionWithATemplateGivenATemplate' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -8753,6 +8918,50 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     (new Child)->take(new Foo);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'inheritedOffsetOfATemplateOfTheMethodRefusesTheTypeOfAnotherOffset' => [
+                'code' => '<?php
+                    /** @template T of array<string, scalar> */
+                    abstract class Base {
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         * @param T[K] $v
+                         */
+                        abstract public function set($k, $v): void;
+                    }
+
+                    /** @extends Base<array{a: int, b: string}> */
+                    class C extends Base {
+                        public function set($k, $v): void {}
+                    }
+
+                    (new C)->set("b", 1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:39',
+            ],
+            'inheritedConditionalTypeOnATemplatePassedThroughAClassInBetweenRefusesTheOtherBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param (T is int ? int : string) $v */
+                        abstract public function set($v): void;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Base<U>
+                     */
+                    abstract class Middle extends Base {
+                        public function set($v): void {}
+                    }
+
+                    /** @extends Middle<int> */
+                    class C extends Middle {
+                        public function set($v): void {}
+                    }
+
+                    (new C)->set("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34',
             ],
             'inheritedPropertyOfAnIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
                 'code' => '<?php
