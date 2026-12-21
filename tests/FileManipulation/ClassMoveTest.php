@@ -616,6 +616,151 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInNativeUnionAndIntersectionTypes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {}
+
+                    class A {}
+
+                    function foo(A|int $a, I&A $b, null|(A&I) $c) : A|null {
+                        return $a instanceof A ? $a : ($c ?? $b);
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {}
+
+                    class B {}
+
+                    function foo(B|int $a, I&B $b, null|(B&I) $c) : B|null {
+                        return $a instanceof B ? $a : ($c ?? $b);
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsStaticInNativeTypes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function a(): static|null { return null; }
+                        public function b(): ?static { return null; }
+                        public function c(): static { return $this; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        public function a(): static|null { return null; }
+                        public function b(): ?static { return null; }
+                        public function c(): static { return $this; }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassUsesTheAliasInAClosure' => [
+                'input' => '<?php
+                    namespace Foo {
+                        class A {}
+                    }
+
+                    namespace Bar {
+                        use Foo\A;
+
+                        $f = function (): A {
+                            return new A();
+                        };
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        class B {}
+                    }
+
+                    namespace Bar {
+                        use Foo\B;
+
+                        $f = function (): B {
+                            return new B();
+                        };
+                    }',
+                'migrations' => [
+                    'Foo\A' => 'Foo\B',
+                ],
+            ],
+            'renameClassInThrowsOfANamespaceNamedLikeAKeyword' => [
+                'input' => '<?php
+                    namespace App\Static;
+
+                    class A extends \Exception {}
+
+                    /** @throws \App\Static\A */
+                    function foo(): void {
+                        throw new A();
+                    }',
+                'output' => '<?php
+                    namespace App\Static;
+
+                    class B extends \Exception {}
+
+                    /** @throws B */
+                    function foo(): void {
+                        throw new B();
+                    }',
+                'migrations' => [
+                    'App\Static\A' => 'App\Static\B',
+                ],
+            ],
+            'renameClassKeepsSelfStaticAndParentInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {
+                        /** @throws self */
+                        public function a(): void {
+                            throw $this;
+                        }
+
+                        /** @throws static */
+                        public function b(): void {
+                            throw $this;
+                        }
+                    }
+
+                    class C extends A {
+                        /** @throws parent */
+                        public function c(): void {
+                            throw $this;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {
+                        /** @throws self */
+                        public function a(): void {
+                            throw $this;
+                        }
+
+                        /** @throws static */
+                        public function b(): void {
+                            throw $this;
+                        }
+                    }
+
+                    class C extends B {
+                        /** @throws parent */
+                        public function c(): void {
+                            throw $this;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockUnionsWithSpacesAroundPipe' => [
                 'input' => '<?php
                     namespace Ns;
