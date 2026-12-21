@@ -67,6 +67,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
@@ -2551,6 +2552,7 @@ final class ArgumentAnalyzer
         int $argument_offset,
         Union $input_type,
         CodeLocation $arg_location,
+        int $param_sinks,
     ): array {
         $codebase = $statements_analyzer->codebase;
         $dispatcher = $codebase->config->eventDispatcher;
@@ -2570,10 +2572,38 @@ final class ArgumentAnalyzer
             new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
         );
 
+        // an int the code capped to a delay (min($seconds, 5)) can't make a parameter that sleeps wait for as long as
+        // the client chooses. Any other one may scale it, and curl_setopt() takes speed limits too, which are the
+        // slowest when they are the smallest
+        if (($param_sinks & TaintKind::INPUT_SLEEP) !== 0 && self::isCappedDelay($input_type)) {
+            $removed_taints |= TaintKind::INPUT_SLEEP;
+        }
+
         return [
             $added_taints | $call_added_taints,
             $removed_taints | $call_removed_taints | $input_type->getTaintsToRemove($codebase->getInputTaints()),
         ];
+    }
+
+    /**
+     * Whether an int is capped to a delay: a range with a bound above a minute, or one that arithmetic left
+     * (`& 0xFFFF`), is not such a cap
+     *
+     * @psalm-pure
+     */
+    private static function isCappedDelay(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFromTypeVariable()
+                || !$atomic instanceof TIntRange
+                || $atomic->max_bound === null
+                || $atomic->max_bound > 60
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2926,6 +2956,7 @@ final class ArgumentAnalyzer
             $argument_offset,
             $input_type,
             $arg_location,
+            $function_param->sinks,
         );
 
         $callable_kind = $in_call_map ? 'builtin' : ($method_id ? 'magic-method' : 'callable-object');

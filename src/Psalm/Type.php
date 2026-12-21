@@ -1040,7 +1040,19 @@ abstract class Type
         $possibly_undefined = $type_1->possibly_undefined && $type_2->possibly_undefined;
 
         if ($type_1_mixed && $type_2_mixed) {
-            $combined_type = new Union([new TMixed()], ['possibly_undefined' => $possibly_undefined]);
+            $mixed_1 = $type_1->getSingleAtomic();
+            $mixed_2 = $type_2->getSingleAtomic();
+
+            if ($mixed_1::class === TMixed::class) {
+                $narrowest_mixed = $mixed_2::class === TMixed::class ? new TMixed() : $mixed_2;
+            } elseif ($mixed_2::class === TMixed::class || $mixed_1::class === $mixed_2::class) {
+                $narrowest_mixed = $mixed_1;
+            } else {
+                // non-empty-mixed and empty-mixed
+                return null;
+            }
+
+            return new Union([$narrowest_mixed], ['possibly_undefined' => $possibly_undefined]);
         } else {
             $both_failed_reconciliation = false;
 

@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -79,6 +80,37 @@ final class TypeIntersectionTest extends TestCase
                 $allow_float_int_equality,
             );
             $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+        }
+    }
+
+    public function testMixedTypesIntersectIntoTheNarrowestOne(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mixed = Type::getMixed();
+        $non_empty = Type::parseString('non-empty-mixed');
+        $empty = new Union([new TEmptyMixed()]);
+
+        foreach ([
+            [$mixed, Type::getMixed(), 'mixed'],
+            [$mixed, $non_empty, 'non-empty-mixed'],
+            [$mixed, $empty, 'empty-mixed'],
+            [$non_empty, Type::parseString('non-empty-mixed'), 'non-empty-mixed'],
+            [$non_empty, $empty, null],
+            [Type::parseString('list<mixed>'), Type::parseString('list<non-empty-mixed>'), 'list<non-empty-mixed>'],
+            [
+                Type::parseString('array{a: mixed}'),
+                Type::parseString('array{a: non-empty-mixed}'),
+                'array{a: non-empty-mixed}',
+            ],
+        ] as [$left, $right, $expected]) {
+            foreach ([[$left, $right], [$right, $left]] as [$type_1, $type_2]) {
+                $intersection = Type::intersectUnionTypes($type_1, $type_2, $codebase);
+                $this->assertSame(
+                    $expected,
+                    $intersection?->getId(),
+                    $type_1->getId() . ' & ' . $type_2->getId(),
+                );
+            }
         }
     }
 

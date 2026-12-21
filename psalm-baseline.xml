@@ -117,21 +117,8 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config/FileFilter.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[explode('::', $method_id)[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$directory_path]]></code>
-      <code><![CDATA[!$glob_directory_path]]></code>
-      <code><![CDATA[!$glob_file_path]]></code>
       <code><![CDATA[$e->directory]]></code>
-      <code><![CDATA[$e->file]]></code>
-      <code><![CDATA[$e->referencedClass]]></code>
-      <code><![CDATA[$e->referencedConstant]]></code>
-      <code><![CDATA[$e->referencedFunction]]></code>
-      <code><![CDATA[$e->referencedMethod]]></code>
-      <code><![CDATA[$e->referencedProperty]]></code>
-      <code><![CDATA[$e->referencedVariable]]></code>
       <code><![CDATA[glob($parts[0], GLOB_NOSORT)]]></code>
       <code><![CDATA[glob($parts[0], GLOB_ONLYDIR | GLOB_NOSORT)]]></code>
     </RiskyTruthyFalsyComparison>
@@ -156,7 +143,6 @@
   </file>
   <file src="src/Psalm/Internal/Algebra.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$creating_conditional_id]]></code>
       <code><![CDATA[$creating_conditional_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2146,7 +2132,6 @@
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$report_options->output_path]]></code>
-      <code><![CDATA[$parent_issue_type]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/NodeTypeProvider.php">
