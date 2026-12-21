@@ -614,6 +614,30 @@ final class IntersectionTypeTest extends TestCase
                         /** @psalm-check-type-exact $e = Countable&iterable<mixed, int> */;
                     }',
             ],
+            'templateThatIsAnyObjectOfAnIntersectionWithAGenericTypeAClosureOrAShape' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Box {
+                        /** @return Traversable<int, string>&T */
+                        abstract public function generic();
+
+                        /** @return (Closure(int): string)&T */
+                        abstract public function closure();
+
+                        /** @return object{a: int}&T */
+                        abstract public function shape();
+                    }
+
+                    /** @param Box<object> $box */
+                    function f(Box $box): void {
+                        $a = $box->generic();
+                        /** @psalm-check-type-exact $a = Traversable<int, string> */;
+                        $b = $box->closure();
+                        /** @psalm-check-type-exact $b = Closure(int):string */;
+                        $c = $box->shape();
+                        /** @psalm-check-type-exact $c = object{a: int} */;
+                    }',
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}

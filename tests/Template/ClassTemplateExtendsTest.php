@@ -8901,6 +8901,24 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @param T&Countable $x */
+                        abstract public function take($x): void;
+                    }
+
+                    /** @extends Base<Foo> */
+                    class Child extends Base {
+                        public function take($x): void {}
+                    }
+
+                    (new Child)->take(new Foo);',
+                'error_message' => 'InvalidArgument',
+            ],
             'inheritedOffsetOfATemplateOfTheMethodRefusesTheTypeOfAnotherOffset' => [
                 'code' => '<?php
                     /** @template T of array<string, scalar> */
@@ -8944,24 +8962,6 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     (new C)->set("x");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34',
-            ],
-            'inheritedIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
-                'code' => '<?php
-                    class Foo {}
-
-                    /** @template T of object */
-                    abstract class Base {
-                        /** @param T&Countable $x */
-                        abstract public function take($x): void;
-                    }
-
-                    /** @extends Base<Foo> */
-                    class Child extends Base {
-                        public function take($x): void {}
-                    }
-
-                    (new Child)->take(new Foo);',
-                'error_message' => 'InvalidArgument',
             ],
             'inheritedPropertyOfAnIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
                 'code' => '<?php

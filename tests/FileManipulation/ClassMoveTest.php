@@ -346,6 +346,55 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInEachTypeOfTheTemplatesAsWritten' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D extends A {}
+
+                    /** @template T of A*/
+                    interface Glued {}
+
+                    /**
+                     * @template T of A=D
+                     * @template U of A = A the type
+                     * @template V = A
+                     * @template W of array{"=": A} = array{"=": D}
+                     */
+                    interface Defaults {}
+
+                    /**
+                     * @template T of object
+                     * @psalm-template T of A
+                     */
+                    interface TwoForms {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D extends B {}
+
+                    /** @template T of B*/
+                    interface Glued {}
+
+                    /**
+                     * @template T of B=D
+                     * @template U of B = B the type
+                     * @template V = B
+                     * @template W of array{\'=\': B} = array{"=": D}
+                     */
+                    interface Defaults {}
+
+                    /**
+                     * @template T of object
+                     * @psalm-template T of B
+                     */
+                    interface TwoForms {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;

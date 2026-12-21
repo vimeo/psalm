@@ -200,6 +200,9 @@ final class TypeLocalizer extends MutableTypeVisitor
         return TypeExpander::expandUnion($this->codebase, $type, null, null, null);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function getTemplateResult(): TemplateResult
     {
         return $this->template_result ??= TemplateResult::fromExtendedParams($this->extends);

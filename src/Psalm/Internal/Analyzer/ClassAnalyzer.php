@@ -31,7 +31,6 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
-use Psalm\Internal\Type\ClosedInheritanceToUnion;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -328,11 +327,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
 
         if ($codebase->alter_code) {
-            $codebase->classlikes->handleTemplateBoundsInMigration(
+            $codebase->classlikes->handleTemplatesInMigration(
                 $codebase,
                 $this,
                 $class->getDocComment(),
-                $storage->template_types ?? [],
                 null,
             );
         }
@@ -414,10 +412,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $class_union = new Union([new TNamedObject($fq_class_name)]);
         foreach ($storage->parent_classes + $storage->direct_class_interfaces as $parent_class) {
             $parent_storage = $codebase->classlikes->getStorageFor($parent_class);
-            $inheritors = $parent_storage ? ClosedInheritanceToUnion::getInheritors($codebase, $parent_storage) : null;
-
-            if ($inheritors) {
-                if (!UnionTypeComparator::isContainedBy($codebase, $class_union, $inheritors)) {
+            if ($parent_storage && $parent_storage->inheritors) {
+                if (!UnionTypeComparator::isContainedBy($codebase, $class_union, $parent_storage->inheritors)) {
                     IssueBuffer::maybeAdd(
                         new InheritorViolation(
                             'Class ' . $fq_class_name . ' is not an allowed inheritor of parent class ' . $parent_class,
@@ -2757,11 +2753,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             if ($codebase->alter_code) {
-                $codebase->classlikes->handleTemplateBoundsInMigration(
+                $codebase->classlikes->handleTemplatesInMigration(
                     $codebase,
                     $trait_analyzer,
                     $trait_node->getDocComment(),
-                    $trait_storage->template_types ?? [],
                     null,
                 );
             }

@@ -3590,11 +3590,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        $codebase->classlikes->handleTemplateBoundsInMigration(
+        $codebase->classlikes->handleTemplatesInMigration(
             $codebase,
             $this,
             $this->function->getDocComment(),
-            $storage->template_types ?? [],
             $context->calling_method_id,
         );
 

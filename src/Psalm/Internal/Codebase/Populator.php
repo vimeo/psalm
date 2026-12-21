@@ -182,6 +182,17 @@ final class Populator
 
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
+
+            // a type alias imported from another class is only known once every class is scanned
+            if ($class_storage->inheritors !== null) {
+                $class_storage->inheritors = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->inheritors,
+                    $class_storage->name,
+                    $class_storage->name,
+                    null,
+                );
+            }
         }
 
         $this->populated_storages = [];

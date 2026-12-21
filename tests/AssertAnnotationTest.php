@@ -6651,6 +6651,43 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'assertedTemplateOfAConstructedObjectIsWhatWasGivenToIt' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template T of object */
+                    final class Same {
+                        /** @param T $o */
+                        public function __construct(public object $o) {}
+
+                        /** @psalm-assert-if-true =T $x */
+                        public function is(object $x): bool {
+                            return $x instanceof $this->o;
+                        }
+                    }
+
+                    function any(object $o, object $p): object {
+                        if ((new ReflectionClass($p))->isInstance($o)) {
+                            return $o;
+                        }
+
+                        $same = new Same($p);
+                        if ($same->is($o)) {
+                            return $o;
+                        }
+                        return $p;
+                    }
+
+                    function ofAClass(object $o): void {
+                        $same = new Same(new A);
+                        if ($same->is($o)) {
+                            /** @psalm-check-type-exact $o = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
                 'code' => '<?php
                     /** @psalm-inheritors A|B */

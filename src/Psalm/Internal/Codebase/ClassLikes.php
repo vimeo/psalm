@@ -16,6 +16,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -28,11 +29,14 @@ use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser;
 use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingImmutableAnnotation;
@@ -87,7 +91,6 @@ use function min;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
-use function reset;
 use function rtrim;
 use function str_contains;
 use function str_ends_with;
@@ -2154,19 +2157,18 @@ final class ClassLikes
     }
 
     /**
-     * Migrates the bounds of the templates a docblock declares, as `Foo` in `@template T of Foo`
+     * Migrates the bounds and the defaults of the templates a docblock declares, as `Foo` and `Bar` in
+     * `@template T of Foo = Bar`
      *
-     * @param array<string, non-empty-array<string, Union>> $template_types
      * @param lowercase-string|null $calling_method_id
      */
-    public function handleTemplateBoundsInMigration(
+    public function handleTemplatesInMigration(
         Codebase $codebase,
         StatementsSource $source,
         ?PhpParser\Comment\Doc $docblock,
-        array $template_types,
         ?string $calling_method_id,
     ): void {
-        if ($docblock === null || $template_types === []) {
+        if ($docblock === null) {
             return;
         }
 
@@ -2174,43 +2176,54 @@ final class ClassLikes
 
         foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
             foreach ($tags[$tag] ?? [] as $offset => $_) {
-                $declaration = substr($docblock->getText(), $offset - $docblock->getStartFilePos());
-
-                if (!preg_match('/^(\S+)\s+(?:of|as|super)\s+/i', $declaration, $matches)
-                    || !isset($template_types[$matches[1]])
-                ) {
-                    continue;
-                }
+                $declaration = substr($docblock->getText(), $offset - $docblock->getStartFilePos(), -strlen('*/'));
 
                 try {
-                    $bound = CommentAnalyzer::splitDocLine(substr($declaration, strlen($matches[0])))[0];
-                } catch (DocblockParseException) {
-                    continue;
+                    foreach (TemplateTagParser::getWrittenTypes($declaration) as $type_offset => $type) {
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $type),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset + $type_offset,
+                                $offset + $type_offset + strlen($type),
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    }
+                } catch (DocblockParseException | TypeParseTreeException) {
+                    // the scanner reports an invalid type
                 }
-
-                $start = $offset + strlen($matches[0]);
-
-                $this->handleDocblockTypeInMigration(
-                    $codebase,
-                    $source,
-                    TypeExpander::expandUnion(
-                        $codebase,
-                        reset($template_types[$matches[1]]),
-                        $source->getFQCLN(),
-                        'static',
-                        $source->getParentFQCLN(),
-                        false,
-                    ),
-                    new DocblockTypeLocation(
-                        $source,
-                        $start,
-                        $start + strlen($bound),
-                        DocblockParser::getTagLineNumber($docblock, $offset),
-                    ),
-                    $calling_method_id,
-                );
             }
         }
+    }
+
+    /**
+     * @throws TypeParseTreeException
+     */
+    private static function getWrittenType(Codebase $codebase, StatementsSource $source, string $type): Union
+    {
+        $template_types = $source->getTemplateTypeMap() ?? [];
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens(
+                    CommentAnalyzer::sanitizeDocblockType($type),
+                    $source->getAliases(),
+                    $template_types,
+                ),
+                null,
+                $template_types,
+                from_docblock: true,
+            ),
+            $source->getFQCLN(),
+            'static',
+            $source->getParentFQCLN(),
+            false,
+        );
     }
 
     /**
