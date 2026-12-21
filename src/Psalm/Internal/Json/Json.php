@@ -7,6 +7,8 @@ namespace Psalm\Internal\Json;
 use JsonSerializable;
 use RuntimeException;
 
+use function array_combine;
+use function array_keys;
 use function array_map;
 use function bin2hex;
 use function get_object_vars;
@@ -107,23 +109,25 @@ final class Json
     }
 
     /**
-     * Replaces the invalid UTF-8 in the strings of $data, in the properties of its objects too (a taint trace is a list
-     * of them), which json_encode() encodes
+     * Replaces the invalid UTF-8 in the strings and the keys of $data, in the properties of its objects too (a taint
+     * trace is a list of them), which json_encode() encodes
      *
      * @psalm-pure
      */
     private static function scrub(mixed $data): mixed
     {
         if (is_string($data)) {
-            return preg_replace_callback(
-                self::INVALID_UTF_REGEXP,
-                static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0] ?? '') . '>',
-                $data,
-            );
+            return self::scrubString($data);
         }
 
         if (is_array($data)) {
-            return array_map(self::scrub(...), $data);
+            return array_combine(
+                array_map(
+                    static fn(int|string $key): int|string => is_string($key) ? self::scrubString($key) : $key,
+                    array_keys($data),
+                ),
+                array_map(self::scrub(...), $data),
+            );
         }
 
         if (is_object($data) && !$data instanceof JsonSerializable) {
@@ -131,5 +135,17 @@ final class Json
         }
 
         return $data;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function scrubString(string $string): string
+    {
+        return (string) preg_replace_callback(
+            self::INVALID_UTF_REGEXP,
+            static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0] ?? '') . '>',
+            $string,
+        );
     }
 }
