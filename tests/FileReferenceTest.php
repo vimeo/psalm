@@ -518,6 +518,25 @@ final class FileReferenceTest extends TestCase
         self::assertSame([], $provider->getFilesReferencingFile($file_path));
     }
 
+    public function testCacheMissingAnItemIsNotPartlyLoaded(): void
+    {
+        $cache = $this->getMockBuilder(FileReferenceCacheProvider::class)
+            ->setConstructorArgs([new TestConfig(), '', CacheMode::Memory])
+            ->onlyMethods(['getCachedIssues'])
+            ->getMock();
+        $cache->expects(self::atLeastOnce())->method('getCachedIssues')->willReturn(null);
+
+        $file_path = $this->scanFileWithReferenceCache($cache);
+        $this->project_analyzer->getCodebase()->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        self::assertArrayHasKey('b::foo', $cache->getAnalyzedMethodCache()[$file_path] ?? []);
+
+        FileReferenceProvider::clearCache();
+        $provider = new FileReferenceProvider($this->file_provider, $cache);
+
+        self::assertFalse($provider->loadReferenceCache());
+        self::assertSame([], $provider->getAnalyzedMethods());
+    }
+
     public function testAnalysisWritesTheReferenceCacheOnce(): void
     {
         $cache = $this->getMockBuilder(FileReferenceCacheProvider::class)

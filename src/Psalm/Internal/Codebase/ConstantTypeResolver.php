@@ -615,7 +615,8 @@ final class ConstantTypeResolver
         ?StatementsAnalyzer $statements_analyzer,
         array $visited_constant_ids,
     ): Union {
-        $cond = self::resolve($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+        $cond_type = self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+        $cond = self::toAtomic($cond_type);
 
         // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
         if ($cond instanceof TTrue
@@ -640,9 +641,7 @@ final class ConstantTypeResolver
         $if = $c->if
             ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
             // a short ternary holds the condition where it is truthy
-            : SimpleTypeInferer::getTruthyPart(
-                self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids),
-            );
+            : SimpleTypeInferer::getTruthyPart($cond_type);
         $else = self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
         return $if === null ? $else : Type::combineUnionTypes($if, $else);

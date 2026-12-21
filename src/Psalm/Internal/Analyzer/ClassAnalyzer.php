@@ -118,6 +118,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -472,6 +473,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkUnimplementedAbstractMethods($class_context);
 
+        FunctionLikeAnalyzer::taintByRefParamsOutOfInheritedMethods($codebase, $storage);
+
         AttributesAnalyzer::analyze(
             $this,
             $class_context,
@@ -541,6 +544,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $analyze_trait_use();
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if (!$storage->is_enum
+                    && array_any(
+                        $stmt->props,
+                        static fn(PhpParser\Node\PropertyItem $prop): bool => $prop->default !== null,
+                    )
+                ) {
+                    $member_stmts[] = $stmt;
+                }
+
                 foreach ($stmt->props as $prop) {
                     if ($storage->is_enum) {
                         IssueBuffer::maybeAdd(new NoEnumProperties(
@@ -549,9 +561,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $fq_class_name,
                         ));
                         continue;
-                    }
-                    if ($prop->default) {
-                        $member_stmts[] = $stmt;
                     }
 
                     if ($codebase->alter_code) {
@@ -751,16 +760,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event) === false) {
-            return;
-        }
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add(
-                $this->getFilePath(),
-                $file_manipulations,
-            );
-        }
+        $codebase->config->eventDispatcher->dispatchAfterClassLikeAnalysis($event);
+        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
     }
 
     private static function checkOverrideAttributeOfProperty(
@@ -1529,8 +1530,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // Iterate over parent classes to find template-covariants, and replace the upper bound with the
                         // standin. Since @template-covariant allows child classes, we want to use the standin type
                         // instead of the template extended type.
-                        $parent_class = $storage->parent_class;
-                        while ($parent_class !== null) {
+                        foreach ($storage->parent_classes as $parent_class) {
                             $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
                             foreach ($parent_storage->template_covariants ?? [] as $pt_offset => $covariant) {
                                 if ($covariant) {
@@ -1549,7 +1549,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     }
                                 }
                             }
-                            $parent_class = $parent_storage->parent_class;
                         }
 
                         $template_result = new TemplateResult([], $lower_bounds);
@@ -2253,7 +2252,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && !$constructor_analyzer->body_skipped
             && !$has_untyped_property
             && self::constructorInitializesFirst(
-                $constructor_analyzer->getFunctionNode(),
+                $constructor_analyzer->getFunctionLikeNode(),
                 $uninitialized_property_names,
                 $storage,
                 $fq_class_name,
@@ -2280,30 +2279,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // method pass does (@see FunctionLikeAnalyzer::getFunctionInformation),
             // otherwise a templated class reads its own properties through the
             // templates' bounds instead of the templates themselves
-            if ($storage->template_types !== null && $storage->template_types !== []) {
-                $template_params = [];
-
-                foreach ($storage->template_types as $param_name => $template_map) {
-                    $template_params[] = new Union([
-                        new TTemplateParam(
-                            $param_name,
-                            reset($template_map),
-                            array_keys($template_map)[0],
-                        ),
-                    ]);
-                }
-
-                $this_atomic_object_type = new TGenericObject(
-                    $fq_class_name,
-                    $template_params,
-                    false,
-                    true,
-                );
-            } else {
-                $this_atomic_object_type = new TNamedObject($fq_class_name, true);
-            }
-
-            $method_context->vars_in_scope['$this'] = new Union([$this_atomic_object_type]);
+            $method_context->vars_in_scope['$this'] = new Union([
+                self::getThisObjectType($storage, $fq_class_name, true),
+            ]);
             $method_context->vars_possibly_in_scope['$this'] = true;
             $method_context->calling_method_id = strtolower($fq_class_name) . '::__construct';
 
@@ -2311,11 +2289,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
-            $constructor_analyzer->forgetReturnVars();
-
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
-                $constructor_node = $constructor_analyzer->getFunctionNode();
+                $constructor_node = $constructor_analyzer->getFunctionLikeNode();
                 ClosureAnalyzer::resetInferredParamTypesInRange(
                     $codebase,
                     $constructor_source->getFilePath(),
@@ -3325,8 +3301,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // a diff run never skips the own methods of an anonymous class: it is only reached when the code around it is
+        // analysed again, which deletes its issues
+        $is_method_of_anonymous_class = $this->class->name === null && $actual_method_id_str === $trait_safe_method_id;
+
         // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
+            && !$is_method_of_anonymous_class
             && !$class_context->collect_initializations
             && !IssueBuffer::isRecording()
         ) {
@@ -3374,6 +3355,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public static function getThisObjectType(
         ClassLikeStorage $class_storage,
         string $original_fq_classlike_name,
+        bool $is_static = false,
     ): TNamedObject {
         if ($class_storage->template_types) {
             $template_params = [];
@@ -3393,10 +3375,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return new TGenericObject(
                 $original_fq_classlike_name,
                 $template_params,
+                false,
+                $is_static,
             );
         }
 
-        return new TNamedObject($original_fq_classlike_name);
+        return new TNamedObject($original_fq_classlike_name, $is_static);
     }
 
     /**

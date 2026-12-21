@@ -23,7 +23,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -232,9 +231,10 @@ final class ReturnAnalyzer
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
 
-            if (!self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context)) {
-                $context->inside_return = $was_inside_return;
+            $analyzed = self::analyzeReturnedExpression($statements_analyzer, $stmt->expr, $context);
+            $context->inside_return = $was_inside_return;
 
+            if (!$analyzed) {
                 return;
             }
 
@@ -246,8 +246,6 @@ final class ReturnAnalyzer
                 if ($stmt_expr_type && $stmt_expr_type->parent_nodes) {
                     $stmt_type = $stmt_type->setParentNodes($stmt_expr_type->parent_nodes);
                 }
-
-                $statements_analyzer->node_data->setType($stmt, $var_comment_type);
             } elseif ($stmt_expr_type) {
                 $stmt_type = $stmt_expr_type;
 
@@ -271,8 +269,6 @@ final class ReturnAnalyzer
             } else {
                 $stmt_type = Type::getMixed();
             }
-
-            $context->inside_return = $was_inside_return;
         } else {
             $stmt_type = Type::getVoid();
         }
@@ -281,11 +277,7 @@ final class ReturnAnalyzer
 
         $context->try_scope?->addChanges($context->parent_remove_vars);
 
-        if ($context->finally_scope) {
-            foreach ($context->vars_in_scope as $var_id => $type) {
-                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->codebase);
-            }
-        }
+        $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
         $context->has_returned = true;
 
@@ -367,18 +359,12 @@ final class ReturnAnalyzer
                     );
                 }
 
-                // a docblock type that the signature rules out is reported where the function is checked; what the
-                // body returns is checked against what PHP enforces
+                // a value the docblock accepts as mixed still has to be what PHP enforces, and a docblock type that
+                // the signature rules out is reported where the function is checked: what the body returns is checked
+                // against what PHP enforces
                 if ($storage->signature_return_type
-                    && $source->isDocblockReturnTypeRejected($storage, $context->self)
-                ) {
-                    $declared_return_type = $storage->signature_return_type;
-                }
-
-                // a value the docblock accepts as mixed still has to be what PHP enforces
-                if ($declared_return_type
-                    && $declared_return_type->hasUnconstrainedMixed()
-                    && $storage->signature_return_type
+                    && ($declared_return_type?->hasUnconstrainedMixed()
+                        || $source->isDocblockReturnTypeRejected($storage, $context->self))
                 ) {
                     $declared_return_type = $storage->signature_return_type;
                 }
@@ -594,7 +580,7 @@ final class ReturnAnalyzer
                 new MixedReturnStatement(
                     'Could not infer a return type',
                     $location,
-                    TypeMismatchReporter::getOriginLocation($statements_analyzer, $stmt_type, $location),
+                    $statements_analyzer->variable_use_graph?->getOriginLocation($stmt_type, $location),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

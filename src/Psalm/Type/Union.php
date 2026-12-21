@@ -326,12 +326,19 @@ final class Union implements TypeNode
      */
     private static function keyParentNodes(array $parent_nodes): array
     {
-        $keyed = [];
-        foreach ($parent_nodes as $parent_node) {
-            $keyed[$parent_node->id] = $parent_node;
+        foreach ($parent_nodes as $id => $parent_node) {
+            if ($id !== $parent_node->id) {
+                $keyed = [];
+                foreach ($parent_nodes as $node) {
+                    $keyed[$node->id] = $node;
+                }
+
+                return $keyed;
+            }
         }
 
-        return $keyed;
+        /** @var array<string, DataFlowNode> */
+        return $parent_nodes;
     }
 
     /** @return static */
@@ -369,7 +376,12 @@ final class Union implements TypeNode
         if ($types === $this->types) {
             return $this;
         }
-        return $this->getBuilder()->setTypes($types)->freeze();
+
+        // the constructor computes it from the new types
+        $properties = $this->getNonDefaultProperties();
+        unset($properties['from_docblock']);
+
+        return new self($types, $properties);
     }
 
     /**
@@ -418,15 +430,17 @@ final class Union implements TypeNode
         $result = true;
         $changed = false;
         $types = $node->types;
-        foreach ($types as &$type) {
+        foreach ($types as $key => $type) {
             $type_orig = $type;
             $result = $visitor->traverse($type);
-            $changed = $changed || $type_orig !== $type;
+            if ($type !== $type_orig) {
+                $types[$key] = $type;
+                $changed = true;
+            }
             if (!$result) {
                 break;
             }
         }
-        unset($type);
 
         if ($changed) {
             $node = $node->setTypes($types);

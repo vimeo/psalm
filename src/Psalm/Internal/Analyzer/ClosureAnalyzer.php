@@ -67,6 +67,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
+use function strspn;
 use function strtolower;
 use function substr;
 
@@ -1078,8 +1079,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
                 $use_context->vars_possibly_in_scope[$use_var_id] = true;
 
+                $use_var_prefix_length = strlen($use_var_id);
+
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (preg_match('/^\$' . $use->var->name . '[\[\-]/', $var_id)
+                    if (str_starts_with($var_id, $use_var_id)
+                        && strspn($var_id, '[-', $use_var_prefix_length, 1) === 1
                         && !self::usesUncapturedVar($var_id, $stmt->uses)
                     ) {
                         // the enclosing scope can change what a variable captured by reference holds after the
@@ -1236,11 +1240,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
 
         if ($analysed_closures !== null && !$context->collect_initializations) {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverse($closure_type);
-
             // the names of type variables only mean something in the analysis that made them
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isIn($closure_type)) {
                 $analysed_closures->types[$closure_analyzer->getClosureId()] = $closure_type;
             }
         }
@@ -1285,13 +1286,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 return false;
             }
 
-            $property_id = $atomic_type->value . '::$' . $property_name;
+            if (!$codebase->classlike_storage_provider->has($atomic_type->value)) {
+                return false;
+            }
 
-            if (!$codebase->classlike_storage_provider->has($atomic_type->value)
-                || !$codebase->properties->hasStorage($property_id)
-                || !$codebase->properties->getStorage($property_id)->readonly
-                // a private method of the class may still write it
-                || $codebase->properties->getStorage($property_id)->allow_private_mutation
+            $property_storage = $codebase->properties->findStorage($atomic_type->value . '::$' . $property_name);
+
+            // a private method of the class may still write it
+            if ($property_storage === null
+                || !$property_storage->readonly
+                || $property_storage->allow_private_mutation
             ) {
                 return false;
             }

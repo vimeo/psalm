@@ -48,6 +48,9 @@ trait CanAlias
      */
     private array $aliased_constants = [];
 
+    /** the aliases above, built again when a `use` changes them */
+    private Aliases $aliases;
+
     public function visitUse(PhpParser\Node\Stmt\Use_ $stmt): void
     {
         $codebase = $this->getCodebase();
@@ -111,6 +114,8 @@ trait CanAlias
                     break;
             }
         }
+
+        $this->refreshAliases();
     }
 
     /**
@@ -184,6 +189,8 @@ trait CanAlias
                     break;
             }
         }
+
+        $this->refreshAliases();
     }
 
     /**
@@ -210,7 +217,13 @@ trait CanAlias
     #[Override]
     public function getAliases(): Aliases
     {
-        return new Aliases(
+        return $this->aliases;
+    }
+
+    /** @psalm-capabilities read-props|write-this-props|write-refs */
+    private function refreshAliases(): void
+    {
+        $this->aliases = new Aliases(
             $this->getNamespace(),
             $this->aliased_classes,
             $this->aliased_functions,

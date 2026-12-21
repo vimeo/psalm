@@ -52,6 +52,7 @@ use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -88,9 +89,8 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
-use function array_keys;
 use function array_map;
-use function array_search;
+use function array_replace;
 use function array_slice;
 use function array_values;
 use function assert;
@@ -331,7 +331,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->type_variable_tracker = $function_source->type_variable_tracker;
             $this->owns_type_variable_tracker = false;
         } else {
-            $this->type_variable_tracker = new TypeVariableTracker();
+            $this->type_variable_tracker = new TypeVariableTracker($this->codebase);
             $this->owns_type_variable_tracker = true;
         }
 
@@ -517,11 +517,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                 try {
                     if (Perf\Collector::$enabled) {
-                        $perf_outer_child_ns = Perf\Collector::$child_ns;
-                        Perf\Collector::$child_ns = 0;
-                        $perf_start_ns = Perf\Collector::nowNs();
+                        $perf_start = Perf\Collector::statementStart();
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
-                        Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                        Perf\Collector::statementEnd($this, $stmt, $perf_start);
                     } else {
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                     }
@@ -1025,11 +1023,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            foreach ($tags['psalm-suppress'] ?? [] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
-                    $suppressed_issues[$offset + $issue_offset] = $issue_type;
-                }
-            }
+            $suppressed_issues = array_replace(
+                $suppressed_issues,
+                DocblockParser::getSuppressedIssues($tags['psalm-suppress'] ?? []),
+            );
         }
 
         return $suppressed_issues;
@@ -1788,15 +1785,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private static function dispatchBeforeStatementAnalysis(
@@ -1813,15 +1805,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private function parseStatementDocblock(
@@ -1883,8 +1870,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $source = $this->getSource();
         $codebase = $source->getCodebase();
         $function_storage = $source instanceof FunctionLikeAnalyzer ? $source->getFunctionLikeStorage($this) : null;
-        $var_list = array_column($this->unused_var_locations, 0);
-        $loc_list = array_column($this->unused_var_locations, 1);
 
         $project_analyzer = $this->getProjectAnalyzer();
 
@@ -1933,8 +1918,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             if ($function_storage) {
-                $param_index = array_search(substr($var_id, 1), array_keys($function_storage->param_lookup), true);
-                if ($param_index !== false) {
+                $param_index = $function_storage->getParamOffset(substr($var_id, 1));
+                if ($param_index !== null) {
                     $param = $function_storage->params[$param_index];
 
                     if ($param->location
@@ -1993,7 +1978,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $unused_var_remover->findUnusedAssignment(
                         $this->getCodebase(),
                         $stmts,
-                        array_combine($var_list, $loc_list),
+                        array_combine(
+                            array_column($this->unused_var_locations, 0),
+                            array_column($this->unused_var_locations, 1),
+                        ),
                         $var_id,
                         $original_location,
                         fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),

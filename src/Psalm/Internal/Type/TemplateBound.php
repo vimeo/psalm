@@ -98,6 +98,11 @@ final class TemplateBound
     public bool $from_argument_value = false;
 
     /**
+     * Whether the type holds a type variable, once it is known
+     */
+    public ?bool $has_type_variable = null;
+
+    /**
      * The id of the property (`Box::$value`) whose assignment recorded this
      * lower bound; null for bounds recorded elsewhere.
      */

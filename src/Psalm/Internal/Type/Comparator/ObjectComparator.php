@@ -359,12 +359,6 @@ final class ObjectComparator
             }
         }
 
-        if ($intersection_input_type_lower === 'traversable'
-            && $intersection_container_type_lower === 'iterable'
-        ) {
-            return true;
-        }
-
         if ($allow_interface_equality
             && $codebase->interfaceExists($intersection_container_type_lower)
             && $codebase->interfaceExists($intersection_input_type_lower)

@@ -63,7 +63,6 @@ use function array_values;
 use function count;
 use function in_array;
 use function preg_match;
-use function reset;
 use function rtrim;
 use function str_replace;
 use function strlen;
@@ -449,9 +448,7 @@ final class ConcatAnalyzer
                 $combinations = count($left_type_parts) * count($right_type_parts);
                 if ($combinations >= self::MAX_LITERALS) {
                     Perf\Collector::cap('concat.literal_combinations');
-                }
-
-                if ($combinations < self::MAX_LITERALS) {
+                } else {
                     $literal_concat = true;
                     $result_type_parts = [];
                     $config = Config::getInstance();
@@ -472,12 +469,10 @@ final class ConcatAnalyzer
                     }
 
                     if ($literal_concat) {
-                        if (count($result_type_parts) === 0) {
+                        if ($result_type_parts === []) {
                             throw new AssertionError("The number of parts cannot be 0!");
                         }
-                        if (count($result_type_parts) !== $combinations) {
-                            throw new AssertionError("The number of parts does not match!");
-                        }
+
                         $result_type = new Union($result_type_parts);
                     }
                 }
@@ -743,25 +738,13 @@ final class ConcatAnalyzer
         $statements_analyzer->countMixed($context, true);
 
         $arg_location = new CodeLocation($statements_analyzer, $operand);
-        $origin_locations = [];
-
-        if ($statements_analyzer->variable_use_graph) {
-            foreach ($operand_type->parent_nodes as $parent_node) {
-                $origin_locations = [
-                    ...$origin_locations,
-                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                ];
-            }
-        }
-
-        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-        if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-            $origin_location = null;
-        }
 
         IssueBuffer::maybeAdd(
-            new MixedOperand($message, $arg_location, $origin_location),
+            new MixedOperand(
+                $message,
+                $arg_location,
+                $statements_analyzer->variable_use_graph?->getOriginLocation($operand_type, $arg_location),
+            ),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

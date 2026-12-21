@@ -54,6 +54,7 @@ use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -129,10 +130,8 @@ use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
-use function strrpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function uasort;
 
 use const PHP_INT_SIZE;
@@ -455,6 +454,9 @@ final class Codebase
         $this->file_reference_provider = $providers->file_reference_provider;
         $this->statements_provider = $providers->statements_provider;
         $this->code_use_graph = $providers->file_reference_provider->code_use_graph;
+        $this->all_functions_global = $config->all_functions_global;
+        $this->all_constants_global = $config->all_constants_global;
+        $this->literal_array_key_check = $config->literal_array_key_check;
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
@@ -471,8 +473,6 @@ final class Codebase
             $providers->file_reference_provider,
             $progress,
         );
-
-        $this->loadAnalyzer();
 
         $this->functions = new Functions($providers->file_storage_provider, $reflection);
 
@@ -764,6 +764,10 @@ final class Codebase
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
 
+        if (str_starts_with($taint_type, '(')) {
+            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
+        }
+
         // When scanning runs in forked worker processes, register new taints in the parent's single
         // authoritative registry so that every worker resolves a given taint name to the same bit. Workers
         // assign bits from independent counters, so without this two brand-new taints first seen by
@@ -771,10 +775,6 @@ final class Codebase
         // corrupting the merged storage and the taint findings built from it.
         if ($this->taint_registration_channel !== null) {
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
-        }
-
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
         if ($this->project_cache_provider === null) {
@@ -892,10 +892,6 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if (str_starts_with($taint_type, '(')) {
-            return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
-        }
-
         $channel->send($taint_type);
         $response = $channel->receive();
         $this->taint_count = $response['count'];
@@ -2592,7 +2588,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $reference_maps = $this->analyzer->getMapsForFile($file_path);
 
@@ -2629,8 +2625,8 @@ final class Codebase
         }
 
         $range = new Range(
-            self::getPositionFromOffset($reference_start_pos, $file_contents),
-            self::getPositionFromOffset($reference_end_pos, $file_contents),
+            PositionConverter::fromOffset($reference_start_pos, $file_contents),
+            PositionConverter::fromOffset($reference_end_pos, $file_contents),
         );
 
         return new Reference($file_path, $symbol, $range);
@@ -2649,7 +2645,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [, , $argument_map] = $this->analyzer->getMapsForFile($file_path);
 
@@ -2680,8 +2676,8 @@ final class Codebase
         }
 
         $range = new Range(
-            self::getPositionFromOffset($start_pos, $file_contents),
-            self::getPositionFromOffset($end_pos, $file_contents),
+            PositionConverter::fromOffset($start_pos, $file_contents),
+            PositionConverter::fromOffset($end_pos, $file_contents),
         );
 
         return [$reference, $argument_number, $range];
@@ -2782,7 +2778,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $literal_part = $this->getBeginedLiteralPart($file_path, $position);
         $begin_literal_offset = $offset - strlen($literal_part);
@@ -2875,7 +2871,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         preg_match('/\$?\w+$/', substr($file_contents, 0, $offset), $matches);
 
@@ -2885,7 +2881,7 @@ final class Codebase
     public function getTypeContextAtPosition(string $file_path, Position $position): ?Union
     {
         $file_contents = $this->getFileContents($file_path);
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [$reference_map, $type_map, $argument_map] = $this->analyzer->getMapsForFile($file_path);
         if (!$reference_map && !$type_map && !$argument_map) {
@@ -3209,7 +3205,7 @@ final class Codebase
                 $class_name = (string) preg_replace('/^.*\\\/', '', $fq_class_name, 1);
 
                 if ($aliases->uses_end) {
-                    $position = self::getPositionFromOffset($aliases->uses_end, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->uses_end, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3218,7 +3214,7 @@ final class Codebase
                         "\n" . 'use ' . $fq_class_name . ';',
                     );
                 } else {
-                    $position = self::getPositionFromOffset($aliases->namespace_first_stmt_start, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->namespace_first_stmt_start, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3386,28 +3382,6 @@ final class Codebase
             }
         }
         return $completion_items;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function getPositionFromOffset(int $offset, string $file_contents): Position
-    {
-        $file_contents = substr($file_contents, 0, $offset);
-
-        $offsetLength = $offset - strlen($file_contents);
-
-        //PHP 8.0: Argument #3 ($offset) must be contained in argument #1 ($haystack)
-        if (($textlen = strlen($file_contents)) < $offsetLength) {
-            $offsetLength = $textlen;
-        }
-
-        $before_newline_count = strrpos($file_contents, "\n", $offsetLength);
-
-        return new Position(
-            substr_count($file_contents, "\n"),
-            $offset - (int)$before_newline_count - 1,
-        );
     }
 
     /**

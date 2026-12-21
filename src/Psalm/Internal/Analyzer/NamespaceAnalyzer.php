@@ -51,6 +51,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $this->file_path = $source->getFilePath();
         $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
+        $this->refreshAliases();
     }
 
     public function collectAnalyzableInformation(bool $analyze_statements): void
@@ -128,7 +129,6 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(
-                    $codebase,
                     new CodeLocation($this, $leftover_stmts[0]),
                     $statements_analyzer->getSuppressedIssues(),
                 );

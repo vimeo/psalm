@@ -13,7 +13,7 @@ use function strtolower;
 
 /**
  * @internal
- * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+ * @psalm-capabilities read-props|write-this-props|write-refs
  */
 final class AssertionsFromInheritanceResolver
 {
@@ -34,7 +34,7 @@ final class AssertionsFromInheritanceResolver
 
     /**
      * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function resolve(
         MethodStorage $method_storage,
@@ -45,7 +45,7 @@ final class AssertionsFromInheritanceResolver
 
     /**
      * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function resolveIfTrue(
         MethodStorage $method_storage,
@@ -56,7 +56,7 @@ final class AssertionsFromInheritanceResolver
 
     /**
      * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function resolveIfFalse(
         MethodStorage $method_storage,
@@ -66,7 +66,7 @@ final class AssertionsFromInheritanceResolver
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function hasAny(
         MethodStorage $method_storage,
@@ -80,7 +80,7 @@ final class AssertionsFromInheritanceResolver
     /**
      * @param 'assertions'|'if_true_assertions'|'if_false_assertions' $kind
      * @return array<int,Possibilities>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function resolveKind(
         MethodStorage $method_storage,
@@ -109,10 +109,10 @@ final class AssertionsFromInheritanceResolver
     }
 
     /**
-     * The method of each parent class and interface that declares it, in that order
+     * The methods the method of the class overrides, those of parent classes first
      *
      * @return list<MethodStorage>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getAncestorMethods(ClassLikeStorage $called_class, string $method_name_lc): array
     {
@@ -124,17 +124,12 @@ final class AssertionsFromInheritanceResolver
 
         $ancestor_methods = [];
 
-        foreach ([...$called_class->parent_classes, ...$called_class->class_implements] as $ancestor) {
-            if (!$this->codebase->classOrInterfaceOrEnumExists($ancestor)) {
-                continue;
-            }
+        foreach ($called_class->overridden_method_ids[$method_name_lc] ?? [] as $ancestor_method_id) {
+            $ancestor_storage = $this->codebase->classlike_storage_provider->get($ancestor_method_id->fq_class_name);
 
-            $ancestor_storage = $this->codebase->classlike_storage_provider->get(
-                $this->codebase->classlikes->getUnAliasedName($ancestor),
-            );
-
-            if (isset($ancestor_storage->methods[$method_name_lc])) {
-                $ancestor_methods[] = $ancestor_storage->methods[$method_name_lc];
+            // it may be a `@method`
+            if (isset($ancestor_storage->methods[$ancestor_method_id->method_name])) {
+                $ancestor_methods[] = $ancestor_storage->methods[$ancestor_method_id->method_name];
             }
         }
 

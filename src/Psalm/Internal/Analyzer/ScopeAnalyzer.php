@@ -9,7 +9,6 @@ use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
 
-use function array_any;
 use function array_diff;
 use function array_filter;
 use function array_key_last;
@@ -203,10 +202,7 @@ final class ScopeAnalyzer
                     $skip_impossible_else,
                 );
 
-                $all_leave = !array_any(
-                    $if_statement_actions,
-                    static fn(string $action): bool => $action === self::ACTION_NONE,
-                );
+                $all_leave = !in_array(self::ACTION_NONE, $if_statement_actions, true);
 
                 $else_statement_actions = match (true) {
                     $stmt->else !== null => self::getControlActions(
@@ -222,10 +218,7 @@ final class ScopeAnalyzer
 
                 $all_leave = $all_leave
                     && $else_statement_actions
-                    && !array_any(
-                        $else_statement_actions,
-                        static fn(string $action): bool => $action === self::ACTION_NONE,
-                    );
+                    && !in_array(self::ACTION_NONE, $else_statement_actions, true);
 
                 $all_elseif_actions = [];
 
@@ -239,10 +232,7 @@ final class ScopeAnalyzer
                     );
 
                     $all_leave = $all_leave
-                        && !array_any(
-                            $elseif_control_actions,
-                            static fn(string $action): bool => $action === self::ACTION_NONE,
-                        );
+                        && !in_array(self::ACTION_NONE, $elseif_control_actions, true);
 
                     $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
                 }
@@ -258,9 +248,9 @@ final class ScopeAnalyzer
                     );
                 }
 
-                $control_actions = array_filter(
+                $control_actions = array_diff(
                     [...$control_actions, ...$if_statement_actions, ...$else_statement_actions, ...$all_elseif_actions],
-                    static fn(string $action): bool => $action !== self::ACTION_NONE,
+                    [self::ACTION_NONE],
                 );
             }
 
@@ -355,9 +345,9 @@ final class ScopeAnalyzer
                     }
                 }
 
-                $all_case_actions = self::outOfTheSwitch(array_values(array_unique(array_filter(
+                $all_case_actions = self::outOfTheSwitch(array_values(array_unique(array_diff(
                     [...$all_case_actions, ...$escaping_case_actions],
-                    static fn(string $action): bool => $action !== self::ACTION_NONE,
+                    [self::ACTION_NONE],
                 ))));
 
                 if ($has_default_terminator || $stmt->getAttribute('allMatched', false)) {
@@ -384,10 +374,7 @@ final class ScopeAnalyzer
                 // this is, still does after it: only this loop's own LEAVE_LOOP stays inside it
                 $enclosing_actions = $control_actions;
 
-                $control_actions = array_filter(
-                    [...$control_actions, ...$loop_actions],
-                    static fn(string $action): bool => $action !== self::ACTION_NONE,
-                );
+                $control_actions = array_diff([...$control_actions, ...$loop_actions], [self::ACTION_NONE]);
 
                 // a body that always runs and never reaches its end leaves nothing after the loop reachable;
                 // a continue leaves no action, and break/continue N to an outer loop or a goto don't show up as
@@ -469,10 +456,7 @@ final class ScopeAnalyzer
                     $skip_impossible_else,
                 );
 
-                $try_leaves = !array_any(
-                    $try_statement_actions,
-                    static fn(string $action): bool => $action === self::ACTION_NONE,
-                );
+                $try_leaves = !in_array(self::ACTION_NONE, $try_statement_actions, true);
 
                 if ($stmt->catches) {
                     $all_leave = $try_leaves;
@@ -488,10 +472,7 @@ final class ScopeAnalyzer
                         );
 
                         $all_leave = $all_leave
-                            && !array_any(
-                                $catch_actions,
-                                static fn(string $action): bool => $action === self::ACTION_NONE,
-                            );
+                            && !in_array(self::ACTION_NONE, $catch_actions, true);
 
                         if (!$all_leave) {
                             $control_actions = [...$control_actions, ...$catch_actions];
@@ -521,17 +502,11 @@ final class ScopeAnalyzer
                     );
 
                     if (!in_array(self::ACTION_NONE, $finally_statement_actions, true)) {
-                        return [...array_filter(
-                            $control_actions,
-                            static fn(string $action): bool => $action !== self::ACTION_NONE,
-                        ), ...$finally_statement_actions];
+                        return [...array_diff($control_actions, [self::ACTION_NONE]), ...$finally_statement_actions];
                     }
                 }
 
-                $control_actions = array_filter(
-                    [...$control_actions, ...$try_statement_actions],
-                    static fn(string $action): bool => $action !== self::ACTION_NONE,
-                );
+                $control_actions = array_diff([...$control_actions, ...$try_statement_actions], [self::ACTION_NONE]);
             }
         }
 

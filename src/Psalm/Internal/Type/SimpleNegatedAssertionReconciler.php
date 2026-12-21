@@ -292,25 +292,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        if ($assertion instanceof IsLessThanOrEqualTo) {
-            return IntBoundReconciler::reconcileMaxBound(
+        if ($assertion instanceof IsLessThanOrEqualTo || $assertion instanceof IsGreaterThanOrEqualTo) {
+            return IntBoundReconciler::reconcile(
                 $assertion,
                 $existing_var_type,
                 $inside_loop,
-                $existing_var_type->getId(),
-                $key,
-                $negated,
-                $code_location,
-                $suppressed_issues,
-            );
-        }
-
-        if ($assertion instanceof IsGreaterThanOrEqualTo) {
-            return IntBoundReconciler::reconcileMinBound(
-                $assertion,
-                $existing_var_type,
-                $inside_loop,
-                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
@@ -625,8 +611,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         bool $is_equality,
         ?int $count,
     ): Union {
-        $existing_var_type = $existing_var_type->getBuilder();
         $old_var_type_string = $existing_var_type->getId();
+        $existing_var_type = $existing_var_type->getBuilder();
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
         if (isset($existing_var_atomic_types['array'])) {
@@ -764,29 +750,32 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             unset($types['null']);
         }
 
-        foreach ($types as &$type) {
+        foreach ($types as $type_key => $type) {
             if ($type instanceof TTemplateParam) {
-                $new = $type->replaceAs(self::reconcileNull(
+                // a bound that holds nothing but null drops the template
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $as = self::reconcileNull(
                     $assertion,
                     $type->as,
                     null,
                     false,
                     null,
                     $suppressed_issues,
-                    $failed_reconciliation,
+                    $bound_failed_reconciliation,
                     $is_equality,
-                ));
+                );
 
-                //if ($new !== $type) {
-                //    $redundant = false;
-                //}
+                if ($as->isNever()) {
+                    unset($types[$type_key]);
+                } else {
+                    $types[$type_key] = $type->replaceAs($as);
+                }
+
                 // TODO: This is technically wrong, but for some reason we get a
                 // duplicated assertion here when using template types.
                 $redundant = false;
-                $type = $new;
             }
         }
-        unset($type);
 
         return self::finishReconciliation(
             $types ? $existing_var_type->setTypes($types) : null,
@@ -905,8 +894,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $recursive_check,
     ): Union {
-        $existing_var_type = $existing_var_type->getBuilder();
         $old_var_type_string = $existing_var_type->getId();
+        $existing_var_type = $existing_var_type->getBuilder();
 
         $redundant = !($existing_var_type->possibly_undefined
             || $existing_var_type->possibly_undefined_from_try);

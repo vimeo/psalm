@@ -41,7 +41,6 @@ use Symfony\Component\Filesystem\Path;
 use function array_any;
 use function array_change_key_case;
 use function array_filter;
-use function array_key_last;
 use function array_unshift;
 use function array_values;
 use function assert;
@@ -154,6 +153,7 @@ final class ExpressionScanner
      * The constants $cond is only true for when they aren't defined
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getUndefinedConstantNames(PhpParser\Node\Expr $cond): array
     {
@@ -193,6 +193,7 @@ final class ExpressionScanner
      * The constants that are not defined where $cond is false: `defined('X')`, `defined('X') || defined('Y')`
      *
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private static function getConstantNamesUndefinedWhenFalse(PhpParser\Node\Expr $cond): array
     {
@@ -212,6 +213,8 @@ final class ExpressionScanner
 
     /**
      * The constant $expr checks is defined with defined('X')
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDefinedConstantName(PhpParser\Node\Expr $expr): ?string
     {
@@ -339,12 +342,7 @@ final class ExpressionScanner
             if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
                 foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
                     $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];
-                    $param = ArgumentsAnalyzer::getParamOfArg(
-                        $params,
-                        $params ? $params[array_key_last($params)] : null,
-                        $arg,
-                        $offset,
-                    );
+                    $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset);
 
                     if (ArgumentsAnalyzer::isBuiltinOnlyReadingCallable($function_id, $param)) {
                         continue 2;

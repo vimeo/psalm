@@ -170,7 +170,9 @@ final class WrittenCode
             }
 
             if (!$node instanceof FunctionLike && !$node instanceof Stmt\ClassLike) {
-                $nodes = [...$nodes, ...self::getChildren($node)];
+                foreach (self::getChildren($node) as $child) {
+                    $nodes[] = $child;
+                }
             }
         }
 

@@ -620,9 +620,9 @@ final class MethodCallReturnTypeFetcher
 
         // what is sent to a generator becomes the value of its yield expressions (what it gives back, see
         // YieldAnalyzer::taintGenerator(), flows as dictionaries/InternalTaintObjectFlowMap.php says)
-        if (strtolower((string) $declaring_method_id) === 'generator::send'
+        if ($taint_flow_graph
             && isset($args[0])
-            && $taint_flow_graph
+            && strtolower((string) $declaring_method_id) === 'generator::send'
             && ($var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $var_type->parent_nodes
             && ($sent_type = $statements_analyzer->node_data->getType($args[0]->value))
@@ -696,12 +696,36 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * Adds the sources a call of the method returns into $method_call_node: its own, and those of the methods it
+     * implements or overrides
+     */
+    public static function taintUsingStorage(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        TaintFlowGraph $graph,
+        DataFlowNode $method_call_node,
+    ): void {
+        $input_taints = $codebase->getInputTaints();
+
+        FunctionCallReturnTypeFetcher::taintUsingStorage($method_storage, $graph, $method_call_node, $input_taints);
+
+        // adds to the taints of the source added above for the node
+        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
+            & ~($method_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0);
+
+        if ($taints !== 0) {
+            $graph->addSource($method_call_node->setTaints($taints));
+        }
+    }
+
+    /**
      * A method implementing or overriding a source is one too, unless it says what it returns itself or opts out with
      * `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply to the source.
      *
      * @psalm-capabilities read-props
      */
-    public static function getSourceTaintsOfOverride(
+    private static function getSourceTaintsOfOverride(
         Codebase $codebase,
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
@@ -934,23 +958,20 @@ final class MethodCallReturnTypeFetcher
 
         $is_declaring = (string) $body_method_id === (string) $method_id;
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $var_expr,
-            null,
-            $statements_analyzer,
-        );
+        // only taint analysis follows the receiver: the variable-use graph doesn't need it
+        $var_id = $taint_flow_graph
+            ? ExpressionIdentifier::getExtendedVarId($var_expr, null, $statements_analyzer)
+            : null;
 
-        $specialize_call = TaintFlowGraph::isCallSpecialized(
-            $taint_flow_graph,
-            $codebase,
-            $method_storage,
-            $node_location,
-        );
+        $specialize_call = $taint_flow_graph
+            && TaintFlowGraph::isCallSpecialized($taint_flow_graph, $codebase, $method_storage, $node_location);
 
         // what the object holds before the call, which a specialized call may replace in the context below
-        $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
+        $receiver_parent_nodes = $taint_flow_graph
+            ? self::getReceiverParentNodes($statements_analyzer, $var_expr, $context)
+            : [];
 
-        if ($specialize_call && $taint_flow_graph) {
+        if ($specialize_call) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
             // a receiver without a variable, like `(new A())->m()`, enters the body through its own type
             $receiver_type = $var_id !== null && isset($context->vars_in_scope[$var_id])
@@ -1245,20 +1266,7 @@ final class MethodCallReturnTypeFetcher
             $method_storage->removed_taints,
         );
 
-        FunctionCallReturnTypeFetcher::taintUsingStorage(
-            $method_storage,
-            $taint_flow_graph,
-            $method_call_node,
-            $codebase->getInputTaints(),
-        );
-
-        // adds to the taints of the source taintUsingStorage() added for the node
-        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
-            & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
-
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($method_call_node->setTaints($taints));
-        }
+        self::taintUsingStorage($codebase, $method_id, $method_storage, $taint_flow_graph, $method_call_node);
 
         $return_type_candidate = TaintStore::taintCall(
             $statements_analyzer,

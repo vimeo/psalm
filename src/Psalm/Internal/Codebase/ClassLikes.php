@@ -1185,8 +1185,9 @@ final class ClassLikes
 
                 $parent_method_ids = $classlike_storage->overridden_method_ids[$method_name] ?? [];
 
-                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $_) {
-                    if (!isset($parent_method_ids[$fq_interface_name_lc])) {
+                // the method ids are keyed by the cased name of the class declaring them
+                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
+                    if (!isset($parent_method_ids[$fq_interface_name])) {
                         try {
                             $interface_storage = $this->classlike_storage_provider->get($fq_interface_name_lc);
                         } catch (InvalidArgumentException) {
@@ -2798,19 +2799,12 @@ final class ClassLikes
                                 continue;
                             }
 
-                            if ($method_storage->params[$offset]->default_type) {
-                                if ($method_storage->params[$offset]->default_type instanceof Union) {
-                                    $default_type = $method_storage->params[$offset]->default_type;
-                                } else {
-                                    $default_type_atomic = ConstantTypeResolver::resolve(
-                                        $codebase->classlikes,
-                                        $method_storage->params[$offset]->default_type,
-                                        null,
-                                    );
+                            $default_type = $method_storage->params[$offset]->resolveDefaultType(
+                                $codebase->classlikes,
+                                null,
+                            );
 
-                                    $default_type = new Union([$default_type_atomic]);
-                                }
-
+                            if ($default_type !== null) {
                                 $possible_type = Type::combineUnionTypes(
                                     $possible_type,
                                     $default_type,
@@ -3190,7 +3184,8 @@ final class ClassLikes
                         );
                     }
                 } elseif (!isset($classlike_storage->declaring_method_ids['__get'])) {
-                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name);
+                    $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name)
+                        || $codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name) . '::$');
 
                     $issue = new UnusedProperty(
                         'Cannot find ' . ($has_variable_calls ? 'explicit' : 'any')
@@ -3483,11 +3478,13 @@ final class ClassLikes
     /**
      * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
      *
+     * @param array<string, true> $visited the classes gone through, which may extend each other
      * @psalm-capabilities read-props
      */
     public function getConstantDeclaringStorage(
         ClassLikeStorage $class_storage,
         string $constant_name,
+        array $visited = [],
     ): ClassLikeStorage {
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
@@ -3495,6 +3492,7 @@ final class ClassLikes
             return $class_storage;
         }
 
+        $visited[$class_storage->name] = true;
         $ancestors = [
             ...$class_storage->parent_classes,
             ...$class_storage->class_implements,
@@ -3505,9 +3503,10 @@ final class ClassLikes
             $ancestor_storage = $this->getStorageFor($ancestor);
 
             if ($ancestor_storage !== null
+                && !isset($visited[$ancestor_storage->name])
                 && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
             ) {
-                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name);
+                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name, $visited);
             }
         }
 
