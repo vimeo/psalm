@@ -3777,6 +3777,86 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafeCallComparedToBoolConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Box
+                    {
+                        public const ON = true;
+                        public const OFF = false;
+                        public function isOn(): bool { return (bool) rand(0, 1); }
+                    }
+                    function identicalTrue(?Box $box): void {
+                        if ($box?->isOn() === Box::ON) {
+                            /** @psalm-check-type-exact $box = Box */;
+                            return;
+                        }
+                        /** @psalm-check-type-exact $box = Box|null */;
+                    }
+                    function notIdenticalTrue(?Box $box): void {
+                        if (Box::ON !== $box?->isOn()) {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        } else {
+                            /** @psalm-check-type-exact $box = Box */;
+                        }
+                    }
+                    function identicalFalse(?Box $box): void {
+                        if ($box?->isOn() === Box::OFF) {
+                            /** @psalm-check-type-exact $box = Box */;
+                        } else {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'compoundConditionStrictlyComparedToBool' => [
+                'code' => '<?php
+                    function issetIsFalse(?string $a, ?string $b): int {
+                        if (isset($a, $b) === false) {
+                            return 0;
+                        }
+
+                        return strlen($a) + strlen($b);
+                    }
+
+                    function issetIsNotTrue(?string $a, ?string $b): int {
+                        if (true !== isset($a, $b)) {
+                            /** @psalm-check-type-exact $a = string|null */;
+                            return 0;
+                        }
+
+                        return strlen($a) + strlen($b);
+                    }
+
+                    function orIsFalse(?string $a, ?string $b): int {
+                        if (($a === null or $b === null) === false) {
+                            return strlen($a) + strlen($b);
+                        }
+
+                        /** @psalm-check-type-exact $a = string|null */;
+                        return 0;
+                    }
+
+                    function andIsNotFalse(?string $a, ?string $b): int {
+                        if (($a !== null and $b !== null) !== false) {
+                            return strlen($a) + strlen($b);
+                        }
+
+                        /** @psalm-check-type-exact $a = string|null */;
+                        return 0;
+                    }
+
+                    function xorIsTrue(?string $a, ?string $b): int {
+                        if (($a === null xor $b === null) === true) {
+                            return 0;
+                        }
+
+                        return $a === null ? 1 : strlen($b);
+                    }',
+            ],
             'nullsafeCallWhoseArgumentsMayReassignTheReceiver' => [
                 'code' => <<<'PHP'
                     <?php

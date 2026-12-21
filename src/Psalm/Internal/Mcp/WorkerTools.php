@@ -35,7 +35,6 @@ use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function ltrim;
 use function preg_match;
 use function preg_replace;
 use function random_bytes;
@@ -322,18 +321,22 @@ final class WorkerTools implements Tools
         throw new ToolError('The config or the dependencies of the project keep changing, try again later.');
     }
 
-    private function startWorker(): void
+    /**
+     * @param list<string> $command
+     * @psalm-taint-sink shell $command
+     */
+    private static function startProcess(array $command, ?string $directory = null): Process
     {
         try {
-            $worker = ProcessGroup::start($this->worker_command);
+            return ProcessGroup::start($command, $directory);
         } catch (ProcessException $e) {
-            throw new ToolError(
-                'Could not run ' . implode(' ', $this->worker_command) . ': ' . $e->getMessage(),
-                0,
-                $e,
-            );
+            throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage(), 0, $e);
         }
+    }
 
+    private function startWorker(): void
+    {
+        $worker = self::startProcess($this->worker_command);
         $this->worker = $worker;
         $this->worker_output = new BufferedReader($worker->getStdout());
         $this->stderr = '';
@@ -421,12 +424,7 @@ final class WorkerTools implements Tools
      */
     private function runPsalm(array $command, ?Cancellation $cancellation): array
     {
-        try {
-            $process = ProcessGroup::start($command, $this->base_dir);
-        } catch (ProcessException $e) {
-            throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage(), 0, $e);
-        }
-
+        $process = self::startProcess($command, $this->base_dir);
         $process->getStdin()->close();
 
         // both at once, so that a full pipe can't block the run
@@ -541,12 +539,8 @@ final class WorkerTools implements Tools
         $id = (string) (count($this->previews) + 1);
         $this->previews[$id] = ['command' => $command, 'changes' => hash('xxh128', $output)];
 
-        if (strlen($output) > CheckReport::MAX_LENGTH) {
-            $output = substr($output, 0, CheckReport::MAX_LENGTH) . "\n(the rest is not shown)";
-        }
-
-        return $output . "\n\n" . 'Nothing is written yet. To write this, call psalm_apply with `change`: "' . $id
-            . '".';
+        return self::shorten($output) . "\n\n" . 'Nothing is written yet. To write this, call psalm_apply with'
+            . ' `change`: "' . $id . '".';
     }
 
     /**
@@ -576,11 +570,15 @@ final class WorkerTools implements Tools
                 . $output);
         }
 
-        if (strlen($output) > CheckReport::MAX_LENGTH) {
-            $output = substr($output, 0, CheckReport::MAX_LENGTH) . "\n(the rest is not shown)";
-        }
+        return self::shorten($output) . "\n\n" . 'The files are written. Check them with psalm_check.';
+    }
 
-        return $output . "\n\n" . 'The files are written. Check them with psalm_check.';
+    /** @psalm-pure */
+    private static function shorten(string $output): string
+    {
+        return strlen($output) > CheckReport::MAX_LENGTH
+            ? substr($output, 0, CheckReport::MAX_LENGTH) . "\n(the rest is not shown)"
+            : $output;
     }
 
     /**
@@ -640,7 +638,7 @@ final class WorkerTools implements Tools
      */
     private static function checkSymbol(string $symbol, string $name): string
     {
-        $symbol = (string) preg_replace('/\(\)$/D', '', ltrim(trim($symbol), '\\'));
+        $symbol = SymbolIndex::normalize($symbol);
         $identifier = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
 
         if (!preg_match(

@@ -896,11 +896,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
 
             $codebase->config->eventDispatcher->dispatchAfterClassLikeExistenceCheck($event);
-
-            $file_manipulations = $event->getFileReplacements();
-            if ($file_manipulations) {
-                FileManipulationBuffer::add($code_location->file_path, $file_manipulations);
-            }
+            FileManipulationBuffer::add($code_location->file_path, $event->getFileReplacements());
         }
 
         return true;
@@ -1072,12 +1068,14 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $codebase = $source->getCodebase();
 
-        if ($codebase->properties->property_visibility_provider->has($fq_class_name)) {
+        $has_visibility_provider = $codebase->properties->property_visibility_provider->has($fq_class_name);
+
+        if ($has_visibility_provider) {
             $property_visible = $codebase->properties->property_visibility_provider->isPropertyVisible(
                 $source,
                 $fq_class_name,
                 $property_name,
-                true,
+                !$is_write,
                 $context,
                 $code_location,
             );
@@ -1092,6 +1090,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             true,
         );
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
+
+        // a property only the plugin knows, which didn't say whether it is visible
+        if ($has_visibility_provider
+            && ($declaring_property_class === null
+                || !isset($codebase->classlike_storage_provider->get($declaring_property_class)
+                    ->properties[$property_name]))
+        ) {
+            return $emit_issues ? null : true;
+        }
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
@@ -1214,7 +1221,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         array $suppressed_issues,
     ): void {
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue);
+            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
         }
 
         TemplateDefaults::checkBounds(
@@ -1325,17 +1332,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         TNamedObject|TTemplateParam $mixin,
         ClassLikeStorage $trait_storage,
     ): bool {
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($mixin);
-
-        if ($static_visitor->matches()) {
+        if ((new ContainsStaticVisitor())->isIn($mixin)) {
             return true;
         }
 
-        $self_visitor = new ContainsClassLikeVisitor(strtolower($trait_storage->name));
-        $self_visitor->traverse($mixin);
-
-        return $self_visitor->matches();
+        return (new ContainsClassLikeVisitor(strtolower($trait_storage->name)))->isIn($mixin);
     }
 
     protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void

@@ -199,9 +199,7 @@ final class FunctionReturnTypeProvider
      */
     public function registerClosure(string $function_id, Closure $c): void
     {
-        self::$handlers[strtolower($function_id)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'FunctionReturnType')
-            : $c;
+        self::$handlers[strtolower($function_id)][] = Perf\Collector::wrap($c, 'FunctionReturnType');
     }
 
     /**

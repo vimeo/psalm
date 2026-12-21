@@ -248,7 +248,7 @@ final class StatementsProvider
                 } else {
                     $file_changes = FileDiffer::getDiff($existing_file_contents, $file_contents);
 
-                    if (count($file_changes) < 10) {
+                    if ($file_changes !== null && count($file_changes) < 10) {
                         $traverser = new PhpParser\NodeTraverser;
                         $traverser->addVisitor(new CloningVisitor);
                         // performs a deep clone
@@ -445,7 +445,7 @@ final class StatementsProvider
      *     and the compile errors found while resolving names (e.g. a duplicate import)
      * @param-out list<PhpParser\Error> $parse_errors
      * @param  list<Stmt> $existing_statements
-     * @param  array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $file_changes
+     * @param  list<array{int, int, int, int, int}> $file_changes
      * @return list<Stmt>
      */
     public static function parseStatements(

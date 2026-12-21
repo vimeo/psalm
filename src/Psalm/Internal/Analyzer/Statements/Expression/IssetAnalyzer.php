@@ -178,7 +178,7 @@ final class IssetAnalyzer
     /**
      * @param array<string, Type\Union> $narrowed_types
      * @param array<string, Type\Union|null> $types_before_narrowing
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-refs
      */
     private static function forgetChangedNarrowings(
         Context $context,

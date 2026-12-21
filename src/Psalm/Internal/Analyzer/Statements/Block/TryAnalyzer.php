@@ -40,7 +40,6 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
-use function strpbrk;
 use function strpos;
 use function strtolower;
 
@@ -666,12 +665,7 @@ final class TryAnalyzer
                 // an exception thrown after this try takes them to the catches around it, even from a branch that never
                 // reaches the end of their body
                 foreach (array_intersect_key($catch_context->vars_in_scope, $changed_var_ids) as $var_id => $type) {
-                    for ($scope = $outer_try_scope; $scope !== null; $scope = $scope->outer) {
-                        $scope->overwritten_parent_nodes[$var_id] = [
-                            ...($scope->overwritten_parent_nodes[$var_id] ?? []),
-                            ...$type->parent_nodes,
-                        ];
-                    }
+                    $outer_try_scope?->addOverwrittenNodes($var_id, $type->parent_nodes);
                 }
             } else {
                 // a catch that leaves still runs the finally block, but the code after the try is not reached from it
@@ -947,16 +941,7 @@ final class TryAnalyzer
             $try_scope = $try_scope->outer;
         }
 
-        $finally_type = $finally_scope->vars_in_scope[$var_id] ?? null;
-
-        if ($finally_type !== null) {
-            if ($finally_type !== $type) {
-                $finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes($finally_type, $type, $codebase);
-            }
-        } elseif (strpbrk($var_id, '[>:') === false) {
-            // what a property or an item held before the try is not known: it may still hold it
-            $finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-        }
+        $finally_scope->addVarsAtExit([$var_id => $type], $codebase);
     }
 
     /**

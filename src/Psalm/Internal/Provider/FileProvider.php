@@ -171,11 +171,13 @@ class FileProvider
     }
 
     /**
+     * @param ?string $file_contents the text that the editor has for the file, which may not be on disk yet; null for
+     *                               what is on disk
      * @psalm-external-mutation-free
      */
-    public function openFile(string $file_path): void
+    public function openFile(string $file_path, ?string $file_contents = null): void
     {
-        self::$open_files[$file_path] = $this->getContents($file_path, true);
+        self::$open_files[$file_path] = $file_contents ?? $this->getContents($file_path, true);
         $this->open_files_paths[$file_path] = $file_path;
     }
 

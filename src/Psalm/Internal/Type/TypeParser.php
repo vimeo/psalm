@@ -2077,10 +2077,7 @@ final class TypeParser
             return false;
         }
 
-        $visitor = new ContainsUnresolvedReferenceVisitor();
-        $visitor->traverseArray([$array, $shape]);
-
-        return !$visitor->matches();
+        return !(new ContainsUnresolvedReferenceVisitor())->isInAny([$array, $shape]);
     }
 
     /**

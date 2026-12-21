@@ -215,10 +215,7 @@ final class TemplateInferredTypeReplacer
                     continue;
                 }
 
-                $visitor = new ContainsConditionalVisitor();
-                $visitor->traverse($param->type);
-
-                if ($visitor->matches()) {
+                if ((new ContainsConditionalVisitor())->isIn($param->type)) {
                     return true;
                 }
             }
@@ -292,10 +289,7 @@ final class TemplateInferredTypeReplacer
         $conditional = self::expandStaticOfCall($codebase, $conditional, $template_result);
 
         // a `static` left in the condition may be a class that changes it
-        $static_visitor = new ContainsStaticVisitor(false, true);
-        $static_visitor->traverse($conditional->conditional_type);
-
-        if ($static_visitor->matches()) {
+        if ((new ContainsStaticVisitor(false, true))->isIn($conditional->conditional_type)) {
             return null;
         }
 
@@ -340,12 +334,9 @@ final class TemplateInferredTypeReplacer
      */
     private static function refineBranch(TConditional $conditional, Union $branch_type, Union $candidate_type): Union
     {
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($candidate_type);
-
         if ($conditional->subject_type !== null
             || $candidate_type->getTemplateTypes() !== []
-            || $static_visitor->matches()
+            || (new ContainsStaticVisitor())->isIn($candidate_type)
         ) {
             return $branch_type;
         }
@@ -1720,10 +1711,7 @@ final class TemplateInferredTypeReplacer
         }
 
         foreach ($bounds as $bound) {
-            $static_visitor = new ContainsStaticVisitor(true);
-            $static_visitor->traverse($bound->type);
-
-            if ($bound->arg_offset === null || $static_visitor->matches()) {
+            if ($bound->arg_offset === null || (new ContainsStaticVisitor(true))->isIn($bound->type)) {
                 return $conditional;
             }
         }
