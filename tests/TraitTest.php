@@ -1673,6 +1673,51 @@ final class TraitTest extends TestCase
                         }
                     }',
             ],
+            'traitMethodKeptUnderAnAliasBesideARedeclaredMethodIsAnalysedWithItsOwnSignature' => [
+                'code' => '<?php
+                    trait Reads {
+                        protected function read(string $v): string {
+                            return $v;
+                        }
+                    }
+
+                    final class C {
+                        use Reads {
+                            read as baseRead;
+                        }
+
+                        public function read(int $v): int {
+                            return strlen($this->baseRead((string) $v)) + $v;
+                        }
+                    }
+
+                    echo (new C())->read(1);',
+            ],
+            'traitConstructorKeptUnderAnAliasBesideTheConstructorOfTheClass' => [
+                'code' => '<?php
+                    trait Init {
+                        public string $name = "";
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+                    }
+
+                    final class E {
+                        use Init {
+                            __construct as init;
+                        }
+
+                        public int $n;
+
+                        public function __construct(int $n) {
+                            $this->n = $n;
+                            $this->init("x");
+                        }
+                    }
+
+                    echo (new E(1))->name;',
+            ],
             'traitSelf' => [
                 'code' => '<?php
                     trait T {
@@ -3550,6 +3595,51 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - An alias was defined for hi but this method does not exist',
+            ],
+            'bodyOfATraitMethodKeptUnderAnAliasBesideARedeclaredMethodIsAnalysed' => [
+                'code' => '<?php
+                    trait Shows {
+                        protected function show(string $v): void {
+                            $this->undefinedMethod($v);
+                        }
+                    }
+
+                    final class A {
+                        use Shows {
+                            show as doShow;
+                        }
+
+                        public function show(string $v): void {
+                            $this->doShow($v);
+                        }
+                    }
+
+                    (new A())->show("a");',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Method A::undefinedMethod does not exist',
+            ],
+            'bodyOfATraitMethodExcludedWithInsteadofAndKeptUnderAnAliasIsAnalysed' => [
+                'code' => '<?php
+                    trait First {
+                        public function f(): int {
+                            return 1;
+                        }
+                    }
+
+                    trait Second {
+                        public function f(): int {
+                            return $this->undefinedMethod();
+                        }
+                    }
+
+                    final class B {
+                        use First, Second {
+                            First::f insteadof Second;
+                            Second::f as g;
+                        }
+                    }
+
+                    echo (new B())->f() + (new B())->g();',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:43 - Method B::undefinedMethod does not exist',
             ],
             'visibilityChangeOfAMethodTheTraitDoesNotHave' => [
                 'code' => '<?php
