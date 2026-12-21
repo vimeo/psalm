@@ -6094,6 +6094,18 @@ final class FunctionCallTest extends TestCase
                     '$matches===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
                 ],
             ],
+            'pregMatchWithMatchesAndNamedArguments' => [
+                'code' => '<?php
+                    preg_match("{foo}", "foo", $offset, offset: 1);
+                    preg_match("{foo}", "foo", $flags, offset: 0, flags: PREG_OFFSET_CAPTURE);
+                    preg_match_all("{foo}", "foo", $all, offset: 1);',
+                'assertions' => [
+                    '$offset===' => 'array<array-key, string>',
+                    '$flags===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchWithFlagUnmatchedAsNull' => [
                 'code' => '<?php
                     $r = preg_match("{foo}", "foo", $matches, PREG_UNMATCHED_AS_NULL);',
