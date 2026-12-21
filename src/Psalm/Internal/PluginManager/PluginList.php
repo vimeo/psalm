@@ -8,11 +8,14 @@ use InvalidArgumentException;
 use RuntimeException;
 
 use function array_any;
-use function array_diff_key;
+use function array_filter;
+use function array_find;
 use function array_flip;
 use function array_keys;
 use function array_search;
 use function str_contains;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -53,11 +56,15 @@ final class PluginList
     }
 
     /**
-     * @return array<string,?string> [pluginCLass => ?packageName]
+     * @return array<string,string> [pluginClass => packageName]
      */
     public function getAvailable(): array
     {
-        return array_diff_key($this->getAll(), $this->getEnabled());
+        return array_filter(
+            $this->getAll(),
+            fn(string $class): bool => !$this->isEnabled($class),
+            ARRAY_FILTER_USE_KEY,
+        );
     }
 
     /**
@@ -92,10 +99,10 @@ final class PluginList
 
     public function findPluginPackage(string $class): ?string
     {
-        // pluginClass => ?pluginPackage
-        $plugin_classes = $this->getAll();
-
-        return $plugin_classes[$class] ?? null;
+        return array_find(
+            $this->getAll(),
+            static fn(string $_, string $plugin_class): bool => ConfigFile::isSameClass($plugin_class, $class),
+        );
     }
 
     public function isEnabled(string $class): bool
