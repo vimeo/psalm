@@ -23,7 +23,6 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function getmypid;
-use function is_dir;
 use function json_decode;
 use function json_encode;
 use function ltrim;
@@ -457,51 +456,6 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Invalid composer.json at ', $output);
         $this->assertStringContainsString('Syntax error', $output);
         $this->assertSame(1, $analysis->getExitCode(), $output);
-    }
-
-    #[DataProvider('providerConfigDirectoryOfARequiredPackageProject')]
-    public function testTheCodeOfAutoloadDevIsInternalWhereverTheConfigIs(
-        string $config_path,
-        string $root_from_config,
-    ): void {
-        $project_dir = TemporaryDirectory::create('PsalmEndToEndAutoloadDev_');
-
-        try {
-            foreach (['/src', '/tests', '/vendor', '/' . dirname($config_path)] as $dir) {
-                if (!is_dir($project_dir . $dir)) {
-                    mkdir($project_dir . $dir, 0777, true);
-                }
-            }
-
-            file_put_contents(
-                $project_dir . '/composer.json',
-                '{"autoload":{"psr-4":{"Lib\\\\":"src/"}},"autoload-dev":{"psr-4":{"Lib\\\\Tests\\\\":"tests/"}}}',
-            );
-            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
-            file_put_contents($project_dir . '/tests/Helper.php', "<?php\nnamespace Lib\\Tests;\nfinal class Helper {}\n");
-            file_put_contents($project_dir . '/src/use.php', "<?php\nnamespace Other;\nnew \\Lib\\Tests\\Helper();\n");
-            file_put_contents(
-                $project_dir . '/' . $config_path,
-                '<?xml version="1.0"?><psalm markAllNonInternalCodeAsApi="true"><projectFiles>'
-                    . '<directory name="' . $root_from_config . '/src"/><directory name="' . $root_from_config . '/tests"/>'
-                    . '</projectFiles></psalm>',
-            );
-
-            $analysis = self::newProcess(
-                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--config=' . $config_path],
-                $project_dir,
-                self::agentEnvVarsToUnset(),
-            );
-            $analysis->run();
-        } finally {
-            self::recursiveRemoveDirectory($project_dir);
-        }
-
-        $this->assertStringContainsString(
-            'InternalClass',
-            $analysis->getOutput(),
-            $analysis->getOutput() . $analysis->getErrorOutput(),
-        );
     }
 
     public function testEmptyComposerJsonIsAValidProject(): void

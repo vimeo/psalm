@@ -3098,7 +3098,7 @@ final class ClassLikes
 
     private function getUnshippedCode(): UnshippedCode
     {
-        return $this->unshipped_code ??= UnshippedCode::load($this->config->getProjectRoot());
+        return $this->unshipped_code ??= UnshippedCode::load($this->config->base_dir);
     }
 
     /**

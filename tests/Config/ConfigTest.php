@@ -90,6 +90,7 @@ use function is_subclass_of;
 use function json_encode;
 use function mkdir;
 use function preg_match;
+use function preg_quote;
 use function putenv;
 use function realpath;
 use function restore_error_handler;
@@ -4259,7 +4260,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             file_put_contents($root . '/build/psalm.xml', '<?xml version="1.0"?><psalm></psalm>');
             chdir($root);
 
-            $config = Config::loadFromXMLFile('build/psalm.xml', $root);
+            $config = Config::loadFromXMLFile('build/psalm.xml', __DIR__);
 
             $this->assertSame('8.1', $config->getPhpVersion());
         } finally {
@@ -4301,15 +4302,31 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
-    public function testNamesAComposerJsonThatIsNotJson(): void
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerInvalidComposerJson(): iterable
+    {
+        yield 'not JSON' => ['{', 'Syntax error'];
+        yield 'invalid PHP version' => [
+            '{"require": {"php": "not a version"}}',
+            'Could not parse version constraint',
+        ];
+    }
+
+    #[DataProvider('providerInvalidComposerJson')]
+    public function testNamesAnInvalidComposerJson(string $composer_json, string $cause): void
     {
         $root = TemporaryDirectory::create('PsalmConfigDirectory_');
 
         try {
-            file_put_contents($root . '/composer.json', '{');
+            file_put_contents($root . '/composer.json', $composer_json);
 
             $this->expectException(UnexpectedValueException::class);
-            $this->expectExceptionMessage('Invalid composer.json at ' . $root);
+            $this->expectExceptionMessageMatches(
+                '~^Invalid composer\.json at ' . preg_quote($root, '~') . '.*: ' . $cause . '~',
+            );
 
             Config::loadFromXML($root, '<?xml version="1.0"?><psalm></psalm>');
         } finally {
