@@ -190,6 +190,11 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('feature', $report['build']['CI_BRANCH']);
         $this->assertSame('7', $report['build']['CI_PR_NUMBER']);
         $this->assertSame($head_of_checkout, $report['git']['head']['id']);
+        // without the token of the URL
+        $this->assertSame(
+            [['name' => 'origin', 'url' => 'https://github.com/psalm/example.git']],
+            $report['git']['remotes'],
+        );
     }
 
     public function testPsalmSendsTheReportOfAnAzurePipelinesJob(): void
@@ -460,7 +465,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
      * @param array<string, string> $env
      * @return array{
      *     build: array<string, string>,
-     *     git: array{head: array{id: string}},
+     *     git: array{head: array{id: string}, remotes: list<array{name: string, url: string}>},
      *     analysis: array{full: bool, file_count: int},
      * }
      */
@@ -468,7 +473,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
     {
         $this->initProject();
 
-        /** @var array{build: array<string, string>, git: array{head: array{id: string}}, analysis: array{full: bool, file_count: int}} */
+        /** @var array{build: array<string, string>, git: array{head: array{id: string}, remotes: list<array{name: string, url: string}>}, analysis: array{full: bool, file_count: int}} */
         return self::decode(
             $this->runPsalmAndReadTheRawReport(['--no-cache', self::$tmpDir . '/src/Clean.php'], $env),
         );
