@@ -7847,6 +7847,69 @@ final class ArrayAccessTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'unsetAfterIssetOfAnOffsetOfAShapeOrAnUntypedArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<array-key, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): mixed { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        /** @deprecated */
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array{k?: int}|Box $b */
+                    function f(array|Box $b): void {
+                        if (isset($b["k"])) {
+                            unset($b["k"]);
+                        }
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:35 - The method Box::offsetUnset has been marked as deprecated',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsetAfterIssetOfAnOffsetOfAShapeOrATypedArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        /** @deprecated */
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array{k?: int}|Box $b */
+                    function f(array|Box $b): void {
+                        if (isset($b["k"])) {
+                            unset($b["k"]);
+                        }
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:35 - The method Box::offsetUnset has been marked as deprecated',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'issetAfterIssetOfAnOffsetOfAnUntypedArrayAccessCallsOffsetExists' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<array-key, mixed> */
+                    final class Box implements ArrayAccess {
+                        /** @deprecated */
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): mixed { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Box $b): bool {
+                        /** @psalm-suppress DeprecatedMethod */
+                        $exists = isset($b["k"]);
+
+                        return $exists && isset($b["k"]);
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:49 - The method Box::offsetExists has been marked as deprecated',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnArrayAccessObjectPassedByReferenceResolvesOffsetSet' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, list<int>> */

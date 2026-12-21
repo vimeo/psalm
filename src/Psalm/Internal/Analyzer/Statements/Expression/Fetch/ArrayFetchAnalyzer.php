@@ -289,31 +289,30 @@ final class ArrayFetchAnalyzer
                 $stmt_type = $stmt_type->addParentNodes($context->vars_in_scope[$keyed_array_var_id]->parent_nodes);
             }
 
-            // a remembered offset of an ArrayAccess object is still read with offsetGet(), whose result flows into it
-            if (!$context->inside_isset && !$context->inside_unset) {
-                $codebase = $statements_analyzer->getCodebase();
-                $array_access_parts = array_values(array_filter(
-                    $stmt_var_type->getAtomicTypes(),
-                    static fn(Atomic $part): bool => $part->hasArrayAccessInterface($codebase),
-                ));
+            // a remembered offset of an ArrayAccess object is still read with offsetGet(), whose result flows into it,
+            // checked with offsetExists() or removed with offsetUnset()
+            $codebase = $statements_analyzer->getCodebase();
+            $array_access_parts = array_values(array_filter(
+                $stmt_var_type->getAtomicTypes(),
+                static fn(Atomic $part): bool => $part->hasArrayAccessInterface($codebase),
+            ));
 
-                if ($array_access_parts !== []) {
-                    $array_access_type = new Union($array_access_parts);
-                    $offset_call_nodes = [];
+            if ($array_access_parts !== []) {
+                $array_access_type = new Union($array_access_parts);
+                $offset_call_nodes = [];
 
-                    self::getArrayAccessTypeGivenOffset(
-                        $statements_analyzer,
-                        $stmt,
-                        $array_access_type,
-                        $used_key_type,
-                        false,
-                        $extended_var_id,
-                        $context,
-                        offset_call_nodes: $offset_call_nodes,
-                    );
+                self::getArrayAccessTypeGivenOffset(
+                    $statements_analyzer,
+                    $stmt,
+                    $array_access_type,
+                    $used_key_type,
+                    false,
+                    $extended_var_id,
+                    $context,
+                    offset_call_nodes: $offset_call_nodes,
+                );
 
-                    $stmt_type = $stmt_type->addParentNodes($offset_call_nodes);
-                }
+                $stmt_type = $stmt_type->addParentNodes($offset_call_nodes);
             }
 
             if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
