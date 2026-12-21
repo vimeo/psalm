@@ -57,7 +57,7 @@ final class EncapsulatedStringAnalyzer
 
         // those of the parts so far (see StringRefinement), null before the first one
         $refinements = null;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $literal_string = "";
 
@@ -270,7 +270,7 @@ final class EncapsulatedStringAnalyzer
             IssueBuffer::maybeAdd(
                 new MixedOperand(
                     'Interpolated value cannot be a non-string template param',
-                    new CodeLocation($statements_analyzer->getSource(), $part),
+                    new CodeLocation($statements_analyzer, $part),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -316,7 +316,7 @@ final class EncapsulatedStringAnalyzer
     private static function checkDollarBraceInterpolation(StatementsAnalyzer $statements_analyzer, Expr $part): void
     {
         $start = (int) $part->getAttribute('startFilePos');
-        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+        $contents = $statements_analyzer->codebase->getFileContents($statements_analyzer->getFilePath());
 
         // `"{${expr}}"` is still allowed
         if (substr($contents, $start, 2) === '${' && ($start === 0 || $contents[$start - 1] !== '{')) {

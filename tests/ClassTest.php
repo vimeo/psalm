@@ -1111,6 +1111,7 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [
                     'UndefinedClass',
                     'MissingReturnType',
+                    'UnanalyzedCode',
                 ],
             ],
             'subclassWithSimplerArg' => [
@@ -1332,6 +1333,7 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [
                     'UndefinedClass',
+                    'UnanalyzedCode',
                 ],
             ],
             'noCrashWhenIgnoringUndefinedParam' => [

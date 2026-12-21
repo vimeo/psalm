@@ -189,7 +189,6 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     private function addAlias(Node\UseItem $use, int $type, ?Name $prefix = null): void
     {
         // Add prefix for group uses
-        /** @var Name $name */
         $name = $prefix ? Name::concat($prefix, $use->name) : $use->name;
         // Type is determined either by individual element or whole use declaration
         $type |= $use->type;
@@ -261,9 +260,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
                 $name,
                 $name->getAttributes(),
             );
-            if ($namespaceName instanceof Name) {
-                $name->setAttribute('namespacedName', $namespaceName->toString());
-            }
+            $name->setAttribute('namespacedName', $namespaceName->toString());
         }
         return $name;
     }
@@ -324,8 +321,6 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     {
         $resolvedName = Name::concat($this->nameContext->getNamespace(), (string) $node->name);
 
-        if (null !== $resolvedName) {
-            $node->setAttribute('resolvedName', $resolvedName->toString());
-        }
+        $node->setAttribute('resolvedName', $resolvedName->toString());
     }
 }

@@ -207,7 +207,7 @@ final class SymbolIndex
         try {
             $union = Type::parseString(self::normalize($type));
         } catch (TypeParseTreeException $e) {
-            throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage());
+            throw new ToolError('`' . $type . '` is not a type: ' . $e->getMessage(), 0, $e);
         }
 
         $output = [];
@@ -576,9 +576,13 @@ final class SymbolIndex
     {
         try {
             return $this->codebase->classlike_storage_provider->get($name);
-        } catch (InvalidArgumentException) {
-            throw new ToolError('`' . $name . '` is not a class that the project declares or uses. Give its fully'
-                . ' qualified name, such as `App\User`: psalm_symbols finds it by a part of it.');
+        } catch (InvalidArgumentException $e) {
+            throw new ToolError(
+                '`' . $name . '` is not a class that the project declares or uses. Give its fully'
+                    . ' qualified name, such as `App\User`: psalm_symbols finds it by a part of it.',
+                0,
+                $e,
+            );
         }
     }
 

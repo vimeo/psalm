@@ -16,6 +16,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\ParseTree;
 use Psalm\Internal\Type\ParseTree\GenericTree;
 use Psalm\Internal\Type\ParseTree\MethodParamTree;
@@ -41,7 +42,6 @@ use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -309,6 +309,8 @@ final class PseudoMethodParser
                 } catch (Exception $e) {
                     throw new DocblockParseException(
                         'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
+                        0,
+                        $e,
                     );
                 }
 
@@ -335,8 +337,8 @@ final class PseudoMethodParser
                 $php_string,
                 $codebase->analysis_php_version_id,
             );
-        } catch (Exception) {
-            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
+        } catch (Exception $e) {
+            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry, 0, $e);
         }
 
         if (!$statements
@@ -351,18 +353,13 @@ final class PseudoMethodParser
 
         $statements[0]->stmts[0]->setAttribute('startLine', $node_doc_comment->getStartLine() + $method_offset);
         $statements[0]->stmts[0]->setAttribute('startFilePos', $node_doc_comment->getStartFilePos());
-        $statements[0]->stmts[0]->setAttribute('endFilePos', $node->getAttribute('startFilePos'));
+        $statements[0]->stmts[0]->setAttribute('endFilePos', (int) $node->getAttribute('startFilePos'));
 
         if ($doc_comment = $statements[0]->stmts[0]->getDocComment()) {
             $statements[0]->stmts[0]->setDocComment(
                 new Doc(
                     $doc_comment->getText(),
-                    $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    DocblockParser::getTagLineNumber($comment, $offset),
                     $node_doc_comment->getStartFilePos(),
                 ),
             );

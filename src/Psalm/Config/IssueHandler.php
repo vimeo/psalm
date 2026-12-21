@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Config;
 
+use Closure;
 use Psalm\Config;
 use Psalm\Exception\ConfigException;
 use SimpleXMLElement;
@@ -34,11 +35,7 @@ final class IssueHandler
         $handler = new self();
 
         if (isset($e['errorLevel'])) {
-            $handler->error_level = (string) $e['errorLevel'];
-
-            if (!in_array($handler->error_level, Config::$ERROR_LEVELS, true)) {
-                throw new ConfigException('Unexpected error level ' . $handler->error_level);
-            }
+            $handler->setErrorLevel((string) $e['errorLevel']);
         }
 
         if (isset($e->errorLevel)) {
@@ -93,92 +90,65 @@ final class IssueHandler
 
     public function getReportingLevelForFile(string $file_path): string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allows($file_path)) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return $this->error_level;
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allows($file_path),
+        ) ?? $this->error_level;
     }
 
     public function getReportingLevelForClass(string $fq_classlike_name): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsClass($fq_classlike_name)) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return null;
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allowsClass($fq_classlike_name),
+        );
     }
 
     public function getReportingLevelForMethod(string $method_id): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsMethod(strtolower($method_id))) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
+        $method_id = strtolower($method_id);
 
-        return null;
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allowsMethod($method_id),
+        );
     }
 
     public function getReportingLevelForFunction(string $function_id): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsMethod(strtolower($function_id))) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return null;
+        return $this->getReportingLevelForMethod($function_id);
     }
 
     public function getReportingLevelForArgument(string $function_id): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsMethod(strtolower($function_id))) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return null;
+        return $this->getReportingLevelForMethod($function_id);
     }
 
     public function getReportingLevelForProperty(string $property_id): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsProperty($property_id)) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return null;
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allowsProperty($property_id),
+        );
     }
 
     public function getReportingLevelForClassConstant(string $constant_id): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsClassConstant($constant_id)) {
-                $custom_level->suppressions++;
-                return $custom_level->getErrorLevel();
-            }
-        }
-
-        return null;
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allowsClassConstant($constant_id),
+        );
     }
 
     public function getReportingLevelForVariable(string $var_name): ?string
     {
+        return $this->getLevelOfFirst(
+            static fn(ErrorLevelFileFilter $filter): bool => $filter->allowsVariable($var_name),
+        );
+    }
+
+    /**
+     * @param Closure(ErrorLevelFileFilter): bool $selects
+     */
+    private function getLevelOfFirst(Closure $selects): ?string
+    {
         foreach ($this->custom_levels as $custom_level) {
-            if ($custom_level->allowsVariable($var_name)) {
+            if ($selects($custom_level)) {
                 $custom_level->suppressions++;
                 return $custom_level->getErrorLevel();
             }

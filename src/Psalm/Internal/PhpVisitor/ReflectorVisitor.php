@@ -184,6 +184,28 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private readonly SplObjectStorage $closure_doc_comments;
 
+    /**
+     * The closures scanned so far, and those passed to a call whose body is not scanned yet (null)
+     *
+     * @var SplObjectStorage<Expr\Closure|Expr\ArrowFunction, ?FunctionStorage>
+     */
+    private readonly SplObjectStorage $closure_storages;
+
+    /**
+     * The closures and calls of callables (see ExpressionScanner::getCallables()) assigned to the local variables of
+     * each function-like being scanned, by its depth, the name of the variable and their object id
+     *
+     * @var array<int, array<string, array<int, Expr>>>
+     */
+    private array $callables_of_variables = [];
+
+    /**
+     * $conditional_depth where each function-like being scanned starts, by its depth
+     *
+     * @var array<int, int>
+     */
+    private array $functionlike_conditional_depths = [];
+
     public function __construct(
         private readonly Codebase $codebase,
         private readonly FileScanner $file_scanner,
@@ -195,6 +217,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();
+        $this->closure_storages = new SplObjectStorage();
     }
 
     #[Override]
@@ -203,6 +226,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if (self::mayNotRun($node)) {
             $this->conditional_depth++;
         }
+
+        ExpressionScanner::markDefaultDefines($node);
 
         if ($node instanceof PhpParser\Node\Stmt\Expression) {
             $doc_comment = $node->getDocComment();
@@ -228,7 +253,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->hoisted_declaration = $node;
         }
 
-        foreach ($node->getComments() as $comment) {
+        $comments = $node->getComments();
+
+        foreach ($comments as $comment) {
             if ($comment instanceof PhpParser\Comment\Doc && $this->scan_deep) {
                 $this->reportLegacyEmptyArrays($comment);
             }
@@ -419,6 +446,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $functionlike_node_scanner->applyTrivialConstructorCapabilities($node);
 
             $this->functionlike_node_scanners[] = $functionlike_node_scanner;
+            $this->functionlike_conditional_depths[count($this->functionlike_node_scanners)]
+                = $this->conditional_depth;
 
             if ($node instanceof PhpParser\Node\Stmt\ClassMethod
                 && $functionlike_node_scanner->storage instanceof MethodStorage
@@ -464,6 +493,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 && $this->codebase->analysis_php_version_id >= 8_00_00
                 && $node instanceof PhpParser\Node\Stmt\ClassMethod
                 && strtolower($node->name->name) === '__tostring'
+                && strtolower($classlike_storage->name) !== 'stringable'
             ) {
                 if ($classlike_storage->is_interface) {
                     $classlike_storage->parent_interfaces['stringable'] = 'Stringable';
@@ -649,7 +679,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             );
         }
 
-        if ($doc_comment = $node->getDocComment()) {
+        if ($comments !== [] && ($doc_comment = $node->getDocComment())) {
             $this->queueClassLikesOfDocblock($doc_comment);
         }
 
@@ -685,8 +715,119 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         $this->recordExternalEffects($node);
+        $this->recordCallbacks($node);
 
         return null;
+    }
+
+    /**
+     * A call may run the closures and callables it is given, so what they write may be written by the function-like
+     * making the call
+     */
+    private function recordCallbacks(PhpParser\Node $node): void
+    {
+        if (!$this->functionlike_node_scanners
+            || !$node instanceof Expr\CallLike
+            || $node->isFirstClassCallable()
+        ) {
+            return;
+        }
+
+        foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
+            foreach ($this->getAssignedCallables($callback) as $callable) {
+                $this->recordCallback($callable);
+            }
+        }
+    }
+
+    /**
+     * Records the closures and callables a variable may hold once the assignment $node has been scanned. One that may
+     * not run, in a branch or a loop, or that is part of another expression, leaves what the variable held before.
+     */
+    private function recordCallablesOfVariable(PhpParser\Node $node): void
+    {
+        $assignment = $node instanceof PhpParser\Node\Stmt\Expression ? $node->expr : $node;
+
+        if (!$this->functionlike_node_scanners
+            || !$assignment instanceof Expr\Assign
+            || !$assignment->var instanceof Expr\Variable
+            || !is_string($assignment->var->name)
+        ) {
+            return;
+        }
+
+        $depth = count($this->functionlike_node_scanners);
+        $callables = [];
+
+        foreach (ExpressionScanner::getCallables($assignment->expr) as $callable) {
+            $callables = [...$callables, ...$this->getAssignedCallables($callable)];
+        }
+
+        if ($node !== $assignment) {
+            if ($this->conditional_depth !== ($this->functionlike_conditional_depths[$depth] ?? null)) {
+                return;
+            }
+
+            unset($this->callables_of_variables[$depth][$assignment->var->name]);
+        }
+
+        foreach ($callables as $callable) {
+            $this->callables_of_variables[$depth][$assignment->var->name][spl_object_id($callable)] = $callable;
+        }
+    }
+
+    /**
+     * The closures and callables assigned to a variable of the function-like being scanned, or to the one it captures;
+     * any other expression itself
+     *
+     * @return array<int, Expr>
+     * @psalm-mutation-free
+     */
+    private function getAssignedCallables(Expr $variable): array
+    {
+        if (!$variable instanceof Expr\Variable) {
+            return [$variable];
+        }
+
+        if (!is_string($variable->name)) {
+            return [];
+        }
+
+        for ($depth = count($this->functionlike_node_scanners); $depth > 0; $depth--) {
+            if (isset($this->callables_of_variables[$depth][$variable->name])) {
+                return $this->callables_of_variables[$depth][$variable->name];
+            }
+
+            $storage = $this->functionlike_node_scanners[$depth - 1]->storage;
+
+            if (!$storage instanceof FunctionStorage || !isset($storage->captured_vars[$variable->name])) {
+                break;
+            }
+        }
+
+        return [];
+    }
+
+    private function recordCallback(Expr $callable): void
+    {
+        $functionlike_node_scanner = end($this->functionlike_node_scanners);
+        $storage = $functionlike_node_scanner ? $functionlike_node_scanner->storage : null;
+
+        if ($storage === null) {
+            return;
+        }
+
+        if ($callable instanceof Expr\MethodCall) {
+            ExpressionScanner::scanCallOfCallable($this->codebase, $callable, $this->aliases, $storage);
+        } elseif ($callable instanceof Expr\Closure || $callable instanceof Expr\ArrowFunction) {
+            $closure_storage = $this->closure_storages[$callable] ?? null;
+
+            if ($closure_storage !== null) {
+                ExpressionScanner::addWritesOfClosure($closure_storage, $storage);
+            } else {
+                $this->closure_storages[$callable] = null;
+            }
+        }
     }
 
     /**
@@ -1232,6 +1373,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->conditional_depth--;
         }
 
+        $this->recordCallablesOfVariable($node);
+
         if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
             if (!$this->file_storage->aliases) {
                 throw new UnexpectedValueException('File storage liases should not be null');
@@ -1311,7 +1454,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 );
             }
 
+            unset($this->callables_of_variables[count($this->functionlike_node_scanners)]);
             $functionlike_node_scanner = array_pop($this->functionlike_node_scanners);
+
+            if (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
+                && $functionlike_node_scanner->storage instanceof FunctionStorage
+            ) {
+                $is_callback = $this->closure_storages->offsetExists($node);
+                $this->closure_storages[$node] = $functionlike_node_scanner->storage;
+
+                if ($is_callback) {
+                    $this->recordCallback($node);
+                }
+            }
 
             if ($functionlike_node_scanner->storage) {
                 foreach ($functionlike_node_scanner->storage->docblock_issues as $docblock_issue) {

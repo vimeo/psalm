@@ -40,8 +40,6 @@ use function count;
 use function hash;
 use function implode;
 use function ksort;
-use function preg_match;
-use function preg_quote;
 use function reset;
 use function serialize;
 use function str_starts_with;
@@ -173,7 +171,7 @@ final class Clause implements Stringable
      * with, the whole of a long literal string a type is checked against, and the exact type of an equality
      * (`=class-string` for `$x === $cs`)
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getAssertionDisplayString(Assertion $assertion): string
     {
@@ -338,7 +336,7 @@ final class Clause implements Stringable
             return '(' . implode(') || (', $clause_strings) . ')';
         }
 
-        assert(!empty($clause_strings));
+        assert($clause_strings !== []);
 
         return reset($clause_strings);
     }
@@ -369,7 +367,7 @@ final class Clause implements Stringable
             }
 
             foreach ($mixed_vars as $mixed_var_id => $may_be_unset) {
-                if (!preg_match('/^' . preg_quote($mixed_var_id, '/') . '(\[|-)/', $key)) {
+                if (!str_starts_with($key, $mixed_var_id . '[') && !str_starts_with($key, $mixed_var_id . '-')) {
                     continue;
                 }
 
@@ -436,33 +434,25 @@ final class Clause implements Stringable
         );
     }
 
-    public function removePossibilities(string $var_id): ?self
+    /**
+     * The clause with other possibilities for a variable, or without the variable if there are none
+     *
+     * @param array<string, Assertion> $var_possibilities
+     * @return self|null null if nothing is left of the clause
+     */
+    public function withVarPossibilities(string $var_id, array $var_possibilities): ?self
     {
         $possibilities = $this->possibilities;
-        unset($possibilities[$var_id]);
+
+        if ($var_possibilities) {
+            $possibilities[$var_id] = $var_possibilities;
+        } else {
+            unset($possibilities[$var_id]);
+        }
 
         if (!$possibilities) {
             return null;
         }
-
-        return new self(
-            $possibilities,
-            $this->creating_conditional_id,
-            $this->creating_object_id,
-            $this->wedge,
-            $this->reconcilable,
-            $this->generated,
-            $this->redefined_vars,
-        );
-    }
-
-    /**
-     * @param non-empty-array<string, Assertion> $clause_var_possibilities
-     */
-    public function addPossibilities(string $var_id, array $clause_var_possibilities): self
-    {
-        $possibilities = $this->possibilities;
-        $possibilities[$var_id] = $clause_var_possibilities;
 
         return new self(
             $possibilities,
