@@ -187,6 +187,11 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     . '</UndefinedClass>',
                 'Suppressed issue type "UndefinedClass" for app\\* was not thrown.',
             ],
+            'referenced method regex' => [
+                '<UndefinedMethod><errorLevel type="suppress"><referencedMethod name="/^Foo::\S+$/"/></errorLevel>'
+                    . '</UndefinedMethod>',
+                'Suppressed issue type "UndefinedMethod" for /^Foo::\S+$/ was not thrown.',
+            ],
             'referenced class without a name' => [
                 '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/></errorLevel>'
                     . '</UndefinedClass>',
@@ -5417,6 +5422,153 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     'Foo\Bar::baZ',
                 ),
             ),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function providerReferencedFunctionSelectors(): iterable
+    {
+        return [
+            'regex for a function' => ['/^my_/', 'my_function', true],
+            'regex for another function' => ['/^my_/', 'not_my_function', false],
+            'regex with another delimiter' => ['#^my_#', 'my_function', true],
+            'regex ignores the case of the name' => ['/^My_[A-Z]+$/', 'my_Function', true],
+            'regex with modifiers' => ['/^my_ \w+$/xi', 'my_function', true],
+            'regex for a method' => ['/^foo\\\\bar::get/', 'Foo\Bar::getName', true],
+            'regex keeps the case of its escapes' => ['/^foo::\S+$/', 'Foo::getName', true],
+            'regex with a negated digit' => ['/^foo::get\D+$/', 'Foo::get12', false],
+            'method of any class' => ['*::getName', 'Foo\Bar::getName', true],
+            'other method of any class' => ['*::getName', 'Foo\Bar::getNames', false],
+            'names that are also valid regexes: __' => ['__', 'my_function', false],
+            'names that are also valid regexes: _f_' => ['_f_', 'my_function', false],
+            'names that are also valid regexes: *::get*' => ['*::get*', 'Foo::getName', false],
+            'function named __' => ['__', '__', true],
+        ];
+    }
+
+    #[DataProvider('providerReferencedFunctionSelectors')]
+    public function testReferencedFunctionSelectors(string $selector, string $function_id, bool $suppressed): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <issueHandlers>
+                    <TooManyArguments>
+                        <errorLevel type="suppress">
+                            <referencedFunction name="' . $selector . '" />
+                        </errorLevel>
+                    </TooManyArguments>
+                </issueHandlers>
+            </psalm>',
+        );
+
+        $this->assertSame(
+            $suppressed ? Config::REPORT_SUPPRESS : null,
+            $config->getReportingLevelForArgument('TooManyArguments', $function_id),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function providerInvalidReferencedMethodsAndFunctions(): iterable
+    {
+        return [
+            'invalid regex for a method' => ['UndefinedMethod', 'referencedMethod', '/^Foo::(get/'],
+            'invalid regex for a method of a function issue' => [
+                'TooManyArguments',
+                'referencedFunction',
+                '/^Foo::(get/',
+            ],
+            'wildcards for a function' => ['TooManyArguments', 'referencedFunction', '*foo*'],
+        ];
+    }
+
+    #[DataProvider('providerInvalidReferencedMethodsAndFunctions')]
+    public function testInvalidReferencedMethodsAndFunctionsAreRejected(
+        string $issue_type,
+        string $element_name,
+        string $selector,
+    ): void {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('Invalid ' . $element_name . ' ' . $selector);
+
+        Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <issueHandlers>
+                    <' . $issue_type . '>
+                        <errorLevel type="suppress">
+                            <' . $element_name . ' name="' . $selector . '" />
+                        </errorLevel>
+                    </' . $issue_type . '>
+                </issueHandlers>
+            </psalm>',
+        );
+    }
+
+    public function testReferencedMethodRegexKeepsTheCaseOfItsEscapes(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <issueHandlers>
+                    <UndefinedMethod>
+                        <errorLevel type="suppress">
+                            <referencedMethod name="/^Foo::\S+$/" />
+                        </errorLevel>
+                    </UndefinedMethod>
+                </issueHandlers>
+            </psalm>',
+        );
+
+        $this->assertSame('suppress', $config->getReportingLevelForMethod('UndefinedMethod', 'Foo::getName'));
+        $this->assertNull($config->getReportingLevelForMethod('UndefinedMethod', 'Bar::getName'));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function providerReferencedClassWildcards(): iterable
+    {
+        return [
+            'class of the namespace' => ['App\*', 'App\Foo\Bar', true],
+            'same namespace name inside another one' => ['App\*', 'Other\App\Foo', false],
+            'class name end' => ['*Exception', 'App\MyException', true],
+            'class name continuing after the end' => ['*Exception', 'App\ExceptionHandler', false],
+            'wildcards on both sides' => ['*Exception*', 'App\ExceptionHandler', true],
+            'other case' => ['app\*handler', 'App\ExceptionHandler', true],
+        ];
+    }
+
+    #[DataProvider('providerReferencedClassWildcards')]
+    public function testReferencedClassWildcards(string $selector, string $class_name, bool $suppressed): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm>
+                <issueHandlers>
+                    <UndefinedClass>
+                        <errorLevel type="suppress">
+                            <referencedClass name="' . $selector . '" />
+                        </errorLevel>
+                    </UndefinedClass>
+                </issueHandlers>
+            </psalm>',
+        );
+
+        $this->assertSame(
+            $suppressed ? Config::REPORT_SUPPRESS : null,
+            $config->getReportingLevelForClass('UndefinedClass', $class_name),
         );
     }
 
