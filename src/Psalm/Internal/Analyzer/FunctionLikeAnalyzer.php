@@ -2945,9 +2945,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    private function addSignatureTypeReference(Codebase $codebase, Union $type, CodeLocation $location): void
+    {
+        if ($type->isNullable()) {
+            $type = $type->getBuilder();
+            $type->removeType('null');
+            $type = $type->freeze();
+        }
+
+        [$start, $end] = $location->getSelectionBounds();
+        $codebase->analyzer->addOffsetReference($this->getFilePath(), $start, $end, $type->getId(false));
+    }
+
+    /**
      * Checks the classes of the native type of a parameter with another type, which replaces the rest of it
      *
      * @param array<string> $suppressed_issues
+     * @psalm-capabilities read-props
      */
     private function checkSignatureClasses(FunctionLikeParameter $param, array $suppressed_issues): bool
     {
@@ -3017,19 +3033,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $signature_type_location
                 && $signature_type->hasObjectType()
             ) {
-                $referenced_type = $signature_type;
-                if ($referenced_type->isNullable()) {
-                    $referenced_type = $referenced_type->getBuilder();
-                    $referenced_type->removeType('null');
-                    $referenced_type = $referenced_type->freeze();
-                }
-                [$start, $end] = $signature_type_location->getSelectionBounds();
-                $codebase->analyzer->addOffsetReference(
-                    $this->getFilePath(),
-                    $start,
-                    $end,
-                    $referenced_type->getId(false),
-                );
+                $this->addSignatureTypeReference($codebase, $signature_type, $signature_type_location);
             }
 
             if ($signature_type) {
