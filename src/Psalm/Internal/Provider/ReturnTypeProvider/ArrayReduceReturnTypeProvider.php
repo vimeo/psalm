@@ -194,7 +194,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                     IssueBuffer::maybeAdd(
                         new InvalidArgument(
                             'The second param of the closure passed to array_reduce must take '
-                                . $array_value_type . ' but only accepts ' . $item_param->type,
+                                . $array_value_type->getId() . ' but only accepts ' . $item_param->type,
                             $item_param->type_location
                                 ?: new CodeLocation($statements_source, $function_call_arg),
                         ),

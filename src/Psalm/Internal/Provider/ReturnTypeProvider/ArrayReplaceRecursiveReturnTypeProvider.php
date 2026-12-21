@@ -266,6 +266,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * The keys an array is known to have, and the key and value types of its others (null if it has no others)
      *
      * @return array{array<array-key, Union>, ?array{Union, Union}}
+     * @psalm-capabilities read-props
      */
     private static function getShape(Atomic $array): array
     {
@@ -384,6 +385,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
     /**
      * @return array{Union, Union}
+     * @psalm-capabilities read-props
      */
     private static function getGenericParams(Atomic $array): array
     {
