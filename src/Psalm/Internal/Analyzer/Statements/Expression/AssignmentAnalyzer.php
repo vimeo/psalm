@@ -258,7 +258,7 @@ final class AssignmentAnalyzer
             return Capabilities::WRITE_REFS;
         }
 
-        if (isset($context->references_to_external_scope[$var_id])) {
+        if ($context->references_to_external_scope[$var_id] ?? false) {
             // `global $x`, or a reference into another scope
             return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->from_global_state
                 ? Capabilities::WRITE_GLOBALS
@@ -266,6 +266,300 @@ final class AssignmentAnalyzer
         }
 
         return Capabilities::NONE;
+    }
+
+    /**
+     * Binds $item to what $rhs_var_id holds, in the array it is an item of
+     */
+    private static function bindItemToReference(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $item,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        Context $context,
+    ): void {
+        // the binding puts the item in the array, and replaces what the item was bound to before without writing it
+        unset($context->vars_in_scope[$lhs_var_id]);
+
+        $referenced_type = $context->vars_in_scope[$rhs_var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $item,
+            null,
+            $referenced_type,
+            $context,
+        );
+
+        // an item of the same array, which the write of an item of unknown key forgets, still holds its value
+        $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
+
+        // what is written through the item can't be tracked: the array holding it counts as used
+        $root_var = $item->var;
+        while ($root_var instanceof ArrayDimFetch) {
+            $root_var = $root_var->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root_var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id !== null
+            && isset($context->vars_in_scope[$root_var_id])
+            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
+        ) {
+            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
+                $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
+    }
+
+    /**
+     * What is written through a reference to a property, or to an item of one, has to be of the type of the property
+     */
+    private static function constrainReferenceToProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\AssignRef $stmt,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        bool $rhs_was_set,
+        bool $rhs_possibly_undefined,
+        Context $context,
+    ): void {
+        $property_fetch = $stmt->expr;
+        while ($property_fetch instanceof ArrayDimFetch) {
+            $property_fetch = $property_fetch->var;
+        }
+
+        if ($property_fetch instanceof PropertyFetch
+            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            $property_ids = [];
+            // only a write to a variable checks its reference constraint
+            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
+                ? self::getReferencedPropertyType(
+                    $statements_analyzer,
+                    $stmt->expr,
+                    $context,
+                    $property_ids,
+                )
+                : null;
+
+            if ($referenced_type === null) {
+                IssueBuffer::maybeAdd(
+                    new UnsupportedPropertyReferenceUsage(
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                $codebase = $statements_analyzer->codebase;
+
+                if ($stmt->expr instanceof ArrayDimFetch) {
+                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
+                }
+
+                // binding the reference needs to be able to write the property
+                foreach ($property_ids as $property_id) {
+                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
+                        ClassLikeAnalyzer::checkPropertyVisibility(
+                            $property_id,
+                            $context,
+                            $statements_analyzer,
+                            new CodeLocation($statements_analyzer, $stmt->expr),
+                            $statements_analyzer->getSuppressedIssues(),
+                            true,
+                            true,
+                        );
+                    }
+                }
+
+                // what is written through the reference is written to the property
+                if (!$referenced_type->hasMixed()) {
+                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
+                        $referenced_type,
+                        false,
+                        [$rhs_var_id],
+                        $referenced_type,
+                    );
+                }
+
+                // binding creates the item as null when it is not set (the reference's type only gets null above
+                // for an item known to be possibly unset, or of unknown key in a condition)
+                if ($stmt->expr instanceof ArrayDimFetch
+                    && ($rhs_possibly_undefined
+                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
+                ) {
+                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyInvalidPropertyAssignmentValue(
+                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
+                                    . ' but it is declared as ' . $referenced_type->getId(),
+                                new CodeLocation($statements_analyzer, $stmt),
+                                $property_ids[0] ?? $rhs_var_id,
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
+            // bound to what the other variable is bound to
+            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
+        }
+    }
+
+    /**
+     * What Context::$references_to_external_scope holds for a reference to $expr, null when it holds nothing
+     */
+    private static function isReferencedExprExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $expr,
+        string $var_id,
+        Context $context,
+    ): ?bool {
+        // TODO handle items and properties differently so they are detected as unused if what holds them is unused?
+        if ($expr instanceof PropertyFetch) {
+            return true;
+        }
+
+        $is_external = $context->references_to_external_scope[$var_id] ?? null;
+
+        return $expr instanceof ArrayDimFetch
+            ? $is_external === true || self::isItemExternal($statements_analyzer, $expr->var, $context)
+            : $is_external;
+    }
+
+    /**
+     * Whether writing an item of $container, an array or an object, writes more than local variables
+     */
+    public static function isItemExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $container,
+        Context $context,
+    ): bool {
+        while (true) {
+            $container_type = $statements_analyzer->node_data->getType($container);
+
+            if ($container_type === null || $container_type->hasMixed() || $container_type->hasObjectType()) {
+                return true;
+            }
+
+            if (!$container instanceof ArrayDimFetch) {
+                break;
+            }
+
+            // the item may be bound to an external reference
+            $container_id = ExpressionIdentifier::getExtendedVarId(
+                $container,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($container_id !== null && ($context->references_to_external_scope[$container_id] ?? false)) {
+                return true;
+            }
+
+            $container = $container->var;
+        }
+
+        return !$container instanceof PhpParser\Node\Expr\Variable
+            || !is_string($container->name)
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE
+            // bound to a static property
+            || str_contains($context->references_in_scope['$' . $container->name] ?? '', '::');
+    }
+
+    /**
+     * Charges writing the variable $root_expr, or an element of the array it holds, for what it may be shared with (see
+     * getExternalWriteCapabilities()). Assigning a by-reference parameter itself is charged by analyze()
+     */
+    public static function chargeRootWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Variable $root_expr,
+        string $root_name,
+        bool $is_element,
+    ): void {
+        $root_var_name = '$' . $root_name;
+
+        if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'superglobal ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (isset($context->captured_by_ref[$root_var_name])) {
+            // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
+            // a property of its own, plus whatever the enclosing scope needs to write it
+            $closure = $statements_analyzer->getSource();
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->captured_by_ref_writes[$root_var_name] = true;
+                $closure->signalling_by_ref_capture = true;
+            }
+
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
+                $context,
+                'variable ' . $root_var_name . ' captured by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+
+            if ($closure instanceof ClosureAnalyzer) {
+                $closure->signalling_by_ref_capture = false;
+            }
+        } elseif (isset($context->referenced_globals[$root_var_name])) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'global variable ' . $root_var_name,
+                ImpureGlobalVariable::class,
+                $root_expr,
+            );
+        } elseif (($context->references_to_external_scope[$root_var_name] ?? false)
+            && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
+        ) {
+            // a reference into another scope: assigning a by-reference parameter is charged by analyze()
+            if (isset($context->vars_in_scope[$root_var_name])
+                && $context->vars_in_scope[$root_var_name]->from_global_state
+            ) {
+                // `global $x`
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_GLOBALS,
+                    $context,
+                    'global variable ' . $root_var_name,
+                    ImpureGlobalVariable::class,
+                    $root_expr,
+                );
+            } else {
+                // a reference into another scope: writing through it is what write-refs is
+                $statements_analyzer->signalMutation(
+                    Capabilities::WRITE_REFS,
+                    $context,
+                    'variable ' . $root_var_name . ' from outer scope',
+                    ImpureByReferenceAssignment::class,
+                    $root_expr,
+                );
+            }
+        } elseif ($is_element
+            && isset($context->vars_in_scope[$root_var_name])
+            && $context->vars_in_scope[$root_var_name]->by_ref
+        ) {
+            // an element of a by-reference parameter
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_REFS,
+                $context,
+                'variable ' . $root_var_name . ' passed by reference',
+                ImpureByReferenceAssignment::class,
+                $root_expr,
+            );
+        }
     }
 
     /**
@@ -588,84 +882,14 @@ final class AssignmentAnalyzer
         if ($root_expr instanceof PhpParser\Node\Expr\Variable
             && is_string($root_expr->name)
         ) {
-            $root_var_name = '$' . $root_expr->name;
-            if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
-                $root_is_superglobal = true;
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'superglobal ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->captured_by_ref[$root_var_name])) {
-                // `use (&$x)`: the closure writes state it shares with the enclosing scope, like
-                // a property of its own, plus whatever the enclosing scope needs to write it
-                $closure = $statements_analyzer->getSource();
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->captured_by_ref_writes[$root_var_name] = true;
-                    $closure->signalling_by_ref_capture = true;
-                }
-
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$root_var_name],
-                    $context,
-                    'variable ' . $root_var_name . ' captured by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-
-                if ($closure instanceof ClosureAnalyzer) {
-                    $closure->signalling_by_ref_capture = false;
-                }
-            } elseif (isset($context->referenced_globals[$root_var_name])) {
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
-                    $context,
-                    'global variable ' . $root_var_name,
-                    ImpureGlobalVariable::class,
-                    $root_expr,
-                );
-            } elseif (isset($context->references_to_external_scope[$root_var_name])
-                && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
-            ) {
-                // a reference into another scope: a by-reference parameter is charged below
-                if (isset($context->vars_in_scope[$root_var_name])
-                    && $context->vars_in_scope[$root_var_name]->from_global_state
-                ) {
-                    // `global $x`
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_GLOBALS,
-                        $context,
-                        'global variable ' . $root_var_name,
-                        ImpureGlobalVariable::class,
-                        $root_expr,
-                    );
-                } else {
-                    // a reference into another scope: writing through it is what write-refs is
-                    $statements_analyzer->signalMutation(
-                        Capabilities::WRITE_REFS,
-                        $context,
-                        'variable ' . $root_var_name . ' from outer scope',
-                        ImpureByReferenceAssignment::class,
-                        $root_expr,
-                    );
-                }
-            } elseif ($root_expr !== $assign_var
-                && isset($context->vars_in_scope[$root_var_name])
-                && $context->vars_in_scope[$root_var_name]->by_ref
-            ) {
-                // an element of a by-reference parameter: assigning the parameter itself is
-                // charged below
-                $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_REFS,
-                    $context,
-                    'variable ' . $root_var_name . ' passed by reference',
-                    ImpureByReferenceAssignment::class,
-                    $root_expr,
-                );
-            }
+            $root_is_superglobal = VariableFetchAnalyzer::isSuperGlobal('$' . $root_expr->name);
+            self::chargeRootWrite(
+                $statements_analyzer,
+                $context,
+                $root_expr,
+                $root_expr->name,
+                $root_expr !== $assign_var,
+            );
         }
 
         if ($assign_value) {
@@ -2136,49 +2360,14 @@ final class AssignmentAnalyzer
         // When assigning an existing reference as a reference it removes the
         // old reference, so it's no longer potentially from a confusing scope.
         unset($context->references_possibly_from_confusing_scope[$lhs_var_id]);
-        $rhs_is_external = isset($context->references_to_external_scope[$rhs_var_id]);
+        $rhs_is_external = self::isReferencedExprExternal($statements_analyzer, $stmt->expr, $rhs_var_id, $context);
         unset($context->references_to_external_scope[$lhs_var_id]);
-        if ($rhs_is_external) {
-            $context->references_to_external_scope[$lhs_var_id] = true;
+        if ($rhs_is_external !== null) {
+            $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external;
         }
 
         if ($stmt->var instanceof ArrayDimFetch) {
-            // the binding puts the item in the array, and replaces what the item was bound to before without writing it
-            unset($context->vars_in_scope[$lhs_var_id]);
-
-            $referenced_type = $context->vars_in_scope[$rhs_var_id];
-
-            ArrayAssignmentAnalyzer::updateArrayType(
-                $statements_analyzer,
-                $stmt->var,
-                null,
-                $referenced_type,
-                $context,
-            );
-
-            // an item of the same array, which the write of an item of unknown key forgets, still holds its value
-            $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
-
-            // what is written through the item can't be tracked: the array holding it counts as used
-            $root_var = $stmt->var->var;
-            while ($root_var instanceof ArrayDimFetch) {
-                $root_var = $root_var->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root_var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($root_var_id !== null
-                && isset($context->vars_in_scope[$root_var_id])
-                && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-            ) {
-                foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                    $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-                }
-            }
+            self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
         // the variable is another value now: what was known of it before holds no more
@@ -2189,99 +2378,15 @@ final class AssignmentAnalyzer
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
-        if (str_contains($rhs_var_id, '[')) {
-            // Reference to array item, we always consider array items to be an external scope for references
-            // TODO handle differently so it's detected as unused if the array is unused?
-            $context->references_to_external_scope[$lhs_var_id] = true;
-        }
-        $property_fetch = $stmt->expr;
-        while ($property_fetch instanceof ArrayDimFetch) {
-            $property_fetch = $property_fetch->var;
-        }
-
-        if ($property_fetch instanceof PropertyFetch
-            || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
-            if ($property_fetch instanceof PropertyFetch) {
-                // Reference to object property, we always consider object properties to be an external scope for
-                // references
-                // TODO handle differently so it's detected as unused if the object is unused?
-                $context->references_to_external_scope[$lhs_var_id] = true;
-            }
-
-            $property_ids = [];
-            // only a write to a variable checks its reference constraint
-            $referenced_type = $stmt->var instanceof PhpParser\Node\Expr\Variable
-                ? self::getReferencedPropertyType(
-                    $statements_analyzer,
-                    $stmt->expr,
-                    $context,
-                    $property_ids,
-                )
-                : null;
-
-            if ($referenced_type === null) {
-                IssueBuffer::maybeAdd(
-                    new UnsupportedPropertyReferenceUsage(
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                $codebase = $statements_analyzer->codebase;
-
-                if ($stmt->expr instanceof ArrayDimFetch) {
-                    self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context, true);
-                }
-
-                // binding the reference needs to be able to write the property
-                foreach ($property_ids as $property_id) {
-                    if ($codebase->properties->getStorage($property_id)->hasAsymmetricVisibility()) {
-                        ClassLikeAnalyzer::checkPropertyVisibility(
-                            $property_id,
-                            $context,
-                            $statements_analyzer,
-                            new CodeLocation($statements_analyzer, $stmt->expr),
-                            $statements_analyzer->getSuppressedIssues(),
-                            true,
-                            true,
-                        );
-                    }
-                }
-
-                // what is written through the reference is written to the property
-                if (!$referenced_type->hasMixed()) {
-                    $context->byref_constraints[$lhs_var_id] = new ReferenceConstraint(
-                        $referenced_type,
-                        false,
-                        [$rhs_var_id],
-                        $referenced_type,
-                    );
-                }
-
-                // binding creates the item as null when it is not set (the reference's type only gets null above
-                // for an item known to be possibly unset, or of unknown key in a condition)
-                if ($stmt->expr instanceof ArrayDimFetch
-                    && ($rhs_possibly_undefined
-                        || (!$rhs_was_set && !self::getOffsetSetState($statements_analyzer, $stmt->expr)))
-                ) {
-                    if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
-                        IssueBuffer::maybeAdd(
-                            new PossiblyInvalidPropertyAssignmentValue(
-                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
-                                    . ' but it is declared as ' . $referenced_type->getId(),
-                                new CodeLocation($statements_analyzer, $stmt),
-                                $property_ids[0] ?? $rhs_var_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-                }
-            }
-        } elseif (isset($context->byref_constraints[$rhs_var_id])) {
-            // bound to what the other variable is bound to
-            $context->byref_constraints[$lhs_var_id] = $context->byref_constraints[$rhs_var_id];
-        }
+        self::constrainReferenceToProperty(
+            $statements_analyzer,
+            $stmt,
+            $lhs_var_id,
+            $rhs_var_id,
+            $rhs_was_set,
+            $rhs_possibly_undefined,
+            $context,
+        );
 
         unset($context->cond_referenced_var_ids[$lhs_var_id]);
         $context->assigned_var_ids[$lhs_var_id] = (int) $stmt->var->getAttribute('startFilePos');
