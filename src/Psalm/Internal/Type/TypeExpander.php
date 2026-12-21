@@ -1160,6 +1160,13 @@ final class TypeExpander
                 );
             }
 
+            // reported where it is declared or imported
+            if (self::isRecursiveAlias($codebase, $return_type)
+                && self::isCircularTypeAlias($codebase, $declaring_fq_classlike_name, $type_alias_name, true)
+            ) {
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
             self::$expanding_aliases[$type_alias_id] = true;
 
             try {
