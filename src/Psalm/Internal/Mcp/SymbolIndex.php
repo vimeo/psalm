@@ -19,6 +19,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -250,7 +251,7 @@ final class SymbolIndex
             }
 
             $constant_type = $constant->type ?? $constant->inferred_type;
-            $sections['Constants'][] = self::getVisibility($constant->visibility) . ' const ' . $name
+            $sections['Constants'][] = PropertyStorage::getVisibilityText($constant->visibility) . ' const ' . $name
                 . ($constant_type === null ? '' : ': ' . $constant_type->getId());
         }
 
@@ -267,7 +268,7 @@ final class SymbolIndex
             }
 
             $property_type = $property->type ?? $property->signature_type;
-            $sections['Properties'][] = self::getVisibility($property->visibility)
+            $sections['Properties'][] = PropertyStorage::getVisibilityText($property->visibility)
                 . ($property->is_static === true ? ' static' : '')
                 . ($property->readonly ? ' readonly' : '')
                 . ($property_type === null ? '' : ' ' . $this->resolve($property_type, $declaring_storage, $type, null))
@@ -468,7 +469,7 @@ final class SymbolIndex
 
         return ($method->abstract ? 'abstract ' : '')
             . ($method->final ? 'final ' : '')
-            . self::getVisibility($method->visibility)
+            . PropertyStorage::getVisibilityText($method->visibility)
             . ($method->is_static ? ' static' : '')
             . ' function ' . ($method->cased_name ?? $name)
             . '(' . implode(', ', $this->formatParams($method, $declaring_class, $type, $method_name)) . ')'
@@ -602,16 +603,6 @@ final class SymbolIndex
             $class->is_trait => 'trait',
             $class->is_enum => 'enum',
             default => 'class',
-        };
-    }
-
-    /** @psalm-pure */
-    private static function getVisibility(int $visibility): string
-    {
-        return match ($visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
         };
     }
 

@@ -1042,19 +1042,12 @@
       <code><![CDATA[$dep]]></code>
     </MixedAssignment>
   </file>
-  <file src="src/Psalm/Internal/Cli/LanguageServer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$options['verbose']]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Cli/Psalm.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$config->error_baseline]]></code>
       <code><![CDATA[!$paths_to_check]]></code>
-      <code><![CDATA[$baseline_file_path]]></code>
       <code><![CDATA[$cache_directory]]></code>
       <code><![CDATA[$find_references_to]]></code>
-      <code><![CDATA[empty($baselineFile)]]></code>
       <code><![CDATA[getenv('PSALM_SHEPHERD')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
