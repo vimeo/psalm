@@ -1011,6 +1011,50 @@ final class ReferenceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'globalInANestedBlockIsTheVariableOfTheFileScope' => [
+                'code' => '<?php
+                    $conf = 5;
+
+                    function f(int $i): void {
+                        if ($i > 0) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        foreach ([$i] as $_) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        switch ($i) {
+                            case 1:
+                                global $conf;
+                                /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        try {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        } finally {
+                        }
+                    }
+
+                    final class C {
+                        public function m(int $i): void {
+                            if ($i > 0) {
+                                global $conf;
+                                /** @psalm-check-type-exact $conf = 5 */;
+                            }
+                        }
+                    }
+
+                    $g = function (int $i): void {
+                        if ($i > 0) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+                    };',
+            ],
             'globalDetachesVariableFromTheReferencesBoundToIt' => [
                 'code' => '<?php
                     function assignReferencedAfterGlobal(int|string $v): int|string {
