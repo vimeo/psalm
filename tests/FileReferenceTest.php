@@ -1130,6 +1130,61 @@ final class FileReferenceTest extends TestCase
                     'AlChild::sharedA' => ['7:43:sharedA'],
                 ],
             ],
+            'propertyOfAParentClass' => [
+                '<?php
+                    class A { public int $p = 1; public static int $s = 1; }
+                    class B extends A {}
+                    class C { public int $p = 1; }
+                    echo (new B())->p;
+                    echo (new A())->p;
+                    echo B::$s;
+                    echo (new C())->p;',
+                [
+                    'A::$p' => ['5:26:(new B())->p', '6:26:(new A())->p'],
+                    'B::$p' => ['5:26:(new B())->p', '6:26:(new A())->p'],
+                    'B::$s' => ['7:26:B::$s'],
+                    'C::$p' => ['8:26:(new C())->p'],
+                ],
+            ],
+            'constantOfAParentClassAndInterface' => [
+                '<?php
+                    interface I { const K = 1; }
+                    class A implements I { /** @var int */ const C = 1; }
+                    class B extends A {}
+                    class D extends B { /** @var int */ const C = 2; }
+                    echo A::C;
+                    echo B::C;
+                    echo D::C;
+                    echo B::K;',
+                [
+                    'I::K' => ['9:26:B::K'],
+                    'A::C' => ['6:26:A::C', '7:26:B::C'],
+                    'B::C' => ['7:26:B::C'],
+                    'D::C' => ['8:26:D::C'],
+                ],
+            ],
+            'constantUsedOutsideMethods' => [
+                '<?php
+                    class A { const C = 1; }
+                    class B {
+                        const D = A::C;
+                        public int $p = A::C;
+                        public function m(int $i = A::C): int { return A::C; }
+                    }
+                    function f(int $i = A::C): int { return A::C; }
+                    echo A::C;',
+                [
+                    'A::C' => [
+                        '4:35:A::C',
+                        '5:41:A::C',
+                        '6:52:A::C',
+                        '6:72:A::C',
+                        '8:41:A::C',
+                        '8:61:A::C',
+                        '9:26:A::C',
+                    ],
+                ],
+            ],
             'throughAnAliasOfANestedTraitMethod' => [
                 '<?php
                     trait TX { public function shared(): int { return 1; } }

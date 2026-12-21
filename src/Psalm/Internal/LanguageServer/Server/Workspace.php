@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\LanguageServer\Server;
 
+use AdvancedJsonRpc\Error;
+use AdvancedJsonRpc\ErrorCode;
 use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\FileEvent;
 use Psalm\Codebase;
@@ -13,6 +15,7 @@ use Psalm\Internal\LanguageServer\LanguageServer;
 
 use function is_array;
 use function is_object;
+use function is_string;
 use function realpath;
 
 /**
@@ -135,16 +138,16 @@ final class Workspace
         }
     }
 
-    // @codingStandardsIgnoreStart
     /**
      * The workspace/executeCommand request is sent from the client to the server to
      * trigger command execution on the server.
      *
-     * @psalm-suppress PossiblyUnusedMethod, MissingParamType
+     * @param string $command the name of the command; the dispatcher finds the tag of a parameter by its position
+     * @param array|object|null $arguments the type tells the dispatcher that it may be an array
+     * @psalm-suppress PossiblyUnusedMethod
      */
-    public function executeCommand(string $command, $arguments): void
+    public function executeCommand(string $command, mixed $arguments = null): void
     {
-        // @codingStandardsIgnoreEnd
         $this->server->logDebug(
             'workspace/executeCommand',
             [
@@ -155,10 +158,14 @@ final class Workspace
 
         switch ($command) {
             case 'psalm.analyze.uri':
-                /** @var array{uri: string} */
-                $arguments = (array) $arguments;
-                $file = $this->server->uriToPath($arguments['uri']);
-                $this->server->analyzeAgain($file, $arguments['uri']);
+                // LSP has a list of arguments, whose first one is the object here; some clients send only the object
+                $argument = is_array($arguments) ? $arguments[0] ?? null : $arguments;
+
+                if (!is_object($argument) || !isset($argument->uri) || !is_string($argument->uri)) {
+                    throw new Error('psalm.analyze.uri needs an argument with a `uri`', ErrorCode::INVALID_PARAMS);
+                }
+
+                $this->server->analyzeAgain($this->server->uriToPath($argument->uri), $argument->uri);
                 break;
         }
     }

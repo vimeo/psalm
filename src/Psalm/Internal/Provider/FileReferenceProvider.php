@@ -788,6 +788,14 @@ final class FileReferenceProvider
     }
 
     /**
+     * @psalm-external-mutation-free
+     */
+    public function clearTypeCoverageForFile(string $file_path): void
+    {
+        unset(self::$mixed_counts[$file_path]);
+    }
+
+    /**
      * @return array<string, array<string, int>>
      * @psalm-external-mutation-free
      */
