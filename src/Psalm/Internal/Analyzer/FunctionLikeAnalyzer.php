@@ -402,7 +402,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue);
+            IssueBuffer::maybeAdd(
+                $docblock_issue,
+                $docblock_issue instanceof MismatchingDocblockParamType ? $storage->suppressed_issues : [],
+            );
         }
 
         $this->checkOverloadsAgainstSignature($storage);
