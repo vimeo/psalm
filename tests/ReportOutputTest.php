@@ -15,9 +15,11 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\ByIssueLevelAndTypeReport;
 use Psalm\Report\CheckstyleReport;
 use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
+use Psalm\Report\PhpStormReport;
 use Psalm\Report\ReportOptions;
 use Psalm\Report\SarifReport;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
@@ -392,6 +394,40 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testSonarqubeReportLeavesOutTheRangeOfAnIssueWithoutALine(): void
+    {
+        $sonarqube_report_options = ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-sonarqube.json'])[0];
+        $sonarqube_report_options->format = 'sonarqube';
+
+        $this->assertSame(
+            [
+                'issues' => [
+                    [
+                        'engineId' => 'Psalm',
+                        'ruleId' => 'UnusedBaselineEntry',
+                        'primaryLocation' => [
+                            'message' => 'Baseline for issue "MissingReturnType" has 1 extra entry.',
+                            'filePath' => 'somefile.php',
+                        ],
+                        'type' => 'CODE_SMELL',
+                        'severity' => 'CRITICAL',
+                    ],
+                ],
+            ],
+            json_decode(
+                IssueBuffer::getOutput(
+                    IssueBuffer::getUnusedBaselineEntries([
+                        'somefile.php' => ['MissingReturnType' => ['o' => 1, 's' => []]],
+                    ]),
+                    $sonarqube_report_options,
+                ),
+                true,
+                512,
+                JSON_THROW_ON_ERROR,
+            ),
+        );
+    }
+
     public function testEmacsReport(): void
     {
         $this->analyzeFileForReport();
@@ -481,7 +517,7 @@ final class ReportOutputTest extends TestCase
     }
 
     /**
-     * The console and JSON reports come one issue at a time, the others in one part: together they make
+     * The console-style and JSON reports come one issue at a time, the others in one part: together they make
      * create()
      */
     public function testReportPartsMakeUpWhatItCreates(): void
@@ -496,6 +532,9 @@ final class ReportOutputTest extends TestCase
 
         foreach ([
             [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            [new PhpStormReport($issues_data, [], $report_options), count($issues_data)],
+            // the heading comes before the issues
+            [new ByIssueLevelAndTypeReport($issues_data, [], $report_options), count($issues_data) + 1],
             // the opening bracket goes with the first issue, the closing one with the line break
             [new JsonReport($issues_data, [], $report_options), count($issues_data) + 1],
             [new JsonReport($issues_data, [], $pretty_options), count($issues_data) + 1],
