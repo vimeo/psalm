@@ -1133,8 +1133,7 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
-        // only existing offsets were replaced
-        return array_values($method_params);
+        return $method_params;
     }
 
     /**

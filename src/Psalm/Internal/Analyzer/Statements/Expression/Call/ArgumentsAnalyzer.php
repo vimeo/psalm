@@ -4631,7 +4631,8 @@ final class ArgumentsAnalyzer
 
         $get_out_node = static fn(): DataFlowNode => DataFlowNode::getForMethodArgumentOut(
             $cased_function_id,
-            DataFlowNode::getParameterOffset($storage, $param, $argument_offset),
+            // the arguments a variadic parameter takes share its node
+            $storage->getParamOffset($param->name) ?? $argument_offset,
             $storage,
             $specialization_location,
         );
