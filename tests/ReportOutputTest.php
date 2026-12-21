@@ -75,6 +75,15 @@ final class ReportOutputTest extends TestCase
         }
     }
 
+    public function testCountReportFormat(): void
+    {
+        self::assertSame(
+            Report::TYPE_COUNT,
+            ProjectAnalyzer::getFileReportOptions(['/tmp/psalm-count.txt'])[0]->format,
+        );
+        self::assertSame(Report::TYPE_TEXT, ProjectAnalyzer::getFileReportOptions(['/tmp/psalm.txt'])[0]->format);
+    }
+
     public function testReportFormatException(): void
     {
         $this->expectException(UnexpectedValueException::class);

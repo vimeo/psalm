@@ -281,6 +281,14 @@ final class DocCommentTest extends BaseTestCase
         $this->assertSame(['int'], array_values(DocComment::parsePreservingLength($a)->tags['return']));
     }
 
+    public function testSuppressListIsKeyedByTheOffsetOfEachIssue(): void
+    {
+        $this->assertSame(
+            [0 => 'InvalidArgument', 17 => 'UnusedVariable', 33 => 'MixedAssignment', 49 => 'MixedClone'],
+            DocComment::parseSuppressList('InvalidArgument, UnusedVariable, MixedAssignment,MixedClone because'),
+        );
+    }
+
     public function testUnrecognisedPsalmTagIsReportedOnEveryParse(): void
     {
         $doc = new Doc('/** @psalm-foo */');
