@@ -608,6 +608,21 @@ final class SuperGlobalsTest extends TestCase
             'error_message' => 'TypeDoesNotContainType',
         ];
 
+        yield 'combinedRequestArrayIsNotFromADocblock' => [
+            'code' => '<?php
+                $values = $_GET["a"] ?? "";
+                if (!is_array($values)) {
+                    $values = [];
+                }
+                foreach ($values as $value) {
+                    if (is_float($value)) {
+                        echo $value;
+                    }
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
         yield 'uploadedFileErrorTypeIsNotFromADocblock' => [
             'code' => '<?php
                 if (is_string($_FILES["f"]["error"])) {
