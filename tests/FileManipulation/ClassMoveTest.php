@@ -395,6 +395,55 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'moveClassKeepsTheTypeAliasesInTheBoundsOfItsTemplates' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /** @psalm-type Imported = array{y: int} */
+                    class Types {}
+
+                    /**
+                     * @psalm-type Al = array{x: int}
+                     * @psalm-import-type Imported from Types
+                     * @template T of Al
+                     * @template U of Imported
+                     * @template V of A
+                     */
+                    final class C {
+                        /**
+                         * @template O of Al
+                         * @param O $o
+                         */
+                        public function f($o): void {}
+                    }',
+                'output' => '<?php
+                    namespace Other;
+
+                    class A {}
+
+                    /** @psalm-type Imported = array{y: int} */
+                    class Types {}
+
+                    /**
+                     * @psalm-type Al = array{x: int}
+                     * @psalm-import-type Imported from Types
+                     * @template T of Al
+                     * @template U of Imported
+                     * @template V of \Ns\A
+                     */
+                    final class C {
+                        /**
+                         * @template O of Al
+                         * @param O $o
+                         */
+                        public function f($o): void {}
+                    }',
+                'migrations' => [
+                    'Ns\C' => 'Other\C',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;
