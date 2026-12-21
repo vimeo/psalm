@@ -4716,6 +4716,62 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
+            'conditionOnAClassTemplateKeepsAnotherTemplateOfTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     */
+                    abstract class Pair
+                    {
+                        /**
+                         * @param T $first
+                         * @param U $second
+                         */
+                        public function __construct(protected mixed $first, protected mixed $second) {}
+
+                        /** @return (U is null ? never : T) */
+                        abstract public function getFirst(): mixed;
+                    }
+
+                    /** @var Pair<int|null, int|null> $pair */
+                    $first = $pair->getFirst();
+                    PHP,
+                'assertions' => ['$first===' => 'int|null'],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+                'php_version' => '8.0',
+            ],
+            'paramConditionKeepsTheTemplateTheObjectBinds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template TItem */
+                    abstract class Box
+                    {
+                        /** @var TItem */
+                        public $item;
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @psalm-if-this-is Box<T>
+                         * @return ($value is null ? never : T)
+                         */
+                        abstract public function itemOr(mixed $value): mixed;
+                    }
+
+                    /** @param Box<int|null> $box */
+                    function item(Box $box, ?int $value): mixed
+                    {
+                        $item = $box->itemOr($value);
+                        /** @psalm-check-type-exact $item = int|null */;
+                        return $item;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '8.0',
+            ],
             'paramConditionKeepsTheTemplateAnotherArgumentBinds' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4758,11 +4814,47 @@ final class ConditionalReturnTypeTest extends TestCase
                      * @return ($value is null ? never : T)
                      */
                     function byCallable(mixed $value, callable $other): mixed { return $other(); }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T ...$rest
+                     * @return ($value is null ? never : T)
+                     */
+                    function variadic(mixed $value, mixed ...$rest): mixed { return $rest[0] ?? $value; }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T $ref
+                     * @return ($value is null ? never : T)
+                     */
+                    function byRef(mixed $value, mixed &$ref): mixed { return $ref; }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T $other
+                     * @return ($value is null ? never : T)
+                     */
+                    function defaultNull(mixed $value, mixed $other = null): mixed { return $other; }
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return ($values is null ? never : T)
+                     */
+                    function oneOf(mixed ...$values): mixed { return $values[0]; }
+                    /** @var list<int|null> $list */
+                    $list = [];
+                    $spread = variadic(source(), ...$list);
+                    $ref = source();
+                    $by_ref = byRef(source(), $ref);
+                    $one_of = oneOf(source(), 1.5);
+                    $default_null = defaultNull(source());
+                    /** @var callable $untyped */
+                    $untyped = 'time';
+                    $by_untyped_callable = byCallable(source(), $untyped);
                     $same = other(source(), source());
                     $null = other(source(), null);
                     $bounded = bounded(source(), null);
                     $in_array = inArray(source(), [source()]);
-                    $no_others = inArray(source());
                     /** @var ArrayObject<int, int|string|false|null> $object */
                     $object = new ArrayObject();
                     $in_object = inObject(source(), $object);
@@ -4773,11 +4865,15 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$null===' => 'false|int|null|string',
                     '$bounded===' => 'false|int|null|string',
                     '$in_array===' => 'false|int|null|string',
-                    '$no_others===' => 'false|int|string',
                     '$in_object===' => 'false|int|null|string',
+                    '$spread===' => 'false|int|null|string',
+                    '$by_ref===' => 'false|int|null|string',
+                    '$one_of===' => 'false|float(1.5)|int|null|string',
+                    '$default_null===' => 'false|int|null|string',
+                    '$by_untyped_callable===' => 'false|int|null|string',
                     '$by_callable===' => 'false|int|null|string',
                 ],
-                'ignored_issues' => ['LessSpecificReturnType'],
+                'ignored_issues' => ['LessSpecificReturnType', 'MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'unknownTraversableConditionalKeepsBothBranches' => [

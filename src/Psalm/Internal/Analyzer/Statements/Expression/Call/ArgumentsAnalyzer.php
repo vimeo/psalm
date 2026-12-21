@@ -3006,6 +3006,57 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @param list<FunctionLikeParameter> $function_params
+     * @return array<string, array<string, string>> see TemplateResult::$templates_of_one_param
+     */
+    private static function getTemplatesOfOneParam(FunctionLikeStorage $function_storage, array $function_params): array
+    {
+        $templates = [];
+
+        foreach ($function_params as $offset => $param) {
+            $param_template = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+
+            if (!$param_template instanceof TTemplateParam
+                || !str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+                || $param->is_variadic
+                || !$param_template->as->isSingleAtomic()
+            ) {
+                continue;
+            }
+
+            $template = $param_template->as->getSingleAtomic();
+
+            // a template of the class is also the type of what the object holds
+            if (!$template instanceof TTemplateParam || $template->defining_class !== $param_template->defining_class) {
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true);
+
+            foreach ($function_params as $other_offset => $other_param) {
+                if ($other_offset !== $offset && $other_param->type !== null) {
+                    $collector->traverse($other_param->type);
+                }
+            }
+
+            if ($function_storage instanceof MethodStorage && $function_storage->if_this_is_type !== null) {
+                $collector->traverse($function_storage->if_this_is_type);
+            }
+
+            if (!array_any(
+                $collector->getTemplateTypes(),
+                static fn(TTemplateParam $other_template): bool
+                    => $other_template->param_name === $template->param_name
+                        && $other_template->defining_class === $template->defining_class,
+            )) {
+                $templates[$param_template->param_name][$param_template->defining_class] = $template->param_name;
+            }
+        }
+
+        return $templates;
+    }
+
+    /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
@@ -3161,6 +3212,9 @@ final class ArgumentsAnalyzer
         }
 
         $template_result->conditional_return_context = $function_storage->return_type ?? null;
+        $template_result->templates_of_one_param = $function_storage !== null
+            ? self::getTemplatesOfOneParam($function_storage, $function_params)
+            : [];
 
         // the receiver's bindings and `static`, which closure typing reads from it too
         $call_template_result = $template_result;
