@@ -54,6 +54,7 @@ use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -129,10 +130,8 @@ use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
-use function strrpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function uasort;
 
 use const PHP_INT_SIZE;
@@ -2589,7 +2588,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $reference_maps = $this->analyzer->getMapsForFile($file_path);
 
@@ -2626,8 +2625,8 @@ final class Codebase
         }
 
         $range = new Range(
-            self::getPositionFromOffset($reference_start_pos, $file_contents),
-            self::getPositionFromOffset($reference_end_pos, $file_contents),
+            PositionConverter::fromOffset($reference_start_pos, $file_contents),
+            PositionConverter::fromOffset($reference_end_pos, $file_contents),
         );
 
         return new Reference($file_path, $symbol, $range);
@@ -2646,7 +2645,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [, , $argument_map] = $this->analyzer->getMapsForFile($file_path);
 
@@ -2677,8 +2676,8 @@ final class Codebase
         }
 
         $range = new Range(
-            self::getPositionFromOffset($start_pos, $file_contents),
-            self::getPositionFromOffset($end_pos, $file_contents),
+            PositionConverter::fromOffset($start_pos, $file_contents),
+            PositionConverter::fromOffset($end_pos, $file_contents),
         );
 
         return [$reference, $argument_number, $range];
@@ -2779,7 +2778,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         $literal_part = $this->getBeginedLiteralPart($file_path, $position);
         $begin_literal_offset = $offset - strlen($literal_part);
@@ -2872,7 +2871,7 @@ final class Codebase
 
         $file_contents = $this->getFileContents($file_path);
 
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         preg_match('/\$?\w+$/', substr($file_contents, 0, $offset), $matches);
 
@@ -2882,7 +2881,7 @@ final class Codebase
     public function getTypeContextAtPosition(string $file_path, Position $position): ?Union
     {
         $file_contents = $this->getFileContents($file_path);
-        $offset = $position->toOffset($file_contents);
+        $offset = PositionConverter::toOffset($position, $file_contents);
 
         [$reference_map, $type_map, $argument_map] = $this->analyzer->getMapsForFile($file_path);
         if (!$reference_map && !$type_map && !$argument_map) {
@@ -3206,7 +3205,7 @@ final class Codebase
                 $class_name = (string) preg_replace('/^.*\\\/', '', $fq_class_name, 1);
 
                 if ($aliases->uses_end) {
-                    $position = self::getPositionFromOffset($aliases->uses_end, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->uses_end, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3215,7 +3214,7 @@ final class Codebase
                         "\n" . 'use ' . $fq_class_name . ';',
                     );
                 } else {
-                    $position = self::getPositionFromOffset($aliases->namespace_first_stmt_start, $file_contents);
+                    $position = PositionConverter::fromOffset($aliases->namespace_first_stmt_start, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(
                             $position,
@@ -3383,28 +3382,6 @@ final class Codebase
             }
         }
         return $completion_items;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function getPositionFromOffset(int $offset, string $file_contents): Position
-    {
-        $file_contents = substr($file_contents, 0, $offset);
-
-        $offsetLength = $offset - strlen($file_contents);
-
-        //PHP 8.0: Argument #3 ($offset) must be contained in argument #1 ($haystack)
-        if (($textlen = strlen($file_contents)) < $offsetLength) {
-            $offsetLength = $textlen;
-        }
-
-        $before_newline_count = strrpos($file_contents, "\n", $offsetLength);
-
-        return new Position(
-            substr_count($file_contents, "\n"),
-            $offset - (int)$before_newline_count - 1,
-        );
     }
 
     /**
