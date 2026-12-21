@@ -233,7 +233,7 @@ final class Mcp
      */
     public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
-        $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
+        $composer_dir = CliUtils::makeAbsolute($vendor_dir, $current_dir) . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;
 
         $files = [

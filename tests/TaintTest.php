@@ -24220,6 +24220,31 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'itemOfAnArrayOrArrayAccessObjectReadAfterIssetIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Request $data */
+                    function show(array|Request $data): void {
+                        if (isset($data["name"])) {
+                            echo $data["name"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'itemOfAnArrayAccessObjectUnderATaintedKeyIsWhatOffsetGetReturnsForIt' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */

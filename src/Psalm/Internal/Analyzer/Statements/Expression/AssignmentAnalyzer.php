@@ -131,7 +131,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -270,6 +269,54 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Binds $item to what $rhs_var_id holds, in the array it is an item of
+     */
+    private static function bindItemToReference(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $item,
+        string $lhs_var_id,
+        string $rhs_var_id,
+        Context $context,
+    ): void {
+        // the binding puts the item in the array, and replaces what the item was bound to before without writing it
+        unset($context->vars_in_scope[$lhs_var_id]);
+
+        $referenced_type = $context->vars_in_scope[$rhs_var_id];
+
+        ArrayAssignmentAnalyzer::updateArrayType(
+            $statements_analyzer,
+            $item,
+            null,
+            $referenced_type,
+            $context,
+        );
+
+        // an item of the same array, which the write of an item of unknown key forgets, still holds its value
+        $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
+
+        // what is written through the item can't be tracked: the array holding it counts as used
+        $root_var = $item->var;
+        while ($root_var instanceof ArrayDimFetch) {
+            $root_var = $root_var->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root_var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id !== null
+            && isset($context->vars_in_scope[$root_var_id])
+            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
+        ) {
+            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
+                $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
+    }
+
+    /**
      * What Context::$references_to_external_scope holds for a reference to $expr, null when it is a local variable
      *
      * @psalm-capabilities read-props
@@ -313,22 +360,23 @@ final class AssignmentAnalyzer
                 break;
             }
 
+            // the item may be bound to an external reference
+            $container_id = ExpressionIdentifier::getExtendedVarId(
+                $container,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($container_id !== null && ($context->references_to_external_scope[$container_id] ?? false)) {
+                return true;
+            }
+
             $container = $container->var;
         }
 
-        if (!$container instanceof PhpParser\Node\Expr\Variable || !is_string($container->name)) {
-            return true;
-        }
-
-        $container_id = '$' . $container->name;
-
-        return self::getExternalWriteCapabilities($context, $container_id) !== Capabilities::NONE
-            // an item of the local array may be a reference itself
-            || array_any(
-                $context->references_to_external_scope,
-                static fn(bool $is_external, string $reference_id): bool => $is_external
-                    && str_starts_with($reference_id, $container_id . '['),
-            );
+        return !$container instanceof PhpParser\Node\Expr\Variable
+            || !is_string($container->name)
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
     }
 
     /**
@@ -2226,42 +2274,7 @@ final class AssignmentAnalyzer
         }
 
         if ($stmt->var instanceof ArrayDimFetch) {
-            // the binding puts the item in the array, and replaces what the item was bound to before without writing it
-            unset($context->vars_in_scope[$lhs_var_id]);
-
-            $referenced_type = $context->vars_in_scope[$rhs_var_id];
-
-            ArrayAssignmentAnalyzer::updateArrayType(
-                $statements_analyzer,
-                $stmt->var,
-                null,
-                $referenced_type,
-                $context,
-            );
-
-            // an item of the same array, which the write of an item of unknown key forgets, still holds its value
-            $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
-
-            // what is written through the item can't be tracked: the array holding it counts as used
-            $root_var = $stmt->var->var;
-            while ($root_var instanceof ArrayDimFetch) {
-                $root_var = $root_var->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root_var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($root_var_id !== null
-                && isset($context->vars_in_scope[$root_var_id])
-                && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-            ) {
-                foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                    $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-                }
-            }
+            self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
         // the variable is another value now: what was known of it before holds no more

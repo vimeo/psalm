@@ -123,6 +123,7 @@ use function preg_match;
 use function reset;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -376,15 +377,21 @@ final class ForeachAnalyzer
             && is_string($stmt->valueVar->name)
         ) {
             // TODO support references with destructuring
-            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
-                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context);
-            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
-
             $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->expr,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
+
+            $foreach_context->references_to_external_scope['$' . $stmt->valueVar->name]
+                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
+                // an item of the local array is bound to an external reference
+                || ($iterated_var_id !== null && array_any(
+                    $context->references_to_external_scope,
+                    static fn(bool $is_external, string $reference_id): bool => $is_external
+                        && str_starts_with($reference_id, $iterated_var_id . '['),
+                ));
+            $foreach_context->forgetReferencesPossiblyBound('$' . $stmt->valueVar->name);
 
             // what is written to the value is written to an item of the property
             $item_type = $iterated_var_id !== null
