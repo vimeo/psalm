@@ -12,6 +12,19 @@ class A {
 (new A())->foo();
 ```
 
+Creating an object calls its constructor:
+
+```php
+<?php
+
+class A {
+    /** @deprecated */
+    public function __construct() {}
+}
+
+new A(); // DeprecatedMethod
+```
+
 Overriding a deprecated method is reported too, unless the override is deprecated as well:
 
 ```php
