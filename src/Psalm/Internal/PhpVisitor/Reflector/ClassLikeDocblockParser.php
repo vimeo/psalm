@@ -24,7 +24,6 @@ use function array_column;
 use function array_fill_keys;
 use function array_key_first;
 use function count;
-use function explode;
 use function preg_match;
 use function reset;
 use function strlen;
@@ -302,8 +301,6 @@ final class ClassLikeDocblockParser
                 }
             }
 
-            $comment_lines = explode("\n", $comment->getText());
-
             foreach ($parsed_docblock->combined_tags['method'] as $offset => $method_entry) {
                 /** @var Doc $node_doc_comment */
                 $node_doc_comment = $node->getDocComment();
@@ -314,7 +311,6 @@ final class ClassLikeDocblockParser
                     $node,
                     $node_doc_comment,
                     $comment,
-                    $comment_lines,
                     $method_entry,
                     $offset,
                     $purity_template_map,
