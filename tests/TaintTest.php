@@ -27546,6 +27546,23 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOfALaterArgumentReachesAVariadicOverrideOfAParentWithFixedParameters' => [
+                'code' => '<?php
+                    class Base {
+                        public function show(string $a, string $b, string $c): void {}
+                    }
+
+                    class Page extends Base {
+                        public function show(string $a, string ...$in): void {
+                            echo implode("", $in);
+                        }
+                    }
+
+                    function f(Base $p): void {
+                        $p->show("safe", "safe", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheVariadicSinkWithASecondPositionalArgument' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink html $rest */
