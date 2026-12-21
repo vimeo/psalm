@@ -2431,7 +2431,7 @@ final class Config
             }
 
             // a class that no Composer autoloader maps may still be loaded, or be autoloadable by another one
-            if ($file === false && class_exists($class)) {
+            if ($file === false && self::pluginClassExists($class)) {
                 $file = (new ReflectionClass($class))->getFileName();
             }
 
@@ -2761,7 +2761,7 @@ final class Config
 
                 self::requirePath($pluginclas_class_path);
             } else {
-                if (!class_exists($pluginClassName)) {
+                if (!self::pluginClassExists($pluginClassName)) {
                     throw new UnexpectedValueException(
                         $pluginClassName . ' is not a known class:'
                         . ' is the Composer package that provides it installed?',
@@ -2780,12 +2780,23 @@ final class Config
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-assert-if-true class-string $class
      */
+    private static function pluginClassExists(string $class): bool
+    {
+        return ErrorHandler::runProjectCode(
+            'loading the plugin ' . $class,
+            static fn(): bool => class_exists($class),
+        );
+    }
+
     private static function requirePath(string $path): void
     {
-        /** @psalm-suppress UnresolvableInclude */
-        require_once($path);
+        ErrorHandler::runProjectCode(
+            'loading the plugin file ' . $path,
+            /** @psalm-suppress UnresolvableInclude */
+            static fn(): mixed => require_once($path),
+        );
     }
 
     /**

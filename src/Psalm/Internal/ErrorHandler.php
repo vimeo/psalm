@@ -8,6 +8,8 @@ use Psalm\Internal\Crash\CrashReport;
 use RuntimeException;
 use Throwable;
 
+use function array_slice;
+use function count;
 use function end;
 use function error_get_last;
 use function error_reporting;
@@ -38,8 +40,12 @@ final class ErrorHandler
 
     private static string $args = '';
 
-    /** What the code of the project that is running does, to name it if it ends the process */
-    private static ?string $project_code = null;
+    /**
+     * What the code of the project that is running does, and how many files were included before it ran
+     *
+     * @var array{description: string, included_files: int}|null
+     */
+    private static ?array $project_code = null;
 
     private static bool $shutdown_function_registered = false;
 
@@ -70,8 +76,8 @@ final class ErrorHandler
     }
 
     /**
-     * Runs code of the project, which may end the process with an `exit` or a fatal error: Psalm then says so and
-     * fails, as a run that stops there has analysed nothing
+     * Runs code of the project or of a plugin, which may end the process with an `exit` or a fatal error: Psalm
+     * then says so and fails, as a run that stops there has analysed nothing
      *
      * @template T
      * @param string $description What the code does, as in "Psalm stopped while <description>"
@@ -86,7 +92,7 @@ final class ErrorHandler
         }
 
         $outer_project_code = self::$project_code;
-        self::$project_code = $description;
+        self::$project_code = ['description' => $description, 'included_files' => count(get_included_files())];
 
         try {
             return $f();
@@ -105,7 +111,7 @@ final class ErrorHandler
             return;
         }
 
-        $message = 'Psalm stopped while ' . self::$project_code . ': ';
+        $message = 'Psalm stopped while ' . self::$project_code['description'] . ': ';
 
         $error = error_get_last();
         if ($error !== null
@@ -113,9 +119,12 @@ final class ErrorHandler
         ) {
             $message .= $error['message'] . ' in ' . $error['file'] . ':' . $error['line'];
         } else {
-            $included_files = get_included_files();
-            $message .= 'the code of the project called exit() or die(). The last file it included is '
-                . end($included_files);
+            $message .= 'the code it ran called exit() or die().';
+
+            $included_files = array_slice(get_included_files(), self::$project_code['included_files']);
+            if ($included_files !== []) {
+                $message .= ' The last file it included is ' . end($included_files);
+            }
         }
 
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
