@@ -280,12 +280,12 @@ final class Shepherd implements AfterAnalysisInterface
             return;
         }
 
-        if ($curl_result === false) {
-            $problem = curl_error($ch) ?: 'no response';
-        } elseif ($response_status_code >= 300 && $response_status_code < 400) {
-            $problem = "HTTP $response_status_code redirect";
-        } else {
+        if ($response_status_code >= 400) {
             $problem = "HTTP $response_status_code";
+        } elseif ($curl_result === false) {
+            $problem = curl_error($ch) ?: 'no response';
+        } else {
+            $problem = "HTTP $response_status_code redirect";
         }
 
         $progress->warning("Results not sent to Shepherd ($shepherd_host): $problem"
