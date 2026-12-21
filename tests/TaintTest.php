@@ -36853,6 +36853,19 @@ final class TaintTest extends TestCase
                     fetch(new Url("https:", "", (string) $_GET["host"]));',
                 'error_message' => 'TaintedSSRF',
             ],
+            'taintAnObjectThroughTheFlowOfItsConstructorFromANamedVariadicArgument' => [
+                'code' => '<?php // --taint-analysis
+                    final class Url {
+                        /** @psalm-flow ($parts) -> return */
+                        public function __construct(string ...$parts) {}
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(Url $url): void {}
+
+                    fetch(new Url("https:", host: (string) $_GET["host"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
             'taintedThroughTheMethodsOfAContainer' => [
                 'code' => '<?php // --taint-analysis
                     $queue = new SplQueue();
@@ -43998,6 +44011,20 @@ final class TaintTest extends TestCase
 
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughAStoreGivenANamedVariadicArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-flow ($values) -> Store::$data[$key] */
+                    function store_set(string $key, string ...$values): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {
+                        return "";
+                    }
+
+                    store_set("k", value: (string) $_GET["x"]);
+                    echo store_get("k");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintSpecializedCallReturningWhatAnotherLeftInAStaticProperty' => [

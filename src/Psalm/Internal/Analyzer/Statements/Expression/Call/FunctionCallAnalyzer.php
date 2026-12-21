@@ -3957,10 +3957,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
-
         foreach ($args as $offset => $arg) {
-            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->by_ref) {
                 continue;
             }
 
@@ -3996,20 +3994,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($stmt->getArgs() as $index => $argument) {
-            $parameter = null;
-            if (null !== $argument->name) {
-                $argument_name = $argument->name->toString();
-                foreach ($parameters as $param) {
-                    if ($param->name === $argument_name) {
-                        $parameter = $param;
-                        break;
-                    }
-                }
-            } else {
-                $parameter = $parameters[$index] ?? null;
-            }
-
-            if ($parameter && $parameter->by_ref) {
+            if (ArgumentsAnalyzer::getParamOfArg($parameters, $argument, $index)?->by_ref) {
                 return true;
             }
         }
