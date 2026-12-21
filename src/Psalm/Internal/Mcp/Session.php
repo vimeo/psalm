@@ -20,13 +20,13 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
-use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
+use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
@@ -163,7 +163,7 @@ final class Session
             new FileStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new FileReferenceCacheProvider($config, $lock_file, CacheMode::Memory),
-            new InMemoryProjectCacheProvider,
+            new ProjectCacheProvider(CacheMode::Memory),
         );
 
         $progress = new VoidProgress();
