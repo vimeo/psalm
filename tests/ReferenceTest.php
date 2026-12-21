@@ -103,6 +103,44 @@ final class ReferenceTest extends TestCase
                         /** @psalm-check-type-exact $index = array{a: array{b: array{c: null, z?: int}}} */
                     }',
             ],
+            'referenceToAnOffsetUnderANullItemOfAMagicPropertyLeavesTheItem' => [
+                'code' => '<?php
+                    /** @property array{a: array{b: array{z: int}}|null} $magic */
+                    final class Magic {
+                        public function __get(string $n): mixed {
+                            return null;
+                        }
+
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    function f(Magic $m): void {
+                        $e = &$m->magic["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $t = array{b: array{z: int}}|null */
+                        $t = $m->magic["a"];
+                        echo $t === null ? "n" : "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+                'php_version' => '8.0',
+            ],
+            'referenceToAnOffsetUnderANullItemOfAReadonlyPropertyLeavesTheItem' => [
+                'code' => '<?php
+                    final class Config {
+                        /** @param array{a: array{b: array{z: int}}|null} $p */
+                        public function __construct(public readonly array $p) {}
+                    }
+
+                    function f(Config $c): void {
+                        $e = &$c->p["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $t = array{b: array{z: int}}|null */
+                        $t = $c->p["a"];
+                        echo $t === null ? "n" : "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+                'php_version' => '8.1',
+            ],
             'referenceToAnOffsetMissingInOneShapeOfAUnionCreatesItInTheShape' => [
                 'code' => '<?php
                     /** @return array{x?: int}|array{y: string} */
