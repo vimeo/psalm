@@ -20,6 +20,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
+use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\NullPropertyFetch;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PossiblyNullPropertyFetch;
@@ -29,6 +30,7 @@ use Psalm\Node\Expr\VirtualStaticPropertyFetch;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -73,17 +75,92 @@ final class StaticPropertyFetchAnalyzer
         return true;
     }
 
+    /**
+     * Analyses the expression that gives the name of the property (`A::$$name`)
+     */
+    private static function analyzeName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr|PhpParser\Node\VarLikeIdentifier $name,
+        Context $context,
+    ): bool {
+        if ($name instanceof PhpParser\Node\VarLikeIdentifier) {
+            return true;
+        }
+
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+
+        // the name is read even in isset mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $name, $context);
+
+        $context->inside_general_use = $was_inside_general_use;
+        $context->inside_isset = $was_inside_isset;
+
+        return $analyzed;
+    }
+
+    /**
+     * @return bool|null as ClassLikeAnalyzer::checkFullyQualifiedClassLikeName()
+     */
+    private static function checkClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): ?bool {
+        if (!$context->check_classes
+            || ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $class)
+        ) {
+            return true;
+        }
+
+        return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $statements_analyzer,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer, $class),
+            $context,
+            $statements_analyzer->getSuppressedIssues(),
+            new ClassLikeNameOptions(context: $context, required_at_runtime: true),
+        );
+    }
+
+    /**
+     * Keeps the name of the class right where the method it is in is moved
+     */
+    private static function moveReferenceToClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($context->calling_method_id === null || !isset($codebase->methods_to_move[$context->calling_method_id])) {
+            return;
+        }
+
+        $codebase->classlikes->airliftClassLikeReference(
+            $fq_class_name,
+            explode('::', $codebase->methods_to_move[$context->calling_method_id])[0],
+            $statements_analyzer->getFilePath(),
+            (int) $class->getAttribute('startFilePos'),
+            (int) $class->getAttribute('endFilePos') + 1,
+        );
+    }
+
     private static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): bool {
         if (!$stmt->class instanceof PhpParser\Node\Name) {
-            self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
-            return true;
+            return self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (count($stmt->class->getParts()) === 1
             && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
@@ -95,13 +172,23 @@ final class StaticPropertyFetchAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot check property fetch on parent as this class does not extend another',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             } else {
-                $fq_class_name = (string)$context->self;
+                if ($context->self === null) {
+                    return !IssueBuffer::acceptsOrRecords(
+                        new NonStaticSelfCall(
+                            'Cannot use ' . strtolower($stmt->class->toString()) . ' outside class context',
+                            new CodeLocation($statements_analyzer, $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+
+                $fq_class_name = $context->self;
             }
 
             if ($context->isPhantomClass($fq_class_name)) {
@@ -116,19 +203,12 @@ final class StaticPropertyFetchAnalyzer
 
             ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
 
-            if ($context->check_classes
-                && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
-            ) {
-                if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                    $statements_analyzer,
-                    $fq_class_name,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                    $context,
-                    $statements_analyzer->getSuppressedIssues(),
-                    new ClassLikeNameOptions(context: $context, required_at_runtime: true),
-                ) !== true) {
-                    return false;
-                }
+            $class_exists = self::checkClass($statements_analyzer, $stmt->class, $fq_class_name, $context);
+
+            if ($class_exists !== true) {
+                // a missing class that isn't reported doesn't stop the analysis
+                return $class_exists === null
+                    && self::analyzeName($statements_analyzer, $stmt->name, $context);
             }
         }
 
@@ -141,27 +221,13 @@ final class StaticPropertyFetchAnalyzer
                 $referenced_class_storage,
                 $referenced_class_storage->name,
                 $stmt->class,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-            );
-        }
-
-        if ($fq_class_name
-            && $codebase->methods_to_move
-            && $context->calling_method_id
-            && isset($codebase->methods_to_move[$context->calling_method_id])
-        ) {
-            $destination_method_id = $codebase->methods_to_move[$context->calling_method_id];
-
-            $codebase->classlikes->airliftClassLikeReference(
-                $fq_class_name,
-                explode('::', $destination_method_id)[0],
-                $statements_analyzer->getFilePath(),
-                (int) $stmt->class->getAttribute('startFilePos'),
-                (int) $stmt->class->getAttribute('endFilePos') + 1,
+                new CodeLocation($statements_analyzer, $stmt),
             );
         }
 
         if ($fq_class_name) {
+            self::moveReferenceToClass($statements_analyzer, $stmt->class, $fq_class_name, $context);
+
             $statements_analyzer->node_data->setType(
                 $stmt->class,
                 new Union([new TNamedObject($fq_class_name)]),
@@ -171,23 +237,9 @@ final class StaticPropertyFetchAnalyzer
         if ($stmt->name instanceof PhpParser\Node\VarLikeIdentifier) {
             $prop_name = $stmt->name->name;
         } else {
-            $was_inside_general_use = $context->inside_general_use;
-
-            $context->inside_general_use = true;
-
-            // the name is read even in isset mode
-            $was_inside_isset = $context->inside_isset;
-            $context->inside_isset = false;
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
-                $context->inside_general_use = $was_inside_general_use;
-                $context->inside_isset = $was_inside_isset;
-
+            if (!self::analyzeName($statements_analyzer, $stmt->name, $context)) {
                 return false;
             }
-
-            $context->inside_general_use = $was_inside_general_use;
-            $context->inside_isset = $was_inside_isset;
 
             if (($stmt_name_type = $statements_analyzer->node_data->getType($stmt->name))
                 && $stmt_name_type->isSingleStringLiteral()
@@ -215,6 +267,28 @@ final class StaticPropertyFetchAnalyzer
         ) {
             return true;
         }
+
+        return self::analyzeNamedProperty(
+            $statements_analyzer,
+            $stmt,
+            $stmt->class,
+            $context,
+            $fq_class_name,
+            $prop_name,
+            $referenced_class_storage,
+        );
+    }
+
+    private static function analyzeNamedProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        PhpParser\Node\Name $class,
+        Context $context,
+        string $fq_class_name,
+        string $prop_name,
+        ?ClassLikeStorage $referenced_class_storage,
+    ): bool {
+        $codebase = $statements_analyzer->codebase;
 
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,
@@ -299,7 +373,7 @@ final class StaticPropertyFetchAnalyzer
                     self::handleMigration(
                         $statements_analyzer,
                         $stmt,
-                        $stmt->class,
+                        $class,
                         $context,
                         $fq_class_name,
                         $declaring_property_class,
@@ -316,7 +390,7 @@ final class StaticPropertyFetchAnalyzer
                     $statements_analyzer,
                     $context,
                     $codebase->collect_locations
-                        ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                        ? new CodeLocation($statements_analyzer, $stmt)
                         : null,
                 );
             }
@@ -340,7 +414,7 @@ final class StaticPropertyFetchAnalyzer
             $statements_analyzer,
             $context,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                ? new CodeLocation($statements_analyzer, $stmt)
                 : null,
         )
         ) {
@@ -414,7 +488,7 @@ final class StaticPropertyFetchAnalyzer
             $property_id,
             $context,
             $statements_analyzer,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $statements_analyzer->getSuppressedIssues(),
         ) === false) {
             return false;
@@ -426,7 +500,7 @@ final class StaticPropertyFetchAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -439,7 +513,7 @@ final class StaticPropertyFetchAnalyzer
             self::handleMigration(
                 $statements_analyzer,
                 $stmt,
-                $stmt->class,
+                $class,
                 $context,
                 $fq_class_name,
                 $declaring_property_class,
@@ -520,7 +594,7 @@ final class StaticPropertyFetchAnalyzer
         string $declaring_property_class,
         string $prop_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $class_name_lc = strtolower($class_name->toString());
 
         if ($class_name_lc !== 'parent'
@@ -576,7 +650,7 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr $stmt_class,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
-    ): void {
+    ): bool {
         NullsafeChainState::reset($stmt);
 
         $was_inside_general_use = $context->inside_general_use;
@@ -596,8 +670,9 @@ final class StaticPropertyFetchAnalyzer
         $stmt_type = null;
         $other_atomic_types = [];
         $has_class_part = false;
+        $is_abandoned = false;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $receiver_state = NullsafeChainState::of($stmt_class);
 
@@ -628,7 +703,7 @@ final class StaticPropertyFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidStringClass(
                         'String cannot be used as a class',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt_class),
+                        new CodeLocation($statements_analyzer, $stmt_class),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -655,7 +730,9 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    self::analyzeFetch($statements_analyzer, $fake_static_property, $context);
+                    if (!self::analyzeFetch($statements_analyzer, $fake_static_property, $context)) {
+                        $is_abandoned = true;
+                    }
 
                     $fake_stmt_type = Type::combineUnionTypes(
                         $fake_stmt_type,
@@ -672,7 +749,7 @@ final class StaticPropertyFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidStringClass(
                             'String cannot be used as a class',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -745,6 +822,8 @@ final class StaticPropertyFetchAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        return !$is_abandoned;
     }
 
     /**
@@ -760,7 +839,7 @@ final class StaticPropertyFetchAnalyzer
             IssueBuffer::maybeAdd(
                 new NullPropertyFetch(
                     'Cannot get property on null variable ' . $class_name_for_message,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -769,7 +848,7 @@ final class StaticPropertyFetchAnalyzer
                 new PossiblyNullPropertyFetch(
                     'Cannot get property on possibly null variable ' . $class_name_for_message
                         . ' of type ' . $stmt_class_type->getId(),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

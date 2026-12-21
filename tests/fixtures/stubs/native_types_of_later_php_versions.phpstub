@@ -1,0 +1,26 @@
+<?php
+
+namespace Lib;
+
+function makeLabel(object $subject): string {}
+
+function countAll(iterable $items): int {}
+
+function fail(string $message): never {}
+
+trait HasLimit
+{
+    public const LIMIT = 10;
+}
+
+final class Box
+{
+    use HasLimit;
+}
+
+class Registry
+{
+    public object $last;
+
+    public function add(object $item): void {}
+}

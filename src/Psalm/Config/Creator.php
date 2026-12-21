@@ -212,6 +212,8 @@ final class Creator
             } catch (JsonException $e) {
                 throw new ConfigCreationException(
                     'Invalid composer.json at ' . $composer_json_location . ': ' . $e->getMessage(),
+                    0,
+                    $e,
                 );
             }
             if (!is_array($composer_json)) {

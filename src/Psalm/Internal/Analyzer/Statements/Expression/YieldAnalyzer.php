@@ -42,7 +42,7 @@ final class YieldAnalyzer
 
         $var_comment_type = null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
             $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
@@ -352,6 +352,8 @@ final class YieldAnalyzer
     /**
      * The id of the function-like a generator is returned by: the body of a method of a trait is analyzed as one
      * of each class using it (see FunctionLikeAnalyzer::getBodyMethodId())
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getCasedGeneratorId(FunctionLikeAnalyzer $source, Context $context): string
     {

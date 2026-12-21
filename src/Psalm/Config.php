@@ -529,6 +529,8 @@ final class Config
 
     public bool $suggest_purity_annotations = false;
 
+    public bool $report_missing_iterable_value_type = false;
+
     public bool $assume_getters_mutation_free = true;
 
     /**
@@ -1019,6 +1021,8 @@ final class Config
         } catch (ConfigException $e) {
             throw new ConfigException(
                 'Problem parsing ' . $file_path . ":\n" . '  ' . $e->getMessage(),
+                0,
+                $e,
             );
         }
 
@@ -1521,6 +1525,7 @@ final class Config
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',
             'suggestPurityAnnotations' => 'suggest_purity_annotations',
+            'reportMissingIterableValueType' => 'report_missing_iterable_value_type',
             'assumeGettersMutationFree' => 'assume_getters_mutation_free',
             'reportMixedIssues' => 'show_mixed_issues',
             'skipChecksOnUnresolvableIncludes' => 'skip_checks_on_unresolvable_includes',
@@ -2384,7 +2389,6 @@ final class Config
                 && ($is_class || Path::isBasePath($base_dir, $directory))
             ) {
                 $plugin_files = [];
-                /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
                     new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
                     RecursiveIteratorIterator::LEAVES_ONLY,
@@ -2656,6 +2660,7 @@ final class Config
             }
         }
 
+        // loads the classes: registerHooksFromClass() does not autoload
         new HtmlFunctionTainter();
         new JsonFunctionTainter();
 

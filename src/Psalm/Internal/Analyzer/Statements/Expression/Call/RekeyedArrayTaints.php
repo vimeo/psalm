@@ -109,11 +109,16 @@ final class RekeyedArrayTaints
         }
 
         $args = $stmt->getArgs();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $rekeys_returned = isset(self::RETURNS[$function_id])
+            && !self::keepsKeys($statements_analyzer, $function_id, $args);
 
-        if (isset(self::RETURNS[$function_id])
-            && !self::keepsKeys($statements_analyzer, $function_id, $args)
-        ) {
+        if (!$rekeys_returned && !isset(self::CHANGES[$function_id])) {
+            return $stmt_type;
+        }
+
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        if ($rekeys_returned) {
             $args_by_param = self::getArgsByParam($function_id, $args);
             $positions = $args_by_param === null
                 ? null
@@ -270,7 +275,7 @@ final class RekeyedArrayTaints
                 [0, null, [self::VALUES, self::AS_VALUES_UNDER_INTEGERS, self::AS_VALUES_UNDER_INTEGERS]],
             ],
             $args,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
     }
 
@@ -292,7 +297,7 @@ final class RekeyedArrayTaints
             'array_map element of an unpacked array',
             $statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [],
             [self::VALUES, self::VALUES],
-            new CodeLocation($statements_analyzer->getSource(), $arg),
+            new CodeLocation($statements_analyzer, $arg),
         );
     }
 

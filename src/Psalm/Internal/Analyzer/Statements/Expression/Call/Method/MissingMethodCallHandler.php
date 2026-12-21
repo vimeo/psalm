@@ -195,8 +195,8 @@ final class MissingMethodCallHandler
         if ($found_method_and_class_storage && !$context->isSuppressingExceptions($statements_analyzer)) {
             $context->mergeFunctionExceptions(
                 $found_method_and_class_storage[0],
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $statements_analyzer->getCodebase(),
+                new CodeLocation($statements_analyzer, $stmt->name),
+                $statements_analyzer->codebase,
             );
         }
 
@@ -211,7 +211,7 @@ final class MissingMethodCallHandler
                     $method_name_lc,
                     $stmt,
                     $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    new CodeLocation($statements_analyzer, $stmt->name),
                     $type_params,
                 )
                 : null);
@@ -234,7 +234,7 @@ final class MissingMethodCallHandler
                 $method_name_lc,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                new CodeLocation($statements_analyzer, $stmt->name),
                 $type_params,
                 $fq_class_name,
                 $method_name_lc,
@@ -706,7 +706,7 @@ final class MissingMethodCallHandler
             $found_generic_params,
         );
 
-        ArgumentsAnalyzer::analyze(
+        if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
             $stmt->getArgs(),
             $pseudo_method_storage->params,
@@ -715,19 +715,19 @@ final class MissingMethodCallHandler
             $template_result->template_types !== [] || $template_result->lower_bounds !== []
                 ? $template_result
                 : null,
-        );
-
-        ArgumentsAnalyzer::checkArgumentsMatch(
-            $statements_analyzer,
-            $stmt->getArgs(),
-            null,
-            $pseudo_method_storage->params,
-            $pseudo_method_storage,
-            null,
-            $template_result,
-            new CodeLocation($statements_analyzer, $stmt),
-            $context,
-        );
+        ) !== false) {
+            ArgumentsAnalyzer::checkArgumentsMatch(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                $pseudo_method_storage->params,
+                $pseudo_method_storage,
+                null,
+                $template_result,
+                new CodeLocation($statements_analyzer, $stmt),
+                $context,
+            );
+        }
 
         return [$pseudo_method_storage, $template_result, $found_generic_params ?? []];
     }
@@ -748,7 +748,7 @@ final class MissingMethodCallHandler
         Context $context,
         ?Closure $analyze_pseudo_method_args = null,
     ): void {
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         if ($analyze_pseudo_method_args === null
             && $codebase->methods->getDeclaringMethodId($method_id) === null
@@ -894,7 +894,7 @@ final class MissingMethodCallHandler
                 $context->mergeFunctionExceptions(
                     $pseudo_method_storage,
                     new CodeLocation($statements_analyzer, $stmt->name),
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                 );
             }
 
@@ -1007,14 +1007,12 @@ final class MissingMethodCallHandler
             return;
         }
 
-        if ((!$is_interface && !$config->use_phpdoc_method_without_magic_or_parent)
-            || !isset($class_storage->pseudo_methods[$method_name_lc])
-        ) {
-            if ($is_interface) {
-                $result->non_existent_interface_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            } else {
-                $result->non_existent_class_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            }
+        $non_existent_method_id = $intersection_method_id ?? $cased_method_id;
+
+        if ($is_interface) {
+            $result->non_existent_interface_method_ids[] = $non_existent_method_id;
+        } else {
+            $result->non_existent_class_method_ids[] = $non_existent_method_id;
         }
     }
 
