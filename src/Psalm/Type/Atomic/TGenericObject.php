@@ -233,6 +233,10 @@ final class TGenericObject extends TNamedObject
      */
     public static function getTypeParamKey(Union $type_param): string
     {
+        if ($type_param->getRecursiveParts() !== null) {
+            return $type_param->getId();
+        }
+
         $keys = [];
 
         foreach ($type_param->getAtomicTypes() as $atomic_type) {

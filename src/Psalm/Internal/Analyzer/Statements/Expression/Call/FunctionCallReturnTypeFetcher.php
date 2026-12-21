@@ -1442,10 +1442,15 @@ final class FunctionCallReturnTypeFetcher
      * The ids of the callables $atomic is, or holds as an array of them, given to a parameter of type $param_type:
      * callable strings and arrays and invokable objects (closures and typed callables have theirs)
      *
+     * @param array<string, true> $seen the recursive types already read, by their id
      * @return list<non-empty-lowercase-string>
      */
-    private static function getCallableIds(Codebase $codebase, Atomic $atomic, ?Union $param_type): array
-    {
+    private static function getCallableIds(
+        Codebase $codebase,
+        Atomic $atomic,
+        ?Union $param_type,
+        array &$seen = [],
+    ): array {
         if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
             $callable_method_id = $atomic instanceof TKeyedArray
                 ? CallableTypeComparator::getCallableMethodIdFromTKeyedArray($atomic, $codebase)
@@ -1463,6 +1468,16 @@ final class FunctionCallReturnTypeFetcher
                 return [];
             }
 
+            if ($value_type->getRecursiveParts() !== null) {
+                $id = $value_type->getId() . ' ' . ($param_value_type?->getId() ?? '');
+
+                if (isset($seen[$id])) {
+                    return [];
+                }
+
+                $seen[$id] = true;
+            }
+
             $callable_ids = [];
             foreach ($value_type->getAtomicTypes() as $value_atomic) {
                 if ($value_atomic instanceof TClosure || $value_atomic instanceof TCallable) {
@@ -1472,7 +1487,7 @@ final class FunctionCallReturnTypeFetcher
                 } else {
                     $callable_ids = [
                         ...$callable_ids,
-                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type),
+                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type, $seen),
                     ];
                 }
             }
@@ -2659,8 +2674,8 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * A node of the call's own, when what it removes depends on its arguments or the call taint handlers add or remove
-     * taints: $function_call_node may be shared with the other calls, the last call deciding for all
+     * A node of the call's own, when what it removes depends on its arguments or the handlers add or remove taints:
+     * $function_call_node may be shared with the other calls, the last call deciding for all
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -2695,6 +2710,71 @@ final class FunctionCallReturnTypeFetcher
         return $assignment_node;
     }
 
+    /**
+     * Gives the result of the call its parent node: the node of the call, or a node of its own for what this call alone
+     * adds and removes (see addEscapedCallNode())
+     *
+     * @return array{int, int} the taints the paths into $function_call_node add and remove for this call: none when it
+     *   isn't specialized, since every call takes those paths
+     */
+    private static function addCallResultNode(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
+        ?TaintFlowGraph $taint_flow_graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        string $cased_function_id,
+        FunctionLikeStorage $function_storage,
+        TemplateResult $template_result,
+        Context $context,
+        CodeLocation $node_location,
+        ?CodeLocation $specialization_location,
+        DataFlowNode $function_call_node,
+        Union &$stmt_type,
+    ): array {
+        $codebase = $statements_analyzer->codebase;
+
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+
+        [$call_added_taints, $call_removed_taints] = $taint_flow_graph
+            ? $codebase->config->eventDispatcher->dispatchAddRemoveCallTaints(
+                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $node_location),
+            )
+            : [0, 0];
+
+        $conditionally_removed_taints = self::getConditionallyRemovedTaints(
+            $codebase,
+            $function_storage,
+            $template_result,
+            $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+        );
+
+        $added_taints |= $call_added_taints;
+        $removed_taints |= $call_removed_taints;
+
+        $result_node = $conditionally_removed_taints
+            || $call_added_taints !== 0
+            || $call_removed_taints !== 0
+            || ($specialization_location === null && ($added_taints !== 0 || $removed_taints !== 0))
+            ? self::addEscapedCallNode(
+                $graph,
+                $taint_flow_graph,
+                $function_id,
+                $node_location,
+                $function_call_node,
+                $added_taints,
+                $removed_taints | $conditionally_removed_taints,
+                $call_added_taints,
+            )
+            : $function_call_node;
+
+        $stmt_type = $stmt_type->addParentNodes([$result_node->id => $result_node]);
+
+        return $specialization_location === null
+            ? [0, 0]
+            : [$added_taints, $removed_taints | $conditionally_removed_taints];
+    }
+
     private static function taintReturnType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -2711,15 +2791,8 @@ final class FunctionCallReturnTypeFetcher
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         $codebase = $statements_analyzer->codebase;
-        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $node_location = new CodeLocation($statements_analyzer, $stmt);
-
-        [$call_added_taints, $call_removed_taints] = $taint_flow_graph
-            ? $codebase->config->eventDispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $node_location),
-            )
-            : [0, 0];
 
         $specialization_location = TaintFlowGraph::isCallSpecialized(
             $taint_flow_graph,
@@ -2735,30 +2808,21 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($function_call_node);
 
-        $conditionally_removed_taints = self::getConditionallyRemovedTaints(
-            $codebase,
+        [$added_taints, $removed_taints] = self::addCallResultNode(
+            $statements_analyzer,
+            $graph,
+            $taint_flow_graph,
+            $stmt,
+            $function_id,
+            $cased_function_id,
             $function_storage,
             $template_result,
-            $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+            $context,
+            $node_location,
+            $specialization_location,
+            $function_call_node,
+            $stmt_type,
         );
-
-        $added_taints |= $call_added_taints;
-        $removed_taints |= $call_removed_taints;
-
-        $result_node = $conditionally_removed_taints || $call_added_taints !== 0 || $call_removed_taints !== 0
-            ? self::addEscapedCallNode(
-                $graph,
-                $taint_flow_graph,
-                $function_id,
-                $node_location,
-                $function_call_node,
-                $added_taints,
-                $removed_taints | $conditionally_removed_taints,
-                $call_added_taints,
-            )
-            : $function_call_node;
-
-        $stmt_type = $stmt_type->addParentNodes([$result_node->id => $result_node]);
 
         if (!$taint_flow_graph) {
             return $function_call_node;
@@ -2895,7 +2959,7 @@ final class FunctionCallReturnTypeFetcher
                 $args,
                 $specialization_location,
                 $function_call_node,
-                $removed_taints | $conditionally_removed_taints,
+                $removed_taints,
                 $added_taints,
             )) {
                 [$removed_from_base64, $added_to_base64] = Base64Characters::getRemovedAndAddedTaints(
@@ -2912,7 +2976,7 @@ final class FunctionCallReturnTypeFetcher
                     $specialization_location,
                     $function_call_node,
                     $codebase->getInputTaints(),
-                    $removed_taints | $conditionally_removed_taints,
+                    $removed_taints,
                     $added_taints | $added_to_base64,
                     $arg_removed_taints,
                     $position_removed_taints | $removed_from_base64,
@@ -2935,7 +2999,7 @@ final class FunctionCallReturnTypeFetcher
                 null,
                 $specialization_location,
                 $function_call_node,
-                $function_storage->removed_taints | $removed_taints | $conditionally_removed_taints,
+                $function_storage->removed_taints | $removed_taints,
                 $added_taints,
             );
         }

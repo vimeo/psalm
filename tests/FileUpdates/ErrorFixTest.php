@@ -310,6 +310,41 @@ final class ErrorFixTest extends TestCase
         );
     }
 
+    public function testClassHeaderChangeReachedThroughConstantType(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->file_provider->registerFile($src . 'I.php', '<?php interface I {}');
+        $this->file_provider->registerFile($src . 'E.php', '<?php class E implements I {}');
+        $this->file_provider->registerFile(
+            $src . 'D.php',
+            '<?php class D { /** @var array{item?: E} */ public const TARGET = []; }',
+        );
+        $this->file_provider->registerFile(
+            $src . 'B.php',
+            '<?php class B { /** @return array{item?: I} */ public function bar(D $d): array { return $d::TARGET; } }',
+        );
+
+        foreach (['I.php', 'E.php', 'B.php'] as $file) {
+            $codebase->addFilesToAnalyze([$src . $file => $src . $file]);
+        }
+
+        $codebase->scanner->addFileToShallowScan($src . 'D.php');
+
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'E.php', '<?php class E {}');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'E.php', $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear();
+        $this->assertCount(2, $issues[$src . 'B.php'] ?? []);
+    }
+
     public function testAMethodOfAFileCreatedAgainKeepsItsReferences(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -2497,6 +2532,217 @@ final class ErrorFixTest extends TestCase
                             final class A extends C {
                                 public function bar(): void {
                                     parent::foo();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1],
+            ],
+            'classHeaderChangeReachedThroughMethodReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            class D {
+                                public static function make(): E {
+                                    return new E();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+            ],
+            'classHeaderChangeReachedThroughPropertyType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            class D {
+                                public function __construct(public E $e) {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(D $d): I {
+                                    return $d->e;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(D $d): I {
+                                    return $d->e;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classHeaderChangeReachedThroughFunctionReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            function make(): E {
+                                return new E();
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            require_once __DIR__ . "/D.php";
+
+                            class B {
+                                public function bar(): I {
+                                    return make();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            require_once __DIR__ . "/D.php";
+
+                            class B {
+                                public function bar(): I {
+                                    return make();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+            ],
+            'classHeaderChangeReachedThroughPseudoPropertyWriteType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            /**
+                             * @property-read int $prop
+                             * @property-write callable(E): void $prop
+                             */
+                            class D {
+                                public function __set(string $name, mixed $value): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(D $d): void {
+                                    $d->prop = static function (I $i): void {};
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(D $d): void {
+                                    $d->prop = static function (I $i): void {};
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 1],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classHeaderChangeReachedThroughPseudoStaticMethodReturnType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            /**
+                             * @method static E make()
+                             */
+                            class D {
+                                /** @param list<mixed> $args */
+                                public static function __callStatic(string $name, array $args): mixed {
+                                    return new E();
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                public function bar(): I {
+                                    return D::make();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [0, 2],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classHeaderChangeReachedThroughParameterType' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'I.php' => '<?php
+                            interface I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E implements I {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            class D {
+                                /** @param callable(E): void $cb */
+                                public static function accept(callable $cb): void {}
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                /** @param callable(I): void $cb */
+                                public function bar(callable $cb): void {
+                                    D::accept($cb);
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'E.php' => '<?php
+                            class E {}',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            class B {
+                                /** @param callable(I): void $cb */
+                                public function bar(callable $cb): void {
+                                    D::accept($cb);
                                 }
                             }',
                     ],

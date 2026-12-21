@@ -573,6 +573,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      */
     public static function widenLiterals(Union $type): Union
     {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
         $widened = [];
         $changed = false;
 
@@ -774,7 +778,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     /**
      * `use ($a)` binds `$a` in the closure, to null when it is undefined
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getBoundUseType(Union $type): Union
     {

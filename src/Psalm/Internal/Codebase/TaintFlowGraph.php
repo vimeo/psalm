@@ -663,7 +663,8 @@ final class TaintFlowGraph extends DataFlowGraph
     {
         $added = false;
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        // what a recursive alias names holds no data flow
+        foreach ($type->getRecursiveParts() ?? $type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $key => $property_type) {
                     $added = $this->addPathsFromParentNodes(
@@ -844,6 +845,28 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Whether adding a path `=` without taints from each of $from_nodes to $to, a node without location, would
+     * change nothing: another path may have replaced one added before
+     *
+     * @param array<string, DataFlowNode> $from_nodes
+     * @psalm-external-mutation-free
+     */
+    public function hasPlainPaths(array $from_nodes, DataFlowNode $to): bool
+    {
+        $path = $this->getPath('=', 0);
+
+        foreach ($from_nodes as $from_node) {
+            if ($from_node->id !== $to->id
+                && ($this->forward_edges[$from_node->id][$to->id] ?? null) !== $path
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

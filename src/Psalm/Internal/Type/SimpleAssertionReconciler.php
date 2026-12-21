@@ -2388,10 +2388,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         // arrays that can both be empty are identical as the empty array, whatever their values are
         $any_scalar_type_match_found = false;
-        $filtered_existing_type = $existing_var_type;
         $identical_type = AssertionReconciler::filterTypeWithAnother(
             $codebase,
-            $filtered_existing_type,
+            $existing_var_type,
             $new_var_type,
             $any_scalar_type_match_found,
             true,
@@ -3974,6 +3973,7 @@ final class SimpleAssertionReconciler extends Reconciler
     private static function areArrayValuesJuggled(
         TArray|TKeyedArray $existing_array,
         TArray|TKeyedArray $new_array,
+        array $seen = [],
     ): bool {
         $new_values = $new_array instanceof TArray
             ? $new_array->type_params[1]
@@ -3981,6 +3981,16 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_values = $existing_array instanceof TArray
             ? $existing_array->type_params[1]
             : $existing_array->getGenericValueType();
+
+        if ($existing_values->getRecursiveParts() !== null || $new_values->getRecursiveParts() !== null) {
+            $pair = $existing_values->getId() . ' ' . $new_values->getId();
+
+            if (isset($seen[$pair])) {
+                return false;
+            }
+
+            $seen[$pair] = true;
+        }
 
         foreach ($existing_values->getAtomicTypes() as $existing_value) {
             if ($existing_value instanceof TMixed || $existing_value instanceof TScalar) {
@@ -3991,7 +4001,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 if (($existing_value instanceof TArray || $existing_value instanceof TKeyedArray)
                     && ($new_value instanceof TArray || $new_value instanceof TKeyedArray)
                 ) {
-                    if (self::areArrayValuesJuggled($existing_value, $new_value)) {
+                    if (self::areArrayValuesJuggled($existing_value, $new_value, $seen)) {
                         return true;
                     }
 

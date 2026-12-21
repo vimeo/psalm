@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -911,9 +912,16 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TIterable) {
             if ($input_type_part instanceof TArray
                 || $input_type_part instanceof TKeyedArray
+                || $input_type_part instanceof TClassStringMap
             ) {
                 if ($input_type_part instanceof TKeyedArray) {
                     $input_type_part = $input_type_part->getGenericArrayType();
+                } elseif ($input_type_part instanceof TClassStringMap) {
+                    // the classes of the bound and their objects
+                    $input_type_part = new TArray([
+                        ClassStringMapBoundReplacer::getKeyType($input_type_part),
+                        ClassStringMapBoundReplacer::getValueType($input_type_part),
+                    ]);
                 }
 
                 $all_types_contain = true;

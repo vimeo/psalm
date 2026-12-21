@@ -9,12 +9,18 @@ use Generator;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Attribute;
 use PhpParser\Node\AttributeGroup;
+use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -29,6 +35,7 @@ use Psalm\Type\Union;
 
 use function array_key_first;
 use function count;
+use function implode;
 use function strtolower;
 
 /**
@@ -392,13 +399,100 @@ final class AttributesAnalyzer
     }
 
     /**
-     * Analyze Reflection getAttributes method calls.
+     * Analyzes a `getAttributes()` call once, for all the methods it can run (`$r->$name()` can run several): the
+     * attribute only has to fit the targets of one of them. A method that is not a known reflector's may accept any
+     * attribute.
+     */
+    public static function analyzeGetAttributesCall(
+        StatementsAnalyzer $statements_analyzer,
+        AtomicMethodCallAnalysisResult $result,
+        MethodCall $stmt,
+    ): void {
+        if (!$result->existent_method_ids
+            || $result->has_mixed_method_call
+            || ($stmt->name instanceof Identifier && $stmt->name->toLowerString() !== 'getattributes')
+            || $stmt->isPartialFunctionApplication()
+        ) {
+            return;
+        }
 
+        $codebase = $statements_analyzer->getCodebase();
+        $target = 0;
+
+        foreach ($result->existent_method_ids as $existent_method_id => $_) {
+            $method_id = MethodIdentifier::wrap($existent_method_id);
+
+            // the other methods get no attribute name
+            if ($method_id->method_name !== 'getattributes') {
+                continue;
+            }
+
+            $method_target = self::getTargetOfGetAttributesMethod($codebase, $method_id);
+
+            if ($method_target === null) {
+                return;
+            }
+
+            $target |= $method_target;
+        }
+
+        if ($target !== 0) {
+            self::analyzeGetAttributes($statements_analyzer, $target, $stmt->getArgs());
+        }
+    }
+
+    /**
+     * Analyzes a `getAttributes()` call made statically, such as `parent::getAttributes()` in a reflector's subclass
+     */
+    public static function analyzeStaticGetAttributesCall(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        StaticCall $stmt,
+    ): void {
+        if ($method_id->method_name !== 'getattributes' || $stmt->isPartialFunctionApplication()) {
+            return;
+        }
+
+        $target = self::getTargetOfGetAttributesMethod($statements_analyzer->getCodebase(), $method_id);
+
+        if ($target !== null) {
+            self::analyzeGetAttributes($statements_analyzer, $target, $stmt->getArgs());
+        }
+    }
+
+    /**
+     * The targets of the attributes `getAttributes()` of $method_id returns, null if it is not a known reflector's
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getTargetOfGetAttributesMethod(Codebase $codebase, MethodIdentifier $method_id): ?int
+    {
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $method_target = self::getTargetOfGetAttributes((string) $declaring_method_id);
+
+        // ReflectionFunction and ReflectionMethod inherit the method from ReflectionFunctionAbstract
+        if ($method_target === null && $declaring_method_id->fq_class_name === 'ReflectionFunctionAbstract') {
+            foreach (['ReflectionFunction', 'ReflectionMethod'] as $reflector) {
+                if ($method_id->fq_class_name === $reflector
+                    || $codebase->classExtends($method_id->fq_class_name, $reflector)
+                ) {
+                    return self::getTargetOfGetAttributes($reflector . '::getattributes');
+                }
+            }
+        }
+
+        return $method_target;
+    }
+
+    /**
+     * Analyze Reflection getAttributes method calls.
+     *
+     * @param int $target the targets the attribute may have
      * @param list<Arg> $args
      */
     public static function analyzeGetAttributes(
         StatementsAnalyzer $statements_analyzer,
-        string $method_id,
+        int $target,
         array $args,
     ): void {
         if (count($args) !== 1) {
@@ -406,29 +500,6 @@ final class AttributesAnalyzer
             // is ReflectionAttribute::IS_INSTANCEOF, which causes getAttributes to return children.
             // When returning children we don't want to limit this since a child could add a target.
             return;
-        }
-
-        switch ($method_id) {
-            case "ReflectionClass::getattributes":
-                $target = GlobalAttribute::TARGET_CLASS;
-                break;
-            case "ReflectionFunction::getattributes":
-                $target = GlobalAttribute::TARGET_FUNCTION;
-                break;
-            case "ReflectionMethod::getattributes":
-                $target = GlobalAttribute::TARGET_METHOD;
-                break;
-            case "ReflectionProperty::getattributes":
-                $target = GlobalAttribute::TARGET_PROPERTY;
-                break;
-            case "ReflectionClassConstant::getattributes":
-                $target = GlobalAttribute::TARGET_CLASS_CONSTANT;
-                break;
-            case "ReflectionParameter::getattributes":
-                $target = GlobalAttribute::TARGET_PARAMETER;
-                break;
-            default:
-                return;
         }
 
         $arg = $args[0];
@@ -464,14 +535,39 @@ final class AttributesAnalyzer
         );
 
         if (($class_attribute_target & $target) === 0) {
+            $descriptions = [];
+
+            foreach (self::TARGET_DESCRIPTIONS as $bit => $description) {
+                if (($target & $bit) === $bit && ($bit & ($bit - 1)) === 0) {
+                    $descriptions[] = $description;
+                }
+            }
+
             IssueBuffer::maybeAdd(
                 new InvalidAttribute(
-                    "Attribute {$class_string->value} cannot be used on a "
-                        . self::TARGET_DESCRIPTIONS[$target],
+                    "Attribute {$class_string->value} cannot be used on a " . implode(' or ', $descriptions),
                     $arg_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * What `ReflectionFunction::getAttributes()` returns for a closure of a method is the attributes of the method
+     *
+     * @psalm-pure
+     */
+    private static function getTargetOfGetAttributes(string $method_id): ?int
+    {
+        return match ($method_id) {
+            'ReflectionClass::getattributes' => GlobalAttribute::TARGET_CLASS,
+            'ReflectionFunction::getattributes' => GlobalAttribute::TARGET_FUNCTION | GlobalAttribute::TARGET_METHOD,
+            'ReflectionMethod::getattributes' => GlobalAttribute::TARGET_METHOD,
+            'ReflectionProperty::getattributes' => GlobalAttribute::TARGET_PROPERTY,
+            'ReflectionClassConstant::getattributes' => GlobalAttribute::TARGET_CLASS_CONSTANT,
+            'ReflectionParameter::getattributes' => GlobalAttribute::TARGET_PARAMETER,
+            default => null,
+        };
     }
 }
