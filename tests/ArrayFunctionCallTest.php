@@ -5208,6 +5208,19 @@ final class ArrayFunctionCallTest extends TestCase
                         return current($arr);
                     }',
             ],
+            'currentOfAUnionWithATemplateKeepsEveryValueType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @param list<int>|T $a
+                     */
+                    function foo(array $a): void {
+                        $b = current($a);
+                        $c = next($a);
+                        /** @psalm-check-type-exact $b = false|int|string */
+                        /** @psalm-check-type-exact $c = false|int|string */
+                    }',
+            ],
             'reset' => [
                 'code' => '<?php
                     $a = ["one" => 1, "two" => 3];

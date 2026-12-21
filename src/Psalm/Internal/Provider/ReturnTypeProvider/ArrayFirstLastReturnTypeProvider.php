@@ -13,6 +13,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -92,13 +93,15 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
      * The type of the first or last value of an array of the given type, also used for array_shift()/array_pop().
      * Returns null when it can't be inferred.
      *
-     * Without $ordered, any value of a list may come first or last.
+     * Without $ordered, any value of a list may come first or last. With $false_when_empty, an empty array gives false
+     * instead of null.
      */
     public static function getElementType(
         Codebase $codebase,
         Union $array_type,
         bool $is_first,
         bool $ordered = true,
+        bool $false_when_empty = false,
     ): ?Union {
         $atomic_types = $array_type->getAtomicTypes();
         $value_type = null;
@@ -141,18 +144,34 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         }
 
         if ($value_type->isNever()) {
-            $value_type = Type::getNull();
-        } elseif ($possibly_empty) {
-            $value_type = $value_type->getBuilder()->addType(new TNull());
+            return $false_when_empty ? Type::getFalse() : Type::getNull();
+        }
+
+        return $possibly_empty ? self::addEmptyValue($codebase, $value_type, $false_when_empty) : $value_type;
+    }
+
+    /**
+     * Adds the null, or the false, that a function returns for an empty array
+     */
+    public static function addEmptyValue(Codebase $codebase, Union $value_type, bool $false): Union
+    {
+        $value_type = $value_type->getBuilder();
+
+        if ($false) {
+            $value_type->addType(new TFalse());
+
+            if ($codebase->config->ignore_internal_falsable_issues) {
+                $value_type->ignore_falsable_issues = true;
+            }
+        } else {
+            $value_type->addType(new TNull());
 
             if ($codebase->config->ignore_internal_nullable_issues) {
                 $value_type->ignore_nullable_issues = true;
             }
-
-            $value_type = $value_type->freeze();
         }
 
-        return $value_type;
+        return $value_type->freeze();
     }
 
     /**
