@@ -821,6 +821,48 @@ final class RedundantConditionTest extends TestCase
                         echo $status;
                     }',
             ],
+            'offsetNotIdenticalToAPropertyOfOneLiteralExcludesIt' => [
+                'code' => '<?php
+                    final class Order {
+                        /** @var "draft" */
+                        public string $status = "draft";
+                    }
+
+                    function order(): Order {
+                        return new Order();
+                    }
+
+                    /** @param array{status: "draft"|"paid"} $row */
+                    function f(array $row): void {
+                        if ($row["status"] === order()->status) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $row = array{status: "paid"} */
+                        echo $row["status"];
+                    }',
+            ],
+            'propertyOfOneLiteralNotIdenticalToAnOffsetExcludesIt' => [
+                'code' => '<?php
+                    final class Order {
+                        /** @var "draft" */
+                        public string $status = "draft";
+                    }
+
+                    function order(): Order {
+                        return new Order();
+                    }
+
+                    /** @param array{status: "draft"|"paid"} $row */
+                    function f(array $row): void {
+                        if (order()->status === $row["status"]) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $row = array{status: "paid"} */
+                        echo $row["status"];
+                    }',
+            ],
             'notIdenticalToAVariableOfSeveralLiteralsExcludesTheSharedOneOnceTheVariableIsKnown' => [
                 'code' => '<?php
                     /**

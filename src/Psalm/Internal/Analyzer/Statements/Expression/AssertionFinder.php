@@ -4867,7 +4867,7 @@ final class AssertionFinder
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function hasSingleValue(Union $type): bool
     {
