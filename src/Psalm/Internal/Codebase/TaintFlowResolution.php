@@ -676,6 +676,14 @@ final class TaintFlowResolution
      */
     private array $flows = [];
 
+    /**
+     * The sinks of entries to apply to the calls entering them (see replaySink()), in order: list of [entry, sink id,
+     * state, caller link, kept taints to replay for the calls standing for others, for every call, added taints]
+     *
+     * @var list<array{int, string, int, int, int, int, int}>
+     */
+    private array $sink_replays = [];
+
     /** @var list<int> */
     private array $queue = [];
 
@@ -4937,6 +4945,35 @@ final class TaintFlowResolution
             $this->entry_unshared_sinks[$entry][$sink_key] = true;
         }
 
+        // Breadth first: an entry records the sink with the calls of the first flow reaching it (see getLink()), and depth
+        // first, those would be a path through most of the entries of functions calling each other.
+        $this->sink_replays[] = [$entry, $sink_id, $state, $link, $shared_kept, $unshared_kept, $new_added];
+
+        if (count($this->sink_replays) > 1) {
+            return;
+        }
+
+        for ($i = 0; isset($this->sink_replays[$i]); $i++) {
+            $this->replaySink(...$this->sink_replays[$i]);
+        }
+
+        $this->sink_replays = [];
+    }
+
+    /**
+     * Applies a sink the walk of entry $entry reached (see addEntrySink()) to each call entering it
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function replaySink(
+        int $entry,
+        string $sink_id,
+        int $state,
+        int $link,
+        int $shared_kept,
+        int $unshared_kept,
+        int $new_added,
+    ): void {
         // in the order of the calls, as the first to report a finding decides its trace
         foreach ($this->getCallerStates($entry) as $caller) {
             $taints = $shared_kept === 0
