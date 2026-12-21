@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Report;
 
+use Override;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
@@ -11,6 +12,8 @@ use Psalm\Internal\FileLink;
 use Psalm\Report;
 
 use function basename;
+use function implode;
+use function iterator_to_array;
 use function strlen;
 use function substr;
 
@@ -24,6 +27,25 @@ use function substr;
  */
 trait ConsoleIssueFormatter
 {
+    #[Override]
+    public function create(): string
+    {
+        return implode('', iterator_to_array($this->createParts(), false));
+    }
+
+    /**
+     * One issue at a time: the report of a large project takes tens of MB as one string
+     *
+     * @return iterable<string>
+     */
+    #[Override]
+    public function createParts(): iterable
+    {
+        foreach ($this->issues_data as $issue_data) {
+            yield $this->formatIssue($issue_data) . "\n" . "\n";
+        }
+    }
+
     /**
      * @param string $level_label printed between the severity label and the colon
      * @psalm-external-mutation-free
