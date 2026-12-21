@@ -814,6 +814,36 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * A path `=` without taints doesn't have to be added again, unless another path has replaced it since
+     */
+    public function testPlainPathsAreMissingOnceAnotherPathReplacesOne(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+
+        $graph = new TaintFlowGraph();
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $global = DataFlowNode::getForGlobalVariable('a');
+        // the value read from a global holds its node, which has no path to itself
+        $nodes = [$a->id => $a, $b->id => $b, $global->id => $global];
+
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($a, $global, '=');
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($b, $global, '=');
+        $this->assertTrue($graph->hasPlainPaths($nodes, $global));
+
+        $graph->addPath($b, $global, '=', 0, TaintKind::INPUT_NOSQL);
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($b, $global, '=');
+        $this->assertTrue($graph->hasPlainPaths($nodes, $global));
+
+        $graph->addPath($b, $global, 'param-out');
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+    }
+
+    /**
      * A source or sink with the row of the node of its id is written once, so after a round trip it must still have
      * that row, and one with another row (here, with taints) must keep its own.
      */
