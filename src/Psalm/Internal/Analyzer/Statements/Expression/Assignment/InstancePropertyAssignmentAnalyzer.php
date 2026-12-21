@@ -95,7 +95,9 @@ use function count;
 use function explode;
 use function implode;
 use function str_ends_with;
+use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -918,6 +920,7 @@ final class InstancePropertyAssignmentAnalyzer
                                 . ' cannot have a default',
                             new CodeLocation($statements_analyzer, $prop->default),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
 
@@ -1127,10 +1130,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $graph->addNode($localized_property_node);
 
-        $property_node = DataFlowNode::getForPropertyFetch(
-            $property_id,
-            null,
-        );
+        $property_node = DataFlowNode::getForPropertyFetch($property_id);
 
         $graph->addNode($property_node);
 
@@ -1185,29 +1185,34 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($statements_analyzer->taint_flow_graph
             && $stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            && ($declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
-                $property_id,
-                false,
-                $statements_analyzer,
-            )) !== null
-            && $declaring_property_class !== $class_storage->name
+            && ($shared_property_node = self::getInheritedStaticPropertyNode($codebase, $property_id)) !== null
         ) {
-            $declaring_property_node = DataFlowNode::getForPropertyFetch(
-                $declaring_property_class . '::$' . $stmt->name,
-                null,
-            );
-
-            $graph->addNode($declaring_property_node);
+            $graph->addNode($shared_property_node);
+            $statements_analyzer->taint_flow_graph->addSharedState($shared_property_node);
 
             $graph->addPath(
                 $property_node,
-                $declaring_property_node,
+                $shared_property_node,
                 'property-assignment',
                 $added_taints,
                 $removed_taints,
             );
         }
+    }
+
+    /**
+     * The node of the static property of a parent class that $property_id names: a class that doesn't declare the
+     * property again shares it with the class it inherits it from
+     */
+    public static function getInheritedStaticPropertyNode(Codebase $codebase, string $property_id): ?DataFlowNode
+    {
+        $separator = (int) strpos($property_id, '::$');
+        $fq_class_name = substr($property_id, 0, $separator);
+        $appearing_class = $codebase->properties->getAppearingClassForProperty($property_id);
+
+        return $appearing_class === null || strtolower($appearing_class) === strtolower($fq_class_name)
+            ? null
+            : DataFlowNode::getForPropertyFetch($appearing_class . substr($property_id, $separator));
     }
 
     /**
@@ -1307,21 +1312,23 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
         bool $through_redeclarations = true,
     ): array {
+        if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
+            return [];
+        }
+
         $ancestors = [];
+        $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        while ($codebase->classlike_storage_provider->has($fq_class_name)) {
-            $storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
-            if ($storage->parent_class === null
-                || (!$through_redeclarations
+        foreach ($storage->parent_classes as $parent_class) {
+            if ((!$through_redeclarations
                     && strtolower($storage->declaring_property_ids[$prop_name] ?? '') === strtolower($storage->name))
-                || !$codebase->classlike_storage_provider->has($storage->parent_class)
+                || !$codebase->classlike_storage_provider->has($parent_class)
                 || self::isPrivateProperty($codebase, $storage->declaring_property_ids[$prop_name] ?? null, $prop_name)
             ) {
                 break;
             }
 
-            $parent_storage = $codebase->classlike_storage_provider->get($storage->parent_class);
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
             $parent_declaring_class = $parent_storage->declaring_property_ids[$prop_name] ?? null;
 
             if ($parent_declaring_class === null
@@ -1331,7 +1338,7 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             $ancestors[] = $parent_storage->name;
-            $fq_class_name = $parent_storage->name;
+            $storage = $parent_storage;
         }
 
         return $ancestors;

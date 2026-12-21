@@ -3920,6 +3920,33 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyPassedByNameToAByReferenceVariadicIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function reset_all(int &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 0;
+                        }
+                    }
+
+                    final class Counter {
+                        public int $n = 0;
+
+                        private function reset(): void {
+                            reset_all(n: $this->n);
+                        }
+
+                        public function run(): void {
+                            $this->n = 5;
+                            $this->reset();
+                            if ($this->n === 5) {
+                                echo "unchanged";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyPassedByReferenceToAMethodOfAnInheritedNullablePropertyIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     interface Clearer {

@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -57,6 +58,16 @@ use function substr_compare;
 final class DataFlowNode implements Stringable
 {
     /**
+     * The id of the node of getForVariableUse()
+     */
+    public const VARIABLE_USE = 'variable-use';
+
+    /**
+     * The id of the node of getForClosureUse()
+     */
+    public const CLOSURE_USE = 'closure-use';
+
+    /**
      * The prefix of the ids of the nodes of getForNarrowingToScalar()
      */
     private const NARROWED_TO_SCALAR = 'narrowed to a scalar: ';
@@ -82,6 +93,11 @@ final class DataFlowNode implements Stringable
     private const OBJECT_ARGUMENTS = ' given objects';
 
     /**
+     * The suffix of the ids of the nodes of getForVariadicArguments()
+     */
+    private const VARIADIC_ARGUMENTS = ' variadic';
+
+    /**
      * The prefix of the ids of the nodes of getForStackTrace()
      */
     private const STACK_TRACE = 'stack trace of ';
@@ -99,11 +115,6 @@ final class DataFlowNode implements Stringable
         public readonly ?self $taintSource = null,
         /** @var list<string> */
         public readonly array $path_types = [],
-        /**
-         * Taint resolution only: the specialized call entry (see TaintFlowGraph) whose
-         * body the flow is currently in, or null outside of any specialized call.
-         */
-        public readonly ?int $context = null,
     ) {
     }
 
@@ -142,7 +153,7 @@ final class DataFlowNode implements Stringable
             $unspecialized_id = null;
         } else {
             $unspecialized_id = $id;
-            $id .= ' specialized in ' . $specialization_key;
+            $id .= TaintFlowGraph::SPECIALIZATION_SEPARATOR . $specialization_key;
         }
         return new self(
             $id,
@@ -168,15 +179,9 @@ final class DataFlowNode implements Stringable
     /**
      * @psalm-pure
      */
-    public static function getForPropertyFetch(
-        string $property_id,
-        ?CodeLocation $specialization_location = null,
-    ): self {
-        $specialization_key = $specialization_location
-            ? self::getSpecializationKey($specialization_location)
-            : null;
-
-        return self::make($property_id, $property_id, null, $specialization_key);
+    public static function getForPropertyFetch(string $property_id): self
+    {
+        return self::make($property_id, $property_id, null);
     }
 
     /**
@@ -214,14 +219,14 @@ final class DataFlowNode implements Stringable
         string $cased_method_id,
         int $argument_offset,
         bool $specialized_calls = false,
-        ?string $variadic_argument_name = null,
+        ?string $argument_name = null,
         bool $any_following = false,
     ): self {
         $label = ($specialized_calls ? 'specialized ' : '') . 'dispatch of ' . $cased_method_id
             . '#' . ($argument_offset + 1);
         // the names of arguments are case-sensitive
-        $arguments = $variadic_argument_name !== null
-            ? ' (' . $variadic_argument_name . ':)'
+        $arguments = $argument_name !== null
+            ? ' (' . $argument_name . ':)'
             : ($any_following ? ' (...)' : '');
 
         return self::make(strtolower($label) . $arguments, $label . $arguments, null);
@@ -235,7 +240,7 @@ final class DataFlowNode implements Stringable
      */
     public static function isPropertyOrGlobal(string $id): bool
     {
-        if (str_contains($id, ' from ') || str_contains($id, ' specialized in ')) {
+        if (str_contains($id, ' from ') || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
             return false;
         }
 
@@ -415,14 +420,16 @@ final class DataFlowNode implements Stringable
 
     /**
      * The id of the function-like the node of id $id (see getForMethodArgument()) is an argument of, with the suffix
-     * of a body analyzed for an inheriting class, null if it is another node
+     * of a body analyzed for an inheriting class (see getMethodOfBody()), null if it is another node
      *
      * @psalm-pure
      */
     public static function getFunctionLikeOfArgument(string $id): ?string
     {
-        if (str_ends_with($id, self::OBJECT_ARGUMENTS)) {
-            $id = substr($id, 0, -strlen(self::OBJECT_ARGUMENTS));
+        foreach ([self::OBJECT_ARGUMENTS, self::VARIADIC_ARGUMENTS] as $suffix) {
+            if (str_ends_with($id, $suffix)) {
+                $id = substr($id, 0, -strlen($suffix));
+            }
         }
 
         $pos = strrpos($id, '#');
@@ -431,6 +438,19 @@ final class DataFlowNode implements Stringable
         return $pos === false || $offset_length === 0
             ? null
             : substr($id, 0, $pos) . substr($id, $pos + 1 + $offset_length);
+    }
+
+    /**
+     * The id of the function-like $function_id, without the suffix of a body analyzed for an inheriting class (see
+     * $method_suffixes): `a::m for B` => `a::m`
+     *
+     * @psalm-pure
+     */
+    public static function getMethodOfBody(string $function_id): string
+    {
+        return preg_match('/^([^ ]+::[^ ]+) for [^ ]+$/D', $function_id, $matches) === 1
+            ? $matches[1]
+            : $function_id;
     }
 
     /**
@@ -454,7 +474,7 @@ final class DataFlowNode implements Stringable
         $method_id = strtolower($cased_method_id);
 
         return self::make(
-            $method_id . '#' . ($argument_offset + 1) . ' out' . (self::$method_suffixes[$method_id] ?? ''),
+            $method_id . '#' . ($argument_offset + 1) . (self::$method_suffixes[$method_id] ?? '') . ' out',
             $cased_method_id . '#' . ($argument_offset + 1) . ' out',
             $param?->location,
             $specialization_key,
@@ -524,13 +544,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForArgumentValues(self $param_node, int $taints): self
     {
-        return self::make(
-            ($param_node->unspecialized_id ?? $param_node->id) . '[*]',
-            $param_node->label . '[*]',
-            $param_node->code_location,
-            $param_node->specialization_key,
-            $taints,
-        );
+        return self::deriveFrom($param_node, '[*]', '[*]', $taints);
     }
 
     /**
@@ -541,13 +555,9 @@ final class DataFlowNode implements Stringable
      */
     public static function getForArgumentKey(self $param_node, string $key, int $taints): self
     {
-        return self::make(
-            ($param_node->unspecialized_id ?? $param_node->id) . "['" . $key . "']",
-            $param_node->label . "['" . $key . "']",
-            $param_node->code_location,
-            $param_node->specialization_key,
-            $taints,
-        );
+        $suffix = "['" . $key . "']";
+
+        return self::deriveFrom($param_node, $suffix, $suffix, $taints);
     }
 
     /**
@@ -560,12 +570,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForVariadicArguments(self $param_node): self
     {
-        return self::make(
-            ($param_node->unspecialized_id ?? $param_node->id) . ' variadic',
-            $param_node->label . '...',
-            $param_node->code_location,
-            $param_node->specialization_key,
-        );
+        return self::deriveFrom($param_node, self::VARIADIC_ARGUMENTS, '...');
     }
 
     /**
@@ -576,11 +581,23 @@ final class DataFlowNode implements Stringable
      */
     public static function getForObjectArguments(self $node): self
     {
+        return self::deriveFrom($node, self::OBJECT_ARGUMENTS, '');
+    }
+
+    /**
+     * A node of its own for part of what $node holds, at its location and specialized like it: the id of $node is
+     * followed by $id_suffix, before its specialization
+     *
+     * @psalm-mutation-free
+     */
+    private static function deriveFrom(self $node, string $id_suffix, string $label_suffix, int $taints = 0): self
+    {
         return self::make(
-            ($node->unspecialized_id ?? $node->id) . self::OBJECT_ARGUMENTS,
-            $node->label,
+            ($node->unspecialized_id ?? $node->id) . $id_suffix,
+            $node->label . $label_suffix,
             $node->code_location,
             $node->specialization_key,
+            $taints,
         );
     }
 
@@ -603,8 +620,8 @@ final class DataFlowNode implements Stringable
         Methods $methods,
         string $cased_method_id,
         int $argument_offset,
-        ?CodeLocation $specialization_location = null,
-        ?FunctionLikeParameter $param = null,
+        ?CodeLocation $specialization_location,
+        ?FunctionLikeParameter $param,
     ): ?self {
         $separator_pos = strpos($cased_method_id, '::');
 
@@ -753,18 +770,26 @@ final class DataFlowNode implements Stringable
      */
     public function getNarrowedNodeId(): ?string
     {
-        if (str_starts_with($this->id, self::NARROWED_TO_OBJECT)) {
-            $base_id = substr($this->id, strlen(self::NARROWED_TO_OBJECT));
+        return self::getNarrowedId($this->id);
+    }
 
-            return self::make($base_id, $this->label, $this->code_location)->getNarrowedNodeId() ?? $base_id;
+    /**
+     * @psalm-pure
+     */
+    private static function getNarrowedId(string $id): ?string
+    {
+        if (str_starts_with($id, self::NARROWED_TO_OBJECT)) {
+            $base_id = substr($id, strlen(self::NARROWED_TO_OBJECT));
+
+            return self::getNarrowedId($base_id) ?? $base_id;
         }
 
-        if (str_starts_with($this->id, self::NARROWED_TO_SCALAR)) {
-            return substr($this->id, strlen(self::NARROWED_TO_SCALAR));
+        if (str_starts_with($id, self::NARROWED_TO_SCALAR)) {
+            return substr($id, strlen(self::NARROWED_TO_SCALAR));
         }
 
-        if (str_starts_with($this->id, self::NARROWED_AWAY)) {
-            return substr($this->id, (int) strpos($this->id, ': ', strlen(self::NARROWED_AWAY)) + 2);
+        if (str_starts_with($id, self::NARROWED_AWAY)) {
+            return substr($id, (int) strpos($id, ': ', strlen(self::NARROWED_AWAY)) + 2);
         }
 
         return null;
@@ -841,6 +866,10 @@ final class DataFlowNode implements Stringable
 
         $parent_nodes += $other_parent_nodes;
 
+        if (count($parent_nodes) === 1) {
+            return $parent_nodes;
+        }
+
         foreach ($parent_nodes as $parent_node_id => $_) {
             $base_id = $parent_node_id;
 
@@ -848,7 +877,8 @@ final class DataFlowNode implements Stringable
                 $offset = match (true) {
                     str_starts_with($base_id, self::NARROWED_TO_SCALAR) => strlen(self::NARROWED_TO_SCALAR),
                     str_starts_with($base_id, self::NARROWED_TO_OBJECT) => strlen(self::NARROWED_TO_OBJECT),
-                    default => self::getKeyRemovalBaseOffset($base_id, 0),
+                    str_starts_with($base_id, self::KEY_REMOVED) => self::getKeyRemovalBaseOffset($base_id, 0),
+                    default => null,
                 };
 
                 if ($offset === null) {
@@ -908,9 +938,11 @@ final class DataFlowNode implements Stringable
      */
     private static function getAssignmentSuffix(string $var_id): string
     {
-        foreach (['$this in ', '$this out of '] as $prefix) {
-            if (str_starts_with($var_id, $prefix)) {
-                return self::$method_suffixes[strtolower(substr($var_id, strlen($prefix)))] ?? '';
+        if (str_starts_with($var_id, '$this ')) {
+            foreach (['$this in ', '$this out of '] as $prefix) {
+                if (str_starts_with($var_id, $prefix)) {
+                    return self::$method_suffixes[strtolower(substr($var_id, strlen($prefix)))] ?? '';
+                }
             }
         }
 
@@ -1043,7 +1075,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForVariableUse(): self
     {
-        return self::$forVariableUse ??= new self('variable-use', null, null, 'variable use');
+        return self::$forVariableUse ??= new self(self::VARIABLE_USE, null, null, 'variable use');
     }
 
 
@@ -1062,7 +1094,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForClosureUse(): self
     {
-        return self::$forClosureUse ??= new self('closure-use', null, null, 'closure use');
+        return self::$forClosureUse ??= new self(self::CLOSURE_USE, null, null, 'closure use');
     }
 
     /**
@@ -1082,7 +1114,6 @@ final class DataFlowNode implements Stringable
             $taints,
             $this->taintSource,
             $this->path_types,
-            $this->context,
         );
     }
 
@@ -1098,7 +1129,6 @@ final class DataFlowNode implements Stringable
         string $id,
         ?string $unspecialized_id,
         ?string $specialization_key,
-        ?int $context,
     ): self {
         return new self(
             $id,
@@ -1109,7 +1139,6 @@ final class DataFlowNode implements Stringable
             $this->taints,
             $this->taintSource,
             $this->path_types,
-            $context,
         );
     }
 
@@ -1126,7 +1155,6 @@ final class DataFlowNode implements Stringable
         int $taints,
         self $taintSource,
         array $path_types,
-        ?int $context,
     ): self {
         return new self(
             $this->id,
@@ -1137,7 +1165,6 @@ final class DataFlowNode implements Stringable
             $taints,
             $taintSource,
             $path_types,
-            $context,
         );
     }
 

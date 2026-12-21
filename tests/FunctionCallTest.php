@@ -6202,6 +6202,18 @@ final class FunctionCallTest extends TestCase
                     '$spacedPossessive===' => 'list{non-empty-string, string}',
                 ],
             ],
+            'pregMatchCreatesTheOffsetOfItsMatchesNamedFirst' => [
+                'code' => '<?php
+                    /** @param array{x?: string} $a */
+                    function f(array $a, string $s): array {
+                        preg_match(matches: $a["m"], pattern: "/a/", subject: $s);
+
+                        return $a["m"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchOptionalGroupThatCanBeSkipped' => [
                 'code' => '<?php
                     $s = (string) getenv("S");

@@ -35,6 +35,7 @@ use Psalm\Issue\ClassConstantIssue;
 use Psalm\Issue\ClassIssue;
 use Psalm\Issue\FunctionIssue;
 use Psalm\Issue\MethodIssue;
+use Psalm\Issue\NullArrayAccess;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PropertyIssue;
 use Psalm\Issue\TooManyArguments;
@@ -51,11 +52,13 @@ use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+use Psalm\Tests\TemporaryDirectory;
 use Psalm\Tests\TestConfig;
 use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -4472,6 +4475,54 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /** Composer reads COMPOSER_VENDOR_DIR before the vendor-dir of composer.json */
+    public function testEnablesThePluginsOfLibrariesInstalledInComposerVendorDir(): void
+    {
+        $work_dir = TemporaryDirectory::create('PsalmVendorDirPlugins_');
+        mkdir($work_dir . '/deps/composer', 0777, true);
+        mkdir($work_dir . '/proj/build', 0777, true);
+        file_put_contents(
+            $work_dir . '/deps/composer/installed.json',
+            self::providerLibraryPlugins()['installedPackageDeclaringAPlugin'][0]['vendor/composer/installed.json'],
+        );
+        file_put_contents($work_dir . '/proj/composer.json', '{"config": {"vendor-dir": "lib"}}');
+        $saved = getenv('COMPOSER_VENDOR_DIR');
+
+        try {
+            $plugins = [];
+            foreach ([
+                [$work_dir . '/deps', '/proj'],
+                ['../deps', '/proj'],
+                // relative to composer.json, not to the config file
+                ['../deps', '/proj/build'],
+            ] as [$vendor_dir, $config_dir]) {
+                putenv('COMPOSER_VENDOR_DIR=' . $vendor_dir);
+                $config = Config::loadFromXML($work_dir . $config_dir, '<?xml version="1.0"?><psalm></psalm>');
+                $plugins[] = array_map(
+                    static fn(array $plugin): string => $plugin['class'],
+                    $config->getPluginClasses(),
+                );
+            }
+        } finally {
+            putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : 'COMPOSER_VENDOR_DIR=' . $saved);
+            Config::removeCacheDirectory($work_dir);
+        }
+
+        $this->assertSame(array_fill(0, 3, ['Webmozart\Assert\PsalmPlugin']), $plugins);
+    }
+
+    /** On Windows, an absolute path starts with a drive */
+    public function testAutoloaderCanBeAnAbsolutePath(): void
+    {
+        $autoloader = realpath(dirname(__DIR__) . '/fixtures/stubs/custom_functions.phpstub');
+        $this->assertNotFalse($autoloader);
+
+        foreach ([$autoloader, str_replace('\\', '/', $autoloader)] as $path) {
+            $config = Config::loadFromXML(__DIR__, '<?xml version="1.0"?><psalm autoloader="' . $path . '"></psalm>');
+            $this->assertSame($autoloader, $config->autoloader);
+        }
+    }
+
     /**
      * Psalm's process defines Amp\async(), which Psalm's own dependency amphp/amp declares
      *
@@ -5925,6 +5976,98 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 new PossiblyNullReference(
                     'Cannot call method on possibly null value',
                     new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+    }
+
+    public function testIssueKeepsItsDefaultLevelWhenItsParentHasALowerOne(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="7">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Counter {
+                    public int $count;
+
+                    public function __construct() {
+                        echo $this->count; // UninitializedProperty
+                        $this->count = 1;
+                    }
+                }
+
+                function f(): void {
+                    $items = null;
+                    echo $items[0]; // NullArrayAccess
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $levels = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $levels[$issue->type] = $issue->severity;
+        }
+
+        $this->assertSame(IssueData::SEVERITY_ERROR, $levels['UninitializedProperty'] ?? null);
+        $this->assertSame(IssueData::SEVERITY_ERROR, $levels['NullArrayAccess'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{int, string, Config::REPORT_*}>
+     * @psalm-pure
+     */
+    public static function providerHandlersOfTheIssueOrItsParent(): iterable
+    {
+        yield 'suppress' => [7, '<InvalidArrayAccess errorLevel="suppress" />', Config::REPORT_SUPPRESS];
+        yield 'info' => [1, '<InvalidArrayAccess errorLevel="info" />', Config::REPORT_INFO];
+        yield 'error' => [7, '<InvalidArrayAccess errorLevel="error" />', Config::REPORT_ERROR];
+        yield 'suppress in the file' => [
+            7,
+            '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Type.php" /></errorLevel></InvalidArrayAccess>',
+            Config::REPORT_SUPPRESS,
+        ];
+        yield 'error on the issue itself' => [7, '<NullArrayAccess errorLevel="error" />', Config::REPORT_ERROR];
+        yield 'suppress in another file' => [
+            7,
+            '<InvalidArrayAccess><errorLevel type="suppress"><file name="src/Psalm/Config.php" /></errorLevel></InvalidArrayAccess>',
+            Config::REPORT_ERROR,
+        ];
+    }
+
+    /**
+     * @param Config::REPORT_* $expected
+     */
+    #[DataProvider('providerHandlersOfTheIssueOrItsParent')]
+    public function testHandlerOfTheIssueOrItsParentApplies(int $level, string $handler, string $expected): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="' . $level . '"><issueHandlers>' . $handler . '</issueHandlers></psalm>',
+        );
+        $file_path = (string) realpath(dirname(__DIR__, 2) . '/src/Psalm/Type.php');
+
+        $this->assertSame(
+            $expected,
+            $config->getReportingLevelForIssue(
+                new NullArrayAccess(
+                    'Cannot access array value on null variable $items',
+                    new Raw('aaa', $file_path, 'src/Psalm/Type.php', 1, 2),
                 ),
             ),
         );

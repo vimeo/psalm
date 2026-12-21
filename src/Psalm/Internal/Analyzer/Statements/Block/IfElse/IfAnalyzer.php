@@ -364,10 +364,7 @@ final class IfAnalyzer
                     $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
                 }
 
-                $if_context->loop_scope->vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_context->loop_scope->vars_possibly_in_scope,
-                ];
+                $if_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
             } elseif (!$has_leaving_statements) {
                 $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
             }

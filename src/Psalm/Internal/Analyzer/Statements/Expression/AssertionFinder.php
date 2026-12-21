@@ -1018,6 +1018,7 @@ final class AssertionFinder
                         $if_types[$var_name_left] = [self::getIdenticalAssertions(
                             $intersection_type,
                             $var_name_right ?? self::getOperandId($conditional->right, $this_class_name, $source),
+                            $var_name_right === null && !self::hasSingleValue($other_type),
                         )];
                     }
 
@@ -1025,6 +1026,7 @@ final class AssertionFinder
                         $if_types[$var_name_right] = [self::getIdenticalAssertions(
                             $intersection_type,
                             $var_name_left ?? self::getOperandId($conditional->left, $this_class_name, $source),
+                            $var_name_left === null && !self::hasSingleValue($var_type),
                         )];
                     }
 
@@ -3237,10 +3239,10 @@ final class AssertionFinder
     }
 
     /**
-     * The argument that isn't null where the type check is $holds: that of `is_string($a)` where it does, that of
-     * `is_null($a)` where it doesn't
+     * The nullsafe chain that isn't null where the type check of it is $holds: that of `is_string($a?->p)` where it
+     * does, that of `is_null($a?->p)` where it doesn't
      */
-    public static function getArgumentCheckedNotToBeNull(
+    public static function getNullsafeChainCheckedNotToBeNull(
         PhpParser\Node\Expr $conditional,
         bool $holds,
         FileSource $source,
@@ -3253,12 +3255,23 @@ final class AssertionFinder
             return null;
         }
 
+        $argument = $conditional->getArgs()[0]->value;
+        $chain = $argument;
+
+        while ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $chain = $chain->expr;
+        }
+
+        if (self::getReceiversOfNullsafeLinks($chain) === []) {
+            return null;
+        }
+
         $function_id = self::getCalledFunctionId($conditional, $source);
 
         return $function_id !== null
             && self::getIsAssertion($function_id) !== null
             && $holds === ($function_id !== 'is_null')
-                ? $conditional->getArgs()[0]->value
+                ? $argument
                 : null;
     }
 
@@ -4777,7 +4790,7 @@ final class AssertionFinder
         StatementsAnalyzer $source,
     ): string {
         return ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $source)
-            ?? '*' . (int) $expr->getAttribute('startFilePos') . ':' . (int) $expr->getAttribute('endFilePos');
+            ?? ExpressionIdentifier::getPositionId($expr);
     }
 
     /**
@@ -4854,15 +4867,26 @@ final class AssertionFinder
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function hasSingleValue(Union $type): bool
+    {
+        return $type->isSingleAtomic() && AtomicKind::isSingleValue($type->getSingleAtomic());
+    }
+
+    /**
+     * @param Union $type the intersection of the types of both operands
+     * @param bool $may_be_outside whether the operand may have a value out of the intersection, with no assertion on
+     *  the operand itself to say it does not
      * @return non-empty-list<IsIdentical>
      * @psalm-pure
      */
-    private static function getIdenticalAssertions(Union $type, string $operand_id): array
+    private static function getIdenticalAssertions(Union $type, string $operand_id, bool $may_be_outside): array
     {
         $assertions = [];
 
         // of several values, the operand is only one: not being identical to it, the value may be any other one
-        $has_several_values = count($type->getAtomicTypes()) > 1;
+        $has_several_values = $may_be_outside || count($type->getAtomicTypes()) > 1;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $assertions[] = new IsIdentical(

@@ -4064,6 +4064,18 @@ final class TypeParseTest extends TestCase
         yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
     }
 
+    public function testReplaceClassBoundingTheTemplateOfAClassString(): void
+    {
+        $type = Type::parseString(
+            'class-string<T>',
+            null,
+            ['T' => ['Foo' => new Union([new TNamedObject('OldName')])]],
+        )->replaceClassLike('OldName', 'NewName');
+
+        $this->assertSame('class-string<T:Foo as NewName>', $type->getId());
+        $this->assertSame('class-string<T>', $type->toNamespacedString(null, [], null, false));
+    }
+
     #[DataProvider('nativeTypeProvider')]
     public function testNativeType(string $string, int $php_version_id, ?string $php_type, bool $fully_expressed): void
     {

@@ -904,17 +904,10 @@ final class ExpressionAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeExpressionAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeExpressionAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-
-        if ($file_manipulations !== []) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-
-        return null;
+        return $result;
     }
 
     private static function dispatchAfterExpressionAnalysis(
@@ -931,16 +924,9 @@ final class ExpressionAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterExpressionAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterExpressionAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-
-        if ($file_manipulations !== []) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-
-        return null;
+        return $result;
     }
 }
