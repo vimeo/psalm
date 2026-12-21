@@ -85,6 +85,106 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testSelfStaticAndParentOfANonThrowableClassAsThrows(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidThrow 5: Class supplied for @throws Foo does not implement Throwable',
+                'InvalidThrow 8: Class supplied for @throws Foo does not implement Throwable',
+                'InvalidThrow 13: Class supplied for @throws Foo does not implement Throwable',
+            ],
+            $this->analyzeThrows('<?php
+                class Foo {
+                    /**
+                     * @return void
+                     * @throws self */
+                    public function a() {}
+
+                    /** @throws static */
+                    public function b(): void {}
+                }
+
+                class Bar extends Foo {
+                    /** @throws parent */
+                    public function c(): void {}
+                }'),
+        );
+    }
+
+    public function testSelfStaticAndParentCoverWhatTheMethodThrows(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 33: Base is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Base extends Exception {
+                    /** @throws self */
+                    public static function a(): void {
+                        throw new self();
+                    }
+
+                    /** @throws static */
+                    public static function b(): void {
+                        throw new self();
+                    }
+                }
+
+                class Child extends Base {
+                    /** @throws parent */
+                    public static function c(): void {
+                        throw new Base();
+                    }
+                }
+
+                trait CreatesItself {
+                    /** @throws self */
+                    public static function create(): void {
+                        throw new self();
+                    }
+                }
+
+                class UsesTrait extends Exception {
+                    use CreatesItself;
+                }
+
+                function caller(): void {
+                    Base::a();
+                }
+
+                /** @throws Base */
+                function declaringCaller(): void {
+                    Base::a();
+                    Base::b();
+                    Child::c();
+                }'),
+        );
+    }
+
+    /**
+     * The inherited `self` is the class of the method it is written on
+     */
+    public function testInheritedSelfAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class Base extends Exception {
+                    /** @throws self */
+                    public function a(): void {
+                        throw new self();
+                    }
+                }
+
+                class Child extends Base {
+                    public function a(): void {
+                        throw new Base();
+                    }
+                }'),
+        );
+    }
+
     public function testIntersectionWithThrowableAsThrows(): void
     {
         $this->addFile(

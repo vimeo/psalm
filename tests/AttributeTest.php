@@ -881,6 +881,25 @@ final class AttributeTest extends TestCase
                     function foo(#[Pure] string $str) : void {}',
                 'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
             ],
+            'missingAttributeOnUntypedParam' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /** @psalm-suppress MissingParamType */
+                    function foo(#[Pure] $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+            ],
+            'missingAttributeOnParamWithMismatchingDocblockType' => [
+                'code' => '<?php
+                    use Foo\Bar\Pure;
+
+                    /**
+                     * @param int $str
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function foo(#[Pure] string $str) : void {}',
+                'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
             'tooFewArgumentsToAttributeConstructor' => [
                 'code' => '<?php
                     namespace Foo;
