@@ -3569,6 +3569,7 @@ final class Config
         $stubsDir = $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR;
         $this->internal_stubs = [
             $stubsDir . 'CoreGenericFunctions.phpstub',
+            $stubsDir . 'RecursiveTypes.phpstub',
             $stubsDir . 'CoreGenericClasses.phpstub',
             $stubsDir . 'CoreGenericIterators.phpstub',
             $stubsDir . 'CoreImmutableClasses.phpstub',

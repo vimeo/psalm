@@ -577,7 +577,7 @@ final class FunctionCallTest extends TestCase
                     $array = filter_input(INPUT_COOKIE, "x", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);',
                 'assertions' => [
                     '$scalar===' => 'false|int|null',
-                    '$array===' => 'false|non-empty-array<int|non-empty-string, array<int|non-empty-string, array<array-key, mixed>|false|int>|false|int>|null',
+                    '$array===' => 'array<int|non-empty-string, array<int|non-empty-string, array<int|non-empty-string, mixed>|false|int>|false|int>|false|null',
                 ],
             ],
             'filterVarPossiblyUndefinedBoundWithLiteralInput' => [
@@ -3197,6 +3197,16 @@ final class FunctionCallTest extends TestCase
                         return compact(["val"]);
                     }',
             ],
+            'compactOfNestedNames' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $names
+                     * @return array<string, mixed>
+                     */
+                    function test(array $names): array {
+                        return compact("a", ["b", ["c", ["d"]]], [$names, "e"]);
+                    }',
+            ],
             'objectLikeKeyChecksAgainstGeneric' => [
                 'code' => '<?php
                     /**
@@ -5224,14 +5234,51 @@ final class FunctionCallTest extends TestCase
                     $optional = filter_input_array(INPUT_POST, ["id" => FILTER_VALIDATE_INT], false);
                     $server = filter_input_array(INPUT_SERVER, ["REQUEST_TIME" => FILTER_VALIDATE_INT]);
                     $any = filter_input_array($type, ["id" => FILTER_VALIDATE_INT]);
-                    $all = filter_input_array(INPUT_GET);',
+                    $all = filter_input_array(INPUT_GET);
+                    $default = filter_input_array(INPUT_POST, FILTER_DEFAULT);
+                    $ints = filter_input_array(INPUT_GET, FILTER_VALIDATE_INT);
+                    $allOfServer = filter_input_array(INPUT_SERVER);
+                    $allOfAny = filter_input_array($type);',
                 'assertions' => [
                     '$get===' => 'array{id: false|int|null, name: false|null|string}|null',
                     '$optional===' => 'array{id?: false|int}|null',
                     '$server===' => 'array{REQUEST_TIME: int<1, max>|null}|null',
                     '$any===' => 'array{id: false|int|null}|null',
-                    '$all===' => 'array<array-key, mixed>|false|null',
+                    '$all===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null',
+                    '$default===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null',
+                    '$ints===' => 'array<array-key, mixed>|false|null',
+                    '$allOfServer===' => 'array<array-key, mixed>|false|null',
+                    '$allOfAny===' => 'array<array-key, mixed>|false|null',
                 ],
+            ],
+            'parseStrGivesStringsAtAnyDepth' => [
+                'code' => '<?php
+                    parse_str("a[b][]=1", $query);
+                    mb_parse_str("a[b][]=1", $mb_query);
+                    $deep = $query["a"]["b"][0] ?? null;',
+                'assertions' => [
+                    '$query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$mb_query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$deep===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+            ],
+            'parseStrWithNamedArguments' => [
+                'code' => '<?php
+                    parse_str(string: "a=1", result: $query);
+                    $a = $query["a"] ?? null;',
+                'assertions' => [
+                    '$a===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parseStrWithoutAResultBeforePhp80' => [
+                'code' => '<?php
+                    parse_str("a=1");
+                    mb_parse_str("a=1");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
             ],
             'callVariableVar' => [
                 'code' => '<?php
@@ -11271,6 +11318,33 @@ final class FunctionCallTest extends TestCase
                         $c(1, "a", 3);
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Too many arguments for callable(int, string) - expecting 2 but saw 3',
+            ],
+            'parseStrWithoutAResultSincePhp80' => [
+                'code' => '<?php
+                    parse_str("a=1");',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'parseStrMayGiveIntKeys' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $query */
+                    function show(array $query): void {
+                        echo count($query);
+                    }
+
+                    parse_str("a=1", $query);
+                    show($query);',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'compactOfNestedNamesHoldingAnInt' => [
+                'code' => '<?php
+                    /** @return array<string, mixed> */
+                    function test(): array {
+                        return compact("a", ["b", ["c", [1]]]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
+                'error_levels' => ['UndefinedVariable'],
             ],
             'compactUndefinedVariable' => [
                 'code' => '<?php
