@@ -22,6 +22,7 @@ use LanguageServerProtocol\TextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -980,19 +981,27 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
-     * @return iterable<string, array{bool}>
+     * @return iterable<string, array{0: bool, 1?: string}>
      * @psalm-pure
      */
     public static function providerAnalysisDuringAChangeOfComposerLock(): iterable
     {
         yield 'no analysis runs' => [false];
         yield 'an analysis runs' => [true];
+        yield 'the config is in a subdirectory' => [false, 'build'];
     }
 
     #[DataProvider('providerAnalysisDuringAChangeOfComposerLock')]
-    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(bool $during_analysis): void
-    {
+    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(
+        bool $during_analysis,
+        ?string $config_dir = null,
+    ): void {
         $lock_file = $this->createComposerLock();
+        if ($config_dir !== null) {
+            file_put_contents(dirname($lock_file) . DIRECTORY_SEPARATOR . 'composer.json', '{}');
+            $this->codebase->config->base_dir = dirname($lock_file) . DIRECTORY_SEPARATOR . $config_dir;
+            mkdir($this->codebase->config->base_dir);
+        }
         $installed = dirname($lock_file) . DIRECTORY_SEPARATOR . 'installed.php';
         $require = "require_once '" . str_replace('\\', '/', $installed) . "';";
 
@@ -1020,9 +1029,7 @@ final class DiagnosticTest extends AsyncTestCase
                 disk_writes: [$installed => '<?php'],
             );
         } finally {
-            unlink($lock_file);
-            @unlink($installed);
-            rmdir(dirname($lock_file));
+            Config::removeCacheDirectory(dirname($lock_file));
         }
 
         $this->assertSame([], $issue_types['b.php'] ?? null);
