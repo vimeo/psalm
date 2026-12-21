@@ -936,27 +936,26 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         $property_name = $stmt->name->name;
-
-        // a property an ancestor declares too may be another, private one, tracked under the same name
-        $ancestor = $declaring_class_storage->parent_class;
-        while ($ancestor !== null && $codebase->classlike_storage_provider->has($ancestor)) {
-            $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor);
-
-            if (isset($ancestor_storage->properties[$property_name])) {
-                return false;
-            }
-
-            $ancestor = $ancestor_storage->parent_class;
-        }
-
         $type = $context->vars_in_scope['$this->' . $property_name] ?? null;
 
         // a property with no value where the write happens (never) isn't initialised there, and `??=` writes one
         // that isn't null only if it is uninitialised
-        return $type !== null
-            && $type->initialized
-            && !$type->isNever()
-            && ($stmt->getAttribute('coalesceAssignmentTarget') !== true || $type->isNullable());
+        if ($type === null
+            || !$type->initialized
+            || $type->isNever()
+            || ($stmt->getAttribute('coalesceAssignmentTarget') === true && !$type->isNullable())
+        ) {
+            return false;
+        }
+
+        // the constructor of an ancestor initialised its own private property of that name, another one
+        $initializing_class = $type->initialized_class;
+
+        return $initializing_class === null
+            || strtolower($initializing_class) === strtolower($declaring_class_storage->name)
+            || !$codebase->classlike_storage_provider->has($initializing_class)
+            || ($codebase->classlike_storage_provider->get($initializing_class)->properties[$property_name]->visibility
+                ?? null) !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 
     public static function analyzeStatement(

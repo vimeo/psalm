@@ -941,6 +941,34 @@ final class ReadonlyPropertyTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'readonlyPropertyNamedLikeAPrivateOneOfTheParentSetTwiceInConstructor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        private readonly int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        private readonly int $p;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->p = 2;
+                            $this->p = 3;
+                        }
+
+                        public function get(): int {
+                            return $this->p;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29'
+                    . ' - Child::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'readonlyArrayPropertyAppendedToInConstructor' => [
                 'code' => '<?php
                     final class A {
