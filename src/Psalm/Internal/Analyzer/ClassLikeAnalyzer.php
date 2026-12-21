@@ -1221,7 +1221,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         array $suppressed_issues,
     ): void {
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue);
+            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
         }
 
         TemplateDefaults::checkBounds(

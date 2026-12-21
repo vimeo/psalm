@@ -918,6 +918,7 @@ final class InstancePropertyAssignmentAnalyzer
                                 . ' cannot have a default',
                             new CodeLocation($statements_analyzer, $prop->default),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
 
