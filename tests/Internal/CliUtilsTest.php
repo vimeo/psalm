@@ -7,6 +7,7 @@ namespace Psalm\Tests\Internal;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psalm\Config;
 use Psalm\Internal\CliUtils;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\LongProgress;
@@ -147,6 +148,11 @@ final class CliUtilsTest extends TestCase
         yield 'withTheValuesOfRefactorOptionsAfterAnEqualsSign' => [
             null,
             [$psalm, '--move=Ns\A::foo', '--into=Ns\B'],
+        ];
+
+        yield 'withTheValuesOfLanguageServerOptionsAfterASpace' => [
+            null,
+            ['psalm-language-server', '--tcp', '127.0.0.1:1234', '--use-baseline', 'missing.xml'],
         ];
 
         yield 'withTheValueOfAnOptionAfterASpaceAndPaths' => [
@@ -404,6 +410,67 @@ final class CliUtilsTest extends TestCase
             [$bar, '--issues', 'x', '--no-cache'],
             ['issues' => 'x', 'no-cache' => false],
         ];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideOperands')]
+    public function testOperandsAreTheArgumentsThatAreNeitherOptionsNorTheirValues(array $args, array $expected): void
+    {
+        self::assertSame($expected, CliUtils::getOperands($args, ['i', 'm', 'r:'], ['init', 'no-cache', 'root:']));
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideOperands(): iterable
+    {
+        yield 'no argument' => [['--init'], []];
+        yield 'flags' => [['--init', '--no-cache', '-m', 'src', '3'], ['src', '3']];
+        yield 'values after a space' => [['--init', '--root', 'project', '-r', 'project', 'src'], ['src']];
+        yield 'values in the same argument' => [['--init', '--root=project', '-rproject', 'src'], ['src']];
+        yield 'a group of short options' => [['-im', 'src'], ['src']];
+        yield 'options after the operands' => [['src', '3', '--init'], ['src', '3']];
+        yield 'after the terminator' => [['--init', 'src', '--', '-m', '3'], ['src', '-m', '3']];
+    }
+
+    #[DataProvider('provideCodebaseFlags')]
+    public function testTheCommandsThatAlterCodeHaveTheCodebaseFlagsOfTheConfig(string $value, bool $expected): void
+    {
+        $config = Config::loadFromXML(
+            __DIR__ . '/../fixtures/DummyProject',
+            '<?xml version="1.0"?>
+            <psalm
+                allFunctionsGlobal="' . $value . '"
+                allConstantsGlobal="' . $value . '"
+                disallowLiteralKeysOnUnshapedArrays="' . $value . '"
+            >
+                <projectFiles>
+                    <directory name="." />
+                </projectFiles>
+            </psalm>',
+        );
+        $config->cache_directory = null;
+
+        $codebase = CliUtils::createAlterProjectAnalyzer($config, ['no-progress' => false], __DIR__, false)
+            ->getCodebase();
+
+        self::assertSame($expected, $codebase->all_functions_global);
+        self::assertSame($expected, $codebase->all_constants_global);
+        self::assertSame($expected, $codebase->literal_array_key_check);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function provideCodebaseFlags(): iterable
+    {
+        yield 'on' => ['true', true];
+        yield 'off' => ['false', false];
     }
 
     public function testEverythingAfterTheTerminatorIsAPath(): void
