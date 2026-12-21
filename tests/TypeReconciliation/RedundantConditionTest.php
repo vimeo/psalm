@@ -748,6 +748,99 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'notIdenticalToACallOfSeveralLiteralsDoesNotExcludeTheSharedOne' => [
+                'code' => '<?php
+                    /** @return "draft"|"sent" */
+                    function lastStatus(): string {
+                        return random_int(0, 1) ? "draft" : "sent";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if ($status === lastStatus()) {
+                            return;
+                        }
+
+                        if ($status === "draft") {
+                            echo "still a draft";
+                        }
+                    }',
+            ],
+            'callOfSeveralLiteralsNotIdenticalToAValueDoesNotExcludeTheSharedOne' => [
+                'code' => '<?php
+                    /** @return "draft"|"sent" */
+                    function lastStatus(): string {
+                        return random_int(0, 1) ? "draft" : "sent";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if (lastStatus() === $status) {
+                            return;
+                        }
+
+                        if ($status === "draft") {
+                            echo "still a draft";
+                        }
+                    }',
+            ],
+            'notIdenticalToACallOfARangeDoesNotExcludeTheSharedLiteral' => [
+                'code' => '<?php
+                    /** @return int<0, 5>|"none" */
+                    function level(): int|string {
+                        return random_int(0, 1) ? random_int(0, 5) : "none";
+                    }
+
+                    /** @param 3|"max" $value */
+                    function f(int|string $value): void {
+                        if ($value === level()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $value = 3|"max" */
+                        echo $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notIdenticalToACallOfOneLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @return "draft" */
+                    function firstStatus(): string {
+                        return "draft";
+                    }
+
+                    /** @param "draft"|"paid" $status */
+                    function f(string $status): void {
+                        if ($status === firstStatus()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $status = "paid" */
+                        echo $status;
+                    }',
+            ],
+            'notIdenticalToAVariableOfSeveralLiteralsExcludesTheSharedOneOnceTheVariableIsKnown' => [
+                'code' => '<?php
+                    /**
+                     * @param "draft"|"paid" $a
+                     * @param "draft"|"sent" $b
+                     */
+                    function f(string $a, string $b): void {
+                        if ($a === $b) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $a = "draft"|"paid" */
+                        echo $a;
+
+                        if ($b === "draft") {
+                            /** @psalm-check-type-exact $a = "paid" */
+                            echo $a;
+                        }
+                    }',
+            ],
             'coalesceInAnElseIfAfterACountCondition' => [
                 'code' => '<?php
                     /** @param list<?int> $list */
