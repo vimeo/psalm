@@ -951,6 +951,15 @@ final class AlgebraTest extends TestCase
             ['$a', '!$a'],
         ];
 
+        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
+                ['$a' => [new Falsy()]],
+            ],
+            ['!$a', '$a', '!$b'],
+        ];
+
         yield 'clause containing another one is redundant' => [
             [
                 ['$a' => [new IsNotIdentical(new TLiteralInt(1))]],
@@ -994,6 +1003,17 @@ final class AlgebraTest extends TestCase
                 ['$b' => [new Truthy()], '$c' => [new Truthy()]],
             ],
             ['($a) || ($b)', '(!$a) || ($c)'],
+        ];
+
+        yield 'resolvents of a clause with clauses that clash on each of its variables are redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$b) || ($c)', '(!$a) || ($d)'],
         ];
 
         yield 'resolvent of clauses that clash on two variables is no tautology to remove' => [
