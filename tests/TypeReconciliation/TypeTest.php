@@ -1481,6 +1481,18 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array{items?: array<int>|string, tag?: bool} $a
+                     * @param array{items?: array<string>|string, tag?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{items?: array<never, never>|string, tag?: bool} */
+                        }
+                    }',
+            ],
             'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
                 'code' => '<?php
                     /**
