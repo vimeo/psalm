@@ -131,6 +131,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -292,9 +293,19 @@ final class AssignmentAnalyzer
             $container = $container->var;
         }
 
-        return !$container instanceof PhpParser\Node\Expr\Variable
-            || !is_string($container->name)
-            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
+        if (!$container instanceof PhpParser\Node\Expr\Variable || !is_string($container->name)) {
+            return true;
+        }
+
+        $container_id = '$' . $container->name;
+
+        return self::getExternalWriteCapabilities($context, $container_id) !== Capabilities::NONE
+            // an item of the local array may be a reference itself
+            || array_any(
+                $context->references_to_external_scope,
+                static fn(bool $is_external, string $reference_id): bool => $is_external
+                    && str_starts_with($reference_id, $container_id . '['),
+            );
     }
 
     /**
@@ -2253,12 +2264,9 @@ final class AssignmentAnalyzer
         if ($property_fetch instanceof PropertyFetch
             || $property_fetch instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            if ($property_fetch instanceof PropertyFetch) {
-                // Reference to object property, we always consider object properties to be an external scope for
-                // references
-                // TODO handle differently so it's detected as unused if the object is unused?
-                $context->references_to_external_scope[$lhs_var_id] = true;
-            }
+            // Reference to a property, we always consider properties to be an external scope for references
+            // TODO handle differently so it's detected as unused if the object is unused?
+            $context->references_to_external_scope[$lhs_var_id] = true;
 
             $property_ids = [];
             // only a write to a variable checks its reference constraint
