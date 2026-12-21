@@ -38,6 +38,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
+use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\GzipSerializer;
@@ -4370,7 +4371,13 @@ final class Config
             // as they might be autoloadable once we require the autoloader below
             $codebase->classlikes->forgetMissingClassLikes();
 
-            $this->include_collector->runAndCollect($this->requireAutoloader(...));
+            $autoloader = $this->autoloader;
+            $this->include_collector->runAndCollect(
+                fn() => ErrorHandler::runProjectCode(
+                    'loading the autoloader ' . $autoloader,
+                    $this->requireAutoloader(...),
+                ),
+            );
         }
 
         $this->collectPredefinedConstants();
