@@ -149,6 +149,39 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.6',
             ],
+            'getAttributesCalledStaticallyChecksOnlyTheReflectorsMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Registry
+                    {
+                        public static function getAttributes(string $name): int
+                        {
+                            return strlen($name);
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnClass::class)) + Registry::getAttributes(OnMethod::class);
+                        }
+
+                        public function reader(): Closure
+                        {
+                            return parent::getAttributes(?);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'getAttributesOfAUnionOfReflectorsOnlyNeedsOneMemberToAcceptTheAttribute' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
@@ -161,6 +194,36 @@ final class AttributeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAnotherClassOrMixedMayAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    final class Bag
+                    {
+                        /** @return list<string> */
+                        public function getAttributes(string $name): array
+                        {
+                            return [$name];
+                        }
+                    }
+
+                    /** @param ReflectionClass<object>|Bag $reflection */
+                    function viaBag(ReflectionClass|Bag $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }
+
+                    /** @param ReflectionClass<object> $reflection */
+                    function viaMixed(ReflectionClass $reflection, mixed $other): void
+                    {
+                        $reflector = rand(0, 1) ? $reflection : $other;
+                        $reflector->getAttributes(OnMethod::class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
                 'php_version' => '8.1',
             ],
             'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrAConditionalType' => [
@@ -1269,6 +1332,23 @@ final class AttributeTest extends TestCase
                         $reflection->$m(OnMethod::class);
                     }',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesCalledOnTheParentReflectorIsReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    /** @extends ReflectionClass<object> */
+                    final class MyReflClass extends ReflectionClass
+                    {
+                        public function viaParent(): int
+                        {
+                            return count(parent::getAttributes(OnMethod::class));
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:64 - Attribute OnMethod cannot be used on a class',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
