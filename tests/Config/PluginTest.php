@@ -1014,18 +1014,27 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 return ['Foo'];
             }
 
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
             {
                 return $event->getPropertyName() === 'magic' ? true : null;
             }
 
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
             {
                 return Type::getArray();
             }
 
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
             {
