@@ -631,6 +631,7 @@ final class AssignmentAnalyzer
      *                                                       unnecessary, all of them when null
      * @param ?list<VarDocblockComment> $destructuring_var_comments the @var of the destructuring $assign_var is an
      *                                                              item of
+     * @param bool $destructuring_adds_null whether the item may be null whatever its @var says
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -642,6 +643,7 @@ final class AssignmentAnalyzer
         ?array $not_ignored_docblock_var_ids = null,
         ?PhpParser\Node\Expr $assign_expr = null,
         ?array $destructuring_var_comments = null,
+        bool $destructuring_adds_null = false,
     ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
         self::checkGlobalsWrite($statements_analyzer, $assign_var);
@@ -673,6 +675,7 @@ final class AssignmentAnalyzer
                 $not_ignored_docblock_var_ids,
                 $assign_expr,
                 $destructuring_var_comments,
+                $destructuring_adds_null,
             );
 
             $context->inside_assignment = $was_in_assignment;
@@ -699,7 +702,7 @@ final class AssignmentAnalyzer
             $assign_value_type,
             $doc_comment,
             $not_ignored_docblock_var_ids,
-            $destructuring_var_comments,
+            null,
         );
 
         // as ArrayAssignmentAnalyzer analyses them
@@ -730,7 +733,8 @@ final class AssignmentAnalyzer
                 $doc_comment,
                 $not_ignored_docblock_var_ids,
                 $assign_expr,
-                $destructuring_var_comments,
+                null,
+                false,
                 $doc_comment_analysis,
             );
         } finally {
@@ -754,6 +758,7 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @param ?array<string, true> $not_ignored_docblock_var_ids
      * @param ?list<VarDocblockComment> $destructuring_var_comments
      * @param array{list<VarDocblockComment>, ?Union, ?DocblockTypeLocation, int}|null $doc_comment_analysis
      *     what analyzeDocComment() found, when it was analysed before the keys
@@ -769,6 +774,7 @@ final class AssignmentAnalyzer
         ?array $not_ignored_docblock_var_ids,
         ?PhpParser\Node\Expr $assign_expr,
         ?array $destructuring_var_comments,
+        bool $destructuring_adds_null,
         ?array $doc_comment_analysis = null,
     ): ?Union {
         $var_id = ExpressionIdentifier::getVarId(
@@ -977,6 +983,10 @@ final class AssignmentAnalyzer
                 'closure_state' => $temp_assign_value_type->closure_state ?? false,
                 'from_global_state' => $temp_assign_value_type->from_global_state ?? false,
             ]);
+
+            if ($destructuring_adds_null) {
+                $assign_value_type = $assign_value_type->getBuilder()->addType(new TNull)->freeze();
+            }
         } elseif (!$assign_value_type) {
             if ($assign_value) {
                 $assign_value_type = $statements_analyzer->node_data->getType($assign_value);
@@ -1114,7 +1124,7 @@ final class AssignmentAnalyzer
             if (!$assign_var instanceof PhpParser\Node\Expr\PropertyFetch
                 && !$comment_type
                 && !str_starts_with($var_id ?? '', '$_')
-                && !strpos(ExpressionIdentifier::getRootVarId(
+                && !str_contains(ExpressionIdentifier::getRootVarId(
                     $assign_var,
                     $statements_analyzer->getFQCLN(),
                     $statements_analyzer,
@@ -2061,6 +2071,30 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * The variable $var_id is bound to something else than what it references now, which keeps its value
+     */
+    private static function releaseBinding(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Variable $var,
+        string $var_id,
+        Union $new_type,
+    ): void {
+        DestructorAnalyzer::chargeOverwrite($statements_analyzer, $context, $var, $var_id, $new_type);
+        FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $var_id);
+
+        $old_type = $context->vars_in_scope[$var_id] ?? null;
+        $context->removePossibleReference($var_id);
+        // it may now be a reference to any of them
+        $context->forgetReleasedReferencesOf($var_id);
+        unset($context->references_possibly_from_confusing_scope[$var_id]);
+
+        if ($old_type !== null) {
+            $context->removeDescendents($var_id, $old_type, $new_type, $statements_analyzer);
+        }
+    }
+
     public static function analyzeAssignmentRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignRef $stmt,
@@ -2160,41 +2194,8 @@ final class AssignmentAnalyzer
         ) {
             // The call returns a reference whose target is outside the local variable map.
             // A normal assignment still handles its type, annotations, diagnostics and data flow.
-            // Rebinding can release the old value before the normal assignment gets to inspect it.
-            DestructorAnalyzer::chargeOverwrite(
-                $statements_analyzer,
-                $context,
-                $stmt->var,
-                $lhs_var_id,
-                $return_type,
-            );
-            FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
-            $context->forgetReferencesPossiblyBound($lhs_var_id);
-            // the call may return a reference to any of them
-            $context->forgetReleasedReferencesOf($lhs_var_id);
-            $context->detachReferencesTo($lhs_var_id);
-
-            if (isset($context->references_in_scope[$lhs_var_id])) {
-                $context->decrementReferenceCount($lhs_var_id);
-                unset($context->references_in_scope[$lhs_var_id]);
-            }
-
-            unset(
-                $context->references_possibly_from_confusing_scope[$lhs_var_id],
-                $context->references_to_external_scope[$lhs_var_id],
-            );
-
-            if (isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->removeDescendents(
-                    $lhs_var_id,
-                    $context->vars_in_scope[$lhs_var_id],
-                    $return_type,
-                    $statements_analyzer,
-                );
-            }
-
             // Detach any previous PHP-level alias before assigning the new value.
-            unset($context->vars_in_scope[$lhs_var_id]);
+            self::releaseBinding($statements_analyzer, $context, $stmt->var, $lhs_var_id, $return_type);
             // Reuse the already analyzed return type without evaluating the call a second time.
             $assignment_type = self::analyze(
                 $statements_analyzer,
@@ -3514,24 +3515,35 @@ final class AssignmentAnalyzer
      * value that can be anything gives the item no type to carry what it takes, so the item is fetched from the value
      * here.
      *
+     * @param bool $adds_null PHP assigns null to every target of a destructured null
      * @param list<VarDocblockComment> $var_comments
      */
     private static function assignDestructuredItem(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\Expr $var,
+        PhpParser\Node\ArrayItem $item,
         ?Union $item_type,
+        bool $adds_null,
         array $var_comments,
         PhpParser\Node\Expr $array,
         ?string $array_id,
         Union $array_type,
         string|int|null $offset_value,
     ): void {
-        // an item of no known type is reported once for the whole destructuring
-        $suppress_mixed_assignment = $item_type === null
+        $var = $item->value;
+
+        // an item of no known type is reported once for the whole destructuring, and a property is not reported for
+        // being assigned a mixed item
+        $suppress_mixed_assignment = ($item_type === null
+                || $var instanceof PropertyFetch
+                || $var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
             && !isset($statements_analyzer->getSuppressedIssues()['MixedAssignment']);
 
         $item_type ??= Type::getMixed();
+
+        if ($adds_null) {
+            $item_type = $item_type->getBuilder()->addType(new TNull)->freeze();
+        }
 
         if (!self::isDestructuring($var) && ($array_type->hasMixed() || $array_type->isFromTypeVariable())) {
             $item_type = $item_type->addParentNodes(self::taintDestructuredItem(
@@ -3542,6 +3554,14 @@ final class AssignmentAnalyzer
                 $offset_value,
                 Type::getMixed(),
             )->parent_nodes);
+        }
+
+        if ($item->byRef
+            && $var instanceof PhpParser\Node\Expr\Variable
+            && is_string($var->name)
+            && $var->name !== 'this'
+        ) {
+            self::releaseBinding($statements_analyzer, $context, $var, '$' . $var->name, $item_type);
         }
 
         if ($suppress_mixed_assignment) {
@@ -3557,6 +3577,7 @@ final class AssignmentAnalyzer
                 $context,
                 null,
                 destructuring_var_comments: $var_comments,
+                destructuring_adds_null: $adds_null,
             );
         } finally {
             if ($suppress_mixed_assignment) {
@@ -3858,23 +3879,21 @@ final class AssignmentAnalyzer
 
             $var = $assign_var_item->value;
 
-            if ($assign_var_item->byRef && $var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
-                // the item may be a reference to any of them
-                $context->forgetReleasedReferencesOf('$' . $var->name);
-            }
-
             $item_type = null;
             $has_null = false;
             $has_shape_with_key = false;
+            $may_miss_key = false;
 
             foreach ($assign_value_type->getAtomicTypes() as $assign_value_atomic_type) {
-                // a null value is no issue when a shape has the position, or has the key for sure
                 if ($assign_value_atomic_type instanceof TKeyedArray
                     && $offset_value !== null
                     && ($shape_item_type = $assign_value_atomic_type->properties[$offset_value] ?? null)
-                    && (!$assign_var_item->key || !$shape_item_type->possibly_undefined)
                 ) {
-                    $has_shape_with_key = true;
+                    $may_miss_key = $may_miss_key || $shape_item_type->possibly_undefined;
+                    // a null value is no issue when a shape has the position, or has the key for sure
+                    $has_shape_with_key = $has_shape_with_key
+                        || !$assign_var_item->key
+                        || !$shape_item_type->possibly_undefined;
                 }
 
                 if (self::checkDestructuredArrayAccess(
@@ -3918,46 +3937,26 @@ final class AssignmentAnalyzer
                 self::checkDestructuredOffsetExists($statements_analyzer, $var, $assign_value_type, $offset_value);
             }
 
-            // the item a nested destructuring takes already has the null
-            $adds_null = !self::isDestructuring($var)
-                && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)));
+            $adds_null = $context->error_suppressing
+                && (self::isDestructuring($var) ? $may_miss_key : $offset || $can_be_empty);
 
-            // PHP assigns null to every target of a destructured null; adding it before the assignment also updates
-            // the array holding an offset target
-            if ($adds_null && $item_type !== null) {
-                $item_type = $item_type->getBuilder()->addType(new TNull)->freeze();
+            // the item a nested destructuring takes from null already is null
+            if ($has_null && !self::isDestructuring($var)) {
+                $adds_null = true;
             }
 
             self::assignDestructuredItem(
                 $statements_analyzer,
                 $context,
-                $var,
+                $assign_var_item,
                 $item_type,
+                $adds_null,
                 $var_comments,
                 $array,
                 $array_id,
                 $assign_value_type,
                 $offset_value,
             );
-
-            if (!$adds_null) {
-                continue;
-            }
-
-            $var_id = ExpressionIdentifier::getExtendedVarId(
-                $var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            // the @var of the target says nothing of the null, and an array-dim target (e.g. $a['b']) never enters the
-            // scope when its root var is undefined
-            if ($var_id !== null && isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
-                    ->getBuilder()
-                    ->addType(new TNull)
-                    ->freeze();
-            }
         }
     }
 
