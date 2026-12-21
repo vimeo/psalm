@@ -337,41 +337,14 @@ final class ArrayAssignmentAnalyzer
                 return false;
             }
         } elseif ($root_var_id) {
-            // PHP creates the array an item is assigned to: it's defined from now on
-            $context->vars_in_scope[$root_var_id] = $root_type->possibly_undefined
-                && !$root_type->possibly_undefined_from_try
-                    ? $root_type->setPossiblyUndefined(false)
-                    : $root_type;
-            $context->forgetFunctionCallsDependingOn($root_var_id);
-            $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $codebase);
-
-            if ($context->references_possibly_bound_to) {
-                foreach ($child_stmts as $child_stmt) {
-                    $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $child_stmt,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    );
-
-                    if ($child_var_id !== null && isset($context->vars_in_scope[$child_var_id])) {
-                        $context->writeToReferencesPossiblyBound(
-                            $child_var_id,
-                            $context->vars_in_scope[$child_var_id],
-                            $codebase,
-                        );
-                    }
-                }
-            }
-
-            if ($context->references_in_scope) {
-                self::updateArraysHoldingWrittenItems(
-                    $statements_analyzer,
-                    $context,
-                    $stmt,
-                    $root_var_id,
-                    $child_stmts,
-                );
-            }
+            self::updateRootVariable(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $root_var_id,
+                $root_type,
+                $child_stmts,
+            );
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -2934,6 +2907,54 @@ final class ArrayAssignmentAnalyzer
             $var_id_additions,
             $write_below,
         );
+    }
+
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function updateRootVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        string $root_var_id,
+        Union $root_type,
+        array $child_stmts,
+    ): void {
+        // PHP creates the array an item is assigned to: it's defined from now on
+        $context->vars_in_scope[$root_var_id] = $root_type->possibly_undefined
+            && !$root_type->possibly_undefined_from_try
+                ? $root_type->setPossiblyUndefined(false)
+                : $root_type;
+        $context->forgetFunctionCallsDependingOn($root_var_id);
+        $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $statements_analyzer->codebase);
+
+        if ($context->references_possibly_bound_to) {
+            foreach ($child_stmts as $child_stmt) {
+                $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($child_var_id !== null && isset($context->vars_in_scope[$child_var_id])) {
+                    $context->writeToReferencesPossiblyBound(
+                        $child_var_id,
+                        $context->vars_in_scope[$child_var_id],
+                        $statements_analyzer->codebase,
+                    );
+                }
+            }
+        }
+
+        if ($context->references_in_scope) {
+            self::updateArraysHoldingWrittenItems(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $root_var_id,
+                $child_stmts,
+            );
+        }
     }
 
     /**
