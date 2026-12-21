@@ -1690,6 +1690,11 @@ final class AssignmentAnalyzer
                 $var->setAttribute('coalesceAssignmentTarget', true);
             }
 
+            // and writes the property only where it is null
+            if ($stmt->var instanceof PhpParser\Node\Expr\PropertyFetch) {
+                $stmt->var->setAttribute('coalesceAssignmentTarget', true);
+            }
+
             $operation = new VirtualCoalesce($stmt->var, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Concat) {
             $operation = new VirtualConcat($stmt->var, $stmt->expr, $stmt->getAttributes());

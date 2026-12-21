@@ -896,10 +896,67 @@ final class InstancePropertyAssignmentAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif ($can_set_readonly_property
+                && $property_storage->native_readonly
+                && self::isInitializedInConstructor($codebase, $stmt, $declaring_class_storage, $context)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new InaccessibleProperty(
+                        $property_id . ' is readonly and already initialised',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
 
         return $can_set_readonly_property;
+    }
+
+    /**
+     * Whether the constructor has already initialised the property of `$this` that it writes, on every path to the
+     * write: writing a readonly one again throws
+     */
+    private static function isInitializedInConstructor(
+        Codebase $codebase,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ClassLikeStorage $declaring_class_storage,
+        Context $context,
+    ): bool {
+        if (!str_ends_with((string) $context->calling_method_id, '::__construct')
+            // the assignment of a promoted parameter is what initialises its property
+            || $stmt->getAttribute('promoted_parameter') === true
+            // the constructor of a stubbed class is only assumed to initialise its properties
+            || $declaring_class_storage->stubbed
+            || !$stmt->var instanceof PhpParser\Node\Expr\Variable
+            || $stmt->var->name !== 'this'
+            || !$stmt->name instanceof PhpParser\Node\Identifier
+        ) {
+            return false;
+        }
+
+        $property_name = $stmt->name->name;
+
+        // a property an ancestor declares too may be another, private one, tracked under the same name
+        $ancestor = $declaring_class_storage->parent_class;
+        while ($ancestor !== null && $codebase->classlike_storage_provider->has($ancestor)) {
+            $ancestor_storage = $codebase->classlike_storage_provider->get($ancestor);
+
+            if (isset($ancestor_storage->properties[$property_name])) {
+                return false;
+            }
+
+            $ancestor = $ancestor_storage->parent_class;
+        }
+
+        $type = $context->vars_in_scope['$this->' . $property_name] ?? null;
+
+        // a property with no value where the write happens (never) isn't initialised there, and `??=` writes one
+        // that isn't null only if it is uninitialised
+        return $type !== null
+            && $type->initialized
+            && !$type->isNever()
+            && ($stmt->getAttribute('coalesceAssignmentTarget') !== true || $type->isNullable());
     }
 
     public static function analyzeStatement(
