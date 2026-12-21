@@ -17132,6 +17132,21 @@ final class TaintTest extends TestCase
                     echo $escaped;
                     echo $other;',
             ],
+            'dontTaintAVariableWithWhatAnotherCallableOfTheCallLeavesInItsArguments' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $load): void {
+                        $a = "";
+                        $b = "";
+                        call_user_func_array($load ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $b;
+                    }',
+            ],
             'dontTaintAStaticPropertyWithWhatAnotherOfTheSameNameHolds' => [
                 'code' => '<?php
                     class Page {
@@ -21057,6 +21072,22 @@ final class TaintTest extends TestCase
                     echo $loaded["a"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $load): void {
+                        $a = "";
+                        $b = "";
+                        call_user_func_array($load ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $a;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintAContainerWhoseOverrideCallsItsBuiltinParent' => [
                 'code' => '<?php
                     /**
@@ -21165,6 +21196,70 @@ final class TaintTest extends TestCase
                     echo (string) $bag->offsetGet("a");',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintWhatAnOverrideReadsThroughACallableNamingItsBuiltinParentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return (string) call_user_func([ArrayObject::class, "offsetGet"], $key); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughACallableArrayInAVariableReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed {
+                            $get = [parent::class, "offsetGet"];
+
+                            return (string) $get($key);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAFileIncludedByAnOverrideMayReadFromTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency, MissingFile
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return include __DIR__ . "/offset.php"; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatCodeEvaluatedByAnOverrideMayReadFromTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return eval("return parent::offsetGet(\$key);"); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintWhatAnOverrideReadsFromAPropertyOfADynamicNameReturns' => [
                 'code' => '<?php
                     /**
@@ -21180,15 +21275,32 @@ final class TaintTest extends TestCase
                     echo (string) $bag->offsetGet("a");',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintWhatAnOverrideReadsFromAnXmlElementReturns' => [
+            'taintWhatAnOverrideReadsFromAnXmlElementUnderTheNameOfADeclaredPropertyReturns' => [
                 'code' => '<?php
-                    /** @psalm-suppress ImmutableDependency, UndefinedThisPropertyFetch */
+                    /** @psalm-suppress ImmutableDependency */
                     final class Page extends SimpleXMLElement {
-                        public function __toString(): string { return (string) $this->title; }
+                        public string $title = "";
+
+                        public function getName(): string { return (string) $this->title; }
                     }
 
                     $page = new Page((string) $_GET["xml"]);
-                    echo $page->__toString();',
+                    echo $page->getName();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromAnUndeclaredPropertyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency, UndefinedThisPropertyFetch
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return $this->a; }
+                    }
+
+                    $bag = new Bag([], ArrayObject::ARRAY_AS_PROPS);
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintWhatOverridesIgnoringTheirBuiltinParentKeepInAProperty' => [
