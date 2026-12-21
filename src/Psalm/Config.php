@@ -40,6 +40,7 @@ use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
@@ -127,6 +128,7 @@ use function is_a;
 use function is_array;
 use function is_dir;
 use function is_file;
+use function is_int;
 use function is_readable;
 use function is_resource;
 use function is_string;
@@ -136,7 +138,6 @@ use function libxml_clear_errors;
 use function libxml_get_errors;
 use function libxml_use_internal_errors;
 use function ltrim;
-use function max;
 use function mkdir;
 use function phpversion;
 use function preg_match;
@@ -731,6 +732,20 @@ final class Config
     public ?int $threads = null;
     /** @var ?int<1, max> */
     public ?int $scan_threads = null;
+
+    /**
+     * A `-N` or `N%` setting of threads, resolved against the CPUs when Psalm starts
+     *
+     * @internal
+     * @var ?non-empty-string
+     */
+    public ?string $relative_threads = null;
+
+    /**
+     * @internal
+     * @var ?non-empty-string
+     */
+    public ?string $relative_scan_threads = null;
 
     /**
      * The extensions the project declares, by their Composer name without `ext-` (`mbstring`, `zend-opcache`): those
@@ -2090,15 +2105,37 @@ final class Config
         }
 
         if (isset($config_xml['threads'])) {
-            $config->threads = max(1, (int)$config_xml['threads']);
+            [$config->threads, $config->relative_threads]
+                = self::parseThreads((string) $config_xml['threads'], 'threads');
             $config->scan_threads = $config->threads;
+            $config->relative_scan_threads = $config->relative_threads;
         }
 
         if (isset($config_xml['scanThreads'])) {
-            $config->scan_threads = max(1, (int)$config_xml['scanThreads']);
+            [$config->scan_threads, $config->relative_scan_threads]
+                = self::parseThreads((string) $config_xml['scanThreads'], 'scanThreads');
         }
 
         return $config;
+    }
+
+    /**
+     * @return array{?int<1, max>, ?non-empty-string} a number of threads, or a `-N` or `N%` setting; neither for `auto`
+     * @psalm-pure
+     */
+    private static function parseThreads(string $value, string $attribute): array
+    {
+        $threads = ThreadCount::parse($value);
+
+        if ($threads === null) {
+            throw new ConfigException($attribute . ' must be ' . ThreadCount::VALUES . ', got "' . $value . '"');
+        }
+
+        if (is_int($threads)) {
+            return [$threads, null];
+        }
+
+        return [null, $threads === 'auto' ? null : $threads];
     }
 
     /**
