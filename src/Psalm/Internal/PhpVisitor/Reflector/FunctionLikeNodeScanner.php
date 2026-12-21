@@ -62,7 +62,6 @@ use function array_all;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
-use function array_search;
 use function count;
 use function end;
 use function explode;
@@ -1158,9 +1157,9 @@ final class FunctionLikeNodeScanner
                     continue;
                 }
 
-                $param_index = array_search($param_name, array_keys($storage->param_lookup), true);
+                $param_index = $storage->getParamOffset($param_name);
 
-                if ($param_index === false || !isset($storage->params[$param_index]->type)) {
+                if ($param_index === null || !isset($storage->params[$param_index]->type)) {
                     continue;
                 }
 

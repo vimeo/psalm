@@ -1667,10 +1667,10 @@ abstract class CallAnalyzer
 
             $has_named_arg = true;
 
-            foreach ($storage->params as $param_offset => $param) {
-                if ($param->name === $arg->name->name) {
-                    $arg_offsets[$param_offset] ??= $arg_offset;
-                }
+            $param_offset = $storage->getParamOffset($arg->name->name);
+
+            if ($param_offset !== null) {
+                $arg_offsets[$param_offset] ??= $arg_offset;
             }
         }
 

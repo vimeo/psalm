@@ -113,7 +113,7 @@ final class ReceiverPropertyTaints
 
         $name = null;
         if ($flow->store_key !== null) {
-            $name = TaintStore::getParamOffset($storage, $flow->store_key);
+            $name = $storage->getParamOffset($flow->store_key);
             if ($name === null) {
                 // reported as naming no parameter
                 return;
@@ -128,7 +128,7 @@ final class ReceiverPropertyTaints
 
         $params = [];
         foreach ($flow->sources as $source_param) {
-            $offset = TaintStore::getParamOffset($storage, $source_param);
+            $offset = $storage->getParamOffset($source_param);
             if ($offset !== null) {
                 $params[] = $offset;
             }
@@ -158,7 +158,7 @@ final class ReceiverPropertyTaints
     ): void {
         $element = $flow->any_element ? '*' : null;
         if ($flow->element_key !== null) {
-            $element = TaintStore::getParamOffset($storage, $flow->element_key);
+            $element = $storage->getParamOffset($flow->element_key);
             if ($element === null) {
                 // reported as naming no parameter
                 return;
@@ -177,7 +177,7 @@ final class ReceiverPropertyTaints
 
         $params = [];
         foreach ($flow->sources as $source_param) {
-            $offset = TaintStore::getParamOffset($storage, $source_param);
+            $offset = $storage->getParamOffset($source_param);
             if ($offset !== null) {
                 $params[] = $offset;
             }
@@ -438,8 +438,8 @@ final class ReceiverPropertyTaints
             return false;
         }
 
-        $key_offset = TaintStore::getParamOffset($storage, $assignment->dim->name);
-        $value_offset = TaintStore::getParamOffset($storage, $value->name);
+        $key_offset = $storage->getParamOffset($assignment->dim->name);
+        $value_offset = $storage->getParamOffset($value->name);
         $property = $assignment->var->name->name;
 
         foreach ($storage->taint_named_property_writes as $write) {
@@ -462,7 +462,7 @@ final class ReceiverPropertyTaints
      */
     private static function isParameterAsGiven(FunctionLikeStorage $storage, string $name, Union $type): bool
     {
-        $offset = TaintStore::getParamOffset($storage, $name);
+        $offset = $storage->getParamOffset($name);
         $location = $offset === null ? null : $storage->params[$offset]->location;
 
         return $location !== null
