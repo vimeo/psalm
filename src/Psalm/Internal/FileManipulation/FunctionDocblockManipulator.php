@@ -264,8 +264,8 @@ final class FunctionDocblockManipulator extends DocblockManipulator
      */
     private function getDocblock(): ?string
     {
-        $docblock = $this->stmt->getDocComment();
-        $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
+        $docblock = DocblockFixes::apply($this->stmt->getDocComment(), $this->file_path);
+        $parsed_docblock = DocblockFixes::parse($docblock);
 
         $modified_docblock = false;
 

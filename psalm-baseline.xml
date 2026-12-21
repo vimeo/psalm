@@ -259,21 +259,15 @@
       <code><![CDATA[!$context->calling_method_id]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
-      <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
-      <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context_self]]></code>
       <code><![CDATA[$hash]]></code>
       <code><![CDATA[$namespace]]></code>
-      <code><![CDATA[$parent_fqcln]]></code>
-      <code><![CDATA[$parent_fqcln]]></code>
       <code><![CDATA[$storage->template_types]]></code>
-      <code><![CDATA[$template_types]]></code>
       <code><![CDATA[$this->function->getStmts()]]></code>
       <code><![CDATA[$this->source->getTemplateTypeMap()]]></code>
       <code><![CDATA[$this->storage->template_types]]></code>
@@ -409,9 +403,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/AssertionFinder.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$count_expr->getArgs()[0]]]></code>
-      <code><![CDATA[$count_expr->getArgs()[0]]]></code>
-      <code><![CDATA[$counted_expr->getArgs()[0]]]></code>
       <code><![CDATA[$get_debug_type_expr->getArgs()[0]]]></code>
       <code><![CDATA[$gettype_expr->getArgs()[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -420,9 +411,7 @@
       <code><![CDATA[!strpos($first_var_name, '->')]]></code>
       <code><![CDATA[!strpos($first_var_name, '[')]]></code>
       <code><![CDATA[$array_root]]></code>
-      <code><![CDATA[$count_equality_position]]></code>
       <code><![CDATA[$false_position]]></code>
-      <code><![CDATA[$first_var_name]]></code>
       <code><![CDATA[$first_var_name]]></code>
       <code><![CDATA[$first_var_name]]></code>
       <code><![CDATA[$first_var_name]]></code>
@@ -439,8 +428,6 @@
       <code><![CDATA[$other_var_name]]></code>
       <code><![CDATA[$true_position]]></code>
       <code><![CDATA[$typed_value_position]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_name]]></code>
@@ -454,13 +441,6 @@
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name]]></code>
-      <code><![CDATA[$var_name_left]]></code>
-      <code><![CDATA[$var_name_right]]></code>
       <code><![CDATA[$var_type]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -631,29 +611,18 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/ArgumentsAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$cased_method_id ?: $method_id]]></code>
-      <code><![CDATA[$cased_method_id ?: $method_id]]></code>
-      <code><![CDATA[$cased_method_id ?: $method_id]]></code>
-      <code><![CDATA[$cased_method_id ?: $method_id]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
-      <code><![CDATA[$cased_method_id]]></code>
-      <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
-      <code><![CDATA[$context->calling_method_id]]></code>
-      <code><![CDATA[$function_params]]></code>
-      <code><![CDATA[$function_params]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
       <code><![CDATA[$method_id]]></code>
       <code><![CDATA[$method_id]]></code>
@@ -1994,8 +1963,6 @@
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
@@ -2009,8 +1976,6 @@
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$fixable_issue_counts]]></code>
       <code><![CDATA[self::$grouped_issues]]></code>
-      <code><![CDATA[self::$grouped_issues]]></code>
-      <code><![CDATA[self::$held_back_issues]]></code>
       <code><![CDATA[self::$held_back_issues]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
@@ -2021,7 +1986,6 @@
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
@@ -2030,8 +1994,6 @@
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
@@ -2049,15 +2011,12 @@
       <code><![CDATA[self::$server]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$trial_recording_levels]]></code>
-      <code><![CDATA[self::$trial_recording_levels]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
       <code><![CDATA[self::$unused_suppressions]]></code>
-      <code><![CDATA[self::$unused_suppressions]]></code>
-      <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>
       <code><![CDATA[self::$used_suppressions]]></code>
