@@ -412,7 +412,13 @@ Psalm declares the recursive types of PHP itself on `Psalm\RecursiveTypes`, a cl
 final class Search {
     /** @param RequestInput $value */
     public static function first(string|array $value): string {
-        return is_string($value) ? $value : self::first(reset($value)); // no issue
+        if (is_string($value)) {
+            return $value;
+        }
+
+        $first = reset($value); // RequestInput|false: PHP may give an empty array
+
+        return $first === false ? '' : self::first($first); // no issue
     }
 }
 

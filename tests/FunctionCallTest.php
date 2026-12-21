@@ -577,7 +577,7 @@ final class FunctionCallTest extends TestCase
                     $array = filter_input(INPUT_COOKIE, "x", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);',
                 'assertions' => [
                     '$scalar===' => 'false|int|null',
-                    '$array===' => 'false|non-empty-array<int|non-empty-string, false|int|non-empty-array<int|non-empty-string, false|int|non-empty-array<int|non-empty-string, mixed>>>|null',
+                    '$array===' => 'array<int|non-empty-string, array<int|non-empty-string, array<int|non-empty-string, mixed>|false|int>|false|int>|false|null',
                 ],
             ],
             'filterVarPossiblyUndefinedBoundWithLiteralInput' => [
@@ -5257,9 +5257,9 @@ final class FunctionCallTest extends TestCase
                     mb_parse_str("a[b][]=1", $mb_query);
                     $deep = $query["a"]["b"][0] ?? null;',
                 'assertions' => [
-                    '$query===' => 'array<array-key, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
-                    '$mb_query===' => 'array<array-key, non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
-                    '$deep===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                    '$query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$mb_query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$deep===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
                 ],
             ],
             'parseStrWithNamedArguments' => [
@@ -5267,7 +5267,7 @@ final class FunctionCallTest extends TestCase
                     parse_str(string: "a=1", result: $query);
                     $a = $query["a"] ?? null;',
                 'assertions' => [
-                    '$a===' => 'non-empty-array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                    '$a===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -11299,7 +11299,7 @@ final class FunctionCallTest extends TestCase
                     function test(): array {
                         return compact("a", ["b", ["c", [1]]]);
                     }',
-                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
                 'error_levels' => ['UndefinedVariable'],
             ],
             'compactUndefinedVariable' => [

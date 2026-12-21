@@ -146,6 +146,13 @@ final class TypeExpander
     private static ?WeakMap $unfolded_by_union = null;
 
     /**
+     * The unfolded types above, for the recursive unions that are not from a docblock
+     *
+     * @var WeakMap<Union, Union>|null
+     */
+    private static ?WeakMap $unfolded_not_from_docblock = null;
+
+    /**
      * The recursive unions being unfolded, by their id, with how many are being unfolded around them
      *
      * @var array<string, int>
@@ -181,6 +188,7 @@ final class TypeExpander
         self::$recursive_aliases = [];
         self::$unfolded = [];
         self::$unfolded_by_union = null;
+        self::$unfolded_not_from_docblock = null;
         self::$computed_from_themselves = [];
     }
 
@@ -193,14 +201,26 @@ final class TypeExpander
 
         $unfolded = $unfolded_by_union[$union] ?? null;
 
-        if ($unfolded !== null) {
+        if ($unfolded === null) {
+            $parts = $union->getRecursiveParts();
+            assert($parts !== null);
+
+            $unfolded = self::unfoldParts(
+                ProjectAnalyzer::getInstance()->getCodebase(),
+                $parts,
+                $union->getId(),
+                $union,
+            );
+        }
+
+        if ($union->from_docblock) {
             return $unfolded;
         }
 
-        $parts = $union->getRecursiveParts();
-        assert($parts !== null);
+        // a docblock declares the aliases, but not the values PHP gives, like those of $_GET
+        $not_from_docblock = self::$unfolded_not_from_docblock ??= new WeakMap();
 
-        return self::unfoldParts(ProjectAnalyzer::getInstance()->getCodebase(), $parts, $union->getId(), $union);
+        return $not_from_docblock[$unfolded] ??= $unfolded->setFromDocblock(false);
     }
 
     /**
@@ -330,10 +350,10 @@ final class TypeExpander
                 $is_recursive = true;
                 // the same alias whatever the case or the class_alias() its class is named with
                 $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
-                $parts[] = (new TTypeAlias(
+                $parts[] = new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
                     $atomic->alias_name,
-                ))->setFromDocblock($atomic->from_docblock);
+                );
             } else {
                 $parts = [...$parts, ...self::expandAtomic($codebase, $atomic, null, null, null, true, true)];
             }
@@ -615,14 +635,6 @@ final class TypeExpander
             && self::namesStatic($codebase, $declaring_class, $alias->alias_name)
         ) {
             return [new TMixed(false, $alias->from_docblock)];
-        }
-
-        // these types are kept for every place that names the alias: whether they come from a docblock is told by the
-        // alias, since Psalm itself declares those of the values PHP gives
-        $definition = self::getClassTypeAlias($codebase, $alias, null)->replacement_atomic_types ?? [];
-
-        if ($definition !== [] && !$definition[0]->from_docblock) {
-            $alias = $alias->setFromDocblock(false);
         }
 
         return self::expandAtomic(
