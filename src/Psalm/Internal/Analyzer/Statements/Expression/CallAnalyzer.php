@@ -2588,6 +2588,13 @@ abstract class CallAnalyzer
                             $template_result,
                             $codebase,
                         );
+                        $assertion_type = TypeVariableResolver::resolveAsserted($assertion_type, $codebase);
+
+                        if ($assertion_type === null) {
+                            $orred_rules = [];
+                            break;
+                        }
+
                         $assertion_static_type = is_string($static_class_type)
                             ? new TNamedObject($static_class_type)
                             : $static_class_type;

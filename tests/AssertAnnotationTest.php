@@ -6688,6 +6688,61 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertedTemplateOfAConstructedObjectGivenNothingSaysNothing' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Set {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T $x */
+                        public function add($x): void {
+                            $this->items[] = $x;
+                        }
+
+                        /** @psalm-assert-if-true T $x */
+                        public function has(mixed $x): bool {
+                            return in_array($x, $this->items, true);
+                        }
+
+                        /** @psalm-assert-if-false T $x */
+                        public function lacks(mixed $x): bool {
+                            return !in_array($x, $this->items, true);
+                        }
+
+                        /** @psalm-assert-if-true !T $x */
+                        public function isOther(mixed $x): bool {
+                            return !in_array($x, $this->items, true);
+                        }
+
+                        /** @psalm-assert T $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    function f(int|string $v): void {
+                        $set = new Set();
+                        if ($set->has($v)) {
+                            /** @psalm-check-type-exact $v = int|string */;
+                        } else {
+                            /** @psalm-check-type-exact $v = int|string */;
+                        }
+                        if ($set->lacks($v)) {
+                            /** @psalm-check-type-exact $v = int|string */;
+                        }
+                        if ($set->isOther($v)) {
+                            /** @psalm-check-type-exact $v = int|string */;
+                        }
+                        $set->check($v);
+                        /** @psalm-check-type-exact $v = int|string */;
+
+                        $set->add(1);
+                        $set->check($v);
+                        /** @psalm-check-type-exact $v = 1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
                 'code' => '<?php
                     /** @psalm-inheritors A|B */

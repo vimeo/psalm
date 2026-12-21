@@ -2207,22 +2207,23 @@ final class ClassLikes
     {
         $template_types = $source->getTemplateTypeMap() ?? [];
 
-        return TypeExpander::expandUnion(
-            $codebase,
-            TypeParser::parseTokens(
-                TypeTokenizer::getFullyQualifiedTokens(
-                    CommentAnalyzer::sanitizeDocblockType($type),
-                    $source->getAliases(),
-                    $template_types,
-                ),
-                null,
+        // a type alias is no class and keeps its name, as a template does
+        foreach ($codebase->file_storage_provider->get($source->getFilePath())->type_aliases as $name => $_) {
+            $template_types[$name] ??= ['type-alias' => Type::getMixed()];
+        }
+
+        return TypeParser::parseTokens(
+            TypeTokenizer::getFullyQualifiedTokens(
+                CommentAnalyzer::sanitizeDocblockType($type),
+                $source->getAliases(),
                 $template_types,
-                from_docblock: true,
+                null,
+                $source->getFQCLN(),
+                $source->getParentFQCLN(),
             ),
-            $source->getFQCLN(),
-            'static',
-            $source->getParentFQCLN(),
-            false,
+            null,
+            $template_types,
+            from_docblock: true,
         );
     }
 

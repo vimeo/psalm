@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use Closure;
 use InvalidArgumentException;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -183,16 +184,7 @@ final class Populator
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
 
-            // a type alias imported from another class is only known once every class is scanned
-            if ($class_storage->inheritors !== null) {
-                $class_storage->inheritors = TypeExpander::expandUnion(
-                    $codebase,
-                    $class_storage->inheritors,
-                    $class_storage->name,
-                    $class_storage->name,
-                    null,
-                );
-            }
+            self::replaceInheritorAliases($codebase, $class_storage);
         }
 
         $this->populated_storages = [];
@@ -253,6 +245,32 @@ final class Populator
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+    }
+
+    /**
+     * Replaces the type aliases `@psalm-inheritors` names: one imported from another class is only known once every
+     * class is scanned. The types are left as they are, as some of their classes may not be scanned.
+     */
+    private static function replaceInheritorAliases(Codebase $codebase, ClassLikeStorage $storage): void
+    {
+        if ($storage->inheritors === null) {
+            return;
+        }
+
+        $types = [];
+
+        foreach ($storage->inheritors->getAtomicTypes() as $type) {
+            if ($type instanceof TTypeAlias) {
+                $types = [
+                    ...$types,
+                    ...TypeExpander::expandAtomic($codebase, $type, $storage->name, $storage->name, null),
+                ];
+            } else {
+                $types[] = $type;
+            }
+        }
+
+        $storage->inheritors = new Union($types, ['from_docblock' => true]);
     }
 
     /**
