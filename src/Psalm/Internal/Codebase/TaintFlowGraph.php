@@ -2167,6 +2167,15 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['keep_edges'],
             $data['replaced_paths'],
             $data['object_parameters'],
+            $data['output_streams'],
+            $data['string_starts'],
+            $data['database_statements'],
+            $data['url_hosts'],
+            $data['taint_validations'],
+            $data['taint_validations_of_calls'],
+            $data['canonical_paths'],
+            $data['empty_arrays'],
+            $data['empty_dispatches'],
         );
 
         $ids = [];

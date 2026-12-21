@@ -606,14 +606,6 @@ final class ArrayFunctionArgumentsAnalyzer
                     continue;
                 }
 
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
-                }
-
                 $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
                 if ($arg_value_type && $arg->unpack) {

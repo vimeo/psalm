@@ -1926,6 +1926,10 @@ trait UnionTrait
             return false;
         }
 
+        if ($this->different || $other_type->different) {
+            return false;
+        }
+
         if ($ensure_parent_node_equality && $this->parent_nodes !== $other_type->parent_nodes) {
             // A value narrowed to a type that cannot carry taints only hides its parent nodes from
             // the taint graph (see Reconciler): its data flow is the same.
@@ -1938,10 +1942,6 @@ trait UnionTrait
             ) {
                 return false;
             }
-        }
-
-        if ($this->different || $other_type->different) {
-            return false;
         }
 
         if ($recursive) {
@@ -2242,13 +2242,8 @@ trait UnionTrait
             return $input_taints & ~TaintKind::BOOL_ONLY;
         }
 
-        // a plain string can't carry a NoSQL query (only arrays/objects can),
-        // so casting user input to string escapes the nosql taint
-        if ($atomic instanceof TString) {
-            return TaintKind::ARRAY_ONLY;
-        }
-
-        // neither can any other scalar, such as scalar or array-key
+        // a string or any other scalar (such as scalar or array-key) can't carry a NoSQL query (only arrays/objects
+        // can), so casting user input to string escapes the nosql taint
         if ($atomic instanceof Scalar) {
             return TaintKind::ARRAY_ONLY;
         }
@@ -2276,6 +2271,10 @@ trait UnionTrait
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
                 $taints_to_remove &= self::getItemTaintsToRemove($property, $input_taints, $is_layer);
+
+                if ($taints_to_remove === 0) {
+                    return 0;
+                }
             }
 
             if ($atomic->fallback_params !== null) {
