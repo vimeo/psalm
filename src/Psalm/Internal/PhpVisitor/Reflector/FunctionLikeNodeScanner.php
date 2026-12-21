@@ -1640,7 +1640,7 @@ final class FunctionLikeNodeScanner
             $storage->only_this_properties_used = $stmt->stmts !== null
                 && !$storage->stubbed
                 && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
-                ? self::getOnlyThisPropertiesUsed($stmt->stmts)
+                ? $this->getOnlyThisPropertiesUsed($stmt->stmts)
                 : null;
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
@@ -1891,14 +1891,14 @@ final class FunctionLikeNodeScanner
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return ?list<string>
      */
-    private static function getOnlyThisPropertiesUsed(array $stmts): ?array
+    private function getOnlyThisPropertiesUsed(array $stmts): ?array
     {
         $property_names = [];
         $property_objects = [];
 
         $other_use = (new PhpParser\NodeFinder())->findFirst(
             $stmts,
-            static function (PhpParser\Node $node) use (&$property_names, &$property_objects): bool {
+            function (PhpParser\Node $node) use (&$property_names, &$property_objects): bool {
                 if ($node instanceof PhpParser\Node\Expr\PropertyFetch
                     && $node->var instanceof PhpParser\Node\Expr\Variable
                     && $node->var->name === 'this'
@@ -1912,7 +1912,7 @@ final class FunctionLikeNodeScanner
 
                 if ($node instanceof PhpParser\Node\Expr\FuncCall) {
                     return !$node->name instanceof PhpParser\Node\Name
-                        || self::mayCallACallable($node->name->getLast());
+                        || $this->mayCallACallable($node->name);
                 }
 
                 return $node instanceof PhpParser\Node\Expr\StaticCall
@@ -1928,10 +1928,13 @@ final class FunctionLikeNodeScanner
     }
 
     /**
-     * Whether a builtin function of this name takes a callable, which it calls with the `$this` of its caller
+     * Whether the name may be that of a builtin function that takes a callable, which it calls with the `$this` of its
+     * caller
      */
-    private static function mayCallACallable(string $function_name): bool
+    private function mayCallACallable(PhpParser\Node\Name $name): bool
     {
+        $function_name = $this->aliases->functions[strtolower($name->toString())] ?? $name->getLast();
+
         return array_any(
             InternalCallMapHandler::getCallablesFromCallMap($function_name) ?? [],
             static fn(TCallable $callable): bool => array_any(

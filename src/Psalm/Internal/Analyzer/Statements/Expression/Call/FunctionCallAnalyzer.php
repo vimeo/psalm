@@ -1264,7 +1264,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // only one of the callables runs: none sees what another leaves in the variables
-        $vars_in_scope = $context->vars_in_scope;
+        $original_context = clone $context;
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
             // `\::method` names no class
@@ -1294,8 +1294,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $call_context = clone $context;
-            $call_context->vars_in_scope = $vars_in_scope;
+            $call_context = clone $original_context;
             $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $call_context, $call)->parent_nodes ?? [];
 
             if ($parent_nodes !== []) {
@@ -1309,8 +1308,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // the variables passed by reference and the object hold what the method leaves in them. What they held may
             // still be there, as another of the callables the call target may be can run
             foreach ($call_context->vars_in_scope as $var_id => $type) {
-                if (isset($vars_in_scope[$var_id], $context->vars_in_scope[$var_id])
-                    && $vars_in_scope[$var_id] !== $type
+                if (isset($original_context->vars_in_scope[$var_id], $context->vars_in_scope[$var_id])
+                    && $original_context->vars_in_scope[$var_id] !== $type
                 ) {
                     $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
                         ->addParentNodes($type->parent_nodes);
