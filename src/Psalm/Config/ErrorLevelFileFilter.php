@@ -45,7 +45,7 @@ final class ErrorLevelFileFilter extends FileFilter
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-this-props
      */
     private function setErrorLevel(?string $error_level): void
     {

@@ -66,6 +66,9 @@ class FileFilter
         'referencedVariable',
     ];
 
+    /** What can't start a name is the delimiter of a regular expression */
+    private const METHOD_ID_PATTERN = '/^[\w*\\\\\x80-\xff][^:]*::[^:]+$/';
+
     /**
      * Add to it with addDirectory(): allows() reads an index that method maintains
      *
@@ -259,22 +262,25 @@ class FileFilter
         }
 
         foreach (self::getNames($config, 'referencedMethod') as $method_id) {
-            if (!preg_match('/^[^:]+::[^:]+$/', $method_id) && !self::isRegularExpression($method_id)) {
+            if (preg_match(self::METHOD_ID_PATTERN, $method_id)) {
+                $filter->method_ids[] = strtolower($method_id);
+            } elseif (self::isRegularExpression($method_id)) {
+                $filter->method_patterns[] = $method_id;
+            } else {
                 throw new ConfigException('Invalid referencedMethod ' . $method_id);
             }
-
-            $filter->addMethodSelector($method_id);
         }
 
         foreach (self::getNames($config, 'referencedFunction') as $function_id) {
-            if (!preg_match('/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/', $function_id)
-                && !preg_match('/^[^:]+::[^:]+$/', $function_id) // methods are also allowed
-                && !self::isRegularExpression($function_id)
+            if (preg_match('/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/', $function_id)
+                || preg_match(self::METHOD_ID_PATTERN, $function_id) // methods are also allowed
             ) {
+                $filter->method_ids[] = strtolower($function_id);
+            } elseif (self::isRegularExpression($function_id)) {
+                $filter->method_patterns[] = $function_id;
+            } else {
                 throw new ConfigException('Invalid referencedFunction ' . $function_id);
             }
-
-            $filter->addMethodSelector($function_id);
         }
 
         foreach (self::getNames($config, 'referencedProperty') as $property_id) {
@@ -313,8 +319,7 @@ class FileFilter
         }
 
         foreach (self::NAMED_ELEMENTS as $element_name) {
-            /** @var SimpleXMLElement $element */
-            foreach ($e->{$element_name} as $element) {
+            foreach ($e->{$element_name} ?? [] as $element) {
                 $config[$element_name][] = ['name' => (string) $element['name']];
             }
         }
@@ -372,18 +377,13 @@ class FileFilter
         return $existing_paths;
     }
 
-    private function addMethodSelector(string $selector): void
-    {
-        // "__", "_foo_" and "*::foo*" are names, although they also are valid regular expressions
-        if (preg_match('/^[\w*\x80-\xff]/', $selector) || !self::isRegularExpression($selector)) {
-            $this->method_ids[] = strtolower($selector);
-        } else {
-            $this->method_patterns[] = $selector;
-        }
-    }
-
     private static function isRegularExpression(string $string): bool
     {
+        // "_foo_" and "*foo*" are valid regular expressions, but meant as names
+        if ($string === '' || preg_match('/^[\w*\x80-\xff]/', $string)) {
+            return false;
+        }
+
         set_error_handler(
             static fn(): bool => true,
             E_WARNING,
