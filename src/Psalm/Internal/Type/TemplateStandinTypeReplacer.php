@@ -122,7 +122,8 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Gives the lower bounds recorded after $bound_counts was taken the depth $depth
+     * Gives the lower bounds recorded after $bound_counts was taken the depth $depth, except those of an invariant
+     * generic param: they pin the template, whatever the shallower ones are
      *
      * @param array<string, array<string, int>> $bound_counts
      */
@@ -134,7 +135,9 @@ final class TemplateStandinTypeReplacer
         foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
             foreach ($bounds_by_class as $defining_class => $bounds) {
                 foreach ($bounds as $offset => $bound) {
-                    if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)) {
+                    if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)
+                        && $bound->equality_bound_classlike === null
+                    ) {
                         $bound->appearance_depth = $depth;
                     }
                 }
@@ -494,13 +497,16 @@ final class TemplateStandinTypeReplacer
             $bound_counts = null;
 
             // an atom holding the template (`list<T>` of `T|list<T>`) takes the input atoms of its kind, and binds the
-            // template beside the bare one, not deeper than it: `list<int>|string` binds `int|string`
+            // template beside the bare one, not deeper than it: `list<int>|string` binds `int|string`, and
+            // `Box<int>|string` too for `T|Box<T>`
             if ($matched_input_type !== null
                 && !$atomic_type instanceof TTemplateParam
-                && $matched_input_type->hasType($key)
                 && self::holdsATemplate($atomic_type)
             ) {
-                $atomic_input_type = $matched_input_type;
+                if ($matched_input_type->hasType($key)) {
+                    $atomic_input_type = $matched_input_type;
+                }
+
                 $bound_counts = self::countLowerBounds($template_result);
             }
 
@@ -515,10 +521,10 @@ final class TemplateStandinTypeReplacer
                 );
             }
 
-            // an object a generic atom of the union takes for the same template binds that atom, not the bare `T`
-            // (`Box<int>` for `Box<T>|T` is not a `T`)
+            // an object or array a generic atom of the union takes for the same template binds that atom, not the bare
+            // `T` (`Box<int>` for `Box<T>|T` and `list<int>` for `iterable<T>|T` are not a `T`)
             if ($atomic_input_type && $atomic_type instanceof TTemplateParam) {
-                $atomic_input_type = self::removeObjectsOfGenericAtomicTypes(
+                $atomic_input_type = self::removeInputOfGenericAtomicTypes(
                     $codebase,
                     $atomic_input_type,
                     $atomic_type,
@@ -748,7 +754,7 @@ final class TemplateStandinTypeReplacer
     /**
      * @param array<string, Atomic> $union_atomic_types
      */
-    private static function removeObjectsOfGenericAtomicTypes(
+    private static function removeInputOfGenericAtomicTypes(
         Codebase $codebase,
         Union $input_type,
         TTemplateParam $template,
@@ -757,7 +763,7 @@ final class TemplateStandinTypeReplacer
         $generic_atomic_types = [];
 
         foreach ($union_atomic_types as $union_atomic_type) {
-            if (!$union_atomic_type instanceof TGenericObject) {
+            if (!$union_atomic_type instanceof TGenericObject && !$union_atomic_type instanceof TIterable) {
                 continue;
             }
 
@@ -804,11 +810,14 @@ final class TemplateStandinTypeReplacer
         $builder = $input_type->getBuilder();
 
         foreach ($input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
-            if (!$input_atomic_type instanceof TNamedObject) {
+            if (!$input_atomic_type instanceof TNamedObject
+                && !$input_atomic_type instanceof TArray
+                && !$input_atomic_type instanceof TKeyedArray
+            ) {
                 continue;
             }
 
-            // only an object the generic atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
+            // only what the generic atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
             foreach ($generic_atomic_types as $generic_atomic_type) {
                 if (AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $generic_atomic_type)) {
                     $builder->removeType($input_key);
