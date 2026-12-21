@@ -82,7 +82,7 @@ final class FilterInputTaints
                 $statements_analyzer,
                 $stmt,
                 $function_id,
-                $statements_analyzer->getCodebase()->getInputTaints(),
+                $statements_analyzer->codebase->getInputTaints(),
                 $context,
                 $type,
             );
@@ -106,7 +106,7 @@ final class FilterInputTaints
         array $args,
         Union $type,
     ): Union {
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $options = $args['options'] ?? null;
         $type = self::addDefault($graph, 'filter_var', $location, $options, $type);
         $type = self::addCallback(
@@ -136,7 +136,7 @@ final class FilterInputTaints
         array $args,
         Union $type,
     ): Union {
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $definition = $args['options'] ?? null;
         $result = DataFlowNode::getForAssignment('filter_var_array', $location);
         $filters = self::getFilters($definition);
@@ -190,9 +190,9 @@ final class FilterInputTaints
         Context $context,
         Union $type,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $input_taints = $codebase->getInputTaints();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $options = $args['options'] ?? null;
 
         $type = self::addDefault($graph, 'filter_input', $location, $options, $type);
@@ -255,9 +255,9 @@ final class FilterInputTaints
         Context $context,
         Union $type,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $input_taints = $codebase->getInputTaints();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $definition = $args['options'] ?? null;
         $result = DataFlowNode::getForAssignment('filter_input_array', $location);
         $filters = self::getFilters($definition);
@@ -443,7 +443,7 @@ final class FilterInputTaints
         );
 
         $graph->addNode($result);
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         foreach ($keys->parent_nodes as $key_node) {
             self::addKey($graph, $key_node, $source_id, $location, $result, $depth);

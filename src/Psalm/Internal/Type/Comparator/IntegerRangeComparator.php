@@ -79,11 +79,7 @@ final class IntegerRangeComparator
             $new_nb_atomics = count($container_atomic_types);
         } while ($result_reduction === null && $nb_atomics !== $new_nb_atomics);
 
-        if ($result_reduction === null && $nb_atomics === 0) {
-            //the range could not be reduced enough and there is no more atomics, it's not contained
-            return false;
-        }
-
+        // a range not reduced to a definite result is not contained
         return $result_reduction ?? false;
     }
 

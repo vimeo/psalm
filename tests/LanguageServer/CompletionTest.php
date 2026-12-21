@@ -6,6 +6,7 @@ namespace Psalm\Tests\LanguageServer;
 
 use LanguageServerProtocol\Position;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -860,6 +861,55 @@ final class CompletionTest extends TestCase
         $this->assertSame(44, $completion_items[0]->additionalTextEdits[0]->range->end->character);
     }
 
+    #[DataProvider('providerUseEdits')]
+    public function testTheUseEditCountsUtf16CodeUnits(string $code, Position $position, Position $expected): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile('somefile.php', $code);
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $this->codebase->getCompletionDataAtPosition('somefile.php', $position);
+        $this->assertNotNull($completion_data);
+
+        $completion_items = $this->codebase->getCompletionItemsForPartialSymbol(
+            $completion_data[0],
+            $completion_data[2],
+            'somefile.php',
+        );
+
+        $this->assertCount(1, $completion_items);
+        $this->assertNotNull($completion_items[0]->additionalTextEdits);
+        $this->assertCount(1, $completion_items[0]->additionalTextEdits);
+        $this->assertEquals($expected, $completion_items[0]->additionalTextEdits[0]->range->start);
+    }
+
+    /**
+     * @return iterable<string, array{string, Position, Position}>
+     * @psalm-pure
+     */
+    public static function providerUseEdits(): iterable
+    {
+        yield 'after the last use' => [
+            "<?php\nnamespace Bar;\n/* é😀 */ use LogicException;\n/* é😀 */ new ArrayO",
+            new Position(3, 20),
+            new Position(2, 29),
+        ];
+        yield 'before the first statement' => [
+            "<?php\nnamespace Bar;\n/* é😀 */ new ArrayO",
+            new Position(2, 20),
+            new Position(2, 10),
+        ];
+        yield 'on the first line of the file' => [
+            '<?php namespace Bar; new ArrayO',
+            new Position(0, 31),
+            new Position(0, 21),
+        ];
+    }
+
     public function testCompletionOnNamespaceWithFullyQualified(): void
     {
         $codebase = $this->codebase;
@@ -1485,6 +1535,23 @@ final class CompletionTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $type = $codebase->getTypeContextAtPosition('somefile.php', new Position(5, 24));
+        $this->assertSame('string', (string) $type);
+    }
+
+    public function testTypeContextCountsUtf16CodeUnits(): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php\nfunction my_func(string \$a, bool \$b): void {}\n/* é😀 */ my_func()",
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $type = $this->codebase->getTypeContextAtPosition('somefile.php', new Position(2, 18));
         $this->assertSame('string', (string) $type);
     }
 

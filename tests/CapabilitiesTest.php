@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
 
 use function array_filter;
 use function array_map;
@@ -1784,6 +1785,25 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'voidFunctionReturningAfterACallThatMayNotReturnMayBePure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return void|never
+                     */
+                    function stop(bool $b) {
+                        if ($b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function withBareReturn(bool $b): void {
+                        stop($b);
+
+                        return;
+                    }',
+            ],
             'explicitCapabilitiesOnOverriddenGetter' => [
                 'code' => '<?php
                     interface HasItems {
@@ -2628,6 +2648,19 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'aFreshStdClassMayBeWritten' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): stdClass {
+                        $o = new stdClass();
+                        $o->a = 1;
+                        $alias = $o;
+                        $alias->b = 2;
+                        $o->inner = new stdClass();
+                        $o->inner->c = 3;
+                        return $o;
+                    }',
+            ],
             'freshObjectsMayBeWrittenOutsideOfClasses' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -3020,6 +3053,22 @@ final class CapabilitiesTest extends TestCase
                             throw new MyException($i);
                         }
                         return $i;
+                    }',
+            ],
+            'writeCachesInAClosureTypeAndBesideAnAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|write-caches */
+                    final class Repo {
+                        /** @psalm-capabilities write-caches, Storage */
+                        public function save(): void {}
+
+                        /**
+                         * @psalm-capabilities write-caches
+                         * @param Closure[write-caches](): int $f
+                         */
+                        public function call(Closure $f): int {
+                            return $f();
+                        }
                     }',
             ],
             'capabilitiesAlias' => [
@@ -5929,6 +5978,17 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
             ],
+            'mutationFreeFunctionCannotCallAWriteCachesClosure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     * @param Closure[write-caches](): int $f
+                     */
+                    function caller(Closure $f): int {
+                        return $f();
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
@@ -6002,6 +6062,15 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'aStdClassPassedInCannotBeWrittenInAMutationFreeFunction' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function fill(stdClass $o): stdClass {
+                        $o->a = 1;
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is read-props but property assignment requires write-props',
             ],
             'functionWithoutWriteCachesCannotWriteProperties' => [
                 'code' => '<?php
@@ -8333,6 +8402,24 @@ final class CapabilitiesTest extends TestCase
                         parse_str($query, $result);
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
+            ],
+            'namedArgumentOfAByReferenceVariadicWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-refs */
+                    function reset_all(int &...$refs): void {}
+
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            reset_all(n: $this->n);
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - The context is read-props but function call on reset_all requires write-this-props',
+                'error_levels' => ['ImpurePropertyAssignment'],
+                'php_version' => '8.0',
             ],
             'parseStrIntoAPropertyWritesIt' => [
                 'code' => '<?php
@@ -14693,6 +14780,16 @@ final class CapabilitiesTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEveryCapabilityNameIsAType(): void
+    {
+        foreach (Capabilities::NAMES as $name => $capabilities) {
+            $type = Type::parseString($name);
+
+            $this->assertTrue(Capabilities::isPurityType($type), $name);
+            $this->assertSame($capabilities, Capabilities::fromType($type), $name);
+        }
     }
 
     public function testCapabilityNamesDenoteOneCapabilityEach(): void

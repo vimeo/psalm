@@ -201,12 +201,18 @@ final class StringStartScanner
      */
     public static function scanFunction(Function_ $function, FunctionStorage $storage, Aliases $aliases): void
     {
-        $return_start = self::getReturnStart(
-            $aliases,
-            '',
-            $function,
-            StringStartVisitor::collect($function->stmts, [$function])->getBody($function),
-        );
+        $stmts = $function->stmts;
+        $last_stmt = $stmts === [] ? null : $stmts[count($stmts) - 1];
+
+        // the nodes of the body are only needed for a function that ends in a return
+        $return_start = $last_stmt instanceof Return_ && $last_stmt->expr !== null
+            ? self::getReturnStart(
+                $aliases,
+                '',
+                $function,
+                StringStartVisitor::collect($stmts, [$function])->getBody($function),
+            )
+            : null;
 
         // a start of nothing known is the same as none recorded
         $storage->return_string_start = $return_start === null

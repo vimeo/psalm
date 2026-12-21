@@ -69,7 +69,7 @@ final class StaticPropertyAssignmentAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $prop_name = $stmt->name;
 
@@ -151,7 +151,7 @@ final class StaticPropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -160,7 +160,7 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             $declaring_property_class = (string) $codebase->properties->getDeclaringClassForProperty(
-                $fq_class_name . '::$' . $prop_name->name,
+                $property_id,
                 false,
             );
 
@@ -245,7 +245,7 @@ final class StaticPropertyAssignmentAnalyzer
             );
 
             $assignment_location = new CodeLocation(
-                $statements_analyzer->getSource(),
+                $statements_analyzer,
                 $assignment_value ?? $stmt,
                 $context->include_location,
             );

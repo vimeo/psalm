@@ -223,15 +223,10 @@ final class ScalarTypeComparator
                 || $container_type_part instanceof TNonEmptyLowercaseString)
             && $input_type_part instanceof TString
         ) {
-            if (($input_type_part instanceof TLowercaseString
+            if ($input_type_part instanceof TNonEmptyLowercaseString
+                || ($input_type_part instanceof TLowercaseString
                     && $container_type_part instanceof TLowercaseString)
-                || ($input_type_part instanceof TNonEmptyLowercaseString
-                    && $container_type_part instanceof TNonEmptyLowercaseString)
             ) {
-                return true;
-            }
-
-            if ($input_type_part instanceof TNonEmptyLowercaseString) {
                 return true;
             }
 
@@ -639,27 +634,8 @@ final class ScalarTypeComparator
         if ($container_type_part instanceof TCallableString
             && $input_type_part instanceof TLiteralString
         ) {
-            $input_callable = CallableTypeComparator::getCallableFromAtomic($codebase, $input_type_part);
-            $container_callable = CallableTypeComparator::getCallableFromAtomic($codebase, $container_type_part);
-
-            if ($input_callable && $container_callable) {
-                if (CallableTypeComparator::isContainedBy(
-                    $codebase,
-                    $input_callable,
-                    $container_callable,
-                    $atomic_comparison_result ?? new TypeComparisonResult(),
-                ) === false
-                ) {
-                    return false;
-                }
-            }
-
-            if (!$input_callable) {
-                //we could not find a callable for the input type, so the input is not contained in the container
-                return false;
-            }
-
-            return true;
+            // a callable-string has no signature to compare: the literal only has to name a callable
+            return CallableTypeComparator::getCallableFromAtomic($codebase, $input_type_part) !== null;
         }
 
         if ($container_type_part::class === TNonEmptyString::class

@@ -138,11 +138,17 @@ abstract class Type
             $class_parts = explode('\\', $class);
             $first_namespace = array_shift($class_parts);
 
-            if (isset($imported_namespaces[strtolower($first_namespace)])) {
-                return $imported_namespaces[strtolower($first_namespace)] . '\\' . implode('\\', $class_parts);
+            $first_namespace_lc = strtolower($first_namespace);
+
+            if (isset($imported_namespaces[$first_namespace_lc])) {
+                return $imported_namespaces[$first_namespace_lc] . '\\' . implode('\\', $class_parts);
             }
-        } elseif (isset($imported_namespaces[strtolower($class)])) {
-            return $imported_namespaces[strtolower($class)];
+        } else {
+            $class_lc = strtolower($class);
+
+            if (isset($imported_namespaces[$class_lc])) {
+                return $imported_namespaces[$class_lc];
+            }
         }
 
         $namespace = $aliases->namespace;
@@ -741,6 +747,8 @@ abstract class Type
         ?bool $possibly_undefined,
         bool $overwrite_array_values,
     ): Union {
+        Perf\Collector::work('type.union_combinations');
+
         if ($type_2 === null && $type_1 === null) {
             throw new UnexpectedValueException('At least one type must be provided to combine');
         }
@@ -767,9 +775,12 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = $type_1->had_template && $type_2->had_template
-                ? self::getMixed()->setProperties(['had_template' => true])
+            $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
+                ? new Union([TMixed::number()])
                 : self::getMixed();
+            if ($type_1->had_template && $type_2->had_template) {
+                $combined_type->had_template = true;
+            }
         } else {
             $both_failed_reconciliation = false;
 
@@ -1029,7 +1040,19 @@ abstract class Type
         $possibly_undefined = $type_1->possibly_undefined && $type_2->possibly_undefined;
 
         if ($type_1_mixed && $type_2_mixed) {
-            $combined_type = new Union([new TMixed()], ['possibly_undefined' => $possibly_undefined]);
+            $mixed_1 = $type_1->getSingleAtomic();
+            $mixed_2 = $type_2->getSingleAtomic();
+
+            if ($mixed_1::class === TMixed::class) {
+                $narrowest_mixed = $mixed_2::class === TMixed::class ? new TMixed() : $mixed_2;
+            } elseif ($mixed_2::class === TMixed::class || $mixed_1::class === $mixed_2::class) {
+                $narrowest_mixed = $mixed_1;
+            } else {
+                // non-empty-mixed and empty-mixed
+                return null;
+            }
+
+            return new Union([$narrowest_mixed], ['possibly_undefined' => $possibly_undefined]);
         } else {
             $both_failed_reconciliation = false;
 

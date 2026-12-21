@@ -14,8 +14,6 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
-use function count;
-use function reset;
 use function strlen;
 use function substr;
 
@@ -48,8 +46,8 @@ abstract class TypeMismatchReporter
     {
         $type_match_found = $this->isMatchAccepted($type_match_found);
 
-        if ($this->isStrict()) {
-            // under strict_types, a native type casts neither a scalar nor an object
+        // under strict_types, a native type casts neither a scalar nor an object
+        if (($result->scalar_type_match_found || $result->to_string_cast) && $this->isStrict()) {
             $result->scalar_type_match_found = false;
 
             if ($result->to_string_cast) {
@@ -73,7 +71,7 @@ abstract class TypeMismatchReporter
             return true;
         }
 
-        $this->add($this->mismatch($result, $this->reportsPossiblyInvalid() && $this->canFit()));
+        $this->add($this->mismatch($result));
 
         return false;
     }
@@ -137,8 +135,16 @@ abstract class TypeMismatchReporter
 
     final protected function getValueTypeId(): string
     {
+        return $this->getTypeId($this->value_type);
+    }
+
+    /**
+     * The id of $type in a message, its type variables resolved
+     */
+    final protected function getTypeId(Union $type): string
+    {
         return TypeVariableResolver::resolveForMessage(
-            $this->value_type,
+            $type,
             $this->statements_analyzer->getCodebase(),
         )->getId();
     }
@@ -188,35 +194,6 @@ abstract class TypeMismatchReporter
         return $issue;
     }
 
-
-    /**
-     * The location the value comes from, when it comes from one other place
-     */
-    public static function getOriginLocation(
-        StatementsAnalyzer $statements_analyzer,
-        Union $type,
-        CodeLocation $location,
-    ): ?CodeLocation {
-        $origin_locations = [];
-
-        if ($statements_analyzer->variable_use_graph) {
-            foreach ($type->parent_nodes as $parent_node) {
-                $origin_locations = [
-                    ...$origin_locations,
-                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                ];
-            }
-        }
-
-        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-        if ($origin_location && $origin_location->getHash() === $location->getHash()) {
-            return null;
-        }
-
-        return $origin_location;
-    }
-
     /**
      * The value is wider than the expected type only by a mixed part
      */
@@ -234,10 +211,8 @@ abstract class TypeMismatchReporter
 
     /**
      * The value does not fit the expected type
-     *
-     * @param bool $possibly some of the values of the type can fit, when reportsPossiblyInvalid()
      */
-    abstract protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue;
+    abstract protected function mismatch(TypeComparisonResult $result): ?CodeIssue;
 
     abstract protected function possiblyNullIssue(): ?CodeIssue;
 
@@ -259,11 +234,6 @@ abstract class TypeMismatchReporter
     protected function isStrict(): bool
     {
         return false;
-    }
-
-    protected function reportsPossiblyInvalid(): bool
-    {
-        return true;
     }
 
     /**

@@ -149,6 +149,86 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isFloatKeepsTheTemplateOfAUnionBound' => [
+                'code' => '<?php
+                    function takesFloat(float $_f): void {}
+
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofIntOrFloat($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of scalar
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofScalar($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of numeric
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofNumeric($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of 1.5|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofALiteralFloat($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template T of U|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofATemplate($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        throw new Exception();
+                    }',
+            ],
             'genericObjectForAUnionOfAGenericAndItsBareTemplateBindsTheGeneric' => [
                 'code' => '<?php
                     /** @template T */
@@ -5546,6 +5626,38 @@ final class FunctionTemplateTest extends TestCase
                         if (!is_callable($foo)) {}
                     }',
             ],
+            'isNumericKeepsTheOtherTypesBesideATemplateWithNoNumericBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of bool
+                     * @param T|int $x
+                     */
+                    function f($x): void {
+                        if (is_numeric($x)) {
+                            echo "numeric";
+                        }
+
+                        if (is_int($x)) {
+                            echo "int";
+                        }
+                    }',
+            ],
+            'notNullKeepsTheOtherTypesBesideATemplateBoundedByNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of null
+                     * @param T|int $x
+                     */
+                    function f($x): void {
+                        if (!is_null($x)) {
+                            echo "not null";
+                        }
+
+                        if (is_int($x)) {
+                            echo "int";
+                        }
+                    }',
+            ],
             'interpretFunctionCallableReturnValue' => [
                 'code' => '<?php
                     final class Id
@@ -8557,6 +8669,144 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'covariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant A
+                     * @template-covariant B
+                     * @psalm-immutable
+                     */
+                    final class Pair {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public function __construct(public mixed $a, public mixed $b) {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, V> $q
+                     */
+                    function pairs(Pair $p, Pair $q): bool {
+                        return $p === $q;
+                    }
+
+                    $x = new Pair(1, "a");
+                    pairs($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template-contravariant A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int|string, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsWithATemplateRepeatedInAContravariantAndAnInvariantPositionCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template-contravariant B
+                     */
+                    final class Sink {
+                        /** @param A $a */
+                        public function first(mixed $a): void {}
+                        /** @param B $b */
+                        public function second(mixed $b): void {}
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Sink<T, T> $p
+                     * @param Sink<U, V> $q
+                     */
+                    function sinks(Sink $p, Sink $q): bool {
+                        return $p === $q;
+                    }
+
+                    /** @return Sink<int, int|string> */
+                    function makeSink(): Sink {
+                        return new Sink();
+                    }
+
+                    $x = makeSink();
+                    sinks($x, $x);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsWithATemplateRepeatedAndIntersectionsThatMayMeetCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /** @template T */
+                    interface Box {}
+                    interface Left {}
+                    interface Right {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, U> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'genericObjectsWithTemplatesInsideListsAsTypeArgumentsCanBeIdentical' => [
                 'code' => '<?php
                     /** @template T */
@@ -9588,6 +9838,60 @@ final class FunctionTemplateTest extends TestCase
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
             ],
+            'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            if (is_int($i)) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Docblock-defined type T:fn-f as float for $i is never int',
+            ],
+            'isFloatOfATemplateBoundByIntIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as int for $i is never float',
+            ],
+            'isNumericOfATemplateBoundByBoolIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of bool
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_numeric($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as bool for $i is never numeric',
+            ],
+            'notNullOfATemplateBoundByNullIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of null
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (!is_null($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Docblock-defined type T:fn-f as null for $i is always null',
+            ],
             'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
                 'code' => '<?php
                     final class C {}
@@ -9783,6 +10087,48 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function isSameBox(Box $first, Box $second): bool {
                         return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsIntersectedWithClassesNoObjectIsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+                    final class Left {}
+                    final class Right {}
+
+                    /**
+                     * @template T
+                     * @template U
+                     * @param Box<T>&Left $a
+                     * @param Box<U>&Right $b
+                     */
+                    function boxes($a, $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {}
+
+                    /**
+                     * @template T of int|string
+                     * @template U of int
+                     * @template V of string
+                     * @param Pair<T, T> $p
+                     * @param Pair<U, V> $q
+                     */
+                    function pairs($p, $q): bool {
+                        return $p === $q;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],

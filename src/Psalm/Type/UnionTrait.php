@@ -368,10 +368,7 @@ trait UnionTrait
                 $this->exact_id = $id;
             }
         } else {
-            $type_variable_visitor = new ContainsTypeVariableVisitor();
-            $type_variable_visitor->traverseArray($this->types);
-
-            if (!$type_variable_visitor->matches()) {
+            if (!(new ContainsTypeVariableVisitor())->isInAny($this->types)) {
                 /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
                 $this->id = $id;
             }
@@ -836,11 +833,7 @@ trait UnionTrait
      */
     public function canContainObjectType(Codebase $codebase): bool
     {
-        $object_type_visitor = new CanContainObjectTypeVisitor($codebase);
-
-        $object_type_visitor->traverseArray($this->types);
-
-        return $object_type_visitor->matches();
+        return (new CanContainObjectTypeVisitor($codebase))->isInAny($this->types);
     }
 
     /**
@@ -1209,6 +1202,20 @@ trait UnionTrait
         return isset($this->types['mixed'])
             && $this->types['mixed']::class === TMixed::class
             && !$this->types['mixed']->from_loop_isset
+            && count($this->types) === 1;
+    }
+
+    /**
+     * Whether the type is the `mixed` of a value known to be a number
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isMixedNumber(): bool
+    {
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
             && count($this->types) === 1;
     }
 
@@ -1728,11 +1735,7 @@ trait UnionTrait
      */
     public function containsClassLike(string $fq_class_like_name): bool
     {
-        $classlike_visitor = new ContainsClassLikeVisitor($fq_class_like_name);
-
-        $classlike_visitor->traverseArray($this->types);
-
-        return $classlike_visitor->matches();
+        return (new ContainsClassLikeVisitor($fq_class_like_name))->isInAny($this->types);
     }
 
     /**
@@ -1751,11 +1754,7 @@ trait UnionTrait
     /** @psalm-mutation-free */
     public function containsAnyLiteral(): bool
     {
-        $literal_visitor = new ContainsLiteralVisitor();
-
-        $literal_visitor->traverseArray($this->types);
-
-        return $literal_visitor->matches();
+        return (new ContainsLiteralVisitor())->isInAny($this->types);
     }
 
     /**
@@ -1859,6 +1858,10 @@ trait UnionTrait
             return false;
         }
 
+        if ($this->different || $other_type->different) {
+            return false;
+        }
+
         if ($ensure_parent_node_equality && $this->parent_nodes !== $other_type->parent_nodes) {
             // A value narrowed to a type that cannot carry taints only hides its parent nodes from
             // the taint graph (see Reconciler): its data flow is the same.
@@ -1871,10 +1874,6 @@ trait UnionTrait
             ) {
                 return false;
             }
-        }
-
-        if ($this->different || $other_type->different) {
-            return false;
         }
 
         $other_atomic_types = $other_type->types;
@@ -2059,10 +2058,7 @@ trait UnionTrait
      */
     public function containsFromTypeVariable(): bool
     {
-        $visitor = new ContainsFromTypeVariableVisitor();
-        $visitor->traverseArray($this->types);
-
-        return $visitor->matches();
+        return (new ContainsFromTypeVariableVisitor())->isInAny($this->types);
     }
 
     /**
@@ -2129,13 +2125,8 @@ trait UnionTrait
             return $input_taints & ~TaintKind::BOOL_ONLY;
         }
 
-        // a plain string can't carry a NoSQL query (only arrays/objects can),
-        // so casting user input to string escapes the nosql taint
-        if ($atomic instanceof TString) {
-            return TaintKind::ARRAY_ONLY;
-        }
-
-        // neither can any other scalar, such as scalar or array-key
+        // a string or any other scalar (such as scalar or array-key) can't carry a NoSQL query (only arrays/objects
+        // can), so casting user input to string escapes the nosql taint
         if ($atomic instanceof Scalar) {
             return TaintKind::ARRAY_ONLY;
         }
@@ -2163,6 +2154,10 @@ trait UnionTrait
             $taints_to_remove = $input_taints;
             foreach ($atomic->properties as $property) {
                 $taints_to_remove &= $property->getTaintsToRemove($input_taints);
+
+                if ($taints_to_remove === 0) {
+                    return 0;
+                }
             }
 
             if ($atomic->fallback_params !== null) {

@@ -506,8 +506,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($result->returns_by_ref) {
+        if ($result->returns_by_ref && !$result->returns_by_value) {
             $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
+        } elseif ($stmt_type?->by_ref) {
+            // a method of another receiver returns a value, whatever the return type of the first one says
+            $stmt_type = $stmt_type->setByRef(false);
         }
 
         if ($stmt_type) {
@@ -686,6 +689,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
                 $stmt->name = $method_name;
 
+                $returns_by_ref_before = $result->returns_by_ref;
+                $returns_by_value_before = $result->returns_by_value;
+                $result->returns_by_ref = false;
+                $result->returns_by_value = false;
+
                 try {
                     AtomicMethodCallAnalyzer::analyze(
                         $statements_analyzer,
@@ -706,6 +714,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 } finally {
                     $stmt->name = $name;
                 }
+
+                // the parts of an intersection are one object, which returns a reference if one of them does
+                $result->returns_by_value = $returns_by_value_before
+                    || ($result->returns_by_value && !$result->returns_by_ref);
+                $result->returns_by_ref = $returns_by_ref_before || $result->returns_by_ref;
 
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;

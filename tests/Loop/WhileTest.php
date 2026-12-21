@@ -1139,6 +1139,29 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileVariableOnlyACatchWritesIsReadByTheNextIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function run(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): void {
+                        $last = null;
+                        while (rand(0, 1)) {
+                            if ($last !== null) {
+                                echo "failed before";
+                            }
+                            try {
+                                run();
+                            } catch (Exception $last) {
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'whileChainThroughACoalescingAssignmentIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php
