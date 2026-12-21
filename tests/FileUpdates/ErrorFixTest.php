@@ -1027,6 +1027,53 @@ final class ErrorFixTest extends TestCase
                 ],
                 'error_counts' => [0, 2],
             ],
+            'keepErrorsOfATraitThatAnAnonymousClassUsesToo' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            $a = new class {
+                                use T;
+
+                                public function bar(): int {
+                                    return 1;
+                                }
+                            };
+                            $a->foo();',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                use T;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'T.php' => '<?php
+                            trait T {
+                                public function foo(): int {
+                                    return $this->bar();
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            $a = new class {
+                                use T;
+
+                                public function bar(): int {
+                                    return 1;
+                                }
+                            };
+                            $a->foo();',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            final class B {
+                                use T;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'T.php' => '<?php
+                            trait T {
+                                public function foo(): int {
+                                    return $this->bar();
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 1],
+            ],
             'keepErrorsOfUnchangedConditionalClass' => [
                 'files' => [
                     [

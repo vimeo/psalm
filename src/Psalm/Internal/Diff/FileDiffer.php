@@ -94,6 +94,8 @@ final class FileDiffer
         $b_offset = 0;
         $line_diff = 0;
         $last_type = null;
+        $a_start = 0;
+        $b_start = 0;
         $changes = [];
 
         foreach (self::coalesceReplacements(AstDiffer::extractDiff($trace, $x, $y, $a, $b)) as $diff_elem) {
@@ -111,17 +113,22 @@ final class FileDiffer
                 }
 
                 $same_length = strspn($old ^ $new, "\0");
-                $a_start = $a_offset + $same_length;
-                $b_start = $b_offset + $same_length;
-                $a_end = $a_offset + strlen($old);
-                $b_end = $b_offset + strlen($new);
 
-                if ($type === $last_type && $same_length === 0 && $changes !== []) {
-                    // the change goes on with this line
-                    [$a_start, , $b_start] = array_pop($changes);
+                if ($type === $last_type && $same_length === 0) {
+                    // the last change goes on with this line
+                    array_pop($changes);
+                } else {
+                    $a_start = $a_offset + $same_length;
+                    $b_start = $b_offset + $same_length;
                 }
 
-                $changes[] = [$a_start, $a_end, $b_start, $b_end, $line_diff];
+                $changes[] = [
+                    $a_start,
+                    $a_offset + strlen($old),
+                    $b_start,
+                    $b_offset + strlen($new),
+                    $line_diff,
+                ];
             }
 
             $a_offset += strlen($old);
