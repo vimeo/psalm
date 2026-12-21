@@ -190,7 +190,7 @@ final class ArrayAssignmentAnalyzer
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
-        $kept_types = self::getTypesKeptByTheWrite($statements_analyzer, $context, $child_stmts);
+        [$types_before_write, $keeps_types] = self::getTypesBeforeWrite($statements_analyzer, $context, $child_stmts);
 
         $root_is_mixed = $root_type->hasMixed();
 
@@ -277,8 +277,8 @@ final class ArrayAssignmentAnalyzer
         $new_child_type->removeType('null');
         $new_child_type = $new_child_type->freeze();
 
-        if ($kept_types) {
-            $root_type = self::restoreKeptTypes($context, $kept_types, $new_child_type);
+        if ($keeps_types || self::isUnderAKeyThatCannotBe($statements_analyzer, $context, $child_stmts)) {
+            $root_type = self::restoreKeptTypes($context, $types_before_write, $new_child_type);
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
@@ -489,13 +489,14 @@ final class ArrayAssignmentAnalyzer
      *
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
      *     arrays holding it
-     * @return ?array{Union, array<string, ?Union>}
+     * @return array{array{Union, array<string, ?Union>}, bool} the types of the array and of the items, and whether
+     *     they keep them
      */
-    private static function getTypesKeptByTheWrite(
+    private static function getTypesBeforeWrite(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $child_stmts,
-    ): ?array {
+    ): array {
         $root_array_expr = $child_stmts[count($child_stmts) - 1]->var;
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
         $item_types = [];
@@ -535,14 +536,41 @@ final class ArrayAssignmentAnalyzer
                     ));
         }
 
-        if ($root_type->isNever()) {
-            return $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
-                || $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                ? null
-                : [$root_type, $item_types];
+        $keeps_types = $root_type->isNever()
+            ? !$root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            : $item_cannot_be;
+
+        return [[$root_type, $item_types], $keeps_types];
+    }
+
+    /**
+     * Whether a condition proved that one of the keys has no value (`array_key_last([]) !== null`): nothing is written.
+     * The keys are analyzed, as a call is only remembered from then on.
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function isUnderAKeyThatCannotBe(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+    ): bool {
+        foreach ($child_stmts as $child_stmt) {
+            $key_var_id = $child_stmt->dim !== null
+                ? ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt->dim,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                )
+                : null;
+            $key_type = $key_var_id !== null ? $context->vars_in_scope[$key_var_id] ?? null : null;
+
+            if ($key_type?->isNever()) {
+                return true;
+            }
         }
 
-        return $item_cannot_be ? [$root_type, $item_types] : null;
+        return false;
     }
 
     /**
