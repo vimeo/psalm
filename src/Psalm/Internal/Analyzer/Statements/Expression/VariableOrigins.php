@@ -12,7 +12,6 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 
 use function array_map;
-use function array_values;
 use function is_string;
 use function strtolower;
 
@@ -25,8 +24,8 @@ final class VariableOrigins
 
     /**
      * The variables that hold the same kind of object all along: true for those the function-like only assigns objects
-     * it creates to (and `$this` in a constructor), false for its parameters it never assigns (and `$this`). Something
-     * else may hold the objects too.
+     * it creates to (and `$this` in a constructor), false for its parameters and the variables a closure captures when
+     * it never assigns them (and `$this`). Something else may hold the objects too.
      *
      * @return array<string, bool>
      */
@@ -43,13 +42,21 @@ final class VariableOrigins
             '$this' => $function instanceof Stmt\ClassMethod && strtolower($function->name->name) === '__construct',
         ];
 
-        foreach ($function->getParams() as $param) {
-            if ($param->var instanceof Variable && is_string($param->var->name)) {
-                $origins['$' . $param->var->name] = false;
+        $assigned = [];
+
+        foreach ([...$function->getParams(), ...($function instanceof Expr\Closure ? $function->uses : [])] as $given) {
+            if (!$given->var instanceof Variable || !is_string($given->var->name)) {
+                continue;
+            }
+
+            if ($given->byRef) {
+                // may be assigned elsewhere
+                $assigned['$' . $given->var->name] = false;
+            } else {
+                $origins['$' . $given->var->name] = false;
             }
         }
 
-        $assigned = [];
         $finder = new NodeFinder();
 
         foreach ($finder->find($function->getStmts() ?? [], self::mayAssign(...)) as $node) {
@@ -85,7 +92,7 @@ final class VariableOrigins
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function mayAssign(Node $node): bool
     {
@@ -112,10 +119,10 @@ final class VariableOrigins
                 ? [$node->valueVar]
                 : [$node->keyVar, $node->valueVar],
             $node instanceof Stmt\Catch_ => $node->var === null ? [] : [$node->var],
-            $node instanceof Stmt\Global_ => array_values($node->vars),
+            $node instanceof Stmt\Global_ => $node->vars,
             $node instanceof Stmt\Static_ => array_map(
                 static fn(Node\StaticVar $static): Variable => $static->var,
-                array_values($node->vars),
+                $node->vars,
             ),
             $node instanceof Node\ClosureUse => [$node->var],
             default => [],

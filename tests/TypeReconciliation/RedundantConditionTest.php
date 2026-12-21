@@ -5941,6 +5941,31 @@ final class RedundantConditionTest extends TestCase
                         return strlen($a->p) + strlen($given->p) + count($all);
                     }',
             ],
+            'assigningACapturedVariableANewObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C $c, bool $b): Closure {
+                        return function (C $other) use ($c, $b): void {
+                            if ($b) {
+                                $c = new C();
+                            }
+
+                            if ($c->p === null || $c->q === null) {
+                                $other->p = "x";
+                                $other->q = "y";
+
+                                if ($c->p !== null && $c->q !== null) {
+                                    echo 1;
+                                }
+                            }
+                        };
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -6521,6 +6546,43 @@ final class RedundantConditionTest extends TestCase
                         $new->p = "a";
                         $other = $new;
                         $other->p = null;
+
+                        return strlen($new->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'writingNullToANestedItemOfThePropertyOfAnotherObjectMayMakeTheItemOfItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C $c, C $other): int {
+                        if (!isset($c->items["a"]["b"])) {
+                            return 0;
+                        }
+
+                        $other->items["a"]["b"] = null;
+
+                        return strlen($c->items["a"]["b"]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'assigningNullToThePropertyOfAByReferenceParameterMayMakeItsAliasNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                        public ?string $q = null;
+                        /** @var array<string, array<string, ?string>> */
+                        public array $items = [];
+                    }
+                    function f(C &$c, callable $replace): int {
+                        $new = new C();
+                        $new->p = "a";
+                        $replace($new); // may assign it to $c
+                        $c->p = null;
 
                         return strlen($new->p);
                     }',
