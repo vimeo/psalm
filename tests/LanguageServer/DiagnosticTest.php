@@ -14,6 +14,7 @@ use LanguageServerProtocol\DocumentSymbolClientCapabilities;
 use LanguageServerProtocol\DocumentSymbolClientCapabilitiesSymbolKind;
 use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\MessageType;
+use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SymbolInformation;
 use LanguageServerProtocol\TextDocumentClientCapabilities;
@@ -1568,6 +1569,86 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    public function testThePositionsOfRequestsAndResponsesCountUtf16CodeUnits(): void
+    {
+        $this->publishedDiagnostics(
+            [
+                $this->didOpen(
+                    'a.php',
+                    1,
+                    "\n/* é😀 */ function foo(int \$x): void {}\n/* é😀 */ foo(1);",
+                ),
+                $this->didOpen(
+                    'b.php',
+                    1,
+                    "\nclass A { public function bar(): void {} }\n\$a = new A;\n/* é😀 */ \$a->ba",
+                ),
+                $this->request(1, 'textDocument/hover', 'a.php', ['line' => 3, 'character' => 10]),
+                $this->request(2, 'textDocument/definition', 'a.php', ['line' => 3, 'character' => 10]),
+                $this->request(3, 'textDocument/signatureHelp', 'a.php', ['line' => 3, 'character' => 14]),
+                $this->request(4, 'textDocument/completion', 'b.php', ['line' => 4, 'character' => 16]),
+            ],
+            2,
+            responses: $responses,
+        );
+
+        $this->assertStringContainsString(
+            '"range":{"start":{"line":3,"character":10},"end":{"line":3,"character":13}}',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+        $this->assertStringContainsString(
+            '"range":{"start":{"line":2,"character":19},"end":{"line":2,"character":22}}',
+            json_encode($responses[2] ?? null, JSON_THROW_ON_ERROR),
+        );
+        $this->assertStringContainsString('foo(int $x)', json_encode($responses[3] ?? null, JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('"label":"bar"', json_encode($responses[4] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerDiagnosticRanges(): iterable
+    {
+        yield 'accent' => ["\n/* é */ foo();", '2:8-2:13'];
+        yield 'surrogate pair' => ["\n/* 😀 */ foo();", '2:9-2:14'];
+        yield 'inside the issue' => ["\nnew É😀();", '2:4-2:7'];
+        yield 'CRLF' => ["\r\n/* é😀 */\r\n/* é😀 */ foo();\r\n", '3:10-3:15'];
+        yield 'several lines' => ["\n/* é */ foo('é',\n'😀', 1);", '2:8-3:8'];
+        yield 'after an accent on another line' => ["\n/* é */\nfoo();", '3:0-3:5'];
+    }
+
+    #[DataProvider('providerDiagnosticRanges')]
+    public function testTheRangeOfADiagnosticCountsUtf16CodeUnits(string $code, string $expected): void
+    {
+        $this->publishedDiagnostics([$this->didOpen('a.php', 1, $code)], 1, ranges: $ranges);
+
+        $this->assertSame(['a.php' => [$expected]], $ranges);
+    }
+
+    public function testTheRangesOfDocumentSymbolsCountUtf16CodeUnits(): void
+    {
+        $this->assertSame(
+            <<<'SYMBOLS'
+            5 É 1:10-3:1 1:16-1:17
+              14 C 2:20-2:28 2:20-2:21
+            12 f 4:10-5:10 4:19-4:20
+
+            SYMBOLS,
+            $this->documentSymbols(
+                <<<'PHP'
+                <?php
+                /* é😀 */ class É {
+                    /* é😀 */ const C = '😀';
+                }
+                /* é😀 */ function f(): void {
+                /* é😀 */}
+                PHP,
+                true,
+            ),
+        );
+    }
+
     private const DOCUMENT_SYMBOL_CODE = <<<'PHP'
         <?php
         namespace NS;
@@ -2451,6 +2532,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
      * @param-out array<string, list<int>> $severities the severities of the last publication of each file
+     * @param-out array<string, list<string>> $ranges the ranges of the last publication of each file
      * @param array<string, mixed>|null $initialization_options those of the initialize request
      * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
      * @param list<string> $disk_deletes the files, or their paths outside src/, deleted from disk before $after_published is sent
@@ -2476,7 +2558,9 @@ final class DiagnosticTest extends AsyncTestCase
         array $disk_creates = [],
         int $created_before = 0,
         ?array $after_created = null,
+        ?array &$ranges = null,
     ): array {
+        $ranges = [];
         $times = [];
         $responses = [];
         $issue_types = [];
@@ -2528,6 +2612,7 @@ final class DiagnosticTest extends AsyncTestCase
                 &$responses,
                 &$issue_types,
                 &$severities,
+                &$ranges,
                 $expected,
                 $all_published,
                 $read,
@@ -2549,7 +2634,7 @@ final class DiagnosticTest extends AsyncTestCase
                 ) {
                     return;
                 }
-                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}, severity?: int}>} $params */
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}, severity?: int, range: Range}>} $params */
                 $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
                 $issue_types[basename($params->uri ?? '')] = array_map(
@@ -2558,6 +2643,13 @@ final class DiagnosticTest extends AsyncTestCase
                 );
                 $severities[basename($params->uri ?? '')] = array_map(
                     static fn(object $diagnostic): int => $diagnostic->severity ?? 0,
+                    $params->diagnostics ?? [],
+                );
+                $ranges[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => self::renderRange(new Range(
+                        new Position($diagnostic->range->start->line, $diagnostic->range->start->character),
+                        new Position($diagnostic->range->end->line, $diagnostic->range->end->character),
+                    )),
                     $params->diagnostics ?? [],
                 );
                 $times[] = (float) hrtime(true) / 1e9;
