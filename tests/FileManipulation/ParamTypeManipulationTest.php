@@ -870,10 +870,10 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
-            'addMissingParamTypeBeforeACommentWithAnAmpersandOrAnEllipsis' => [
+            'addMissingParamTypeNextToACommentWithAnAmpersandOrAnEllipsis' => [
                 'input' => '<?php
                     class C {
-                        public function foo(& /* read & write */ $bar) : void {
+                        public function foo(/* read & write */ &$bar) : void {
                             $bar .= " me";
                         }
 
@@ -889,7 +889,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                         /**
                          * @psalm-param \'hello\' $bar
                          */
-                        public function foo(string & /* read & write */ $bar) : void {
+                        public function foo(/* read & write */ string &$bar) : void {
                             $bar .= " me";
                         }
 
