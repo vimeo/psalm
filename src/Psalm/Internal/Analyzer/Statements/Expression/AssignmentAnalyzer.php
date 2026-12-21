@@ -3515,6 +3515,7 @@ final class AssignmentAnalyzer
      * value that can be anything gives the item no type to carry what it takes, so the item is fetched from the value
      * here.
      *
+     * @param bool $reports_mixed whether an item of a known mixed type is reported
      * @param bool $adds_null PHP assigns null to every target of a destructured null
      * @param list<VarDocblockComment> $var_comments
      */
@@ -3523,6 +3524,7 @@ final class AssignmentAnalyzer
         Context $context,
         PhpParser\Node\ArrayItem $item,
         ?Union $item_type,
+        bool $reports_mixed,
         bool $adds_null,
         array $var_comments,
         PhpParser\Node\Expr $array,
@@ -3532,11 +3534,8 @@ final class AssignmentAnalyzer
     ): void {
         $var = $item->value;
 
-        // an item of no known type is reported once for the whole destructuring, and a property is not reported for
-        // being assigned a mixed item
-        $suppress_mixed_assignment = ($item_type === null
-                || $var instanceof PropertyFetch
-                || $var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+        // an item of no known type is reported once for the whole destructuring
+        $suppress_mixed_assignment = ($item_type === null || !$reports_mixed)
             && !isset($statements_analyzer->getSuppressedIssues()['MixedAssignment']);
 
         $item_type ??= Type::getMixed();
@@ -3945,11 +3944,17 @@ final class AssignmentAnalyzer
                 $adds_null = true;
             }
 
+            // a property is only reported for the mixed item a shape has at a position
+            $reports_mixed = (!$var instanceof PropertyFetch
+                    && !$var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                || ($has_shape_with_key && !$assign_var_item->key);
+
             self::assignDestructuredItem(
                 $statements_analyzer,
                 $context,
                 $assign_var_item,
                 $item_type,
+                $reports_mixed,
                 $adds_null,
                 $var_comments,
                 $array,
