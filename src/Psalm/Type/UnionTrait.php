@@ -108,7 +108,6 @@ trait UnionTrait
 
         $keyed_types = [];
 
-        $from_docblock = $this->from_docblock;
         foreach ($types as $type) {
             $key = $type->getKey();
             $keyed_types[$key] = $type;
@@ -127,10 +126,11 @@ trait UnionTrait
                 $this->explicit_never = true;
             }
 
-            $from_docblock = $from_docblock || $type->from_docblock;
+            if ($type->from_docblock) {
+                $this->from_docblock = true;
+            }
         }
 
-        $this->from_docblock = $from_docblock;
         $this->types = $keyed_types;
     }
 
