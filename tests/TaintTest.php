@@ -4608,6 +4608,63 @@ final class TaintTest extends TestCase
         self::assertSame(array_fill(0, $call_sites, 'TaintedShell'), $taint_issue_types);
     }
 
+    public function testASinkFoundAfterTheCallsIsReplayedBreadthFirst(): void
+    {
+        $steps = str_repeat("    \$a = ['k' => \$s];\n    \$s = \$a['k'];\n", 5);
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            <<<PHP
+                <?php
+                /** @psalm-taint-specialize */
+                function show(string \$s): void {
+                $steps
+                $steps
+                    echo \$s;
+                }
+
+                /** @psalm-taint-specialize */
+                function bold(string \$s): void {
+                    show(\$s);
+                }
+
+                /** @psalm-taint-specialize */
+                function page(string \$s): void {
+                    bold(\$s);
+                $steps
+                    show(\$s);
+                }
+
+                page((string) \$_GET['a']);
+                PHP,
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $entered = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type !== 'TaintedHtml') {
+                continue;
+            }
+
+            $entered[] = array_values(array_filter(
+                array_map(
+                    static fn(DataFlowNodeData|array $node): string => $node instanceof DataFlowNodeData
+                        ? $node->label
+                        : $node['label'],
+                    $issue->taint_trace ?? [],
+                ),
+                static fn(string $label): bool => str_starts_with($label, 'call to '),
+            ));
+        }
+
+        self::assertSame([['call to page', 'call to show', 'call to echo']], $entered);
+    }
+
     public function testKeysWrittenToArrays(): void
     {
         $reported = [
