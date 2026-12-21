@@ -418,7 +418,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($docblock_info) {
-                if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
+                if ($docblock_info->since_php_version_id !== null && !$this->aliases->namespace) {
                     $previous_function = $stmt instanceof PhpParser\Node\Stmt\Function_ && $function_id !== null
                         ? ($this->file_storage->functions[$function_id] ?? null)
                         : null;
@@ -426,8 +426,7 @@ final class FunctionLikeNodeScanner
                     // Only the first declaration dates the function, even when its signature changes.
                     $storage->since_php_version_id = $previous_function
                         ? $previous_function->since_php_version_id
-                        : $docblock_info->since_php_major_version * 10_000
-                            + $docblock_info->since_php_minor_version * 100;
+                        : $docblock_info->since_php_version_id;
                 }
 
                 FunctionLikeDocblockScanner::addDocblockInfo(
@@ -1559,20 +1558,11 @@ final class FunctionLikeNodeScanner
                         );
                     } catch (IncorrectDocblockException|DocblockParseException) {
                     }
-                    if ($docblock_info) {
-                        if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
-                            $analysis_major_php_version = $this->codebase->getMajorAnalysisPhpVersion();
-                            $analysis_minor_php_version = $this->codebase->getMinorAnalysisPhpVersion();
-                            if ($docblock_info->since_php_major_version > $analysis_major_php_version) {
-                                return false;
-                            }
-
-                            if ($docblock_info->since_php_major_version === $analysis_major_php_version
-                                && $docblock_info->since_php_minor_version > $analysis_minor_php_version
-                            ) {
-                                return false;
-                            }
-                        }
+                    if ($docblock_info?->since_php_version_id !== null
+                        && !$this->aliases->namespace
+                        && $docblock_info->since_php_version_id > $this->codebase->analysis_php_version_id
+                    ) {
+                        return false;
                     }
                 }
 
