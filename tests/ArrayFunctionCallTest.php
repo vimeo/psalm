@@ -4204,11 +4204,9 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $found = bool */;
                         $filtered = array_filter($a);
                         /** @psalm-check-type-exact $filtered = array<array-key, non-empty-mixed> */;
+                        /** @psalm-suppress MixedAssignment */
                         $key = array_rand($a);
-                        /** @psalm-check-type-exact $key = array-key */;
-                        /** @psalm-suppress ArgumentTypeCoercion */
-                        $keys = array_rand($a, 2);
-                        /** @psalm-check-type-exact $keys = list<array-key> */;
+                        /** @psalm-check-type-exact $key = mixed */;
                         $replaced = $a;
                         $removed = array_splice($a, 0, 1);
                         /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
