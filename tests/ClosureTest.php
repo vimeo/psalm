@@ -3192,6 +3192,29 @@ final class ClosureTest extends TestCase
                     '$seen===' => 'list{0?: int, 1?: int, ...<int>}',
                 ],
             ],
+            'calledClosureOrNamedFunctionWritesAByRefCapture' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): int {
+                        $x = 1;
+                        $written = false;
+                        $c = function (string $s) use (&$x, &$written): int {
+                            $x = 2;
+                            $written = true;
+                            return strlen($s);
+                        };
+                        $f = $b ? $c : "strlen";
+                        if ($x === 1 && !$written) {
+                            echo $f("abc");
+                            if ($written) {
+                                return 3;
+                            }
+                            return $x === 1 ? 1 : 2;
+                        }
+                        return 0;
+                    }
+                    PHP,
+            ],
             'calledClosureLeavesAByRefCaptureItOnlyReadsAsAssigned' => [
                 'code' => '<?php
                     $get = function () use (&$total): int {

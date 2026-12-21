@@ -263,6 +263,15 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertInAnotherCase' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        Assert($s !== null);
+                        return strlen($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
                 'code' => '<?php
                     function f(string $state): string {
