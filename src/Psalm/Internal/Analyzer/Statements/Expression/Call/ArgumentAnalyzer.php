@@ -3140,6 +3140,18 @@ final class ArgumentAnalyzer
                     $arg_location,
                 );
             }
+
+            if ($method_id && $dispatch_routes !== []) {
+                self::taintCallablePassedToOverrides(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    $method_id,
+                    $callable_param_offset,
+                    $input_type,
+                    $arg_location,
+                    $function_call_location,
+                );
+            }
         }
 
         // each parameter an unpacked argument fills takes its own elements of it
@@ -3757,6 +3769,7 @@ final class ArgumentAnalyzer
             foreach ($override['offsets'] as $offset) {
                 $param_node = $get_param_node($offset);
                 $taint_flow_graph->addNode($param_node);
+                self::addOverrideParamSink($taint_flow_graph, $param_node);
                 $dispatch_nodes[] = $param_node;
 
                 // one of the arguments after the first of the variadic parameter of the override, see
@@ -3823,13 +3836,17 @@ final class ArgumentAnalyzer
             $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
+            foreach ($dependent_storage->params ?? [] as $i => $dependent_param) {
+                if ($dependent_param->is_variadic) {
+                    $dependent_variadic_offset = $i;
+                }
+            }
+
             if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
                 $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
                     if ($dependent_param->is_variadic) {
-                        $dependent_variadic_offset = $i;
-
                         if ($any_following || $dependent_offsets === []) {
                             $dependent_offsets[] = max($param_offset, $i);
                         }
@@ -3983,6 +4000,7 @@ final class ArgumentAnalyzer
         foreach ($new_sinks as $new_sink) {
             $taint_flow_graph->addNode($new_sink);
             $taint_flow_graph->addPath($dispatch_node, $new_sink, 'arg');
+            self::addOverrideParamSink($taint_flow_graph, $new_sink);
         }
 
         // the dispatch may already lead to the body, of another class extending this one
@@ -3994,6 +4012,69 @@ final class ArgumentAnalyzer
         }
 
         return $call_specialized_overrides;
+    }
+
+    /**
+     * Passes the callables of an argument of a virtual call to the parameter at $param_offset of each override the call
+     * may run, as to that of the method it names
+     */
+    private static function taintCallablePassedToOverrides(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $taint_flow_graph,
+        MethodIdentifier $method_id,
+        int $param_offset,
+        Union $input_type,
+        CodeLocation $arg_location,
+        CodeLocation $call_location,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
+        $done = [];
+
+        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($dependent_declaring_method_id === null
+                || (string) $dependent_declaring_method_id === $declaring_method_id
+                || !$codebase->methods->hasStorage($dependent_declaring_method_id)
+            ) {
+                continue;
+            }
+
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (!isset($dependent_storage->params[$param_offset]) || isset($done[$cased_body_method_id])) {
+                continue;
+            }
+
+            $done[$cased_body_method_id] = true;
+
+            FunctionCallReturnTypeFetcher::taintCallablePassedToParam(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $cased_body_method_id,
+                $param_offset,
+                $dependent_storage,
+                // each call enters an override specialized by call with its own specialization (see getDispatchNodes())
+                $dependent_storage->specialize_call && $dependent_storage->location ? $call_location : null,
+                $input_type,
+                $arg_location,
+            );
+        }
+    }
+
+    /**
+     * The parameter of an override a call dispatches to is a sink of what its `@psalm-taint-sink` declares, as for a
+     * call naming its class
+     */
+    private static function addOverrideParamSink(TaintFlowGraph $taint_flow_graph, DataFlowNode $param_node): void
+    {
+        if ($param_node->taints !== 0) {
+            $taint_flow_graph->addSink($param_node);
+        }
     }
 
     /**
