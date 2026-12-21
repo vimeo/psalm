@@ -616,6 +616,64 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInNativeUnionAndIntersectionTypes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {}
+
+                    class A {}
+
+                    function foo(A|int $a, I&A $b, null|(A&I) $c) : A|null {
+                        return $a instanceof A ? $a : ($c ?? $b);
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {}
+
+                    class B {}
+
+                    function foo(B|int $a, I&B $b, null|(B&I) $c) : B|null {
+                        return $a instanceof B ? $a : ($c ?? $b);
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsSelfInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {
+                        /** @throws self */
+                        public function a(): void {
+                            throw $this;
+                        }
+                    }
+
+                    /** @throws A */
+                    function foo(): void {
+                        (new A())->a();
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {
+                        /** @throws self */
+                        public function a(): void {
+                            throw $this;
+                        }
+                    }
+
+                    /** @throws B */
+                    function foo(): void {
+                        (new B())->a();
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockUnionsWithSpacesAroundPipe' => [
                 'input' => '<?php
                     namespace Ns;

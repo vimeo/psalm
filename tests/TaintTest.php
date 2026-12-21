@@ -41188,6 +41188,17 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedSql',
             ],
+            'taintedInputToParamOfAFunctionInTheGlobalNamespaceWithBraces' => [
+                'code' => '<?php
+                    namespace {
+                        function show(string $x): void {
+                            echo $x;
+                        }
+
+                        show((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputToParamAfterAssignment' => [
                 'code' => '<?php
                     class A {

@@ -126,10 +126,20 @@ final class FunctionLikeDocblockScanner
         Aliases $aliases,
         FunctionLikeStorage $storage,
         FunctionDocblockComment $docblock_info,
+        ?ClassLikeStorage $classlike_storage,
         array $template_types,
     ): void {
         $templates_by_bound = [];
         $declared_classes = [];
+
+        // which class they are in a trait depends on the class using it
+        $relative_classes = $classlike_storage !== null && !$classlike_storage->is_trait
+            ? [
+                'self' => $classlike_storage->name,
+                'static' => $classlike_storage->name,
+                'parent' => $classlike_storage->parent_class,
+            ]
+            : [];
 
         foreach ($docblock_info->throws as [$throw, $offset, $line]) {
             $throw_location = new DocblockTypeLocation(
@@ -182,10 +192,11 @@ final class FunctionLikeDocblockScanner
                                 ...self::getClassesOfThrownTemplateBound($bound),
                             ];
                         }
-                    } elseif ($throw_class !== 'self' && $throw_class !== 'static' && $throw_class !== 'parent') {
-                        $exception_fqclns = [Type::getFQCLNFromString($throw_class, $aliases)];
+                    } elseif (in_array(strtolower($throw_class), ['self', 'static', 'parent'], true)) {
+                        $throw_class = strtolower($throw_class);
+                        $exception_fqclns = [$relative_classes[$throw_class] ?? $throw_class];
                     } else {
-                        $exception_fqclns = [$throw_class];
+                        $exception_fqclns = [Type::getFQCLNFromString($throw_class, $aliases)];
                     }
 
                     foreach ($exception_fqclns as $exception_fqcln) {
@@ -335,6 +346,7 @@ final class FunctionLikeDocblockScanner
                 $aliases,
                 $storage,
                 $docblock_info,
+                $classlike_storage,
                 $existing_function_template_types + ($classlike_storage->template_types ?? []),
             );
 
@@ -391,6 +403,7 @@ final class FunctionLikeDocblockScanner
             $aliases,
             $storage,
             $docblock_info,
+            $classlike_storage,
             ($storage->template_types ?? []) + $existing_function_template_types + $class_template_types,
         );
 
