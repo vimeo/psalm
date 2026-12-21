@@ -6032,6 +6032,29 @@ final class ForeachTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAssignedBeforeABreakTwoLevelsOutButNotBeforeAnEarlierBreakIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $xs
+                     * @param list<int> $ys
+                     */
+                    function pick(array $xs, array $ys): void {
+                        foreach ($xs as $x) {
+                            if ($x === 3) {
+                                break;
+                            }
+                            foreach ($ys as $y) {
+                                if ($y === 1) {
+                                    $picked = 1;
+                                    break 2;
+                                }
+                            }
+                            $picked = 2;
+                        }
+                        echo $picked;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'variableAssignedAfterABreakInsideALoopIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     /** @param non-empty-list<string> $candidates */

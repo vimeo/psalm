@@ -12,6 +12,7 @@ use Psalm\Type\Union;
 use function array_intersect_key;
 use function max;
 use function str_contains;
+use function str_ends_with;
 
 /**
  * @internal
@@ -105,11 +106,6 @@ final class LoopScope
     /**
      * @var array<string, Union>
      */
-    public array $redefined_loop_vars = [];
-
-    /**
-     * @var array<string, Union>
-     */
     public array $possibly_redefined_loop_vars = [];
 
     /**
@@ -188,7 +184,7 @@ final class LoopScope
     /**
      * The number of break statements seen in the first iteration
      */
-    public int $break_count = 0;
+    private int $break_count = 0;
 
     /**
      * @var array<string, bool>
@@ -236,7 +232,7 @@ final class LoopScope
     /**
      * @psalm-external-mutation-free
      */
-    public function addJump(Context $context): void
+    private function addJump(Context $context): void
     {
         $this->jumps_skip_variable_checks = $this->jumps_skip_variable_checks || !$context->check_variables;
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
@@ -270,10 +266,15 @@ final class LoopScope
     }
 
     /**
+     * A `break` that lands after this loop: one that only passes through it (`break 2`) is not recorded here
+     *
      * @psalm-external-mutation-free
      */
     public function addBreak(Context $context): void
     {
+        $this->addJump($context);
+        $this->references_in_scope_at_exits[] = $context->references_in_scope;
+
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->breaks_through_finally = true;
         }
@@ -288,6 +289,68 @@ final class LoopScope
                 $this->forgotten_at_breaks[$var_id] = true;
             }
         }
+
+        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+            $this->possibly_redefined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
+                $type,
+                $this->possibly_redefined_loop_parent_vars[$var_id] ?? null,
+            );
+        }
+
+        if ($this->iteration_count === 0) {
+            $this->addVarsDefinedAtBreak($context);
+            ++$this->break_count;
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function addVarsDefinedAtBreak(Context $context): void
+    {
+        // a variable a break out of the loop leaves undefined is only possibly defined after the loop
+        foreach ($this->possibly_defined_loop_parent_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id])) {
+                $this->possibly_defined_loop_parent_vars[$var_id] = $type->setPossiblyUndefined(true);
+
+                if (str_ends_with($var_id, ']')) {
+                    $this->unknown_offsets[$var_id] = true;
+                }
+            }
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            // an enclosing loop's variable is possibly undefined where its next iteration starts, but
+            // defined after this loop if every way out of it defines it (see LoopAnalyzer::setLoopVars)
+            if (!$this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                continue;
+            }
+
+            $previous_type = $this->possibly_defined_loop_parent_vars[$var_id] ?? null;
+            $is_missing_at_earlier_breaks = $previous_type === null && $this->break_count > 0;
+
+            if (str_ends_with($var_id, ']')
+                && ($is_missing_at_earlier_breaks
+                    || ($previous_type && $previous_type->possibly_undefined !== $type->possibly_undefined))
+            ) {
+                $this->unknown_offsets[$var_id] = true;
+            }
+
+            $this->possibly_defined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
+                $is_missing_at_earlier_breaks ? $type->setPossiblyUndefined(true) : $type,
+                $previous_type,
+            );
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isPossiblyUndefinedBeforeLoop(string $var_id): bool
+    {
+        $type = $this->loop_parent_context->vars_in_scope[$var_id] ?? null;
+
+        return $type === null || $type->possibly_undefined;
     }
 
     /**
@@ -310,12 +373,32 @@ final class LoopScope
      */
     public function addContinue(Context $context): void
     {
+        $this->addJump($context);
+        $this->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
+
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->continues_through_finally = true;
         }
 
         $this->addParentRemoveVarsAtJump($context);
         $this->vars_at_continues = self::addVarsAtJump($this->vars_at_continues, $context->vars_in_scope);
+
+        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+            $this->possibly_redefined_loop_vars[$var_id] = Type::combineUnionTypes(
+                $type,
+                $this->possibly_redefined_loop_vars[$var_id] ?? null,
+            );
+        }
+
+        // what the next iteration may start with in the variables the loop defines (see LoopAnalyzer)
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                $this->possibly_defined_loop_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $this->possibly_defined_loop_vars[$var_id] ?? null,
+                );
+            }
+        }
     }
 
     /**
@@ -363,12 +446,14 @@ final class LoopScope
     }
 
     /**
-     * @param array<string, Union>|null $vars_at_jumps
+     * What the variables hold at one of the jumps: one missing at a jump is possibly undefined
+     *
+     * @param array<string, Union>|null $vars_at_jumps null before the first jump
      * @param array<string, Union> $vars_in_scope
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    private static function addVarsAtJump(?array $vars_at_jumps, array $vars_in_scope): array
+    public static function addVarsAtJump(?array $vars_at_jumps, array $vars_in_scope): array
     {
         if ($vars_at_jumps === null) {
             return $vars_in_scope;

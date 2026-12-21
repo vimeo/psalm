@@ -1660,6 +1660,148 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'finallySeesWhatABreakOrAContinueOutOfASwitchOutsideALoopLeaves' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        switch ($n) {
+                            case 1:
+                                $x = null;
+                                try {
+                                    if ($c) {
+                                        $x = "a";
+                                        break;
+                                    }
+                                    $x = 5;
+                                } finally {
+                                    if (is_string($x)) {
+                                        echo $x;
+                                    }
+                                }
+                                break;
+                            case 2:
+                                $y = null;
+                                try {
+                                    if ($c) {
+                                        $y = "a";
+                                        continue;
+                                    }
+                                    $y = 5;
+                                } finally {
+                                    if (is_string($y)) {
+                                        echo $y;
+                                    }
+                                }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                $x = "a";
+                                break;
+                            }
+                            $x = 5;
+                        } finally {
+                            takesInt($x);
+                        }
+                    }',
+            ],
+            'finallyDoesNotSeeWhatAContinueThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(bool $c): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if ($c) {
+                                    $x = "a";
+                                    continue;
+                                }
+                                $x = 2;
+                            }
+                            $x = 5;
+                        } finally {
+                            takesInt($x);
+                        }
+                    }',
+            ],
+            'finallyDoesNotSeeWhatABreakOfASwitchThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $n): void {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                            try {
+                                switch ($n) {
+                                    case 1:
+                                        $x = "a";
+                                        break;
+                                }
+                                $x = 5;
+                            } finally {
+                                takesInt($x);
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatABreakThatStaysInTheTryLeavesWhenTheCodeAfterItsLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(bool $c): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if ($c) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if ($x === "a") {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatABreakTwoOutOfTheTryLeaves' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                            try {
+                                foreach ([1, 2] as $_) {
+                                    if ($c) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                }
+                                $x = 5;
+                            } finally {
+                                if ($x === "a") {
+                                    echo $x;
+                                }
+                            }
+                        }
+                    }',
+            ],
             'finallySeesAPropertyUnknownBeforeTheTryThatTheTryOverwritesLaterWithAReturn' => [
                 'code' => <<<'PHP'
                     <?php
