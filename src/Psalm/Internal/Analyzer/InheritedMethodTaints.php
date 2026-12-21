@@ -170,22 +170,21 @@ final class InheritedMethodTaints
     }
 
     /**
-     * Runs the analysis of the body of a trait for $class, which uses it: its nodes are those of that class, as the
+     * Runs the analysis of a body of a trait for $class, which uses it: its nodes are those of that class, as the
      * other classes using the trait may give its code other types
      *
-     * @param callable(): void $analyze
+     * @template T
+     * @param callable(): T $analyze
+     * @return T
      */
-    public static function analyzeTraitBody(Codebase $codebase, string $class, callable $analyze): void
+    public static function analyzeTraitBody(string $class, callable $analyze): mixed
     {
         $old_location_suffix = DataFlowNode::$location_suffix;
-
-        if ($codebase->taint_flow_graph !== null) {
-            // an anonymous class in the body of a trait or of an inherited method may use a trait
-            DataFlowNode::$location_suffix .= DataFlowNode::getTraitUserSuffix($class);
-        }
+        // an anonymous class in the body of a trait or of an inherited method may use a trait
+        DataFlowNode::$location_suffix .= DataFlowNode::getTraitUserSuffix($class);
 
         try {
-            $analyze();
+            return $analyze();
         } finally {
             DataFlowNode::$location_suffix = $old_location_suffix;
         }
