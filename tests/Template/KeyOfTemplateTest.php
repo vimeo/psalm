@@ -463,6 +463,29 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }',
             ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstant' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TValue of value-of<TMapping>
+                         * @param TValue $value
+                         */
+                        public function has($value): void {}
+                    }
+
+                    (new Services())->get("a");
+                    (new Services())->has(2);',
+            ],
             'offsetOfAKeyOfATemplateBoundedByATypeAlias' => [
                 'code' => '<?php
                     /**
@@ -1085,6 +1108,23 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstantIsOneOfItsKeys' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    (new Services())->get("z");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:43 - Argument 1 of Services::get expects \'a\'|\'b\', but \'z\' provided',
             ],
             'offsetOfAKeyOfATemplateBoundedByAConstantThatIsNotDefinedIsChecked' => [
                 'code' => '<?php

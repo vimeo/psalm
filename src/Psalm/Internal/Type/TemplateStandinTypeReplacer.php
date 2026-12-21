@@ -1053,6 +1053,9 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($template_type) {
+                // a bound that is a class constant, an alias or properties-of is the array it stands for
+                $template_type = TypeExpander::expandUnion($codebase, $template_type, null, null, null);
+
                 foreach ($template_type->getAtomicTypes() as $template_atomic) {
                     if (!$template_atomic instanceof TKeyedArray
                         && !$template_atomic instanceof TArray
