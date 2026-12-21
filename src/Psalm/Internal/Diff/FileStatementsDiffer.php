@@ -137,77 +137,22 @@ final class FileStatementsDiffer extends AstDiffer
         $deletion_ranges = [];
 
         foreach ($diff as $diff_elem) {
-            if ($diff_elem->type === DiffElem::TYPE_KEEP) {
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt
-                    && ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
-                        || isset($a_declarations[spl_object_id($diff_elem->old)]))
-                ) {
-                    $deletion_ranges[] = self::getRange($diff_elem->old);
+            $statement_diff = self::diffStatement(
+                $diff_elem,
+                $a_declarations,
+                $a_code,
+                $b_code,
+                $namespace,
+                $declares_changed,
+                $changed_imports_regex,
+                $changed_classlikes,
+            );
 
-                    $uses_changed_import = self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex);
-                    $changed_ids = $uses_changed_import
-                        ? self::getDeclaredIds($diff_elem->old, $namespace)
-                        : self::getClassLikeMemberIds($diff_elem->old, $namespace);
-                    $add_or_delete = [...$add_or_delete, ...$changed_ids];
-
-                    if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_ && !$uses_changed_import) {
-                        $keep[] = self::getFunctionId($diff_elem->old, $namespace);
-                    }
-                }
-
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt && $diff_elem->new instanceof PhpParser\Node\Stmt) {
-                    $nested_diff = self::diffNestedStatements(
-                        $diff_elem->old,
-                        $diff_elem->new,
-                        $a_code,
-                        $b_code,
-                        $namespace,
-                        $declares_changed,
-                        $changed_imports_regex,
-                        $changed_classlikes,
-                    );
-
-                    $keep = [...$keep, ...$nested_diff[0]];
-                    $keep_signature = [...$keep_signature, ...$nested_diff[1]];
-                    $add_or_delete = [...$add_or_delete, ...$nested_diff[2]];
-                    $diff_map = [...$diff_map, ...$nested_diff[3]];
-                    $deletion_ranges = [...$deletion_ranges, ...$nested_diff[4]];
-                }
-            } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
-                    && $diff_elem->new instanceof PhpParser\Node\Stmt\Function_
-                ) {
-                    if (self::signatureMatches($diff_elem->old, $a_code, $changed_imports_regex)) {
-                        $add_or_delete[] = self::getFunctionId($diff_elem->old, $namespace);
-                    } else {
-                        $keep_signature[] = self::getFunctionId($diff_elem->old, $namespace);
-                    }
-
-                    // the body may declare constants, functions and classes
-                    $add_or_delete = [
-                        ...$add_or_delete,
-                        ...self::getDeclaredIds($diff_elem->old->stmts, $namespace),
-                        ...self::getDeclaredIds($diff_elem->new->stmts, $namespace),
-                    ];
-
-                    // the body is analysed again, and what the old one reported is not in the range of the new one
-                    // if the body got shorter
-                    $deletion_ranges[] = self::getRange($diff_elem->old);
-                }
-            } else {
-                /** @var PhpParser\Node\Stmt */
-                $stmt = $diff_elem->old ?? $diff_elem->new;
-
-                $add_or_delete = [...$add_or_delete, ...self::getAddedOrDeletedIds($stmt, $namespace)];
-
-                if ($diff_elem->type === DiffElem::TYPE_REMOVE
-                    && !$stmt instanceof PhpParser\Node\Stmt\Namespace_
-                    && !$stmt instanceof PhpParser\Node\Stmt\Use_
-                    && !$stmt instanceof PhpParser\Node\Stmt\GroupUse
-                ) {
-                    $deletion_ranges[] = self::getRange($stmt);
-                }
-            }
+            $keep = [...$keep, ...$statement_diff[0]];
+            $keep_signature = [...$keep_signature, ...$statement_diff[1]];
+            $add_or_delete = [...$add_or_delete, ...$statement_diff[2]];
+            $diff_map = [...$diff_map, ...$statement_diff[3]];
+            $deletion_ranges = [...$deletion_ranges, ...$statement_diff[4]];
         }
 
         foreach ($changed_classlikes as $class_name_lc => $_) {
@@ -218,21 +163,22 @@ final class FileStatementsDiffer extends AstDiffer
     }
 
     /**
-     * Calculate the diff of the statements of a namespace, a class, an interface or a trait that is in both files
+     * Calculate the part of the diff that a statement gives
      *
+     * @param array<int, true> $a_declarations
      * @param non-empty-string|null $changed_imports_regex
      * @param array<lowercase-string, true> $changed_classlikes
      * @return array{
      *      0: list<string>,
      *      1: list<string>,
      *      2: list<string>,
-     *      3: list<array{int, int, int, int}>,
+     *      3: array<int, array{int, int, int, int}>,
      *      4: list<array{int, int}>
      * }
      */
-    private static function diffNestedStatements(
-        PhpParser\Node\Stmt $a,
-        PhpParser\Node\Stmt $b,
+    private static function diffStatement(
+        DiffElem $diff_elem,
+        array $a_declarations,
         string $a_code,
         string $b_code,
         string $namespace,
@@ -240,52 +186,124 @@ final class FileStatementsDiffer extends AstDiffer
         ?string $changed_imports_regex,
         array $changed_classlikes,
     ): array {
-        if ($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_) {
-            return self::diff($a->stmts, $b->stmts, $a_code, $b_code, (string) $a->name, $declares_changed);
-        }
+        /** @var PhpParser\Node\Stmt|null */
+        $a = $diff_elem->old;
+        /** @var PhpParser\Node\Stmt|null */
+        $b = $diff_elem->new;
 
-        if (!($a instanceof PhpParser\Node\Stmt\Class_ && $b instanceof PhpParser\Node\Stmt\Class_)
-            && !($a instanceof PhpParser\Node\Stmt\Interface_ && $b instanceof PhpParser\Node\Stmt\Interface_)
-            && !($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
-        ) {
+        if ($diff_elem->type === DiffElem::TYPE_KEEP || $diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
+            if ($a instanceof PhpParser\Node\Stmt\Function_ && $b instanceof PhpParser\Node\Stmt\Function_) {
+                return self::diffFunction(
+                    $a,
+                    $b,
+                    $diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE,
+                    $namespace,
+                    self::signatureMatches($a, $a_code, $changed_imports_regex),
+                );
+            }
+
+            if ($a !== null && isset($a_declarations[spl_object_id($a)])) {
+                $changed_ids = self::signatureMatches($a, $a_code, $changed_imports_regex)
+                    ? self::getDeclaredIds($a, $namespace)
+                    : self::getClassLikeMemberIds($a, $namespace);
+
+                return [[], [], $changed_ids, [], [self::getRange($a)]];
+            }
+
+            if ($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_) {
+                return self::diff($a->stmts, $b->stmts, $a_code, $b_code, (string) $a->name, $declares_changed);
+            }
+
+            if (($a instanceof PhpParser\Node\Stmt\Class_ && $b instanceof PhpParser\Node\Stmt\Class_)
+                || ($a instanceof PhpParser\Node\Stmt\Interface_ && $b instanceof PhpParser\Node\Stmt\Interface_)
+                || ($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
+            ) {
+                $class_name = ($namespace !== '' ? $namespace . '\\' : '') . (string) $a->name;
+                $class_diff = ClassStatementsDiffer::diff(
+                    $class_name,
+                    $a->stmts,
+                    $b->stmts,
+                    $a_code,
+                    $b_code,
+                    $changed_imports_regex,
+                );
+
+                if (!$declares_changed && !isset($changed_classlikes[strtolower($class_name)])) {
+                    return $class_diff;
+                }
+
+                [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges] = $class_diff;
+
+                return [[], [], [...$keep, ...$keep_signature, ...$add_or_delete], $diff_map, $deletion_ranges];
+            }
+
             return [[], [], [], [], []];
         }
 
-        $class_name = ($namespace !== '' ? $namespace . '\\' : '') . (string) $a->name;
-        [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges] = ClassStatementsDiffer::diff(
-            $class_name,
-            $a->stmts,
-            $b->stmts,
-            $a_code,
-            $b_code,
-            $changed_imports_regex,
-        );
+        /** @var PhpParser\Node\Stmt */
+        $stmt = $a ?? $b;
 
-        if ($declares_changed || isset($changed_classlikes[strtolower($class_name)])) {
-            return [[], [], [...$keep, ...$keep_signature, ...$add_or_delete], $diff_map, $deletion_ranges];
+        if ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
+            $use_ids = [];
+
+            foreach ($stmt->uses as $use) {
+                $use_ids[] = 'use:' . $use->getAlias()->name;
+            }
+
+            return [[], [], $use_ids, [], []];
         }
 
-        return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+        $is_removed = $diff_elem->type === DiffElem::TYPE_REMOVE && !$stmt instanceof PhpParser\Node\Stmt\Namespace_;
+
+        return [[], [], self::getDeclaredIds($stmt, $namespace), [], $is_removed ? [self::getRange($stmt)] : []];
     }
 
     /**
-     * @return list<string>
+     * Calculate the part of the diff that a function with an unchanged signature gives
+     *
+     * @return array{
+     *      0: list<string>,
+     *      1: list<string>,
+     *      2: list<string>,
+     *      3: array<int, array{int, int, int, int}>,
+     *      4: list<array{int, int}>
+     * }
      */
-    private static function getAddedOrDeletedIds(PhpParser\Node\Stmt $stmt, string $namespace): array
-    {
-        if (!$stmt instanceof PhpParser\Node\Stmt\Use_ && !$stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-            return self::getDeclaredIds($stmt, $namespace);
+    private static function diffFunction(
+        PhpParser\Node\Stmt\Function_ $a,
+        PhpParser\Node\Stmt\Function_ $b,
+        bool $body_changed,
+        string $namespace,
+        bool $signature_uses_changed_import,
+    ): array {
+        $function_ids = [self::getFunctionId($a, $namespace)];
+
+        // the body may declare constants, functions and classes
+        if ($body_changed) {
+            $changed_ids = [
+                ...self::getDeclaredIds($a->stmts, $namespace),
+                ...self::getDeclaredIds($b->stmts, $namespace),
+            ];
+        } elseif ($signature_uses_changed_import) {
+            $changed_ids = self::getDeclaredIds($a->stmts, $namespace);
+        } else {
+            $changed_ids = self::getClassLikeMemberIds($a, $namespace);
         }
 
-        $ids = [];
-
-        foreach ($stmt->uses as $use) {
-            $ids[] = 'use:' . $use->getAlias()->name;
+        if ($signature_uses_changed_import) {
+            $changed_ids = [...$function_ids, ...$changed_ids];
         }
 
-        return $ids;
+        return [
+            $signature_uses_changed_import || $body_changed ? [] : $function_ids,
+            !$signature_uses_changed_import && $body_changed ? $function_ids : [],
+            $changed_ids,
+            [],
+            // if the body changed, it is analysed again, and what the old one reported is not in the range of the
+            // new one if the body got shorter
+            [self::getRange($a)],
+        ];
     }
-
     /**
      * A regex matching the code that uses a name whose import was added, removed or changed
      *
