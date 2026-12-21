@@ -1683,7 +1683,7 @@ final class Analyzer
         $existing_contents = $original_contents;
 
         foreach ($file_manipulations as $manipulation) {
-            if ($manipulation->start <= $last_start) {
+            if ($manipulation->end <= $last_start) {
                 $existing_contents = $manipulation->transform($existing_contents);
                 $last_start = $manipulation->start;
             }
