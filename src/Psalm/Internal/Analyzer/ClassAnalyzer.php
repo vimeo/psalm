@@ -538,11 +538,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     );
                 };
 
-                if ($codebase->taint_flow_graph) {
-                    $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use);
-                } else {
-                    $analyze_trait_use();
-                }
+                InheritedMethodTaints::analyzeTraitBody($codebase, $storage->name, $analyze_trait_use);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 if (!$storage->is_enum
                     && array_any(
@@ -741,7 +737,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 $reset_trait_closures = true;
                             }
 
-                            $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context);
+                            InheritedMethodTaints::analyzeTraitBody(
+                                $codebase,
+                                $storage->name,
+                                fn() => $this->analyzeProperty($trait_analyzer, $trait_stmt, $class_context),
+                            );
                         }
                     }
 
