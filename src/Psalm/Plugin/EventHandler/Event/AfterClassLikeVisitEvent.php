@@ -72,6 +72,9 @@ final class AfterClassLikeVisitEvent
     }
 
     /**
+     * Psalm ignores these replacements, as it doesn't scan every file on each run: make them in another hook, like
+     * AfterClassLikeAnalysisInterface
+     *
      * @param FileManipulation[] $file_replacements
      * @psalm-external-mutation-free
      */

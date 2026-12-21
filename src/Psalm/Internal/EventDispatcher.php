@@ -70,7 +70,7 @@ final class EventDispatcher
      *
      * Called after function calls to functions defined in the project.
      *
-     * Allows influencing the return type and adding of modifications.
+     * Allows adding of modifications, but not influencing the return type.
      *
      * @var list<class-string<AfterFunctionCallAnalysisInterface>>
      */

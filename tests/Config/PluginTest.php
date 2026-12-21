@@ -7,44 +7,54 @@ namespace Psalm\Tests\Config;
 use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Expr\FuncCall;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
+use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
+use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterEveryFunctionCallAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterFunctionCallAnalysisInterface;
+use Psalm\Plugin\EventHandler\AfterFunctionLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterMethodCallAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyVisibilityProviderEvent;
 use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyVisibilityProviderInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Psalm\Tests\DeferredAnalyzerTestCase;
@@ -59,6 +69,7 @@ use function array_fill_keys;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function basename;
 use function dirname;
@@ -365,6 +376,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
                 function f(A $a): void {
                     $a->BAR();
+                }',
+            ),
+        );
+    }
+
+    public function testFunctionCasingCheckerChecksTheCallsOfProjectFunctionsInAFunction(): void
+    {
+        self::assertSame(
+            ['Function is incorrectly cased, expecting doThing (line 5)'],
+            $this->analyzeWithFunctionCasingChecker(
+                '<?php
+                function doThing(): void {}
+
+                function f(): void {
+                    dothing();
+                    doThing();
                 }',
             ),
         );
@@ -871,6 +898,73 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPropertyVisibilityProviderKnowsReadsFromWrites(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements PropertyVisibilityProviderInterface {
+            /** @var list<string> */
+            public static array $accesses = [];
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo'];
+            }
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+            {
+                self::$accesses[] = ($event->isReadMode() ? 'read ' : 'write ') . $event->getPropertyName();
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {
+                    public int $a = 0;
+                    public static int $b = 0;
+                }
+
+                function f(Foo $foo): void {
+                    echo $foo->a;
+                    $foo->a = 1;
+                    echo Foo::$b;
+                    Foo::$b = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an access may be checked several times
+        self::assertSame(
+            ['read a', 'write a', 'read b', 'write b'],
+            array_values(array_unique($plugin::$accesses)),
+        );
     }
 
     public function testMethodProviderHooksValidArg(): void
@@ -2236,6 +2330,77 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 'Box::head' => '1',
             ],
             $plugin::$return_types,
+        );
+    }
+
+    public function testAfterFunctionCallPluginsSeeTheTypesOfTheArguments(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements AfterFunctionCallAnalysisInterface, AfterEveryFunctionCallAnalysisInterface {
+            /** @var list<string> */
+            public static array $types = [];
+
+            #[Override]
+            public static function afterFunctionCallAnalysis(AfterFunctionCallAnalysisEvent $event): void
+            {
+                self::addType('function', $event->getExpr(), $event->getStatementsSource());
+            }
+
+            #[Override]
+            public static function afterEveryFunctionCallAnalysis(AfterEveryFunctionCallAnalysisEvent $event): void
+            {
+                self::addType('every', $event->getExpr(), $event->getStatementsSource());
+            }
+
+            private static function addType(string $hook, FuncCall $call, StatementsSource $source): void
+            {
+                $type = $source->getNodeTypeProvider()->getType($call->getArgs()[0]->value);
+                self::$types[] = $hook . ' ' . ($type?->getId() ?? 'no type');
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            namespace Ns;
+
+            function takesInt(int $i): void {}
+
+            takesInt(1);
+
+            function f(): void {
+                takesInt(2);
+            }
+
+            final class A {
+                public function m(): void {
+                    takesInt(3);
+                }
+            }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $types = $plugin::$types;
+        sort($types);
+
+        self::assertSame(
+            ['every 1', 'every 2', 'every 3', 'function 1', 'function 2', 'function 3'],
+            $types,
         );
     }
 
@@ -4063,6 +4228,109 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
 
         $this->assertSame(['b', 'array_map', 'fopen', 'a'], $plugin::$function_ids);
+    }
+
+    /**
+     * @return array<string, array{object}>
+     */
+    public static function providerStoppingHandlers(): array
+    {
+        return [
+            'before expression' => [new class implements BeforeExpressionAnalysisInterface {
+                #[Override]
+                public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+            'after expression' => [new class implements AfterExpressionAnalysisInterface {
+                #[Override]
+                public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+            'before statement' => [new class implements BeforeStatementAnalysisInterface {
+                #[Override]
+                public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+            'after statement' => [new class implements AfterStatementAnalysisInterface {
+                #[Override]
+                public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+            'after function-like' => [new class implements AfterFunctionLikeAnalysisInterface {
+                #[Override]
+                public static function afterStatementAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+            'after class-like' => [new class implements AfterClassLikeAnalysisInterface {
+                #[Override]
+                public static function afterStatementAnalysis(AfterClassLikeAnalysisEvent $event): ?bool
+                {
+                    $event->setFileReplacements([new FileManipulation(0, 0, 'fix')]);
+
+                    return false;
+                }
+            }],
+        ];
+    }
+
+    #[DataProvider('providerStoppingHandlers')]
+    public function testFileReplacementsOfAHandlerThatStopsAreKept(object $plugin): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class A {
+                public function one(): int {
+                    return 1;
+                }
+            }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['fix'],
+            array_values(array_map(
+                static fn(FileManipulation $manipulation): string => $manipulation->insertion_text,
+                FileManipulationBuffer::getManipulationsForFile($file_path),
+            )),
+        );
     }
 
     public function testPerNodeHandlersRegisteredAfterPluginInitializationAreCalled(): void

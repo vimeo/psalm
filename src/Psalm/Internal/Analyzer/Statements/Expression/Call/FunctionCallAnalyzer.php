@@ -741,7 +741,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $stmt,
                         $function_call_info->function_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                         $codebase,
                     ),
                 );
