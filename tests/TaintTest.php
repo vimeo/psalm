@@ -4580,7 +4580,7 @@ final class TaintTest extends TestCase
         self::assertSame(array_fill(0, $call_sites, 'TaintedShell'), $taint_issue_types);
     }
 
-    public function testTheTraceIntoASinkGoesThroughTheFewestCalls(): void
+    public function testASinkFoundAfterTheCallsIsReplayedBreadthFirst(): void
     {
         $steps = str_repeat("    \$a = ['k' => \$s];\n    \$s = \$a['k'];\n", 5);
 
