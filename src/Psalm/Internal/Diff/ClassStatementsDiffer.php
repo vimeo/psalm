@@ -112,14 +112,14 @@ final class ClassStatementsDiffer extends AstDiffer
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
                 foreach ($stmt->props as $prop) {
-                    $member_ids[] = $name_lc . '::$' . $prop->name;
+                    $member_ids[] = $name_lc . '::$' . $prop->name->name;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                 foreach ($stmt->consts as $const) {
-                    $member_ids[] = $name_lc . '::' . $const->name;
+                    $member_ids[] = $name_lc . '::' . $const->name->name;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
-                $member_ids[] = $name_lc . '::' . $stmt->name;
+                $member_ids[] = $name_lc . '::' . $stmt->name->name;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                 foreach ($stmt->traits as $trait) {
                     $member_ids[] = $name_lc . '&' . strtolower((string) $trait->getAttribute('resolvedName'));
