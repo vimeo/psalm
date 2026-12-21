@@ -284,18 +284,6 @@ abstract class Atomic implements TypeNode, Stringable
             case 'callable':
                 return new TCallable();
 
-            case 'pure':
-            case 'impure':
-            case 'read-props':
-            case 'write-this-props':
-            case 'write-props':
-            case 'read-globals':
-            case 'write-globals':
-            case 'write-refs':
-            case 'io':
-            case 'time':
-                return new TCapabilities(Capabilities::NAMES[$value], $from_docblock);
-
             case 'array':
             case 'associative-array':
                 return new TArray([
@@ -478,6 +466,10 @@ abstract class Atomic implements TypeNode, Stringable
             case 'impure-Closure':
             case 'Closure':
                 return new TClosure();
+        }
+
+        if (isset(Capabilities::NAMES[$value])) {
+            return new TCapabilities(Capabilities::NAMES[$value], $from_docblock);
         }
 
         if (TypeTokenizer::hasInvalidHyphen($value)) {

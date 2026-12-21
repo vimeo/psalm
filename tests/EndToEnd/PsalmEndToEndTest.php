@@ -31,6 +31,7 @@ use function preg_replace;
 use function realpath;
 use function sort;
 use function str_contains;
+use function str_repeat;
 use function str_replace;
 use function strlen;
 use function substr_count;
@@ -278,6 +279,38 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     {
         yield 'level picked from the issues' => [[]];
         yield 'level given' => [['src', '3']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInitArgumentsWithOptions')]
+    public function testInitTakesOtherOptionsAroundItsArguments(array $args): void
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('Created psalm.xml with errorLevel 3', $process->getOutput());
+        $this->assertStringContainsString(
+            '<directory name="src" />',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitArgumentsWithOptions(): iterable
+    {
+        yield 'flags' => [['--no-cache', '-m', 'src', '3']];
+        yield 'an option with a value' => [['src', '3', '--threads=1']];
+        yield 'a value after a space' => [['-r', '.', 'src', '3']];
     }
 
     public function testInitCiReportsADirectoryItCannotCreate(): void
@@ -1647,6 +1680,25 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('Gone.php', (string) file_get_contents(self::$tmpDir . '/baseline.xml'));
     }
 
+    public function testUpdateBaselineCountsTheFixedIssuesOfTheConfiguredBaselineWhenAnotherOneIsSet(): void
+    {
+        $this->runPsalmInit(1);
+
+        foreach (['new.xml' => 1, 'configured.xml' => 2] as $baseline => $count) {
+            file_put_contents(
+                self::$tmpDir . '/' . $baseline,
+                '<?xml version="1.0"?><files><file src="src/Gone.php"><UndefinedClass>'
+                    . str_repeat('<code>Missing</code>', $count) . '</UndefinedClass></file></files>',
+            );
+        }
+
+        $process = $this->runPsalmInTheProject(
+            ['--no-cache', '--use-baseline=configured.xml', '--set-baseline=new.xml', '--update-baseline'],
+        );
+
+        $this->assertStringContainsString('Baseline updated: 2 fixed issues removed', $process->getErrorOutput());
+    }
+
     public function testARunOfSomeFilesLeavesTheBaselineEntriesOfIssuesOnlyAFullRunReports(): void
     {
         $this->runPsalmInit(1);
@@ -2107,6 +2159,102 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 unlink($memory_limit_file);
             }
         }
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidOptionValues')]
+    public function testAnInvalidOptionIsAUsageErrorBeforeTheAnalysis(array $args, string $message): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString($message, $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Scanning files', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidOptionValues(): iterable
+    {
+        $level = '--error-level expects a number from 1 to 8';
+        $paths = ' baseline when checking specific files';
+
+        yield 'an unknown output format' => [['--output-format=jso'], 'Unknown --output-format jso. Available formats: '];
+        yield 'an error level that is no number' => [['--error-level=abc'], $level];
+        yield 'an error level out of range' => [['--error-level=9'], $level];
+        yield 'two error levels' => [['--error-level=1', '--error-level=2'], $level];
+        yield 'two baselines' => [['--use-baseline=a.xml', '--use-baseline=b.xml'], '--use-baseline must be a string'];
+        yield 'a missing baseline' => [['--use-baseline=a.xml'], 'Could not read the baseline: '];
+        yield 'an update of a missing baseline' => [
+            ['--use-baseline=a.xml', '--update-baseline'],
+            'Could not update the baseline: ',
+        ];
+        yield 'an update of a missing baseline when creating another one' => [
+            ['--use-baseline=a.xml', '--set-baseline=b.xml', '--update-baseline'],
+            'Could not update the baseline: ',
+        ];
+        yield 'an update without a baseline' => [['--update-baseline'], 'No baseline file is configured'];
+        yield 'a new baseline with a path' => [['--set-baseline', 'src'], 'Cannot generate a' . $paths];
+        yield 'an update with a path' => [['--update-baseline', 'src'], 'Cannot update the' . $paths];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideErrorDisplayArguments')]
+    public function testTheErrorsOfPhpStayOutOfTheProtocolOfTheLanguageServer(array $args): void
+    {
+        $display_errors_file = self::$tmpDir . '/display-errors';
+        $prepend_file = self::$tmpDir . '/capture-display-errors.php';
+        file_put_contents(
+            $prepend_file,
+            '<?php register_shutdown_function(static fn() => file_put_contents('
+                . var_export($display_errors_file, true) . ', ini_get("display_errors")));',
+        );
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'auto_prepend_file=' . $prepend_file,
+                    __DIR__ . '/../../psalm-language-server',
+                    '--root=missing-project',
+                    ...$args,
+                ],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+
+            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+            $this->assertSame('stderr', file_get_contents($display_errors_file));
+        } finally {
+            @unlink($prepend_file);
+            @unlink($display_errors_file);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function provideErrorDisplayArguments(): iterable
+    {
+        yield 'by default' => [[]];
+        yield 'with the ini defaults' => [['--use-ini-defaults']];
     }
 
     /**

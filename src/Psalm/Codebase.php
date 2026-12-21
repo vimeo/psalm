@@ -455,6 +455,9 @@ final class Codebase
         $this->file_reference_provider = $providers->file_reference_provider;
         $this->statements_provider = $providers->statements_provider;
         $this->code_use_graph = $providers->file_reference_provider->code_use_graph;
+        $this->all_functions_global = $config->all_functions_global;
+        $this->all_constants_global = $config->all_constants_global;
+        $this->literal_array_key_check = $config->literal_array_key_check;
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
