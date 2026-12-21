@@ -305,7 +305,7 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'offsetOfATemplateWithoutOffsetsIsSkippedLikeItsBoundInACoalesce' => [
+            'offsetOfATemplateBoundedByIntIsTypedLikeItsBound' => [
                 'code' => '<?php
                     /**
                      * @template T of int
@@ -316,8 +316,13 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $c = string */;
 
                         return $c;
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByIntOrFloatIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of int|float
                      * @param T|array<string, string> $s
@@ -327,8 +332,13 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $c = string */;
 
                         return $c;
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByIntOrStringIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of int|string
                      * @param T $s
@@ -338,8 +348,13 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $c = string */;
 
                         return $c;
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByArrayKeyInIssetIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of array-key
                      * @param T $s
@@ -353,8 +368,13 @@ final class FunctionTemplateTest extends TestCase
                         }
 
                         return "x";
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByIntOrFloatInIssetIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of int|float
                      * @param T|string $s
@@ -368,8 +388,13 @@ final class FunctionTemplateTest extends TestCase
                         }
 
                         return "x";
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByAnArrayIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of array<int, bool>
                      * @param T|string $s
@@ -377,8 +402,13 @@ final class FunctionTemplateTest extends TestCase
                     function boundArray($s): void {
                         $c = $s[0] ?? "x";
                         /** @psalm-check-type-exact $c = bool|string */;
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByArrayAccessInIssetIsTypedLikeItsBound' => [
+                'code' => '<?php
                     /**
                      * @template T of ArrayAccess<int, float>
                      * @param T|string $s
@@ -386,8 +416,39 @@ final class FunctionTemplateTest extends TestCase
                     function boundArrayAccess($s): void {
                         if (isset($s[0])) {
                             $c = $s[0];
-                            /** @psalm-check-type $c = float|null|string */;
+                            /** @psalm-check-type-exact $c = float|null|string */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByScalarIsTypedLikeItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of scalar
+                     * @param T $s
+                     */
+                    function boundScalar($s): string {
+                        $c = $s[0] ?? "x";
+                        /** @psalm-check-type-exact $c = string */;
+
+                        return $c;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfATemplateBoundedByAnotherTemplateIsTypedLikeItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @template U of T
+                     * @param U|array<int, bool> $s
+                     */
+                    function boundTemplate($s): void {
+                        $c = $s[0] ?? null;
+                        /** @psalm-check-type-exact $c = bool|null|string */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
