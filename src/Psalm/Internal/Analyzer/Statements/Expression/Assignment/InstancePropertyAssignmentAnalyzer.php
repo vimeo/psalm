@@ -13,7 +13,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -24,8 +24,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -74,7 +74,6 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -749,6 +748,8 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
+        $codebase = $statements_analyzer->codebase;
+
         // `$b->p = $a->p` leaves `$a->p` as it is, even when both are the same object
         $value_id = $assignment_value === null
             ? null
@@ -759,12 +760,14 @@ final class InstancePropertyAssignmentAnalyzer
                 continue;
             }
 
-            $added_type = self::getTypeThePropertyCanHold(
-                $statements_analyzer->codebase,
+            $declared_type = self::getDeclaredTypeOfPossibleAlias(
+                $codebase,
                 $context->vars_in_scope[$object_id] ?? null,
                 substr($alias_id, strlen($object_id) + 2),
-                $assigned_type,
             );
+            $added_type = $declared_type === null || $assigned_type->hasMixed()
+                ? $assigned_type
+                : self::getTypesPossiblyIn($codebase, $assigned_type, $declared_type);
 
             // the assignment would have failed on that object: it is another one
             if ($added_type === null) {
@@ -785,7 +788,14 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if ($existing_type !== null) {
-                self::addTypeToPossibleAlias($context, $alias_id, $existing_type, $added_type);
+                self::addTypeToPossibleAlias(
+                    $codebase,
+                    $context,
+                    $alias_id,
+                    $existing_type,
+                    $added_type,
+                    $declared_type,
+                );
             }
         }
     }
@@ -794,37 +804,29 @@ final class InstancePropertyAssignmentAnalyzer
      * @param string $alias_id a property, or an item of one, that held $existing_type and may now hold $added_type
      */
     public static function addTypeToPossibleAlias(
+        Codebase $codebase,
         Context $context,
         string $alias_id,
         Union $existing_type,
         Union $added_type,
+        ?Union $declared_type,
     ): void {
-        $new_type = Type::combineUnionTypes($existing_type, $added_type);
+        $new_type = Type::combineUnionTypes($existing_type, $added_type, $codebase);
+        $context->possibly_assigned_var_ids[$alias_id] = true;
 
-        if ($new_type->getId() !== $existing_type->getId()) {
-            if ($added_type->hasMixed() || ($context->inside_loop && $added_type->hasArray())) {
-                // a read gives the declared type
-                $context->forgetAssignedProperty($alias_id);
-                $context->possibly_assigned_var_ids[$alias_id] = true;
+        if ($added_type->hasMixed() && !$existing_type->hasMixed()) {
+            // a read gives the declared type
+            $context->forgetAssignedProperty($alias_id);
 
-                return;
-            }
+            return;
+        }
 
-            // the next iterations may assign other values
-            if ($context->inside_loop) {
-                $new_type = $new_type->setTypes(array_map(
-                    static fn(Atomic $atomic): Atomic => $atomic instanceof TLiteralInt
-                        || $atomic instanceof TLiteralFloat
-                        || $atomic instanceof TLiteralString
-                            ? ClosureAnalyzer::widenLiterals(new Union([$atomic]))->getSingleAtomic()
-                            : $atomic,
-                    array_values($new_type->getAtomicTypes()),
-                ));
-            }
+        // the next iterations may assign other values
+        if ($context->inside_loop && $declared_type !== null && $new_type->getId() !== $existing_type->getId()) {
+            $new_type = self::getTypesPossiblyIn($codebase, $declared_type, $new_type) ?? $declared_type;
         }
 
         $context->vars_in_scope[$alias_id] = $new_type->setParentNodes($existing_type->parent_nodes);
-        $context->possibly_assigned_var_ids[$alias_id] = true;
     }
 
     /**
@@ -850,7 +852,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         foreach ($context->vars_in_scope as $var_id => $_) {
             // `#found $this->p` tells what a check found, not what the property holds
-            if ($var_id[0] === '#') {
+            if (str_starts_with($var_id, '#')) {
                 continue;
             }
 
@@ -882,7 +884,11 @@ final class InstancePropertyAssignmentAnalyzer
         return $alias_ids;
     }
 
-    private static function mayBeTheSameObject(
+    /**
+     * Whether two variables or properties may hold the same object, as far as their types and what the function-like
+     * assigns to them tell
+     */
+    public static function mayBeTheSameObject(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $first_id,
@@ -902,43 +908,33 @@ final class InstancePropertyAssignmentAnalyzer
             return false;
         }
 
-        return !self::isOnlyHeldBy($statements_analyzer, $context, $first_id, $first_type)
-            && !self::isOnlyHeldBy($statements_analyzer, $context, $second_id, $second_type);
+        $source = $statements_analyzer->getSource();
+
+        if ($first_id === $second_id || !$source instanceof FunctionLikeAnalyzer) {
+            return true;
+        }
+
+        $origins = VariableOrigins::get($source->getFunctionLikeNode());
+        $first_is_created = $origins[$first_id] ?? null;
+        $second_is_created = $origins[$second_id] ?? null;
+
+        // an object the function-like creates is neither one it is given nor the one another `new` creates
+        return $first_is_created === null
+            || $second_is_created === null
+            || (!$first_is_created && !$second_is_created);
     }
 
     /**
-     * Whether a variable holds an object the function-like created, or `$this` the one a constructor creates, that is
-     * never copied or handed over
+     * What the property is declared to hold, null when that isn't known for every type of the object
      */
-    private static function isOnlyHeldBy(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        string $var_id,
-        ?Union $type,
-    ): bool {
-        $is_new = $var_id === '$this'
-            ? $context->calling_method_id !== null && str_ends_with($context->calling_method_id, '::__construct')
-            : $type !== null && $type->reference_free;
-
-        return $is_new && !ObjectHandOffAnalyzer::mayBeHeldElsewhere($statements_analyzer, $var_id);
-    }
-
-    /**
-     * What of the assigned type the property is declared to hold for some type of the object, null when nothing is
-     */
-    private static function getTypeThePropertyCanHold(
+    private static function getDeclaredTypeOfPossibleAlias(
         Codebase $codebase,
         ?Union $object_type,
         string $property_name,
-        Union $assigned_type,
     ): ?Union {
-        if ($object_type === null || $assigned_type->hasMixed()) {
-            return $assigned_type;
-        }
-
         $declared_type = null;
 
-        foreach ($object_type->getAtomicTypes() as $atomic) {
+        foreach ($object_type?->getAtomicTypes() ?? [] as $atomic) {
             if ($atomic instanceof TNull) {
                 continue;
             }
@@ -953,25 +949,29 @@ final class InstancePropertyAssignmentAnalyzer
                 : null;
 
             if ($type === null || $type->hasMixed() || $type->hasTemplate()) {
-                return $assigned_type;
+                return null;
             }
 
-            $declared_type = Type::combineUnionTypes($type, $declared_type);
+            $declared_type = Type::combineUnionTypes($type, $declared_type, $codebase);
         }
 
-        if ($declared_type === null) {
-            return $assigned_type;
-        }
+        return $declared_type;
+    }
 
+    /**
+     * The types of a union that a value of another one may be of, null when there are none
+     */
+    private static function getTypesPossiblyIn(Codebase $codebase, Union $type, Union $other_type): ?Union
+    {
         $kept_types = [];
 
-        foreach ($assigned_type->getAtomicTypes() as $atomic) {
-            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $declared_type, new Union([$atomic]))) {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $other_type, new Union([$atomic]))) {
                 $kept_types[] = $atomic;
             }
         }
 
-        return $kept_types === [] ? null : $assigned_type->setTypes($kept_types);
+        return $kept_types === [] ? null : $type->setTypes($kept_types);
     }
 
     /**

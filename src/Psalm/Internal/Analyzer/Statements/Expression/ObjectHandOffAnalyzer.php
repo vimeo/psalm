@@ -332,26 +332,6 @@ final class ObjectHandOffAnalyzer
     }
 
     /**
-     * Whether anything else may hold the object of a variable at some point of the function-like
-     */
-    public static function mayBeHeldElsewhere(StatementsAnalyzer $statements_analyzer, string $var_id): bool
-    {
-        $source = $statements_analyzer->getSource();
-
-        if (!$source instanceof FunctionLikeAnalyzer) {
-            return true;
-        }
-
-        $held_elsewhere = [];
-
-        foreach ($source->getFunctionLikeNode()->getStmts() ?? [] as $stmt) {
-            self::collectAliased($statements_analyzer, $stmt, null, null, $held_elsewhere);
-        }
-
-        return isset($held_elsewhere[$var_id]);
-    }
-
-    /**
      * The variables whose objects the value of an expression may be, or hold
      *
      * @param array<string, true> $var_ids
