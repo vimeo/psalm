@@ -24,7 +24,7 @@ final class ContinueAnalyzer
         Context $context,
     ): void {
         $count = BreakAnalyzer::getJumpDepth($statements_analyzer, $stmt, $context);
-        [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
+        [$target_index, $loops_between, $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
         if ($targets_switch) {
@@ -66,7 +66,8 @@ final class ContinueAnalyzer
         } else {
             $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
             $loop_scope->addContinue($context);
-            BreakAnalyzer::addVarsToFinallyLeft(
+            $context->loop_scope?->addPassingJump($context, $loops_between);
+            BreakAnalyzer::addVarsToFinally(
                 $statements_analyzer,
                 $context,
                 $loop_scope->loop_parent_context->finally_scope,

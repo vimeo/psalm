@@ -1820,6 +1820,97 @@ final class TryCatchTest extends TestCase
                         }
                     }
 
+                    function neitherBrokenNorContinued(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                $x = "a";
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function infiniteLoop(): void {
+                        try {
+                            while (true) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function loopInACase(int $n): void {
+                        try {
+                            switch ($n) {
+                                case 1:
+                                    foreach ([1, 2] as $_) {
+                                        if (rand(0, 1)) {
+                                            $x = "a";
+                                            break;
+                                        }
+                                    }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function switchInALoop(int $n): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                switch ($n) {
+                                    case 1:
+                                        $x = "a";
+                                        break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function continueTwo(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                foreach ([1, 2] as $_) {
+                                    if (rand(0, 1)) {
+                                        $x = "a";
+                                        continue 2;
+                                    }
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
                     function openedThenReleased(): void {
                         try {
                             foreach (["a", "b"] as $path) {
@@ -1833,6 +1924,50 @@ final class TryCatchTest extends TestCase
                         } finally {
                             if (isset($handle) && is_resource($handle)) {
                                 fclose($handle);
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatAConditionalBreakOfASwitchOutsideALoopLeavesWhenTheCodeAfterItThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(int $n): void {
+                        try {
+                            switch ($n) {
+                                case 1:
+                                    if (rand(0, 1)) {
+                                        $x = "a";
+                                        break;
+                                    }
+                                    echo 1;
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'catchSeesAVariableOnlyALoopOfTheTryDefinesWhenTheCodeAfterTheLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } catch (Exception $_) {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
                             }
                         }
                     }',

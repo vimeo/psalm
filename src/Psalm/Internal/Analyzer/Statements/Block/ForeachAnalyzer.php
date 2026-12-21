@@ -894,7 +894,7 @@ final class ForeachAnalyzer
             $inner_loop_context->vars_in_scope[$value_var_id] ?? null,
             $loop_scope->possibly_redefined_loop_parent_vars[$value_var_id] ?? null,
             $loop_scope->possibly_defined_loop_parent_vars[$value_var_id] ?? null,
-            $loop_scope->vars_at_passing_breaks[$value_var_id] ?? null,
+            $loop_scope->vars_at_passing_jumps[$value_var_id] ?? null,
         ] as $item_type) {
             if ($item_type !== null) {
                 $written_type = Type::combineUnionTypes($item_type, $written_type, $codebase);

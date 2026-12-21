@@ -156,12 +156,12 @@ final class LoopScope
     public ?array $vars_at_breaks = null;
 
     /**
-     * What the variables hold where a `break 2` or more passes through the loop to leave one around it. It says
-     * nothing of the code after this loop, but a foreach by reference has written it to the item
+     * What the variables hold where a `break 2`, a `continue 2` or more passes through the loop to one around it. It
+     * says nothing of the code after this loop, but a foreach by reference has written it to the item
      *
      * @var array<string, Union>|null
      */
-    public ?array $vars_at_passing_breaks = null;
+    public ?array $vars_at_passing_jumps = null;
 
     /**
      * The properties and offsets known before the loop that a break out of it no longer knows (their object or array
@@ -312,11 +312,15 @@ final class LoopScope
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @param int $loops_left how many loops the jump leaves before the one it targets, from this one outwards
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function addPassingBreak(Context $context): void
+    public function addPassingJump(Context $context, int $loops_left): void
     {
-        $this->vars_at_passing_breaks = self::addVarsAtJump($this->vars_at_passing_breaks, $context->vars_in_scope);
+        if ($loops_left > 0) {
+            $this->vars_at_passing_jumps = self::addVarsAtJump($this->vars_at_passing_jumps, $context->vars_in_scope);
+            $this->loop_parent_context->loop_scope?->addPassingJump($context, $loops_left - 1);
+        }
     }
 
     /**
