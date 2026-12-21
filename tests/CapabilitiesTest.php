@@ -3168,6 +3168,23 @@ final class CapabilitiesTest extends TestCase
                         return $a;
                     }',
             ],
+            'writingThroughAReferenceToAnItemOfALocalArrayIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array<string, int>, y: array<string, int>} $a
+                     * @psalm-pure
+                     */
+                    function write(array $a): int {
+                        foreach ($a as &$item) {
+                            $item["n"] = 1;
+                        }
+                        unset($item);
+                        $alias = &$a["x"];
+                        $alias["n"] = 1;
+                        unset($alias["m"]);
+                        return count($a["x"]);
+                    }',
+            ],
             'unsettingAnElementOfNullWritesNothing' => [
                 'code' => '<?php
                     /**
@@ -11161,6 +11178,46 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unsettingAnElementOfAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        foreach ($a as &$item) {
+                            unset($item["l"]);
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
+            ],
+            'unsettingAnElementThroughAnAliasOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $alias = &$a["k"];
+                        unset($alias["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
+            ],
+            'unsettingAnElementOfAByRefParameterOfAnotherDocblockTypeWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        /** @var array{k: int} $a */
+                        unset($a["k"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
             ],
             'unsettingAnElementOfASuperglobalWritesIt' => [
                 'code' => '<?php

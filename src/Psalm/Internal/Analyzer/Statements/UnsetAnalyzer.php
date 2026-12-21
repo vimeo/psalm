@@ -271,26 +271,12 @@ final class UnsetAnalyzer
             }
         }
 
-        if (!$root instanceof PhpParser\Node\Expr\Variable || !is_string($root->name)) {
-            return;
-        }
-
-        $root_var_id = '$' . $root->name;
-        $root_type = $context->vars_in_scope[$root_var_id] ?? null;
-
-        if ($root === $var
-            ? !VariableFetchAnalyzer::isSuperGlobal($root_var_id)
-            // `foreach ($array as &$root)` and `$root = &$array['k']` count as external even when $array is local
-            : isset($context->references_to_external_scope[$root_var_id])
-                && !isset($context->captured_by_ref[$root_var_id])
-                && !isset($context->referenced_globals[$root_var_id])
-                && $root_type?->by_ref !== true
-                && $root_type?->from_global_state !== true
+        if ($root instanceof PhpParser\Node\Expr\Variable
+            && is_string($root->name)
+            && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
         ) {
-            return;
+            AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
         }
-
-        AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
     }
 
     /**

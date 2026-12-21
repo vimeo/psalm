@@ -141,7 +141,10 @@ final class Context
     /**
      * Set of references to variables in another scope. These references will be marked as used if they are assigned to.
      *
-     * @var array<string, true>
+     * A reference to an item of an array is always one of them. The value is false when that array is local: writing
+     * the reference is then a local write.
+     *
+     * @var array<string, bool>
      */
     public array $references_to_external_scope = [];
 

@@ -258,7 +258,7 @@ final class AssignmentAnalyzer
             return Capabilities::WRITE_REFS;
         }
 
-        if (isset($context->references_to_external_scope[$var_id])) {
+        if ($context->references_to_external_scope[$var_id] ?? false) {
             // `global $x`, or a reference into another scope
             return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->from_global_state
                 ? Capabilities::WRITE_GLOBALS
@@ -266,6 +266,35 @@ final class AssignmentAnalyzer
         }
 
         return Capabilities::NONE;
+    }
+
+    /**
+     * Whether writing an item of $container, an array or an object, writes more than local variables
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isItemExternal(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $container,
+        Context $context,
+    ): bool {
+        while (true) {
+            $container_type = $statements_analyzer->node_data->getType($container);
+
+            if ($container_type === null || $container_type->hasMixed() || $container_type->hasObjectType()) {
+                return true;
+            }
+
+            if (!$container instanceof ArrayDimFetch) {
+                break;
+            }
+
+            $container = $container->var;
+        }
+
+        return !$container instanceof PhpParser\Node\Expr\Variable
+            || !is_string($container->name)
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
     }
 
     /**
@@ -318,7 +347,7 @@ final class AssignmentAnalyzer
                 ImpureGlobalVariable::class,
                 $root_expr,
             );
-        } elseif (isset($context->references_to_external_scope[$root_var_name])
+        } elseif (($context->references_to_external_scope[$root_var_name] ?? false)
             && !(isset($context->vars_in_scope[$root_var_name]) && $context->vars_in_scope[$root_var_name]->by_ref)
         ) {
             // a reference into another scope: assigning a by-reference parameter is charged by analyze()
@@ -2156,10 +2185,10 @@ final class AssignmentAnalyzer
         // When assigning an existing reference as a reference it removes the
         // old reference, so it's no longer potentially from a confusing scope.
         unset($context->references_possibly_from_confusing_scope[$lhs_var_id]);
-        $rhs_is_external = isset($context->references_to_external_scope[$rhs_var_id]);
+        $rhs_is_external = $context->references_to_external_scope[$rhs_var_id] ?? null;
         unset($context->references_to_external_scope[$lhs_var_id]);
-        if ($rhs_is_external) {
-            $context->references_to_external_scope[$lhs_var_id] = true;
+        if ($rhs_is_external !== null) {
+            $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external;
         }
 
         if ($stmt->var instanceof ArrayDimFetch) {
@@ -2212,7 +2241,9 @@ final class AssignmentAnalyzer
         if (str_contains($rhs_var_id, '[')) {
             // Reference to array item, we always consider array items to be an external scope for references
             // TODO handle differently so it's detected as unused if the array is unused?
-            $context->references_to_external_scope[$lhs_var_id] = true;
+            $context->references_to_external_scope[$lhs_var_id] = $rhs_is_external === true
+                || !$stmt->expr instanceof ArrayDimFetch
+                || self::isItemExternal($statements_analyzer, $stmt->expr->var, $context);
         }
         $property_fetch = $stmt->expr;
         while ($property_fetch instanceof ArrayDimFetch) {
