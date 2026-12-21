@@ -35,8 +35,10 @@ use function array_intersect_key;
 use function array_map;
 use function array_merge;
 use function array_merge_recursive;
+use function array_slice;
 use function array_unique;
 use function array_values;
+use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
@@ -163,6 +165,9 @@ final class TryAnalyzer
 
         $checks_of_try = [];
 
+        // what the body assigns before any statement that may throw is set in every catch
+        $assigned_before_a_throw = self::getVarsAssignedBeforeAThrow($stmt->stmts, $codebase, $context->self);
+
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
@@ -179,10 +184,22 @@ final class TryAnalyzer
                     ? $type
                     : $type->setPossiblyUndefined(true, true);
             } else {
-                $try_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                $try_type = Type::combineUnionTypes(
                     $try_context->vars_in_scope[$var_id],
                     $type,
                 );
+
+                if (isset($assigned_before_a_throw[$var_id])) {
+                    $try_type = $try_type->setProperties([
+                        'initialized' => $type->initialized,
+                        'initialized_class' => $type->initialized_class,
+                        'possibly_undefined' => $type->possibly_undefined,
+                        'possibly_undefined_from_try' => false,
+                        'from_property' => $type->from_property,
+                    ]);
+                }
+
+                $try_context->vars_in_scope[$var_id] = $try_type;
             }
         }
 
@@ -375,11 +392,18 @@ final class TryAnalyzer
                         unset($catch_context->vars_in_scope[$var_id]);
                     }
                 } elseif (!isset($old_context->vars_in_scope[$var_id])) {
-                    $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                        $catch_context->vars_in_scope[$var_id]->possibly_undefined,
-                        true,
-                    );
-                } else {
+                    if (isset($assigned_before_a_throw[$var_id])) {
+                        $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
+                            $type->possibly_undefined,
+                            false,
+                        );
+                    } else {
+                        $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
+                            $catch_context->vars_in_scope[$var_id]->possibly_undefined,
+                            true,
+                        );
+                    }
+                } elseif (!isset($assigned_before_a_throw[$var_id])) {
                     $catch_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                         $type,
                         $old_context->vars_in_scope[$var_id],
@@ -1076,6 +1100,128 @@ final class TryAnalyzer
                 $other_nodes[] = $stmt;
             }
         }
+    }
+
+    /**
+     * The variables and `$this` properties the body assigns before any statement that may throw
+     * and does not unset before a later statement that may throw
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return array<string, true>
+     */
+    private static function getVarsAssignedBeforeAThrow(
+        array $stmts,
+        Codebase $codebase,
+        ?string $self,
+    ): array {
+        $assigned_var_ids = [];
+        $first_may_throw = null;
+        $stmts = array_values($stmts);
+
+        foreach ($stmts as $i => $stmt) {
+            if (!$stmt instanceof PhpParser\Node\Stmt\Expression
+                || !$stmt->expr instanceof PhpParser\Node\Expr\Assign
+                || !self::cannotThrow($stmt->expr->expr)
+            ) {
+                $first_may_throw = $i;
+                break;
+            }
+
+            $var = $stmt->expr->var;
+
+            if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name) && $var->name !== 'this') {
+                $assigned_var_ids['$' . $var->name] = true;
+            } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch
+                && $var->var instanceof PhpParser\Node\Expr\Variable
+                && $var->var->name === 'this'
+                && $var->name instanceof PhpParser\Node\Identifier
+                && $self !== null
+                && $codebase->classlike_storage_provider->has($self)
+            ) {
+                $property_id = $self . '::$' . $var->name->toString();
+
+                if (!$codebase->properties->hasStorage($property_id)) {
+                    $first_may_throw = $i;
+                    break;
+                }
+
+                $property_storage = $codebase->properties->getStorage($property_id);
+
+                if ($property_storage->is_static
+                    || $property_storage->hook_get !== null
+                    || $property_storage->hook_set !== null
+                ) {
+                    $first_may_throw = $i;
+                    break;
+                }
+
+                $assigned_var_ids['$this->' . $var->name->toString()] = true;
+            } else {
+                $first_may_throw = $i;
+                break;
+            }
+        }
+
+        if ($assigned_var_ids === [] || $first_may_throw === null) {
+            return $assigned_var_ids;
+        }
+
+        $remaining_stmts = array_slice($stmts, $first_may_throw);
+        $node_finder = new PhpParser\NodeFinder();
+
+        foreach ($remaining_stmts as $index => $remaining_stmt) {
+            if ($remaining_stmt instanceof PhpParser\Node\Stmt\Unset_) {
+                if (!self::mayThrowAfter($remaining_stmts, $index)) {
+                    continue;
+                }
+
+                $unsets = [$remaining_stmt];
+            } else {
+                $unsets = $node_finder->findInstanceOf($remaining_stmt, PhpParser\Node\Stmt\Unset_::class);
+            }
+
+            foreach ($unsets as $unset) {
+                foreach ($unset->vars as $unset_var) {
+                    if ($unset_var instanceof PhpParser\Node\Expr\Variable && is_string($unset_var->name)) {
+                        unset($assigned_var_ids['$' . $unset_var->name]);
+                    } elseif ($unset_var instanceof PhpParser\Node\Expr\PropertyFetch
+                        && $unset_var->var instanceof PhpParser\Node\Expr\Variable
+                        && $unset_var->var->name === 'this'
+                        && $unset_var->name instanceof PhpParser\Node\Identifier
+                    ) {
+                        unset($assigned_var_ids['$this->' . $unset_var->name->toString()]);
+                    }
+                }
+            }
+        }
+
+        return $assigned_var_ids;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Stmt> $stmts
+     */
+    private static function mayThrowAfter(array $stmts, int $index): bool
+    {
+        for ($i = $index + 1, $count = count($stmts); $i < $count; $i++) {
+            $stmt = $stmts[$i];
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Unset_ || $stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression && self::cannotThrow($stmt->expr)) {
+                continue;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_ && self::cannotThrow($stmt->expr)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
