@@ -331,7 +331,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->type_variable_tracker = $function_source->type_variable_tracker;
             $this->owns_type_variable_tracker = false;
         } else {
-            $this->type_variable_tracker = new TypeVariableTracker();
+            $this->type_variable_tracker = new TypeVariableTracker($this->codebase);
             $this->owns_type_variable_tracker = true;
         }
 
