@@ -4962,6 +4962,18 @@ final class TypeAlgebraTest extends TestCase
                         return new DateTime();
                     }',
             ],
+            'literalCheckOrCheckOfAnotherVariableKeptWhereTheFirstIsNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?DateTime $b): DateTime {
+                        if ($a === "x" || $b) {
+                            if ($a === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
             'nullOrCheckOfAnotherVariableKeptWhereTheFirstIsTruthy' => [
                 'code' => '<?php
                     function f(?DateTime $a, ?DateTime $b): DateTime {
@@ -8575,6 +8587,61 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anOffsetOfAnArrayAccessThatIsSetMayBeNull' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, ?DateTime> */
+                    final class Dates implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): ?DateTime {
+                            return null;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Dates $dates, ?DateTime $b): DateTime {
+                        if (isset($dates["k"]) || $b) {
+                            if ($dates["k"] === null) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariableThatIsNotOfAnUnknownTypeMayBeNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Guard {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true !T $v
+                         */
+                        abstract public function isNot(mixed $v): bool;
+                    }
+
+                    /** @param Guard<covariant null> $g */
+                    function f(Guard $g, ?DateTime $a, ?DateTime $b): DateTime {
+                        if ($a === null || $b) {
+                            if ($g->isNot($a)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'coalesceOfTwoObjectsOfWhichOneWasTruthyBeforeItsReassignmentMayBeNull' => [
                 'code' => '<?php
