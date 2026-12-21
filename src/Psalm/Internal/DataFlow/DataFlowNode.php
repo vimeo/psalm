@@ -656,6 +656,27 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The declared parameter index the flows and the body of $storage key the callables given to $param by: unlike
+     * its arguments (see getParameterOffset()), every callable a variadic parameter takes is called as the parameter.
+     * Falls back to $fallback (the call offset) when $param cannot be located.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getCallableParameterOffset(
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $param,
+        int $fallback,
+    ): int {
+        foreach ($storage->params as $i => $candidate) {
+            if ($candidate->name === $param->name) {
+                return $i;
+            }
+        }
+
+        return $fallback;
+    }
+
+    /**
      * The declared parameter index that identifies $param within $storage. Argument nodes are keyed
      * by this rather than by the parameter's position in a given call, so a named argument resolves
      * to the same node as the equivalent positional one -- and as the method body's own parameter
