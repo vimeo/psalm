@@ -3797,6 +3797,7 @@ final class ArgumentAnalyzer
     ): ?array {
         $new_sinks = [];
         $variadic_paths = [];
+        $body_paths = [];
         $call_specialized_overrides = [];
 
         $cased_method_name = explode('::', $cased_method_id)[1];
@@ -3933,6 +3934,41 @@ final class ArgumentAnalyzer
                     ];
                 }
             }
+
+            if (!$is_override || !$dependent_storage || $specialization_location) {
+                continue;
+            }
+
+            // the body of a method the class inherits, or aliases, has parameters of its own, which a call on the
+            // class links to these (see processTaintedness())
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (strtolower($cased_body_method_id)
+                === strtolower($dependent_classlike_storage->name . '::' . $cased_method_name)
+            ) {
+                continue;
+            }
+
+            foreach ($dependent_offsets as $dependent_offset) {
+                $offset = $dependent_offset
+                    ?? DataFlowNode::getParameterOffset($dependent_storage, $function_param, $param_offset);
+                $body_node = DataFlowNode::getForMethodArgument($cased_body_method_id, $offset, $dependent_storage);
+                $body_paths[] = [
+                    $get_new_sink($offset, null),
+                    $body_node,
+                ];
+
+                if ($dependent_variadic_offset !== null && $offset > $dependent_variadic_offset) {
+                    $variadic_paths[] = [
+                        $body_node,
+                        DataFlowNode::getForVariadicArguments(DataFlowNode::getForMethodArgument(
+                            $cased_body_method_id,
+                            $dependent_variadic_offset,
+                            $dependent_storage,
+                        )),
+                    ];
+                }
+            }
         }
 
         $call_specialized_overrides = array_values($call_specialized_overrides);
@@ -3957,9 +3993,9 @@ final class ArgumentAnalyzer
             $taint_flow_graph->addPath($dispatch_node, $new_sink, 'arg');
         }
 
-        foreach ($variadic_paths as [$new_sink, $variadic_node]) {
-            $taint_flow_graph->addNode($variadic_node);
-            $taint_flow_graph->addPath($new_sink, $variadic_node, 'arg');
+        foreach ([...$body_paths, ...$variadic_paths] as [$from_node, $to_node]) {
+            $taint_flow_graph->addNode($to_node);
+            $taint_flow_graph->addPath($from_node, $to_node, 'arg');
         }
 
         return $call_specialized_overrides;
