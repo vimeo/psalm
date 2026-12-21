@@ -1,0 +1,14 @@
+<?php
+namespace Vendor;
+
+class Request extends Message
+{
+    public string $query;
+
+    public function __construct() {}
+}
+
+class Message extends Request
+{
+    public string $body;
+}
