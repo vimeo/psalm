@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\Internal\Perf;
+use Psalm\Type\Union;
 
 use function abs;
 use function str_starts_with;
@@ -180,6 +181,32 @@ final class VariableUseGraph extends DataFlowGraph
         }
 
         return $sources !== [];
+    }
+
+    /**
+     * The location a value of $type comes from, when it comes from a single place other than $location
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function getOriginLocation(Union $type, CodeLocation $location): ?CodeLocation
+    {
+        $origin_location = null;
+
+        foreach ($type->parent_nodes as $parent_node) {
+            foreach ($this->getOriginLocations($parent_node) as $parent_origin_location) {
+                if ($origin_location !== null) {
+                    return null;
+                }
+
+                $origin_location = $parent_origin_location;
+            }
+        }
+
+        if ($origin_location && $origin_location->getHash() === $location->getHash()) {
+            return null;
+        }
+
+        return $origin_location;
     }
 
     /**

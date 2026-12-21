@@ -556,8 +556,7 @@ final class AtomicPropertyFetchAnalyzer
         } elseif (!$naive_property_exists
             || (!$is_static_access
                 // when property existence is asserted by a plugin it doesn't necessarily has storage
-                && $codebase->properties->hasStorage($property_id)
-                && $codebase->properties->getStorage($property_id)->is_static
+                && $codebase->properties->findStorage($property_id)?->is_static === true
             )
         ) {
             self::handleNonExistentProperty(
@@ -597,9 +596,7 @@ final class AtomicPropertyFetchAnalyzer
             if (UnsetAnalyzer::writesFetchedProperty(
                 $context,
                 $stmt,
-                $codebase->properties->hasStorage($property_id)
-                    ? $codebase->properties->getStorage($property_id)->type
-                    : null,
+                $codebase->properties->findStorage($property_id)?->type,
             )
                 && ClassLikeAnalyzer::checkPropertyVisibility(
                     $property_id,
