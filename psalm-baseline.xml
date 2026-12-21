@@ -1262,13 +1262,6 @@
     </RedundantPropertyInitializationCheck>
   </file>
   <file src="src/Psalm/Internal/Diff/ClassStatementsDiffer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$const->name]]></code>
-      <code><![CDATA[$const->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-      <code><![CDATA[$prop->name]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$a->stmts]]></code>
       <code><![CDATA[$b->stmts]]></code>
