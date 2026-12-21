@@ -1092,6 +1092,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
+    public function testEnsureNonLiteralArrayOffsetsExistAttributes(): void
+    {
+        $load = static fn(string $attribute): Config => Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm ' . $attribute . '="true">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+
+        $config = $load('ensureNonLiteralArrayStringOffsetsExist');
+        $this->assertTrue($config->ensure_non_literal_array_string_offsets_exist);
+        $this->assertFalse($config->ensure_non_literal_array_int_offsets_exist);
+
+        $config = $load('ensureNonLiteralArrayIntOffsetsExist');
+        $this->assertFalse($config->ensure_non_literal_array_string_offsets_exist);
+        $this->assertTrue($config->ensure_non_literal_array_int_offsets_exist);
+    }
+
     public function testGlobalUndefinedFunctionSuppression(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

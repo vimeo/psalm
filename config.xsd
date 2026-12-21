@@ -50,6 +50,8 @@
         <xs:attribute name="checkForThrowsInGlobalScope" type="xs:boolean" default="false" />
         <xs:attribute name="ensureArrayIntOffsetsExist" type="xs:boolean" default="false" />
         <xs:attribute name="ensureArrayStringOffsetsExist" type="xs:boolean" default="false" />
+        <xs:attribute name="ensureNonLiteralArrayIntOffsetsExist" type="xs:boolean" default="false" />
+        <xs:attribute name="ensureNonLiteralArrayStringOffsetsExist" type="xs:boolean" default="false" />
         <xs:attribute name="ensureStringOffsetsExist" type="xs:boolean" default="false" />
         <xs:attribute name="strictOptionalCallableParams" type="xs:boolean" default="false" />
         <xs:attribute name="ensureOverrideAttribute" type="xs:boolean" default="true" />

@@ -454,6 +454,23 @@ final class ForeachAnalyzer
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
+        if (($codebase->config->ensure_non_literal_array_string_offsets_exist
+                || $codebase->config->ensure_non_literal_array_int_offsets_exist)
+            && !$stmt->byRef
+            && !$iterates_nothing
+            && $var_id !== null
+            && $iterator_type?->isArray()
+            && $stmt->keyVar instanceof PhpParser\Node\Expr\Variable
+            && is_string($stmt->keyVar->name)
+            && $var_id !== '$' . $stmt->keyVar->name
+            && !isset(AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)[$var_id])
+        ) {
+            // the array has the key, as after an isset()
+            $item_var_id = $var_id . '[$' . $stmt->keyVar->name . ']';
+            $foreach_context->vars_in_scope[$item_var_id] ??= $value_type->setParentNodes([]);
+            $foreach_context->vars_possibly_in_scope[$item_var_id] = true;
+        }
+
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
         $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)

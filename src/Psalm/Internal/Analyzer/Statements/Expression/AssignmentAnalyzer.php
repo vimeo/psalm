@@ -3259,6 +3259,17 @@ final class AssignmentAnalyzer
         return $array_access_value_type ?? Type::getMixed();
     }
 
+    private static function getDestructuredKeyType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\ArrayItem $item,
+    ): Union {
+        $key_type = $item->key && !self::isChangedByLoop($item->key)
+            ? $statements_analyzer->node_data->getType($item->key)
+            : null;
+
+        return $key_type ?? Type::getArrayKey();
+    }
+
     /**
      * The values of the shape keys that a key of no single literal value may select, and the type of the keys of the
      * fallback it may also select, if any
@@ -3271,10 +3282,7 @@ final class AssignmentAnalyzer
     ): ?Union {
         $codebase = $statements_analyzer->codebase;
 
-        $key_type = $item->key && !self::isChangedByLoop($item->key)
-            ? $statements_analyzer->node_data->getType($item->key)
-            : null;
-        $key_type ??= Type::getArrayKey();
+        $key_type = self::getDestructuredKeyType($statements_analyzer, $item);
 
         $item_type = null;
 
@@ -3325,6 +3333,17 @@ final class AssignmentAnalyzer
         bool &$can_be_empty,
     ): ?Union {
         $location = new CodeLocation($statements_analyzer, $item->value);
+
+        if ($offset_value === null && !($array instanceof TArray && $array->isEmptyArray())) {
+            ArrayFetchAnalyzer::reportNonLiteralArrayOffset(
+                self::getDestructuredKeyType($statements_analyzer, $item),
+                $array instanceof TKeyedArray ? $array : null,
+                null,
+                'Possibly undefined array key',
+                $location,
+                $statements_analyzer,
+            );
+        }
 
         if ($array instanceof TArray) {
             $can_be_empty = !$array instanceof TNonEmptyArray;

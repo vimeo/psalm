@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -691,6 +692,385 @@ final class ArrayAccessTest extends TestCase
                     return $value;
                 }',
         );
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerNonLiteralOffsets')]
+    public function testEnsureNonLiteralArrayOffsetsExist(
+        string $code,
+        array $expected,
+        bool $strings = true,
+        bool $ints = true,
+        bool $literals = false,
+    ): void {
+        $config = Config::getInstance();
+        $config->throw_exception = false;
+        $config->ensure_non_literal_array_string_offsets_exist = $strings;
+        $config->ensure_non_literal_array_int_offsets_exist = $ints;
+        $config->ensure_array_string_offsets_exist = $literals;
+        $config->ensure_array_int_offsets_exist = $literals;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame($expected, array_map(
+            static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool, 3?: bool, 4?: bool}>
+     */
+    public static function providerNonLiteralOffsets(): iterable
+    {
+        $read_both = '<?php
+            /**
+             * @param array<string, string> $names
+             * @param array<int, string> $lines
+             */
+            function f(array $names, array $lines, string $name, int $line): void {
+                echo $names[$name];
+                echo $lines[$line];
+            }';
+
+        yield 'bothOptions' => [
+            $read_both,
+            ['PossiblyUndefinedStringArrayOffset:7', 'PossiblyUndefinedIntArrayOffset:8'],
+        ];
+        yield 'stringOption' => [$read_both, ['PossiblyUndefinedStringArrayOffset:7'], true, false];
+        yield 'intOption' => [$read_both, ['PossiblyUndefinedIntArrayOffset:8'], false, true];
+        yield 'onlyTheLiteralOptions' => [$read_both, [], false, false, true];
+        yield 'literalOffsetsAreForTheLiteralOptions' => [
+            '<?php
+                /**
+                 * @param array<string, string> $names
+                 * @param array<int, string> $lines
+                 * @param "a"|"b" $name
+                 */
+                function f(array $names, array $lines, string $name): void {
+                    echo $names["a"];
+                    echo $names[$name];
+                    echo $lines[1];
+                }',
+            [],
+        ];
+        yield 'literalBesideARangeIsReportedOnce' => [
+            '<?php
+                /**
+                 * @param array<int, string> $lines
+                 * @param -1|positive-int $line
+                 */
+                function f(array $lines, int $line): string {
+                    return $lines[$line];
+                }',
+            ['PossiblyUndefinedIntArrayOffset:7'],
+            true,
+            true,
+            true,
+        ];
+        yield 'literalBesideAClassStringIsReportedOnce' => [
+            '<?php
+                /**
+                 * @param array<string, string> $names
+                 * @param "a b"|class-string $name
+                 */
+                function f(array $names, string $name): string {
+                    return $names[$name];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:7'],
+            true,
+            true,
+            true,
+        ];
+        yield 'checkedOffset' => [
+            '<?php
+                /**
+                 * @param array<string, string> $names
+                 * @param array<int, mixed> $lines
+                 */
+                function f(array $names, array $lines, string $name, int $line): void {
+                    if (isset($names[$name])) {
+                        echo $names[$name];
+                    }
+                    if (array_key_exists($name, $names)) {
+                        echo $names[$name];
+                    }
+                    if (array_key_exists($line, $lines)) {
+                        /** @psalm-suppress MixedArgument */
+                        echo $lines[$line];
+                    }
+                    echo $names[$name] ?? "";
+                    if (empty($lines[$line])) {
+                        return;
+                    }
+                    unset($names[$name]);
+                }',
+            [],
+        ];
+        yield 'offsetCheckedOnlyInTheOtherBranch' => [
+            '<?php
+                /** @param array<string, string> $names */
+                function f(array $names, string $name): string {
+                    if (!isset($names[$name])) {
+                        return $names[$name];
+                    }
+                    return "";
+                }',
+            ['PossiblyUndefinedStringArrayOffset:5'],
+        ];
+        yield 'writtenOffset' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @param array<string, array<string, int>> $nested
+                 * @param array{known: int, ...<string, int>} $shape
+                 */
+                function f(array $counts, array $nested, array $shape, string $name): void {
+                    $nested[$name]["a"] = 1;
+                    $nested[$name][] = 1;
+                    $shape[$name] = 1;
+                    $counts[$name] = 1;
+                    echo $counts[$name];
+                }',
+            [],
+        ];
+        yield 'incrementedOffset' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @return array<string, int>
+                 */
+                function f(array $counts, string $name): array {
+                    $counts[$name] += 1;
+                    return $counts;
+                }',
+            ['PossiblyUndefinedStringArrayOffset:7'],
+        ];
+        yield 'keyOfAForeach' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @param list<int> $list
+                 * @param array<array-key, int> $any
+                 */
+                function f(array $counts, array $list, array $any): void {
+                    foreach ($counts as $name => $_) {
+                        echo $counts[$name];
+                    }
+                    foreach ($list as $i => $_) {
+                        echo $list[$i];
+                        $copy = $i;
+                        echo $list[$copy];
+                    }
+                    foreach ($any as $key => $_) {
+                        echo $any[$key];
+                    }
+                }',
+            [],
+        ];
+        yield 'keyOfAForeachOverAProperty' => [
+            '<?php
+                final class Counts {
+                    /** @var array<string, int> */
+                    private array $counts = [];
+
+                    public function show(): void {
+                        foreach ($this->counts as $name => $_) {
+                            echo $this->counts[$name];
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'keyOfAForeachTheArrayMayNotHaveAnymore' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @param array<string, int> $other
+                 */
+                function f(array $counts, array $other): void {
+                    foreach ($counts as $name => $_) {
+                        $name .= "s";
+                        echo $counts[$name];
+                    }
+                    foreach ($counts as $name => $_) {
+                        unset($counts[$name]);
+                        echo $counts[$name];
+                    }
+                    foreach ($counts as $name => $_) {
+                        $counts = $other;
+                        echo $counts[$name];
+                    }
+                }',
+            [
+                'PossiblyUndefinedStringArrayOffset:9',
+                'PossiblyUndefinedStringArrayOffset:13',
+                'PossiblyUndefinedStringArrayOffset:17',
+            ],
+        ];
+        yield 'keyOfAForeachAfterTheLoop' => [
+            '<?php
+                /** @param array<string, int> $counts */
+                function f(array $counts, string $name): void {
+                    foreach ($counts as $name => $_) {
+                    }
+                    echo $counts[$name];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:6'],
+        ];
+        yield 'keysOfLiterals' => [
+            '<?php
+                /** @param array<"a"|"b", int> $counts */
+                function f(array $counts, string $name): void {
+                    echo $counts[$name];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:4'],
+        ];
+        yield 'keyOfAnotherList' => [
+            '<?php
+                /**
+                 * @param list<int> $list
+                 * @param list<int> $other
+                 */
+                function f(array $list, array $other): void {
+                    foreach ($list as $i => $_) {
+                        echo $other[$i];
+                    }
+                }',
+            ['PossiblyUndefinedIntArrayOffset:8'],
+        ];
+        yield 'list' => [
+            '<?php
+                /** @param list<int> $list */
+                function f(array $list, int $i): void {
+                    echo $list[$i];
+                }',
+            ['PossiblyUndefinedIntArrayOffset:4'],
+        ];
+        yield 'shape' => [
+            '<?php
+                /** @param array{a: int, b: int} $shape */
+                function f(array $shape, string $name, int $i): void {
+                    echo $shape[$name];
+                    echo [1, 2, 3][$i];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:4', 'PossiblyUndefinedIntArrayOffset:5'],
+        ];
+        yield 'rangeOfAShape' => [
+            '<?php
+                /**
+                 * @param int<0, 2> $in
+                 * @param int<0, 3> $past
+                 * @param int<0, max> $unbounded
+                 * @param array{0: int, 1?: int, 2: int} $optional
+                 */
+                function f(int $in, int $past, int $unbounded, array $optional): void {
+                    $list = [1, 2, 3];
+                    echo $list[$in];
+                    echo $list[$past];
+                    echo $list[$unbounded];
+                    echo $optional[$in];
+                }',
+            [
+                'PossiblyInvalidArrayOffset:11',
+                'PossiblyInvalidArrayOffset:12',
+                'PossiblyUndefinedIntArrayOffset:13',
+            ],
+        ];
+        yield 'arrayKeyOffset' => [
+            '<?php
+                /**
+                 * @param array<array-key, int> $any
+                 * @param array-key $key
+                 */
+                function f(array $any, $key): void {
+                    echo $any[$key];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:7', 'PossiblyUndefinedIntArrayOffset:7'],
+        ];
+        yield 'templates' => [
+            '<?php
+                /**
+                 * @template K of string
+                 * @template T of array<string, int>
+                 * @param array<K, int> $counts
+                 * @param K $name
+                 * @param T $all
+                 * @param key-of<T> $key
+                 */
+                function f(array $counts, string $name, array $all, string $key): void {
+                    echo $counts[$name];
+                    echo $all[$key];
+                }',
+            ['PossiblyUndefinedStringArrayOffset:11'],
+        ];
+        yield 'offsetPassedByReference' => [
+            '<?php
+                /**
+                 * @param array<string, int>|null $dst
+                 * @param-out array<string, int> $dst
+                 */
+                function fill(?array &$dst): void {
+                    $dst = ["n" => 1];
+                }
+
+                /**
+                 * @param array<string, array<string, int>> $loc
+                 * @param array{known: array<string, int>, ...<string, array<string, int>>} $shape
+                 */
+                function f(array $loc, array $shape, string $k): void {
+                    fill($loc[$k]);
+                    fill($shape[$k]);
+                }',
+            [],
+        ];
+        yield 'missingOffsetPassedByReferenceIsNull' => [
+            '<?php
+                /** @param array<string, int> $dst */
+                function add(array &$dst): void {
+                    $dst["n"] = 1;
+                }
+
+                /**
+                 * @param array<string, array<string, int>> $loc
+                 * @param array{known: array<string, int>, ...<string, array<string, int>>} $shape
+                 */
+                function f(array $loc, array $shape, string $k): void {
+                    add($loc[$k]);
+                    add($shape[$k]);
+                }',
+            ['PossiblyNullArgument:12', 'PossiblyNullArgument:13'],
+        ];
+        yield 'destructuring' => [
+            '<?php
+                /**
+                 * @param array<string, int> $counts
+                 * @param array{known: int, ...<string, int>} $shape
+                 */
+                function f(array $counts, array $shape, string $name): void {
+                    [$name => $a] = $counts;
+                    [$name => $b] = $shape;
+                    ["known" => $c] = $shape;
+                    echo $a, $b, $c;
+                }',
+            ['PossiblyUndefinedStringArrayOffset:7', 'PossiblyUndefinedStringArrayOffset:8'],
+        ];
+        yield 'destructuringIsReportedOnceWithTheLiteralOptions' => [
+            '<?php
+                /** @param array{known: int, ...<string, int>} $shape */
+                function f(array $shape, string $name): void {
+                    [$name => $b] = $shape;
+                    echo $b;
+                }',
+            ['PossiblyUndefinedStringArrayOffset:4'],
+            true,
+            true,
+            true,
+        ];
     }
 
     public function testItemDestructuredFromAnArrayAccessIsWhatAnOffsetFetchGivesWithTheDefaultConfig(): void

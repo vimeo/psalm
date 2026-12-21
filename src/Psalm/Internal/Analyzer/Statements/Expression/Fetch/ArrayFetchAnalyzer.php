@@ -1741,6 +1741,119 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether an offset that may be another string or int than the literals of its type may be missing: reported, but
+     * where PHP creates it when it is
+     */
+    private static function checkNonLiteralArrayOffset(
+        MutableUnion $offset_type,
+        Union $expected_offset_type,
+        ?TKeyedArray $shape,
+        ?string $extended_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        $config = $statements_analyzer->codebase->config;
+
+        if ((!$config->ensure_non_literal_array_string_offsets_exist
+                && !$config->ensure_non_literal_array_int_offsets_exist)
+            || !$stmt->dim
+            || $context->inside_isset
+            || $context->inside_unset
+        ) {
+            return false;
+        }
+
+        return self::reportNonLiteralArrayOffset(
+            $offset_type->freeze(),
+            $shape,
+            $extended_var_id,
+            // the message of a literal offset, for an offset that may be both to be reported once
+            'Possibly undefined array offset \''
+                . $offset_type->getId() . '\' '
+                . 'is risky given expected type \''
+                . $expected_offset_type->getId() . '\'.'
+                . ' Consider using isset beforehand.',
+            $context->inside_by_ref_offset ? null : new CodeLocation($statements_analyzer, $stmt),
+            $statements_analyzer,
+        );
+    }
+
+    /**
+     * Whether ensureNonLiteralArray*OffsetsExist finds that the offset may be missing, reported at the location if any
+     *
+     * @param ?TKeyedArray $shape the array the offset is read from, if its keys are known
+     */
+    public static function reportNonLiteralArrayOffset(
+        Union $offset_type,
+        ?TKeyedArray $shape,
+        ?string $extended_var_id,
+        string $message,
+        ?CodeLocation $location,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        $config = $statements_analyzer->codebase->config;
+
+        $may_be_string = false;
+        $may_be_int = false;
+
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $offset_type_part) {
+            if ($offset_type_part instanceof TLiteralString
+                || $offset_type_part instanceof TLiteralInt
+                || ($offset_type_part instanceof TIntRange
+                    && (($extended_var_id !== null && $offset_type_part->dependent_list_key === $extended_var_id)
+                        || ($shape && self::hasEachKeyOfTheRange($shape, $offset_type_part))))
+            ) {
+                continue;
+            }
+
+            $may_be_string = $may_be_string
+                || $offset_type_part instanceof TString
+                || $offset_type_part instanceof TArrayKey;
+            $may_be_int = $may_be_int
+                || $offset_type_part instanceof TInt
+                || $offset_type_part instanceof TArrayKey;
+        }
+
+        $may_be_string = $may_be_string && $config->ensure_non_literal_array_string_offsets_exist;
+        $may_be_int = $may_be_int && $config->ensure_non_literal_array_int_offsets_exist;
+
+        if ($location && $may_be_string) {
+            IssueBuffer::maybeAdd(
+                new PossiblyUndefinedStringArrayOffset($message, $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($location && $may_be_int) {
+            IssueBuffer::maybeAdd(
+                new PossiblyUndefinedIntArrayOffset($message, $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $may_be_string || $may_be_int;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasEachKeyOfTheRange(TKeyedArray $shape, TIntRange $range): bool
+    {
+        if ($range->min_bound === null || $range->max_bound === null) {
+            return false;
+        }
+
+        for ($key = $range->min_bound; $key <= $range->max_bound; $key++) {
+            if (!isset($shape->properties[$key]) || $shape->properties[$key]->possibly_undefined) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @psalm-pure
      */
     public static function replaceOffsetTypeWithInts(Union $offset_type): Union
@@ -2255,6 +2368,20 @@ final class ArrayFetchAnalyzer
                     $offset_possibly_missing = self::checkLiteralIntArrayOffset(
                         $offset_type,
                         $expected_offset_type,
+                        $extended_var_id,
+                        $stmt,
+                        $context,
+                        $statements_analyzer,
+                    ) || $offset_possibly_missing;
+                }
+
+                if (($offset_type_contained_by_expected || $union_comparison_results->type_coerced_from_scalar)
+                    && !$union_comparison_results->to_string_cast
+                ) {
+                    $offset_possibly_missing = self::checkNonLiteralArrayOffset(
+                        $offset_type,
+                        $expected_offset_type,
+                        null,
                         $extended_var_id,
                         $stmt,
                         $context,
@@ -3038,10 +3165,25 @@ final class ArrayFetchAnalyzer
                             : $generic_params,
                     );
                 } else {
+                    $offset_possibly_missing = !$in_assignment && self::checkNonLiteralArrayOffset(
+                        $offset_type,
+                        $key_type,
+                        $type,
+                        $extended_var_id,
+                        $stmt,
+                        $context,
+                        $statements_analyzer,
+                    );
+
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
                         $int_offset_value_type ?? $type->getValueTypeOfUnknownKey(),
                     );
+
+                    if ($offset_possibly_missing && $context->inside_by_ref_offset) {
+                        // PHP creates the missing offset, as null
+                        $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNull());
+                    }
                 }
 
                 $has_valid_offset = true;

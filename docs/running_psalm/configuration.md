@@ -458,6 +458,50 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### ensureNonLiteralArrayStringOffsetsExist
+```xml
+<psalm
+  ensureNonLiteralArrayStringOffsetsExist="[bool]"
+>
+```
+When `true`, Psalm will complain when referencing an array with a string offset whose value it doesn't know, without a user first asserting that it exists. Defaults to `false`.
+
+```php
+<?php
+/** @param array<string, string> $arr */
+function f(array $arr, string $key): void {
+    echo $arr[$key]; // PossiblyUndefinedStringArrayOffset
+
+    if (isset($arr[$key])) {
+        echo $arr[$key]; // no issue
+    }
+
+    echo $arr['foo']; // only reported by ensureArrayStringOffsetsExist
+}
+```
+
+#### ensureNonLiteralArrayIntOffsetsExist
+```xml
+<psalm
+  ensureNonLiteralArrayIntOffsetsExist="[bool]"
+>
+```
+When `true`, Psalm will complain when referencing an array with an integer offset whose value it doesn't know, without a user first asserting that it exists. Defaults to `false`.
+
+```php
+<?php
+/** @param array<int, string> $arr */
+function f(array $arr, int $key): void {
+    echo $arr[$key]; // PossiblyUndefinedIntArrayOffset
+
+    if (isset($arr[$key])) {
+        echo $arr[$key]; // no issue
+    }
+
+    echo $arr[7]; // only reported by ensureArrayIntOffsetsExist
+}
+```
+
 #### ensureStringOffsetsExist
 ```xml
 <psalm
