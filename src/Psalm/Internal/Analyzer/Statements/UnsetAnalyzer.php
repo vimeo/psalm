@@ -18,11 +18,9 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Issue\ImpureVariable;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -41,8 +39,8 @@ use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function is_string;
 use function max;
-use function strtok;
 use function strtolower;
 
 /**
@@ -139,6 +137,8 @@ final class UnsetAnalyzer
                 }
             }
 
+            self::chargeWrite($statements_analyzer, $var, $context);
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
                 $statements_analyzer->getFQCLN(),
@@ -146,22 +146,6 @@ final class UnsetAnalyzer
             );
 
             if ($var_id) {
-                if ($context->isMutationFree()
-                    && (VariableFetchAnalyzer::isSuperGlobal((string) strtok($var_id, '['))
-                        || isset($context->references_to_external_scope[$var_id])
-                        || isset($context->referenced_globals[$var_id])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new ImpureVariable(
-                            'Cannot modify global ' . $var_id . ' in a '
-                                . Capabilities::toString($context->capabilities) . ' context',
-                            new CodeLocation($statements_analyzer, $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-
                 $unset_type = $var instanceof PhpParser\Node\Expr\Variable
                     ? $context->vars_in_scope[$var_id] ?? null
                     : $statements_analyzer->node_data->getType($var);
@@ -255,6 +239,34 @@ final class UnsetAnalyzer
         }
 
         $context->inside_unset = false;
+    }
+
+    /**
+     * Unsetting an element writes the variable holding the array, while unsetting a variable only drops the binding of
+     * the local scope, unless it is a superglobal
+     */
+    private static function chargeWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var,
+        Context $context,
+    ): void {
+        $root = $var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+
+            // its offsetUnset() or offsetGet() is charged instead: what holds the object is not written
+            if ($statements_analyzer->node_data->getType($root)?->isObjectType() === true) {
+                return;
+            }
+        }
+
+        if ($root instanceof PhpParser\Node\Expr\Variable
+            && is_string($root->name)
+            && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
+        ) {
+            AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
+        }
     }
 
     /**

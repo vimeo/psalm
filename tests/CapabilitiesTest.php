@@ -3133,6 +3133,63 @@ final class CapabilitiesTest extends TestCase
                         return $v;
                     }',
             ],
+            'unsettingAVariableOnlyDropsItsLocalBinding' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @psalm-pure
+                     */
+                    function parameter(array &$a): int {
+                        unset($a);
+                        return 1;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function globalVariable(): int {
+                        global $config;
+                        unset($config);
+                        return 1;
+                    }',
+            ],
+            'unsettingAnElementOfALocalVariableIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @return array<string, array<string, int>>
+                     * @psalm-pure
+                     */
+                    function remove(array $a): array {
+                        unset($a["k"]["l"], $a["m"]);
+
+                        return $a;
+                    }',
+            ],
+            'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-pure */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-pure */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<string, Vec> $all
+                     * @psalm-capabilities write-props
+                     */
+                    function drop(Vec &$v, array &$all): int {
+                        unset($v[0]);
+                        if (isset($all["k"])) {
+                            unset($all["k"][0]);
+                        }
+                        return 1;
+                    }',
+            ],
             'closureCapturingByReferenceStaysLocalToItsScope' => [
                 'code' => '<?php
                     /**
@@ -11064,6 +11121,52 @@ final class CapabilitiesTest extends TestCase
                         unset($v[0]);
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'unsettingAnElementOfAGlobalVariableWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        global $config;
+                        unset($config["debug"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'unsettingANestedElementOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        unset($a["k"]["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unsettingAnElementOfASuperglobalWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        unset($_SESSION["user"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31',
+            ],
+            'unsettingAnElementOfAVariableCapturedByReferenceMakesTheClosureImpure' => [
+                'code' => '<?php
+                    /** @param Closure[read-props](): void $f */
+                    function run(Closure $f): void { $f(); }
+
+                    function f(): void {
+                        $a = ["k" => 1];
+                        run(function () use (&$a): void {
+                            unset($a["k"]);
+                        });
+                        echo count($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
             ],
             'issetOnArrayAccessCallsOffsetExists' => [
                 'code' => '<?php
