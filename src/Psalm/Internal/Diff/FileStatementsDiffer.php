@@ -155,49 +155,23 @@ final class FileStatementsDiffer extends AstDiffer
                     }
                 }
 
-                if ($diff_elem->old instanceof PhpParser\Node\Stmt\Namespace_
-                        && $diff_elem->new instanceof PhpParser\Node\Stmt\Namespace_
-                ) {
-                    $namespace_keep = self::diff(
-                        $diff_elem->old->stmts,
-                        $diff_elem->new->stmts,
+                if ($diff_elem->old instanceof PhpParser\Node\Stmt && $diff_elem->new instanceof PhpParser\Node\Stmt) {
+                    $nested_diff = self::diffNestedStatements(
+                        $diff_elem->old,
+                        $diff_elem->new,
                         $a_code,
                         $b_code,
-                        (string) $diff_elem->old->name,
+                        $namespace,
                         $declares_changed,
-                    );
-
-                    $keep = [...$keep, ...$namespace_keep[0]];
-                    $keep_signature = [...$keep_signature, ...$namespace_keep[1]];
-                    $add_or_delete = [...$add_or_delete, ...$namespace_keep[2]];
-                    $diff_map = [...$diff_map, ...$namespace_keep[3]];
-                    $deletion_ranges = [...$deletion_ranges, ...$namespace_keep[4]];
-                } elseif (($diff_elem->old instanceof PhpParser\Node\Stmt\Class_
-                        && $diff_elem->new instanceof PhpParser\Node\Stmt\Class_)
-                    || ($diff_elem->old instanceof PhpParser\Node\Stmt\Interface_
-                        && $diff_elem->new instanceof PhpParser\Node\Stmt\Interface_)
-                    || ($diff_elem->old instanceof PhpParser\Node\Stmt\Trait_
-                        && $diff_elem->new instanceof PhpParser\Node\Stmt\Trait_)
-                ) {
-                    $class_name = ($namespace !== '' ? $namespace . '\\' : '') . (string) $diff_elem->old->name;
-                    $class_keep = ClassStatementsDiffer::diff(
-                        $class_name,
-                        $diff_elem->old->stmts,
-                        $diff_elem->new->stmts,
-                        $a_code,
-                        $b_code,
                         $changed_imports_regex,
+                        $changed_classlikes,
                     );
 
-                    if (!$declares_changed && !isset($changed_classlikes[strtolower($class_name)])) {
-                        $keep = [...$keep, ...$class_keep[0]];
-                        $keep_signature = [...$keep_signature, ...$class_keep[1]];
-                    } else {
-                        $add_or_delete = [...$add_or_delete, ...$class_keep[0], ...$class_keep[1]];
-                    }
-                    $add_or_delete = [...$add_or_delete, ...$class_keep[2]];
-                    $diff_map = [...$diff_map, ...$class_keep[3]];
-                    $deletion_ranges = [...$deletion_ranges, ...$class_keep[4]];
+                    $keep = [...$keep, ...$nested_diff[0]];
+                    $keep_signature = [...$keep_signature, ...$nested_diff[1]];
+                    $add_or_delete = [...$add_or_delete, ...$nested_diff[2]];
+                    $diff_map = [...$diff_map, ...$nested_diff[3]];
+                    $deletion_ranges = [...$deletion_ranges, ...$nested_diff[4]];
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_KEEP_SIGNATURE) {
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
@@ -238,6 +212,57 @@ final class FileStatementsDiffer extends AstDiffer
 
         foreach ($changed_classlikes as $class_name_lc => $_) {
             $add_or_delete[] = self::CHANGED_CLASS_PREFIX . $class_name_lc;
+        }
+
+        return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * Calculate the diff of the statements of a namespace, a class, an interface or a trait that is in both files
+     *
+     * @param non-empty-string|null $changed_imports_regex
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array{
+     *      0: list<string>,
+     *      1: list<string>,
+     *      2: list<string>,
+     *      3: list<array{int, int, int, int}>,
+     *      4: list<array{int, int}>
+     * }
+     */
+    private static function diffNestedStatements(
+        PhpParser\Node\Stmt $a,
+        PhpParser\Node\Stmt $b,
+        string $a_code,
+        string $b_code,
+        string $namespace,
+        bool $declares_changed,
+        ?string $changed_imports_regex,
+        array $changed_classlikes,
+    ): array {
+        if ($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_) {
+            return self::diff($a->stmts, $b->stmts, $a_code, $b_code, (string) $a->name, $declares_changed);
+        }
+
+        if (!($a instanceof PhpParser\Node\Stmt\Class_ && $b instanceof PhpParser\Node\Stmt\Class_)
+            && !($a instanceof PhpParser\Node\Stmt\Interface_ && $b instanceof PhpParser\Node\Stmt\Interface_)
+            && !($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
+        ) {
+            return [[], [], [], [], []];
+        }
+
+        $class_name = ($namespace !== '' ? $namespace . '\\' : '') . (string) $a->name;
+        [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges] = ClassStatementsDiffer::diff(
+            $class_name,
+            $a->stmts,
+            $b->stmts,
+            $a_code,
+            $b_code,
+            $changed_imports_regex,
+        );
+
+        if ($declares_changed || isset($changed_classlikes[strtolower($class_name)])) {
+            return [[], [], [...$keep, ...$keep_signature, ...$add_or_delete], $diff_map, $deletion_ranges];
         }
 
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
