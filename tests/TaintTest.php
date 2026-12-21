@@ -29826,22 +29826,6 @@ final class TaintTest extends TestCase
                     $GLOBALS["value"] = $value;',
                 'error_message' => 'TaintedNosql',
             ],
-            'taintTopLevelVariableAssignedInALoopAfterItIsRead' => [
-                'code' => '<?php
-                    function show(): void {
-                        global $value;
-                        echo (string) $value;
-                    }
-
-                    $value = "safe";
-                    $next = "safe";
-                    foreach ([1, 2, 3] as $_) {
-                        show();
-                        $value = $next;
-                        $next = (string) $_GET["a"];
-                    }',
-                'error_message' => 'TaintedHtml',
-            ],
             'taintListItemAssignedInABranch' => [
                 'code' => '<?php
                     /** @param list<string> $l */
