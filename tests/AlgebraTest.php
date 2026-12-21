@@ -951,15 +951,6 @@ final class AlgebraTest extends TestCase
             ['$a', '!$a'],
         ];
 
-        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
-            [
-                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
-                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
-                ['$a' => [new Falsy()]],
-            ],
-            ['!$a', '$a', '!$b'],
-        ];
-
         yield 'clause containing another one is redundant' => [
             [
                 ['$a' => [new IsNotIdentical(new TLiteralInt(1))]],
@@ -1067,13 +1058,22 @@ final class AlgebraTest extends TestCase
             ['$a'],
         ];
 
-        yield 'clause that dropped a variable is compared again as a clause on the other one' => [
+        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
             [
                 ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$a' => [new IsType(new TInt())], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$c' => [new IsType(new TInt())]],
             ],
-            ['$c is int', '$a is int'],
+            ['$c is int', '$c is not int', '$a is int'],
+        ];
+
+        yield 'clause that dropped a variable is compared again as a clause on the other ones' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$c'],
         ];
 
         yield 'clause that dropped its first variable is compared again by the next one' => [
