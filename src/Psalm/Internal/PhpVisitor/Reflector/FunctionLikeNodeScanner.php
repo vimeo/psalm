@@ -9,6 +9,7 @@ use PhpParser;
 use PhpParser\Modifiers;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
+use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
@@ -119,7 +120,6 @@ final class FunctionLikeNodeScanner
             ...($storage->template_types ?? []),
         ];
         $template_map = array_fill_keys(array_keys($template_types), true);
-        $comment_lines = explode("\n", $doc_comment->getText());
 
         foreach ($overloads as ['entry' => $entry, 'offset' => $offset]) {
             try {
@@ -129,7 +129,6 @@ final class FunctionLikeNodeScanner
                     $stmt,
                     $doc_comment,
                     $doc_comment,
-                    $comment_lines,
                     'overload' . $entry,
                     $offset,
                     [],
@@ -578,6 +577,15 @@ final class FunctionLikeNodeScanner
                 //no docblock type was provided for param but we have one for property
                 if ($var_comment_type) {
                     $param_storage->type = $var_comment_type;
+
+                    if ($var_comment->type_start && $var_comment->type_end && $var_comment->line_number) {
+                        $param_storage->type_location = new DocblockTypeLocation(
+                            $this->file_scanner,
+                            $var_comment->type_start,
+                            $var_comment->type_end,
+                            $var_comment->line_number,
+                        );
+                    }
                 }
 
                 $property_storage = $classlike_storage->properties[$param_storage->name] = new PropertyStorage();
@@ -1286,10 +1294,10 @@ final class FunctionLikeNodeScanner
             $param_typehint
                 ? new CodeLocation(
                     $this->file_scanner,
-                    $fake_method ? $stmt : $param,
+                    $fake_method ? $stmt : $param_typehint,
                     null,
                     false,
-                    CodeLocation::FUNCTION_PARAM_TYPE,
+                    $fake_method ? CodeLocation::FUNCTION_PHPDOC_METHOD : null,
                 )
                 : null,
             $is_optional,
