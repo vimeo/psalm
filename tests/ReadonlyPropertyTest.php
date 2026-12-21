@@ -344,6 +344,31 @@ final class ReadonlyPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mixedReadonlyPropertySetInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly mixed $value;
+
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final readonly class B {
+                        private mixed $value;
+
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'docblockReadonlyWithPrivateMutationsAllowedPropertySetInAnotherMethod' => [
                 'code' => '<?php
                     class A {
