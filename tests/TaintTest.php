@@ -1445,6 +1445,8 @@ final class TaintTest extends TestCase
             echo sprintf("<a href=%s>", $id);
             echo sprintf("<a href=%d>", $url);
             echo sprintf("<a href=%d>", $link);
+            echo vsprintf("<a href=%d>", [$url]);
+            echo vsprintf("<a href=%s>", [$link]);
             $concatenated = new Previous();
             echo "<a href=" . $concatenated . ">";
             $interpolated = new Previous();
@@ -1472,6 +1474,8 @@ final class TaintTest extends TestCase
                 [24, 'TaintedUrlScheme'],
                 [25, 'TaintedHtmlAttribute'],
                 [25, 'TaintedUrlScheme'],
+                [32, 'TaintedHtmlAttribute'],
+                [32, 'TaintedUrlScheme'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
