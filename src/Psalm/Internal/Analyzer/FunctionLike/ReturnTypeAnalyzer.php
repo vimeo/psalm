@@ -890,6 +890,8 @@ final class ReturnTypeAnalyzer
 
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
+                // the body of a trait method may return the null its type names, whatever the class gives the templates
+                && !isset($declared_return_type->getAtomicTypes()['null'])
                 // a mixed template of the trait in the declared type would turn the nullable check off
                 && ($nullable_declared_return_type = $localized_return_type === null
                     ? $declared_return_type

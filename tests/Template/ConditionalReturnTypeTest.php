@@ -2064,6 +2064,25 @@ final class ConditionalReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'nullableConditionalReturnTypeOnATemplateOfTheTrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @return (T is string ? T : null) */
+                        public function get() {
+                            return $this->find();
+                        }
+
+                        private function find(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<string> */
+                        use Box;
+                    }',
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**
@@ -5624,7 +5643,7 @@ final class ConditionalReturnTypeTest extends TestCase
                             return 5;
                         }
                     }',
-                'error_message' => 'InvalidReturnType',
+                'error_message' => 'The declared return type \'false\' for A::get is incorrect, got \'5',
             ],
             'wrongReturnForNullableConditionalReturnTypeOnATemplateOfTheInterface' => [
                 'code' => '<?php
