@@ -163,7 +163,7 @@ final class StorageFingerprint
                 return self::withoutPositions(
                     $codebase,
                     $generated,
-                    new Union([ConstantTypeResolver::resolve($codebase->classlikes, $value)]),
+                    ConstantTypeResolver::resolveUnion($codebase->classlikes, $value),
                     $depth,
                 );
             } catch (Throwable) {
