@@ -177,11 +177,6 @@ final class UnionTypeComparator
             return true;
         }
 
-        // nor will anything if the types never repeat: `Node<T>` with a property of type `Node<list<T>>`
-        if (self::$comparing_depth >= self::MAX_COMPARING_DEPTH) {
-            return true;
-        }
-
         if (isset(self::$failed[$pair])) {
             if ($union_comparison_result) {
                 foreach (get_object_vars(self::$failed[$pair]) as $name => $value) {
@@ -190,6 +185,11 @@ final class UnionTypeComparator
             }
 
             return false;
+        }
+
+        // types that never repeat could be compared forever: `Node<T>` with a property of type `Node<list<T>>`
+        if (self::$comparing_depth >= self::MAX_COMPARING_DEPTH) {
+            return true;
         }
 
         $assumed = self::$comparing;
