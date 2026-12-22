@@ -1018,7 +1018,10 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSinkMessage(string $sink_id, int $taints, string $message): void
     {
-        $this->sink_messages[$sink_id][] = [$taints, $message];
+        // the hook adding it runs again each time the expression is analysed again (loops, traits)
+        if (!in_array([$taints, $message], $this->sink_messages[$sink_id] ?? [], true)) {
+            $this->sink_messages[$sink_id][] = [$taints, $message];
+        }
     }
 
     /**
@@ -4419,7 +4422,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * The message a plugin gave the sink for the taint $taint, the first in sort order if it gave several, as threads
      * add them in any order
      *
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      */
     private function getSinkMessage(string $sink_id, int $taint): ?string
     {

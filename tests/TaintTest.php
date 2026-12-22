@@ -3970,7 +3970,7 @@ final class TaintTest extends TestCase
                         'my-plugin:compared',
                         new CodeLocation($event->getStatementsSource(), $expr->left),
                         TaintKind::INPUT_SHELL,
-                        'Compared in a time that depends on the value (CWE-208): use hash_equals()',
+                        'Compared in a time that depends on the value: use hash_equals()',
                     );
                     if ($sink !== null && $operand !== null) {
                         foreach ($operand->parent_nodes as $node) {
@@ -4001,7 +4001,7 @@ final class TaintTest extends TestCase
         self::assertSame(
             [
                 'TaintedHtml 10: Query text is shown in the admin page',
-                'TaintedShell 11: Compared in a time that depends on the value (CWE-208): use hash_equals()',
+                'TaintedShell 11: Compared in a time that depends on the value: use hash_equals()',
                 'TaintedSql 10: Detected tainted SQL',
             ],
             $issues,
