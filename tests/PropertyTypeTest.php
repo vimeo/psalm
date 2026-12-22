@@ -9809,6 +9809,52 @@ final class PropertyTypeTest extends TestCase
                     '$bar_of_object===' => 'null|string',
                 ],
             ],
+            'staticPropertyCheckedOrAssignedUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?DateTime $a = null;
+                        /** @var list<DateTime>|null */
+                        public static ?array $list = null;
+
+                        public static function assigned(): DateTime {
+                            $name = "a";
+                            if (self::$$name === null) {
+                                self::$$name = new DateTime();
+                            }
+
+                            return self::$$name;
+                        }
+
+                        public static function coalesced(): DateTime {
+                            self::${"a"} ??= new DateTime();
+
+                            return self::$a;
+                        }
+
+                        public static function checked(): string {
+                            return self::${"a"} !== null ? self::$a->format("c") : "";
+                        }
+
+                        public static function isSet(): string {
+                            return isset(self::${"a"}) ? self::${"a"}->format("c") : "";
+                        }
+
+                        /** @return non-empty-list<DateTime> */
+                        public static function pushed(): array {
+                            self::${"list"} = [];
+                            self::${"list"}[] = new DateTime();
+
+                            return self::$list;
+                        }
+
+                        public static function known(): string {
+                            self::$a = null;
+                            self::${"a"} = new DateTime();
+
+                            return self::$a->format("c");
+                        }
+                    }',
+            ],
             'staticPropertyFetchAfterExtract' => [
                 'code' => '<?php
                     final class A {
@@ -13212,6 +13258,22 @@ final class PropertyTypeTest extends TestCase
                         return $class::$p;
                     }',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'staticPropertyAssignmentUnderALiteralNameWithWrongType' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedStaticPropertyAssignmentUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {}
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
             ],
             'staticPropertyAssignmentViaClassStringWithWrongType' => [
                 'code' => '<?php
