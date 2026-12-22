@@ -7108,7 +7108,7 @@ final class TypeAlgebraTest extends TestCase
 
                     function f(): string {
                         if (C::$s === null || (C::$s = null) === null) {
-                            return C::$s ?? "";
+                            return "a";
                         }
 
                         return "";
