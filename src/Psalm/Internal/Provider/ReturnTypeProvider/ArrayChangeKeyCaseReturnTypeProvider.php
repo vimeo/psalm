@@ -11,13 +11,25 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseNumericString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNumericString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function in_array;
 use function is_int;
 use function preg_match;
 use function strtolower;
@@ -102,7 +114,10 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         }
 
         if ($array->isEmptyArray()
-            || !$array->type_params[0]->hasLiteralString()
+            || !(
+                $array->type_params[0]->hasLiteralString()
+                || (in_array(false, $cases, true) && self::hasLowercaseString($array->type_params[0]))
+            )
         ) {
             return null;
         }
@@ -210,6 +225,12 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     {
         $key_types = [];
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            // a lowercase string key has another case when the keys are not lowercased
+            if (self::isLowercaseString($atomic_type) && in_array(false, $lower_cases, true)) {
+                $key_types[] = self::getStringWithAnyCase($atomic_type);
+                continue;
+            }
+
             if (!$atomic_type instanceof TLiteralString) {
                 $key_types[] = $atomic_type;
                 continue;
@@ -221,6 +242,51 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         }
 
         return TypeCombiner::combine($key_types);
+    }
+
+    /**
+     * @psalm-pure
+     * @psalm-assert-if-true TString $atomic
+     */
+    private static function isLowercaseString(Atomic $atomic): bool
+    {
+        return $atomic instanceof TLowercaseString
+            || $atomic instanceof TNonEmptyLowercaseString
+            || $atomic instanceof TNonFalsyLowercaseString
+            || $atomic instanceof TLowercaseNumericString
+            || $atomic instanceof TNonFalsyLowercaseNumericString;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasLowercaseString(Union $key_type): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic) {
+            if (self::isLowercaseString($atomic)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The string a lowercase string is once its case may have changed
+     *
+     * @psalm-pure
+     */
+    private static function getStringWithAnyCase(TString $atomic): TString
+    {
+        if ($atomic instanceof TNumericString) {
+            return $atomic instanceof TNonFalsyNumericString ? new TNonFalsyNumericString() : new TNumericString();
+        }
+
+        if ($atomic instanceof TNonFalsyString) {
+            return new TNonFalsyString();
+        }
+
+        return $atomic instanceof TNonEmptyString ? new TNonEmptyString() : new TString();
     }
 
     /**
