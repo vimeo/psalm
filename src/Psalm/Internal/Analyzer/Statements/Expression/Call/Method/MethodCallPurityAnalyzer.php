@@ -1126,7 +1126,7 @@ final class MethodCallPurityAnalyzer
                     && !$method_storage->return_type?->isNever()
                     && !$method_storage->signature_return_type?->isNever()
                     && !self::isCalledForItsTemplatesEffects($method_storage)
-                    && !(new AssertionsFromInheritanceResolver($codebase))->hasAny($method_storage, $class_storage)
+                    && !AssertionsFromInheritanceResolver::hasAny($codebase, $method_storage, $class_storage)
                 ) {
                     IssueBuffer::maybeAdd(
                         new UnusedMethodCall(

@@ -1006,6 +1006,26 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $a = array{0: "v"|2, a: "v"|1, ...<K, "v">} */;
                     }',
             ],
+            'writeUnderATemplateKeyBoundedByLiteralsMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     */
+                    function write(string $k): void {
+                        $none = ["z" => 1];
+                        $none[$k] = 2;
+                        /** @psalm-check-type-exact $none = array{a?: 2, b?: 2, z: 1|2, ...<K, 2>} */;
+
+                        $one = ["a" => 1];
+                        $one[$k] = 2;
+                        /** @psalm-check-type-exact $one = array{a: 1|2, b?: 2, ...<K, 2>} */;
+
+                        $nested = ["z" => ["i" => 1]];
+                        $nested[$k]["i"] = 2;
+                        /** @psalm-check-type-exact $nested = array{a?: array{i: 2}, b?: array{i: 2}, z: array{i: 1|2}, ...<K, array{i: 2}>} */;
+                    }',
+            ],
             'writeUnderALiteralKeyKeepsTheOffsetsOfOtherLiteralKeysAndForgetsTheSameKey' => [
                 'code' => '<?php
                     $a = [];
@@ -8700,6 +8720,30 @@ final class ArrayAssignmentTest extends TestCase
                         return $a["c"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'readOfAKeyAWriteUnderATemplateKeyMayHaveLeftUnset' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"c"
+                     * @param K $k
+                     */
+                    function f(string $k): string {
+                        $a = ["a" => "1", "t" => "t"];
+                        $a[$k] = "x";
+
+                        return $a["c"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'writeUnderANullableStringKeyGivesTheShapeAStringKey' => [
+                'code' => '<?php
+                    /** @param array{a: int} $a */
+                    function f(array $a, ?string $k): int {
+                        $a[$k] = "q";
+                        return $a;
+                    }',
+                'error_message' => "array{a: 'q'|int, ...<string, 'q'>}' does not match",
+                'error_levels' => ['PossiblyNullArrayOffset'],
             ],
             'unsetOfAStringOffsetIsInvalid' => [
                 'code' => '<?php

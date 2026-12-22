@@ -1488,6 +1488,28 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal', 'UnusedParam'],
                 'php_version' => '8.1',
             ],
+            'selfOfAnAssertionOfATraitConstructorIsTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-assert self $other */
+                        public function __construct(mixed $other) {}
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    function getMixed(): mixed { return 1; }
+
+                    /** @var mixed $other */
+                    $other = getMixed();
+                    new A($other);',
+                'assertions' => [
+                    '$other===' => 'A',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'UnusedConstructor'],
+                'php_version' => '8.0',
+            ],
             'selfOfATraitAssertionKeepsItsIntersectionTypeArgumentsAndConstants' => [
                 'code' => '<?php
                     interface Marked {
@@ -2305,6 +2327,77 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodAssertionWithNamedArgumentsIsAboutTheArgumentOfItsParameter' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    class B {
+                        public function get(): ?string { return null; }
+                    }
+
+                    /** @psalm-immutable */
+                    class A {
+                        public function __construct(public B $b) {}
+                    }
+
+                    /** @psalm-assert !null $a->b->get() */
+                    function assertGets(A $a, A $other): void {}
+
+                    function f(A $x, A $y): int {
+                        assertGets(other: $y, a: $x);
+
+                        return strlen($x->b->get());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOnAParameterOfAnUnpackedArgumentSaysNothingOfTheArray' => [
+                'code' => '<?php
+                    class A {
+                        public ?string $name = null;
+                    }
+
+                    /** @psalm-assert int $value */
+                    function assertInt(mixed $value): void {}
+
+                    /** @psalm-assert-if-true int $value */
+                    function isInt(mixed $value): bool { return is_int($value); }
+
+                    /** @psalm-assert !null $a->name */
+                    function assertNamed(int $i, A $a): void {}
+
+                    /** @psalm-assert string $last */
+                    function assertLastIsString(int $i, mixed $j, mixed $last): void {}
+
+                    /** @param list<int> $args */
+                    function f(array $args): int {
+                        assertInt(...$args);
+
+                        return count($args);
+                    }
+
+                    /** @param list<int> $args */
+                    function g(array $args): int {
+                        return isInt(...$args) ? count($args) : 0;
+                    }
+
+                    /** @param array{A} $args */
+                    function h(array $args): A {
+                        assertNamed(1, ...$args);
+
+                        return $args[0];
+                    }
+
+                    /** @param array{int, int} $args */
+                    function i(array $args, mixed $last): string {
+                        assertLastIsString(...$args, last: $last);
+
+                        return $last;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assertArrayKeyExistsOfAnArgumentOffsetNarrowsTheArray' => [
                 'code' => '<?php
                     /** @psalm-assert array-key-exists $array[$key] */
@@ -3077,6 +3170,226 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [
                     '$actual===' => "'a'|'b'",
                 ],
+            ],
+            'assertedTemplateThatStandsForItsBoundNarrowsToIt' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    /**
+                     * @template T of Foo
+                     * @param class-string<T> $class
+                     * @psalm-assert T $value
+                     */
+                    function assertIs(mixed $value, string $class): void {}
+
+                    /**
+                     * @template T of Foo
+                     * @param class-string<T> $class
+                     * @psalm-assert T|null $value
+                     */
+                    function assertIsOrNull(mixed $value, string $class): void {}
+
+                    /**
+                     * @template T
+                     * @param T $other
+                     * @psalm-assert T|null $value
+                     */
+                    function assertIsLikeOrNull(mixed $value, mixed $other): void {}
+
+                    /**
+                     * @template T of Foo
+                     * @param T $other
+                     * @psalm-assert !T $value
+                     */
+                    function assertIsNotLike(mixed $value, object $other): void {}
+
+                    function getMixed(): mixed { return 1; }
+                    function getFooOrBarOrNull(): Foo|Bar|null { return null; }
+
+                    /** @var mixed $is */
+                    $is = getMixed();
+                    assertIs($is, Foo::class);
+
+                    /** @var mixed $isOrNull */
+                    $isOrNull = getMixed();
+                    assertIsOrNull($isOrNull, Foo::class);
+
+                    $isOneOrNull = getFooOrBarOrNull();
+                    assertIsOrNull($isOneOrNull, Foo::class);
+
+                    $isLikeOrNull = getFooOrBarOrNull();
+                    assertIsLikeOrNull($isLikeOrNull, getMixed());
+
+                    $isNotLike = getFooOrBarOrNull();
+                    assertIsNotLike($isNotLike, new Foo());',
+                'assertions' => [
+                    '$is===' => 'Foo',
+                    '$isOrNull===' => 'Foo|null',
+                    '$isOneOrNull===' => 'Foo|null',
+                    '$isLikeOrNull===' => 'Bar|Foo|null',
+                    '$isNotLike===' => 'Bar|Foo|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'assertedTemplateThatStandsForItsBoundIsNotRedundantOnAnUnknownClass' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @psalm-assert T $value
+                     */
+                    function assertIs(mixed $value, string $class): void {}
+
+                    /** @param class-string $class */
+                    function f(Foo $foo, string $class): Foo {
+                        assertIs($foo, $class);
+
+                        return $foo;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedTemplateThatStandsForItsBoundIsNotRedundantOnAValueOfItsBound' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|T $class
+                     * @psalm-assert T $value
+                     */
+                    function assertIs(mixed $value, string|object $class): void {}
+
+                    /** @template T of Foo */
+                    class Handler {
+                        /** @psalm-assert T $foo */
+                        public function assertSupports(Foo $foo): void {}
+                    }
+
+                    function f(Foo $foo, object $object, Handler $handler): Foo {
+                        assertIs($foo, $object);
+                        $handler->assertSupports($foo);
+
+                        return $foo;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'everyAssertionOfACallOnTheSameVariableIsKept' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert string $a
+                     * @psalm-assert true $b
+                     */
+                    function stringThenTrue(mixed $a, bool $b): void {}
+
+                    /**
+                     * @psalm-assert true $a
+                     * @psalm-assert true $b
+                     */
+                    function bothTrue(bool $a, bool $b): void {}
+
+                    /** @return int|string|null */
+                    function get() { return rand(0, 1) ? 1 : (rand(0, 1) ? "a" : null); }
+
+                    $string = get();
+                    stringThenTrue($string, $string !== "");
+
+                    $first = get();
+                    bothTrue($first !== null, is_string($first) || $first === null);
+
+                    $last = get();
+                    bothTrue(is_string($last) || $last === null, $last !== null);',
+                'assertions' => [
+                    '$string===' => 'non-empty-string',
+                    '$first===' => 'string',
+                    '$last===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionsAreAboutTheStaticPropertyNamedWithSelf' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class User {
+                        public ?string $name = null;
+                    }
+
+                    class Loader {
+                        public ?string $file = null;
+
+                        /** @psalm-assert !null $this->file */
+                        public function load(): void {}
+                    }
+
+                    /** @psalm-assert !null $value */
+                    function assertNotNull(mixed $value): void {}
+
+                    /** @psalm-assert !null $user->name */
+                    function assertNamed(User $user): void {}
+
+                    /** @psalm-assert-if-true !null $user->name */
+                    function isNamed(User $user): bool { return $user->name !== null; }
+
+                    /** @psalm-assert string $context["key"] */
+                    function assertHasKey(array $context): void {}
+
+                    trait Lengths {
+                        public static ?string $text = null;
+
+                        public static function lengthOfText(): int {
+                            assertNotNull(self::$text);
+
+                            return strlen(self::$text);
+                        }
+                    }
+
+                    class A {
+                        use Lengths;
+
+                        public static ?string $value = null;
+                        public static User $user;
+                        public static Loader $loader;
+                        public static array $context = [];
+
+                        public static function lengthOfValue(): int {
+                            assertNotNull(self::$value);
+
+                            return strlen(self::$value);
+                        }
+
+                        public static function lengthOfName(): int {
+                            assertNamed(self::$user);
+
+                            return strlen(self::$user->name);
+                        }
+
+                        public static function lengthOfNameIfNamed(): int {
+                            return isNamed(self::$user) ? strlen(self::$user->name) : 0;
+                        }
+
+                        public static function lengthOfKey(): int {
+                            assertHasKey(self::$context);
+
+                            return strlen(self::$context["key"]);
+                        }
+
+                        public static function lengthOfFile(): int {
+                            self::$loader->load();
+
+                            return strlen(self::$loader->file);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '8.0',
             ],
             'assertKeyOfAClassConstantOnAPropertyNotFetchedYetNarrowsToItsKeys' => [
                 'code' => '<?php
