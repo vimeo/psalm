@@ -631,6 +631,92 @@ final class PropertiesOfTest extends TestCase
                         /** @psalm-check-type-exact $props = array{v: list<int>, next: ListBox<int>|null} */;
                     }',
             ],
+            'propertiesInheritedFromAGenericClassHaveTheTypeArgumentsPassedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+                    }
+
+                    /** @template X */
+                    trait Tr {
+                        /** @var ?X */
+                        public $x = null;
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        /** @use Tr<string> */
+                        use Tr;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {
+                        /** @use Tr<array<string, U>> */
+                        use Tr;
+
+                        /** @return properties-of<self> */
+                        public function props(): array {
+                            return ["v" => $this->v, "x" => $this->x];
+                        }
+                    }
+
+                    /**
+                     * @param properties-of<IntBox> $int
+                     * @param properties-of<ListBox<int>> $list
+                     * @param ListBox<int> $box
+                     */
+                    function get(array $int, array $list, ListBox $box): void {
+                        $props = $box->props();
+                        /** @psalm-check-type-exact $int = array{x: string|null, v: int|null} */;
+                        /** @psalm-check-type-exact $list = array{x: array<string, int>|null, v: list<int>|null} */;
+                        /** @psalm-check-type-exact $props = array{x: array<string, int>|null, v: list<int>|null} */;
+                    }',
+            ],
+            'typeArgumentsOfTheClassOfPropertiesOfAreExpanded' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var ?T */
+                        public $v = null;
+                        /** @var ?static */
+                        public $next = null;
+                    }
+
+                    /** @psalm-type Id = array{id: int} */
+                    final class Z {
+                        /** @param properties-of<Box<Id>> $p */
+                        public function id(array $p): int {
+                            return $p["next"]->v["id"] ?? 0;
+                        }
+
+                        /** @param properties-of<Box<properties-of<Box<int>>>> $p */
+                        public function nested(array $p): int {
+                            return $p["v"]["v"] ?? 0;
+                        }
+                    }',
+            ],
+            'propertiesOfTheSameClassInAPropertyAreAnArray' => [
+                'code' => '<?php
+                    class A {
+                        public int $n = 1;
+                        /** @var ?properties-of<static> */
+                        public ?array $snap = null;
+                    }
+
+                    final class B extends A {
+                        public string $s = "";
+                    }
+
+                    /** @param properties-of<B> $p */
+                    function get(array $p): void {
+                        /** @psalm-check-type-exact $p = array{s: string, n: int, snap: array<string, mixed>|null} */;
+                    }',
+            ],
             'staticInThePropertiesOfAClassIsThatClass' => [
                 'code' => '<?php
                     class A {
