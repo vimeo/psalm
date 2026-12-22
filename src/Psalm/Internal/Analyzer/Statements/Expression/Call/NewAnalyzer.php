@@ -2468,6 +2468,7 @@ final class NewAnalyzer extends CallAnalyzer
                     // the arguments were only checked against the templates of the parents one by one
                     if (!isset($storage->purity_templates[$template_name])
                         && count(self::getTemplateBounds($templates, $lower_bounds)) > 1
+                        && self::getTemplateBounds($templates, $template_result->conflicting_templates) === []
                     ) {
                         $joined_result = new TemplateResult([], []);
                         $joined_result->lower_bounds[$template_name][$fq_class_name] = $arg_bounds;
