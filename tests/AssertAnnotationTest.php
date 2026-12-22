@@ -3771,6 +3771,50 @@ final class AssertAnnotationTest extends TestCase
                         return [$a, $b];
                     }',
             ],
+            'inferredAssertionsAroundABranchThatGoesOn' => [
+                'code' => '<?php
+                    function assertBoth(?int $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            echo serialize($b);
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        } elseif ($b === 2) {
+                            echo $b;
+                        }
+                        if ($c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return array{int, int, int} */
+                    function both(?int $a, ?int $b, ?int $c): array {
+                        assertBoth($a, $b, $c);
+                        return [$a, $b, $c];
+                    }
+
+                    final class A {
+                        private ?string $b = null;
+
+                        private function assertOpen(?int &$c): void {
+                            if ($this->b === null || $c === null) {
+                                throw new Exception();
+                            } elseif ($c === 2) {
+                                return;
+                            } else {
+                                echo "x";
+                            }
+                        }
+
+                        /** @return array{string, int} */
+                        public function run(?int $c): array {
+                            $this->assertOpen($c);
+                            return [$this->b, $c];
+                        }
+                    }',
+            ],
             'assertInstanceOfBAnnotation' => [
                 'code' => '<?php
                     namespace Bar;
@@ -9724,6 +9768,67 @@ final class AssertAnnotationTest extends TestCase
                     function f(?int $a): int {
                         assertElse($a);
                         return $a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAPropertyAnotherBranchChanges' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $b = null;
+
+                        private function close(): void {
+                            $this->b = null;
+                        }
+
+                        private function assertOpen(): void {
+                            if ($this->b === null) {
+                                throw new Exception();
+                            } else {
+                                $this->close();
+                            }
+                        }
+
+                        public function run(): string {
+                            $this->assertOpen();
+                            return $this->b;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionAboutAParameterAnotherBranchAssigns' => [
+                'code' => '<?php
+                    function assertElse(?int $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } else {
+                            $b = $c;
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElse(1, $b, 2);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'noInferredAssertionOfAnElseifAfterAnotherBranch' => [
+                'code' => '<?php
+                    function assertElseif(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a === 1) {
+                            echo $a;
+                        } elseif ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertElseif(1, $b);
+                        return $b;
                     }',
                 'error_message' => 'NullableReturnStatement',
             ],
