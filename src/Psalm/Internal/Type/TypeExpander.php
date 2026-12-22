@@ -2543,18 +2543,9 @@ final class TypeExpander
      */
     private static function expandGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
     {
-        $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
-
-        if ($const_types === [] && $constant->fallback_const_name !== null) {
-            $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
-                $codebase,
-                $constant->fallback_const_name,
-            );
-        }
-
         $const_atomic_types = [];
 
-        foreach ($const_types as $const_type) {
+        foreach (ConstFetchAnalyzer::getTypesOfGlobalConstant($codebase, $constant) as $const_type) {
             foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
                 $const_atomic_types[] = $const_atomic_type;
             }
