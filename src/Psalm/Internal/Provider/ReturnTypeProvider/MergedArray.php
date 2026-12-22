@@ -307,7 +307,7 @@ final class MergedArray
         $this->offsets_unknown = $this->offsets_unknown || ArrayAnalyzer::canHoldAnInt($key_type);
 
         if (!$this->keeps_int_keys) {
-            $key_type = ArrayAnalyzer::getRenumberedKeyType($key_type);
+            $key_type = ArrayAnalyzer::getRenumberedKeyType($key_type, new TIntRange(0, null));
         }
 
         $this->addRest($key_type->getAtomicTypes(), $value_type);
@@ -338,10 +338,6 @@ final class MergedArray
      */
     public static function canHoldKey(Union $key_type, int|string $key): bool
     {
-        if (is_int($key) && ArrayAnalyzer::mayHideIntKey($key_type)) {
-            return true;
-        }
-
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
                 $holds_key = self::canHoldKey($atomic_type->as, $key);
@@ -352,7 +348,7 @@ final class MergedArray
             } elseif (!$atomic_type instanceof TString) {
                 $holds_key = true;
             } elseif (is_int($key)) {
-                $holds_key = false;
+                $holds_key = ArrayAnalyzer::mayHideIntKey(new Union([$atomic_type]));
             } elseif ($atomic_type instanceof TLiteralClassString) {
                 $holds_key = true;
             } elseif ($atomic_type instanceof TLiteralString) {

@@ -1483,7 +1483,10 @@ final class ArrayAnalyzer
                 }
             }
 
-            $array_creation_info->addItemsAtUnknownKeys(self::getRenumberedKeyType($key_type), $value_type);
+            $array_creation_info->addItemsAtUnknownKeys(
+                self::getRenumberedKeyType($key_type, $array_creation_info->getAppendedIntKeyType()),
+                $value_type,
+            );
         }
 
         if ($all_non_empty) {
@@ -1564,18 +1567,19 @@ final class ArrayAnalyzer
     }
 
     /**
-     * The type of the keys of an array once unpacked or merged: PHP renumbers the int keys from 0
+     * The type of the keys of an array once unpacked or merged: PHP renumbers the int keys
      *
+     * @param TInt $appended_key_type the type of the new int keys
      * @psalm-capabilities read-props|write-this-props
      */
-    public static function getRenumberedKeyType(Union $key_type): Union
+    public static function getRenumberedKeyType(Union $key_type, TInt $appended_key_type): Union
     {
         $atomic_types = [];
         $renumbered = false;
 
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TInt && $atomic_type::class !== TInt::class) {
-                $atomic_type = new TIntRange(0, null);
+                $atomic_type = $appended_key_type;
                 $renumbered = true;
             }
 
