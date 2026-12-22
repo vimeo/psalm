@@ -107,8 +107,6 @@
   <file src="src/Psalm/Config/FileFilter.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$e->directory]]></code>
-      <code><![CDATA[glob($parts[0], GLOB_NOSORT)]]></code>
-      <code><![CDATA[glob($parts[0], GLOB_ONLYDIR | GLOB_NOSORT)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config/IssueHandler.php">
