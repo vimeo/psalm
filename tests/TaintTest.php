@@ -46921,13 +46921,13 @@ final class TaintTest extends TestCase
             'taintReturnOfAMethodMissingOnAnotherReceiver' => [
                 'code' => <<<'PHP'
                     <?php
-                    class Text {
+                    final class Text {
                         public function html(): string { return (string) $_GET['html']; }
                     }
-                    class Blank {}
+                    final class Blank {}
 
                     function show(Text|Blank $t): void {
-                        /** @psalm-suppress PossiblyUndefinedMethod, MixedArgument */
+                        /** @psalm-suppress PossiblyUndefinedMethod */
                         echo $t->html();
                     }
                 PHP,
