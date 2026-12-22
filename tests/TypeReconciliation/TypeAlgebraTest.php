@@ -1300,6 +1300,36 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orOperandRepeatingAConditionOnAnotherItemIsNoParadox' => [
+                'code' => '<?php
+                    /** @param array<int, int> $a */
+                    function increment(array $a, int $i): void {
+                        if ($a[$i] === 1 || $i++ > 5 || $a[$i] === 1) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, int> $a */
+                    function assign(array $a, string $k, string $l): void {
+                        if (isset($a[$k]) || ($k = $l) === "" || isset($a[$k])) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, int> $a */
+                    function assignInTheOperand(array $a, string $k, string $l): void {
+                        if (isset($a[$k]) || (($k = $l) !== "" && isset($a[$k]))) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, array{n: int}> $a */
+                    function nested(array $a, string $k, string $l): void {
+                        if ($a[$k]["n"] === 1 || ($k = $l) === "" || $a[$k]["n"] === 1) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'orOperandRepeatingOnlyAnInArrayConditionIsNoParadox' => [
                 'code' => '<?php
                     /** @param list<string> $allowed */
@@ -2302,6 +2332,87 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAKeyTestsAnotherItem' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function andOperand(array $a, string $k): int {
+                        if (isset($a[$k])) {
+                            return $a[$k];
+                        } elseif (($k = "_" . $k) !== "_x" && isset($a[$k])) {
+                            return $a[$k];
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param array<int, int> $a */
+                    function orOperand(array $a, int $i, int $j): void {
+                        if ($a[$i] === 1) {
+                            echo 1;
+                        } elseif (($i = $j) > 5 || $a[$i] === 1) {
+                            echo 2;
+                        }
+                    }
+
+                    /** @param array<string, int> $a */
+                    function body(array $a, string $k, string $l): void {
+                        if (isset($a[$k])) {
+                            echo 1;
+                        } elseif (($k = $l) !== "") {
+                            if (isset($a[$k])) {
+                                echo 2;
+                            }
+                        }
+                    }',
+            ],
+            'anElseifReassigningAKeyDoesNotNarrowTheNewItemInTheNextElseif' => [
+                'code' => '<?php
+                    /** @param array<int, ?string> $a */
+                    function f(array $a, int $i, int $j, bool $b): void {
+                        if ($a[$i] === null) {
+                            echo 1;
+                        } elseif (($i = $j) > 5) {
+                            echo 2;
+                        } elseif ($b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = null|string */
+                            echo 3;
+                        }
+                    }',
+            ],
+            'anElseifNarrowingAKeyTestsTheSameItem' => [
+                'code' => '<?php
+                    function takesInt(int $i): bool {
+                        return $i > 0;
+                    }
+
+                    /** @param array<array-key, ?string> $a */
+                    function body(array $a, mixed $i, bool $b): void {
+                        if ($a[$i] === null && $b) {
+                            echo 1;
+                        } elseif (takesInt($i) && $b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = string */
+                            echo $v;
+                        }
+                    }
+
+                    /** @param array<array-key, ?string> $a */
+                    function nextElseif(array $a, mixed $i, bool $b): void {
+                        if ($a[$i] === null) {
+                            echo 1;
+                        } elseif (takesInt($i)) {
+                            echo 2;
+                        } elseif ($b) {
+                            $v = $a[$i];
+                            /** @psalm-check-type-exact $v = string */
+                            echo $v;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArrayOffset'],
+                'php_version' => '8.0',
             ],
             'anElseifReassigningAVariableInALongChainOfOrsGivesTheNextOperandItsNewType' => [
                 'code' => '<?php
@@ -10189,6 +10300,57 @@ final class TypeAlgebraTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:52',
+            ],
+            'deadOperandAfterAnotherKeyIsReassignedIsParadoxical' => [
+                'code' => '<?php
+                    /** @param array<int, int> $a */
+                    function g(array $a, int $i, int $j, int $k): void {
+                        if ($a[$i] === 1 || ($j = $k) > 5 || $a[$i] === 1 || $a[$j] === 1) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:62',
+            ],
+            'itemOfAKeyReassignedInAnElseifIsNotTheCheckedOne' => [
+                'code' => '<?php
+                    /** @param array<int, ?ArrayObject> $a */
+                    function f(array $a, int $i, int $j, bool $b): void {
+                        if ($a[$i] === null && $b) {
+                            echo 1;
+                        } elseif (($i = $j) > 5 && $b) {
+                            $a[$i]->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'elseifRepeatingAConditionAfterItsKeyIsNarrowedIsParadoxical' => [
+                'code' => '<?php
+                    function takesInt(int $i): bool {
+                        return $i > 0;
+                    }
+
+                    /** @param array<int, int> $a */
+                    function f(array $a, ?int $i): void {
+                        if ($a[$i] === 1) {
+                            echo 1;
+                        } elseif (takesInt($i) && $a[$i] === 1) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35',
+                'error_levels' => ['PossiblyNullArgument', 'PossiblyNullArrayOffset'],
+            ],
+            'elseifRepeatingAConditionAfterAnotherKeyIsReassignedIsParadoxical' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a, string $k, string $l, string $m): void {
+                        if (isset($a[$k])) {
+                            echo 1;
+                        } elseif (($l = $m) !== "" && isset($a[$k])) {
+                            echo $l;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:35',
             ],
             'deadOperandNextToAnotherValueOfTheSameVariableIsParadoxical' => [
                 'code' => '<?php
