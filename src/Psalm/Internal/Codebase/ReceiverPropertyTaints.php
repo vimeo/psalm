@@ -2003,7 +2003,7 @@ final class ReceiverPropertyTaints
      * @return list<ClassLikeStorage>
      * @psalm-capabilities read-props
      */
-    private static function getSubclasses(Codebase $codebase, ClassLikeStorage $class_storage): array
+    public static function getSubclasses(Codebase $codebase, ClassLikeStorage $class_storage): array
     {
         $subclasses = [];
         foreach ($class_storage->dependent_classlikes as $dependent_classlike => $_) {
@@ -2021,7 +2021,7 @@ final class ReceiverPropertyTaints
      * @return list<ClassLikeStorage>
      * @psalm-capabilities read-props
      */
-    private static function getAncestors(Codebase $codebase, ClassLikeStorage $class_storage): array
+    public static function getAncestors(Codebase $codebase, ClassLikeStorage $class_storage): array
     {
         $ancestors = [];
         foreach ([

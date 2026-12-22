@@ -17,6 +17,7 @@ use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
@@ -56,6 +57,16 @@ final class ExpressionIdentifier
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
+
+    /**
+     * Whether the id is that of a variable, not of an offset, a property or a call
+     *
+     * @psalm-pure
+     */
+    public static function isPlainVarId(string $var_id): bool
+    {
+        return preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $var_id) === 1;
+    }
 
     /**
      * The string offset of an array variable id, escaped so that a key containing quotes can't be
@@ -132,8 +143,8 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->class instanceof PhpParser\Node\Name
+            && ($prop_name = self::getStaticPropertyName($stmt, $source)) !== null
         ) {
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
@@ -150,11 +161,11 @@ final class ExpressionIdentifier
                     && Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $parent_class,
-                        $stmt->name->name,
+                        $prop_name,
                     ) !== Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $this_class_name,
-                        $stmt->name->name,
+                        $prop_name,
                     )
                 ) {
                     // the class redeclares the property of the class it extends: `parent` names another one
@@ -174,7 +185,7 @@ final class ExpressionIdentifier
                     : implode('\\', $stmt->class->getParts());
             }
 
-            return $fq_class_name . '::$' . $stmt->name->name;
+            return $fq_class_name . '::$' . $prop_name;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch && $stmt->name instanceof PhpParser\Node\Identifier) {
@@ -194,6 +205,30 @@ final class ExpressionIdentifier
         }
 
         return null;
+    }
+
+    /**
+     * The name of `A::$name`, of `A::${'name'}`, or of `A::$$name` once `$name` is analysed
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStaticPropertyName(
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        ?FileSource $source,
+    ): ?string {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return $stmt->name->name;
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Scalar\String_) {
+            $name = $stmt->name->value;
+        } else {
+            $name = $source instanceof StatementsAnalyzer
+                ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
+                : null;
+        }
+
+        return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
 
     public static function getRootVarId(

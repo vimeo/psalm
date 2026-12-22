@@ -16,6 +16,7 @@ use function array_map;
 use function array_values;
 use function implode;
 use function range;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -535,6 +536,18 @@ final class UnusedVariableTest extends TestCase
                         };
                     }',
             ],
+            'objectAClosureIsCalledOnIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public int $value = 1;
+                    }
+
+                    function f(Closure $closure, A $given): void {
+                        $a = new A();
+                        $closure->call($a);
+                        $closure->call($given);
+                    }',
+            ],
             'possiblyUndefinedVariableReadInAnArrowFunctionIsUsed' => [
                 'code' => '<?php
                     function f(bool $b): ?int {
@@ -961,8 +974,8 @@ final class UnusedVariableTest extends TestCase
                         protected static string $bar;
 
                         public static function bar(): void {
-                            [self::$foo] = self::baz();
-                            ["k" => self::$bar] = self::qux();
+                            [self::$foo] = static::baz();
+                            ["k" => self::$bar] = static::qux();
                         }
 
                         /** @return array{string} */
@@ -2273,6 +2286,23 @@ final class UnusedVariableTest extends TestCase
                                 static::${$var};
                             }
                         }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists("Foo")) {
+                            $var = "something";
+                            print_r(Foo::$$var);
+                        }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function foo(string $class): void {
+                        $var = "something";
+                        print_r($class::$$var);
                     }',
             ],
             'setInLoopThatsAlwaysEntered' => [
@@ -3872,6 +3902,11 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
+            'variableStartingALongConcatenation' => [
+                'code' => '<?php
+                    $a = rand();
+                    echo $a' . str_repeat(' . rand()', 110) . ';',
+            ],
             'concatWithUnknownProperty' => [
                 'code' => '<?php
                     /** @param array<string> $key */
@@ -4172,6 +4207,28 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'variableGivenToTheSetHookOfTheParent' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set {
+                                $trimmed = trim($value);
+                                parent::$name::set($trimmed);
+                            }
+                            get => parent::$name::get();
+                        }
+                    }
+
+                    $bar = new Bar();
+                    $bar->name = "b";
+                    echo $bar->name;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'pipeUsesItsLeftHandSide' => [
                 'code' => '<?php

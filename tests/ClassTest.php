@@ -678,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
@@ -812,6 +843,83 @@ final class ClassTest extends TestCase
                     '$a===' => 'bool',
                     '$b===' => 'int',
                 ],
+            ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php

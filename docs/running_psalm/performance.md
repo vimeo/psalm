@@ -62,7 +62,6 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`literals.bitwise`|a bitwise operation on literals has more than 512 results|
 |`literals.cast_int_range`|a cast of a bounded int range of 128 values or more gives a non-literal type|
 |`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
-|`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|
 |`literal_string.length`|a literal string reaches `maxStringLength`|
 |`shaped_array.size`, `match.chain`|an array, a `match` or the enum cases of `cases()` have more items than `maxShapedArraySize`|
 |`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart|
