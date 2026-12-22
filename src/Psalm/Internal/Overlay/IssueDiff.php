@@ -80,12 +80,6 @@ final class IssueDiff
     ];
 
     /**
-     * What an occurrence with the overlays has in common with one that was there before, [message, offset], the surest
-     * match first. The last ones are those the edit rewrote: they take the first occurrences that are left.
-     */
-    private const MATCHES = [[true, true], [true, false], [false, true], [false, false]];
-
-    /**
      * The introduced issues, with the severity the baseline leaves them. The baseline is used up by the issues
      * that were there before first, so that only an entry no such issue takes can cover an introduced one.
      *
@@ -143,37 +137,28 @@ final class IssueDiff
                 continue;
             }
 
-            // the message with its literals, and where the occurrence is with the overlays: null where the edit
-            // rewrote its code
             $old = [];
             foreach ($base_occurrences as $issue) {
-                $old[] = [
-                    self::normalizeGeneratedNames($issue['message'], $generated),
-                    self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null),
-                ];
+                $offset = self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null);
+                $old[] = self::getMatchKeys($issue, $offset, $generated);
             }
-            // the last one of a key is taken first: one the edit rewrote, before one that still has its place
-            usort($old, static fn(array $a, array $b): int => ($a[1] === null) <=> ($b[1] === null));
 
             $unmatched = [];
             foreach ($indexes as $i) {
-                $unmatched[$i] = [
-                    self::normalizeGeneratedNames($overlay[$i]['message'], $generated),
-                    $overlay[$i]['from'],
-                ];
+                $unmatched[$i] = self::getMatchKeys($overlay[$i], $overlay[$i]['from'], $generated);
             }
 
-            foreach (self::MATCHES as [$by_message, $by_offset]) {
+            foreach ([0, 1, 2, 3] as $round) {
                 $expected = [];
-                foreach ($old as $k => [$message, $offset]) {
-                    if (!$by_offset || $offset !== null) {
-                        $expected[($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '')][] = $k;
+                foreach ($old as $k => $keys) {
+                    if ($keys[$round] !== null) {
+                        $expected[$keys[$round]][] = $k;
                     }
                 }
 
-                foreach ($unmatched as $i => [$message, $offset]) {
-                    $key = ($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '');
-                    if (isset($expected[$key]) && $expected[$key]) {
+                foreach ($unmatched as $i => $keys) {
+                    $key = $keys[$round];
+                    if ($key !== null && isset($expected[$key]) && $expected[$key]) {
                         unset($old[array_pop($expected[$key])], $unmatched[$i]);
                     }
                 }
@@ -305,6 +290,27 @@ final class IssueDiff
         return str_replace('\\', '/', $issue['file_name'])
             . "\0" . $issue['type']
             . "\0" . self::normalizeMessage($issue['message'], $generated);
+    }
+
+    /**
+     * What an occurrence has in common with the same one of the other analysis, the surest match first: its code at
+     * the place it has with the overlays, its message with the literals, its place alone, nothing. Those the edit
+     * rewrote are left for the last: they take the first occurrences that remain.
+     *
+     * @param IssueArray $issue
+     * @param int|null $offset with the overlays, null where the edit rewrote the code
+     * @param GeneratedNames $generated
+     * @return array{?string, string, ?string, string}
+     * @psalm-pure
+     */
+    private static function getMatchKeys(array $issue, ?int $offset, array $generated): array
+    {
+        return [
+            $offset !== null ? $offset . "\0" . $issue['selected_text'] : null,
+            self::normalizeGeneratedNames($issue['message'], $generated),
+            $offset !== null ? (string) $offset : null,
+            '',
+        ];
     }
 
     /**

@@ -208,6 +208,18 @@ final class IssueDiffTest extends TestCase
             ];
         }
 
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x);`
+        yield 'a new issue with the message of an old one that kept its place is the new one' => [
+            [self::issue('InvalidScalarArgument', $argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', $argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', $argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 20) . substr($old, 40)],
+            ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'old'"]]]],
+            ['info InvalidScalarArgument ' . $argument('old') . ' @40'],
+        ];
+
         yield 'an old issue with a rewritten literal stays where it is' => [
             [self::issue('InvalidScalarArgument', $argument('a'), 10)],
             [
