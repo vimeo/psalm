@@ -2349,6 +2349,282 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerIncludedFileInTheScopeOfItsIncluder')]
+    public function testIncludedFileRunsInTheScopeOfItsIncluder(
+        string $includer,
+        string $included,
+        array $expected_issues,
+    ): void {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', $includer);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', $included);
+
+        $this->assertSame($expected_issues, $this->analyzeIncluder());
+    }
+
+    /**
+     * @return iterable<string, array{includer: string, included: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludedFileInTheScopeOfItsIncluder(): iterable
+    {
+        yield 'type returned from a namespace' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                strlen($x);',
+            'included' => '<?php
+                namespace A;
+
+                return 1;',
+            'expected_issues' => ['main.php: InvalidScalarArgument@3'],
+        ];
+
+        yield 'type returned from a namespace with braces' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                strlen($x);',
+            'included' => '<?php
+                namespace A {
+                    return 1;
+                }',
+            'expected_issues' => ['main.php: InvalidScalarArgument@3'],
+        ];
+
+        yield 'types returned from the branches of a file' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                if ($x === false) {
+                    exit;
+                }
+                echo count($x);',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return false;
+                }
+
+                return [1];',
+            'expected_issues' => [],
+        ];
+
+        yield 'every branch of the file returns' => [
+            'includer' => '<?php
+                echo (require __DIR__ . "/inc.php") . "!";',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return "a";
+                } else {
+                    return "b";
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'file whose end is reached after a return' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                if (rand(0, 1)) {
+                    return "a";
+                }',
+            'expected_issues' => ['main.php: MixedAssignment@2'],
+        ];
+
+        yield 'return after an exit is not reached' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";',
+            'included' => '<?php
+                exit;
+                return 1;',
+            'expected_issues' => ['main.php: MixedAssignment@2'],
+        ];
+
+        yield 'type of the @var of a return' => [
+            'includer' => '<?php
+                echo implode("", require __DIR__ . "/inc.php");',
+            'included' => '<?php
+                /** @var list<string> */
+                return json_decode("[]", true);',
+            'expected_issues' => [],
+        ];
+
+        yield 'return without a value gives null' => [
+            'includer' => '<?php
+                $x = require __DIR__ . "/inc.php";
+                echo $x ?? "a";',
+            'included' => '<?php
+                return;',
+            'expected_issues' => ['main.php: TypeDoesNotContainType@3'],
+        ];
+
+        yield 'variables are unknown after an included namespace is not analysed' => [
+            'includer' => '<?php
+                require __DIR__ . "/inc.php";
+                print_r($a);',
+            'included' => '<?php
+                namespace A;
+
+                $b = Missing::create();
+                $a = 1;',
+            'expected_issues' => ['inc.php: UndefinedClass@4', 'inc.php: UnanalyzedCode@5'],
+        ];
+
+        yield 'global in a namespace included from a function' => [
+            'includer' => '<?php
+                $g = 1;
+                function f(): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                namespace A;
+
+                global $g;
+                print_r($g);',
+            'expected_issues' => [],
+        ];
+
+        yield 'parameter named like a global' => [
+            'includer' => '<?php
+                function f(string $argv): int {
+                    require __DIR__ . "/inc.php";
+                    return strlen($argv);
+                }',
+            'included' => '<?php
+                echo 1;',
+            'expected_issues' => [],
+        ];
+
+        yield 'variable named like a global' => [
+            'includer' => '<?php
+                $argv = "a";
+                require __DIR__ . "/inc.php";
+                echo strlen($argv);',
+            'included' => '<?php
+                echo 1;',
+            'expected_issues' => [],
+        ];
+
+        yield 'globals are not in the scope of a function' => [
+            'includer' => '<?php
+                function f(): void {
+                    require __DIR__ . "/inc.php";
+                }',
+            'included' => '<?php
+                print_r($argv);',
+            'expected_issues' => ['inc.php: UndefinedVariable@2'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerThrowsAroundAnInclude')]
+    public function testThrowsAroundAnInclude(
+        string $includer,
+        string $included,
+        bool $check_global_scope,
+        array $expected_issues,
+    ): void {
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->check_for_throws_docblock = true;
+        $config->check_for_throws_in_global_scope = $check_global_scope;
+
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            /** @throws RuntimeException */
+            function mayThrow(): void {
+                throw new RuntimeException();
+            }
+            ' . $includer);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', $included);
+
+        $this->assertSame($expected_issues, $this->analyzeIncluder());
+    }
+
+    /**
+     * @return iterable<string, array{
+     *     includer: string,
+     *     included: string,
+     *     check_global_scope: bool,
+     *     expected_issues: list<string>
+     * }>
+     * @psalm-pure
+     */
+    public static function providerThrowsAroundAnInclude(): iterable
+    {
+        yield 'thrown by the function after the include' => [
+            'includer' => 'function f(): void { require __DIR__ . "/inc.php"; mayThrow(); }',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => false,
+            'expected_issues' => ['main.php: MissingThrowsDocblock@6'],
+        ];
+
+        yield 'thrown by a file included from a function' => [
+            'includer' => 'function f(): void { require __DIR__ . "/inc.php"; }',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => false,
+            'expected_issues' => ['inc.php: MissingThrowsDocblock@1'],
+        ];
+
+        yield 'thrown by a function that documents it, which includes a file' => [
+            'includer' => '/** @throws RuntimeException */ function f(): void { mayThrow(); require __DIR__ . "/inc.php"; }',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'caught by the includer, thrown before the include' => [
+            'includer' => 'try { mayThrow(); require __DIR__ . "/inc.php"; } catch (RuntimeException $e) {}',
+            'included' => '<?php echo 1;',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'caught by the includer, thrown by the included file' => [
+            'includer' => 'try { require __DIR__ . "/inc.php"; } catch (RuntimeException $e) {}',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => true,
+            'expected_issues' => [],
+        ];
+
+        yield 'not caught, thrown by the included file' => [
+            'includer' => 'require __DIR__ . "/inc.php";',
+            'included' => '<?php mayThrow();',
+            'check_global_scope' => true,
+            'expected_issues' => ['inc.php: UncaughtThrowInGlobalScope@1'],
+        ];
+    }
+
+    /**
+     * Analyses main.php only, with the files it includes
+     *
+     * @return list<string> the issues of the analysis, as "file: type@line"
+     */
+    private function analyzeIncluder(): array
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        foreach (['main.php', 'inc.php'] as $file_name) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
+            $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        }
+
+        $codebase->scanFiles();
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        (new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main)))->analyze();
+
+        $issues = [];
+
+        foreach (['main.php', 'inc.php'] as $file_name) {
+            foreach (IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . $file_name) as $issue) {
+                $issues[] = $file_name . ': ' . $issue->type . '@' . $issue->line_from;
+            }
+        }
+
+        return $issues;
+    }
+
+    /**
      * Psalm scans the files that a dependency's file requires, including each branch of a ternary. A class
      * declared in several of them, or also in the project, has one declaration and its subclasses are analysed.
      *
