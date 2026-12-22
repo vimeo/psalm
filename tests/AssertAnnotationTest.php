@@ -3661,6 +3661,92 @@ final class AssertAnnotationTest extends TestCase
                         assertIsLongString($s);
                     }',
             ],
+            'inferredAssertionsNextToAConditionThatProvesNothing' => [
+                'code' => '<?php
+                    function assertBefore(?string $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if ($b === null && $c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function assertAfter(?string $a, ?int $b, ?int $c): void {
+                        if ($b === null && $c === null) {
+                            throw new Exception();
+                        }
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function assertNextToAUnion(?string $a, ?int $b, ?int $c): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        if ($b !== 1 && $b !== 2) {
+                            throw new Exception();
+                        }
+                        if ($c === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function before(?string $a): string {
+                        assertBefore($a, 1, 2);
+                        return $a;
+                    }
+
+                    function after(?string $a): string {
+                        assertAfter($a, 1, 2);
+                        return $a;
+                    }
+
+                    /** @return array{string, int} */
+                    function nextToAUnion(?string $a, ?int $b, ?int $c): array {
+                        assertNextToAUnion($a, $b, $c);
+                        return [$a, $c];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferredAssertionBeforeAComment' => [
+                'code' => '<?php
+                    function assertCommented(?int $a): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        }
+                        // checked
+                    }
+
+                    function commented(?int $a): int {
+                        assertCommented($a);
+                        return $a;
+                    }',
+            ],
+            'inferredAssertionOfAnIfWithOtherBranches' => [
+                'code' => '<?php
+                    function assertFirst(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a === 0) {
+                            throw new Exception();
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        } else {
+                            echo $b;
+                        }
+                    }
+
+                    /** @return array{int, int} */
+                    function first(?int $a, ?int $b): array {
+                        assertFirst($a, $b);
+                        return [$a, $b];
+                    }',
+            ],
             'assertInstanceOfBAnnotation' => [
                 'code' => '<?php
                     namespace Bar;
@@ -9495,6 +9581,25 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'noInferredAssertionAfterABranchThatReturns' => [
+                'code' => '<?php
+                    function assertUnlessBig(?int $a, ?int $b): void {
+                        if ($a === null) {
+                            throw new Exception();
+                        } elseif ($a > 3) {
+                            return;
+                        }
+                        if ($b === null) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?int $b): int {
+                        assertUnlessBig(5, $b);
+                        return $b;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertNonEmptyArrayOnAnEmptyArray' => [
                 'code' => '<?php

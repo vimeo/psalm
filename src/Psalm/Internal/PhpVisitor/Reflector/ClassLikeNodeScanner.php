@@ -2092,22 +2092,14 @@ final class ClassLikeNodeScanner
      */
     private function getAttributes(array $attr_groups, ClassLikeStorage $storage): array
     {
-        $attributes = [];
-
-        foreach ($attr_groups as $attr_group) {
-            foreach ($attr_group->attrs as $attr) {
-                $attributes[] = AttributeResolver::resolve(
-                    $this->codebase,
-                    $this->file_scanner,
-                    $this->file_storage,
-                    $this->aliases,
-                    $attr,
-                    $storage->name,
-                );
-            }
-        }
-
-        return $attributes;
+        return AttributeResolver::resolveGroups(
+            $this->codebase,
+            $this->file_scanner,
+            $this->file_storage,
+            $this->aliases,
+            $attr_groups,
+            $storage->name,
+        );
     }
 
     /**
