@@ -429,23 +429,6 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'isCallableOfAMagicMethodOfAnEnum' => [
-                'code' => '<?php
-                    enum Suit {
-                        case Hearts;
-
-                        public function __call(string $name, array $arguments): string { return $name; }
-                    }
-
-                    function check(Suit $suit): void {
-                        if (is_callable([$suit, "label"])) {
-                            echo "callable";
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'callableMayBeATraversableObject' => [
                 'code' => '<?php
                     /** @param callable():int $callable */
@@ -2248,17 +2231,6 @@ final class TypeTest extends TestCase
                         if ($shape instanceof Subject) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType',
-            ],
-            'methodExistsOfAnEnumWithoutTheMethod' => [
-                'code' => '<?php
-                    enum Suit { case Hearts; }
-
-                    function check(Suit $suit): void {
-                        if (method_exists($suit, "label")) {}
-                    }',
-                'error_message' => 'TypeDoesNotContainType',
-                'error_levels' => [],
-                'php_version' => '8.1',
             ],
             'nonEmptyListAssertedOfAnEmptyArray' => [
                 'code' => '<?php

@@ -662,8 +662,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
-        // another file): the properties of its class, and of the stubbed classes it extends, are taken as initialized
-        // by it. A stubbed userland constructor may also initialize properties of non-stubbed ancestors.
+        // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
+        // included, are taken as initialized by it. A stubbed userland constructor may also initialize properties of
+        // non-stubbed ancestors.
         if (!$construct_class_storage->stubbed) {
             return;
         }
@@ -679,17 +680,19 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 break;
             }
 
-            foreach ($ancestor_class_storage->properties as $property_name => $property_storage) {
-                $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
-                if (!$property_storage->is_static
-                    && (!$context_type || !$context_type->initialized)
-                    && self::isPropertyOf($self_storage, $property_name, $ancestor_class_storage)
-                ) {
-                    $context->vars_in_scope['$this->' . $property_name]
-                        = ($property_storage->type ?? Type::getMixed())->setProperties([
-                            'initialized_class' => $construct_fq_class_name,
-                            'initialized' => true,
-                        ]);
+            foreach (ClassAnalyzer::getWithUsedTraits($codebase, $ancestor_class_storage) as $declaring_storage) {
+                foreach ($declaring_storage->properties as $property_name => $property_storage) {
+                    $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
+                    if (!$property_storage->is_static
+                        && (!$context_type || !$context_type->initialized)
+                        && self::isPropertyOf($self_storage, $property_name, $declaring_storage)
+                    ) {
+                        $context->vars_in_scope['$this->' . $property_name]
+                            = ($property_storage->type ?? Type::getMixed())->setProperties([
+                                'initialized_class' => $construct_fq_class_name,
+                                'initialized' => true,
+                            ]);
+                    }
                 }
             }
         }
@@ -701,7 +704,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isPropertyOf(
+    public static function isPropertyOf(
         ClassLikeStorage $storage,
         string $property_name,
         ClassLikeStorage $ancestor_storage,
