@@ -492,6 +492,14 @@ final class TypeComparatorTest extends TestCase
             "''",
             'lowercase-string',
         ];
+        yield 'classStringIntoLowercaseString' => [
+            'lowercase-string',
+            'class-string',
+        ];
+        yield 'classStringIntoNonFalsyLowercaseString' => [
+            'non-falsy-string&lowercase-string',
+            'class-string',
+        ];
         yield 'classStringIntoLiteral' => [
             "'Foo'",
             'class-string',
@@ -546,6 +554,7 @@ final class TypeComparatorTest extends TestCase
         yield 'classStringIntoNonFalsyNumericString' => ['non-falsy-string&numeric-string', 'class-string'];
         yield 'decimalIntStringIntoClassString' => ['class-string', 'decimal-int-string'];
         yield 'decimalIntStringIntoNumericLiteral' => ["'1.5'", 'decimal-int-string'];
+        yield 'literalOfAnotherNameIntoLiteralClassString' => ['Foo::class', "'Bar'"];
         yield 'otherLiteralIntoLiteralClassString' => ["'Foo'", 'Bar::class'];
     }
 
