@@ -15,6 +15,7 @@ use Psalm\Issue\TaintedInput;
  * The passes over the whole project, which an overlay analysis skips unless the request asks for them
  *
  * @internal
+ * @psalm-pure
  */
 final class SkippedPasses
 {
