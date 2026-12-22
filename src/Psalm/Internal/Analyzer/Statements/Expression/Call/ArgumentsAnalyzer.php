@@ -3719,7 +3719,6 @@ final class ArgumentsAnalyzer
                 $context,
                 $args,
                 $method_id,
-                $context->check_functions,
             );
 
             return;
