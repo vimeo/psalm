@@ -140,6 +140,78 @@ final class ThisOutTest extends TestCase
                       $bar->far();
                 ',
             ],
+            'otherMembersOfAnIntersectionAreKept' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @psalm-self-out self<string> */
+                        public function toSelf(): void;
+
+                        /** @psalm-self-out static<string> */
+                        public function toStatic(): void;
+                    }
+
+                    interface Named {
+                        public function name(): string;
+                    }
+
+                    /** @var Box<int>&Named $a */
+                    $a->toSelf();
+                    $a->name();
+
+                    /** @var Named&Box<int> $b */
+                    $b->toSelf();
+
+                    /** @var Box<int>&Named $c */
+                    $c->toStatic();
+
+                    /** @var Named&Box<int> $d */
+                    $d->toStatic();',
+                'assertions' => [
+                    '$a===' => 'Box<string>&Named',
+                    '$b===' => 'Box<string>&Named',
+                    '$c===' => 'Box<string>&Named',
+                    '$d===' => 'Box<string>&Named',
+                ],
+            ],
+            'everyMemberOfAnIntersectionWithASelfOutChanges' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface A {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /** @template T */
+                    interface B {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /** @template T */
+                    interface C {
+                        /** @psalm-self-out self<string> */
+                        public function change(): void;
+                    }
+
+                    interface Unchanged {
+                        public function change(): void;
+                    }
+
+                    /** @var A<int>&B<int> $ab */
+                    $ab->change();
+
+                    /** @var A<int>&C<int> $ac */
+                    $ac->change();
+
+                    /** @var A<int>&Unchanged $a */
+                    $a->change();',
+                'assertions' => [
+                    '$ab===' => 'B<string>&A<string>',
+                    '$ac===' => 'C<string>&A<string>',
+                    '$a===' => 'A<string>&Unchanged',
+                ],
+            ],
             'changeTemplateArguments' => [
                 'code' => '<?php
                     /**

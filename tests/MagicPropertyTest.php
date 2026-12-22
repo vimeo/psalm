@@ -800,6 +800,53 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'magicGetterCalledDirectlyResolvesStaticAndTemplatesAsAFetchDoes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @property static $me
+                     * @property T $value
+                     */
+                    class Node {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    /** @extends Node<5> */
+                    final class Leaf extends Node {
+                        public int $size = 1;
+                    }
+
+                    function leafSize(Leaf $leaf): int {
+                        return $leaf->__get("me")->size;
+                    }
+
+                    $leaf = new Leaf();
+                    $me = $leaf->__get("me");
+                    $value = $leaf->__get("value");',
+                'assertions' => [
+                    '$me===' => 'Leaf&static',
+                    '$value===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterCalledWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: "bar", name: "foo");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyAnnotationWithATemplateOfTheParentIsLocalizedInTheChild' => [
                 'code' => '<?php
                     /**
@@ -3177,6 +3224,21 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'magicSetterInvalidAssignmentTypeWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: 5, name: "foo");',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'propertyDocblockAssignmentToMixed' => [
                 'code' => '<?php
