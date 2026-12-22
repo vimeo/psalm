@@ -6841,6 +6841,22 @@ final class TypeAlgebraTest extends TestCase
                         return 1;
                     }',
             ],
+            'staticPropertyOfANamespacedClassAssignedInTheConditionMayBeNullAgain' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class C {
+                        public static ?string $s = null;
+                    }
+
+                    function f(): string {
+                        if (C::$s === null || (C::$s = null) === null) {
+                            return C::$s ?? "";
+                        }
+
+                        return "";
+                    }',
+            ],
             'staticPropertyPropertyStaysNarrowedWhenACallWritesAPropertyOfAVariableOfTheSameName' => [
                 'code' => '<?php
                     final class Leaf {
@@ -8685,6 +8701,27 @@ final class TypeAlgebraTest extends TestCase
                         return A::$x->y;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyOfANamespacedClassIsForgottenWhenTheConditionAssignsIt' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class A {
+                        public function onlyA(): void {}
+                    }
+                    final class B {}
+                    final class C {
+                        public static A|B|null $p = null;
+                    }
+
+                    function f(A|B|null $value): void {
+                        if (C::$p instanceof A && (C::$p = $value)) {
+                            C::$p->onlyA();
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'staticPropertyOffsetIsRedundantlyCheckedAfterAVariableOfTheSameNameIsAssigned' => [
                 'code' => '<?php
