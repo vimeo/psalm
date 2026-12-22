@@ -861,6 +861,55 @@ final class TraitTest extends TestCase
                     $next = &$child->next;
                     $next = new Node();',
             ],
+            'selfOfATraitPropertyIsTheUsingClassInAReadInAChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                        public ?parent $origin = null;
+                    }
+                    class Origin {}
+                    class Node extends Origin { use Linked; }
+                    class ChildNode extends Node {
+                        public function isLinkedToAChild(): bool {
+                            return $this->next instanceof ChildNode;
+                        }
+                        public function mayBeLinkedToAChild(): bool {
+                            return $this->next === null || $this->next instanceof ChildNode;
+                        }
+                        public function mayComeFromANode(): bool {
+                            return $this->origin === null || $this->origin instanceof Node;
+                        }
+                    }',
+            ],
+            'selfConstantInTheTypeOfAPropertyIsTheOneOfTheDeclaringClassInAWriteOnAChild' => [
+                'code' => '<?php
+                    class HasKind {
+                        const KIND = 1;
+                        /** @var self::KIND */
+                        public int $kind = 1;
+                        /** @var self::KIND */
+                        public static int $defaultKind = 1;
+                    }
+                    class OtherKind extends HasKind {
+                        const KIND = 2;
+                    }
+                    $other = new OtherKind();
+                    $other->kind = 1;
+                    OtherKind::$defaultKind = 1;',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClassConstantType'],
+            ],
+            'parentInTheTypeOfAPropertyIsTheOneOfTheDeclaringClassInAReferenceToThePropertyOfAChild' => [
+                'code' => '<?php
+                    class Origin {}
+                    class Node extends Origin {
+                        public ?parent $origin = null;
+                    }
+                    class ChildNode extends Node {}
+                    $child = new ChildNode();
+                    $origin = &$child->origin;
+                    $origin = new Origin();',
+            ],
             'constantOfTheFirstTraitDeclaringItWins' => [
                 'code' => '<?php
                     trait HasLimit {
@@ -4120,6 +4169,32 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
                     . ' - $child->next expects \'Node|null\',  parent type \'Origin\' provided',
+            ],
+            'selfOfATraitPropertyIsNotTheChildInAReadInTheChild' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }
+                    class ChildNode extends Node {
+                        public function next(): ?ChildNode {
+                            return $this->next;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
+            'selfOfAStaticTraitPropertyIsNotTheChildInAReadInTheChild' => [
+                'code' => '<?php
+                    trait HasInstance {
+                        public static ?self $instance = null;
+                    }
+                    class Node { use HasInstance; }
+                    class ChildNode extends Node {
+                        public static function instance(): ?ChildNode {
+                            return self::$instance;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
             ],
             'docblockPropertyTypeNotContainedBySignatureTypeSelf' => [
                 'code' => '<?php
