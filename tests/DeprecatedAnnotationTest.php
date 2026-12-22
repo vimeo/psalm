@@ -696,6 +696,20 @@ final class DeprecatedAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'deprecatedPropertyOfAParentReadByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public int $foo = 1;
+                    }
+
+                    final class B extends A {
+                        public function get(): int {
+                            return $this->{"foo"};
+                        }
+                    }',
+                'error_message' => 'DeprecatedProperty',
+            ],
             'deprecatedPropertyUsedByAMethodOfAClassDeclaredInItsHook' => [
                 'code' => '<?php
                     final class A {

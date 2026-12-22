@@ -140,6 +140,77 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameInstancePropertyReadTwiceAndOnThis' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $foo;
+
+                        public function get(): ?int {
+                            return $this->foo;
+                        }
+
+                        public function set(): void {
+                            $this->foo = 10;
+                            $this->foo++;
+                            $name = "foo";
+                            echo $this->{"foo"}, $this->$name;
+                            unset($this->foo);
+                        }
+                    }
+
+                    class B extends A {
+                        public function read(): ?int {
+                            return $this->foo;
+                        }
+                    }
+
+                    function foo(A $a): void {
+                        echo $a->foo;
+                        echo $a->foo;
+                        if (isset($a->foo)) {
+                            echo $a->foo;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        /** @var ?int */
+                        public $fooBar;
+
+                        public function get(): ?int {
+                            return $this->fooBar;
+                        }
+
+                        public function set(): void {
+                            $this->fooBar = 10;
+                            $this->fooBar++;
+                            $name = "foo";
+                            echo $this->{\'fooBar\'}, $this->fooBar;
+                            unset($this->fooBar);
+                        }
+                    }
+
+                    class B extends A {
+                        public function read(): ?int {
+                            return $this->fooBar;
+                        }
+                    }
+
+                    function foo(A $a): void {
+                        echo $a->fooBar;
+                        echo $a->fooBar;
+                        if (isset($a->fooBar)) {
+                            echo $a->fooBar;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::$foo' => 'Ns\A::$fooBar',
+                ],
+            ],
             'renameInstancePropertyLeavesAWriteUnderOneOfSeveralNames' => [
                 'input' => '<?php
                     namespace Ns;
