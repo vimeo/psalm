@@ -157,7 +157,26 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             'trait T { const COUNT = 0; }
             class A { use T; }',
             ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
-            'Ns\A::COUNT is declared in Ns\T: refactor it there',
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait, from the trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by a trait of the parent class' => [
+            'trait U { const COUNT = 0; }
+            trait T { use U; }
+            class Base { use T; }
+            class A extends Base {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\U',
+        ];
+        yield 'a method into a class name' => [
+            'class A { public static function count(): int { return 0; } }',
+            ['Ns\A::count' => 'Ns\B'],
+            'Cannot refactor Ns\A::count into Ns\B',
         ];
         yield 'a promoted property' => [
             'class A {
