@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\OmittedArgumentsRemover;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
@@ -770,6 +771,10 @@ final class TypeVariableTracker
                 // whether the key an element is compared from is optional says nothing about the type
                 $requirement_type = $requirement->type->setPossiblyUndefined(false, false);
                 $earlier_type = $earlier_bound->type->setPossiblyUndefined(false, false);
+                // a class named without type arguments, as the `static` of a declared return type, takes any
+                $requirement_remover = new OmittedArgumentsRemover($earlier_type);
+                (new OmittedArgumentsRemover($requirement_type))->traverse($earlier_type);
+                $requirement_remover->traverse($requirement_type);
 
                 // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
                 $is_compatible = $earlier_bound->type->containsAnyLiteral()
