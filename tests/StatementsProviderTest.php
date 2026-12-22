@@ -102,6 +102,7 @@ final class StatementsProviderTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
      */
     public static function providerEditsOfABrokenFile(): iterable
     {
@@ -122,6 +123,16 @@ final class StatementsProviderTest extends TestCase
             "<?php\nclass A {\n    function b() {\n        echo 2;\n    }\n{$broken}}\n",
             "<?php\nclass A {\n    function b() {\n        echo 2;\n    }\n"
                 . "    function broken() {\n        echo 1;\n    }\n}\n",
+            [],
+        ];
+        yield 'second method broken after the first' => [
+            "<?php\nclass A {\n{$broken}    function b() {\n        echo 2;\n    }\n}\n",
+            "<?php\nclass A {\n{$broken}    function b() {\n        echo 2\n    }\n}\n",
+            ["5: {$error}5", "8: {$error}8"],
+        ];
+        yield 'static constructor renamed' => [
+            "<?php\nclass A {\n    static function __construct() {\n        echo 1;\n    }\n}\n",
+            "<?php\nclass A {\n    static function create() {\n        echo 1;\n    }\n}\n",
             [],
         ];
         yield 'method after an incomplete constant' => [
@@ -155,7 +166,7 @@ final class StatementsProviderTest extends TestCase
         ];
     }
 
-    public function testMethodLeftOpenHasOneErrorWhileItIsTyped(): void
+    public function testMethodLeftOpenKeepsItsClassWhileItIsTyped(): void
     {
         $code = static fn(string $condition): string
             => "<?php\nclass A {\n    function a() {\n        if ($condition) {\n    }\n}\n";
@@ -197,6 +208,7 @@ final class StatementsProviderTest extends TestCase
 
     /**
      * @return list<string> the line and the message of each issue, sorted
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function takeErrors(): array
     {
