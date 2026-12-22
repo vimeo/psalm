@@ -110,13 +110,15 @@ final class ClassLikeStringComparator
      */
     public static function expandUnionBound(TTemplateParamClass $class_string): array
     {
-        if ($class_string->union_bound === null) {
+        $union_bound = $class_string->getEffectiveUnionBound();
+
+        if ($union_bound === null) {
             return [];
         }
 
         $bound_class_strings = [];
 
-        foreach ($class_string->union_bound->getAtomicTypes() as $bound_part) {
+        foreach ($union_bound->getAtomicTypes() as $bound_part) {
             if ($bound_part instanceof TNamedObject) {
                 $bound_class_strings[] = new TClassString(
                     $bound_part->value,
@@ -127,17 +129,8 @@ final class ClassLikeStringComparator
                     $class_string->from_docblock,
                 );
             } elseif ($bound_part instanceof TTemplateParam) {
-                $inner_bound = $bound_part->as->isSingleAtomic() ? $bound_part->as->getSingleAtomic() : null;
-                $bound_class_strings[] = TTemplateParamClass::ofTemplateBoundedByTemplate(
+                $bound_class_strings[] = TTemplateParamClass::ofTemplate(
                     $bound_part,
-                    $class_string->from_docblock,
-                    $class_string->is_interface,
-                    $class_string->is_enum,
-                ) ?? new TTemplateParamClass(
-                    $bound_part->param_name,
-                    $inner_bound instanceof TNamedObject ? $inner_bound->value : 'object',
-                    $inner_bound instanceof TNamedObject ? $inner_bound : null,
-                    $bound_part->defining_class,
                     $class_string->from_docblock,
                     $class_string->is_interface,
                     $class_string->is_enum,
@@ -203,10 +196,17 @@ final class ClassLikeStringComparator
             return false;
         }
 
+        $container_union_bound = $container_type_part instanceof TTemplateParamClass
+            ? $container_type_part->getEffectiveUnionBound()
+            : null;
+        $input_union_bound = $input_type_part instanceof TTemplateParamClass
+            ? $input_type_part->getEffectiveUnionBound()
+            : null;
+
         $is_unbounded = $container_type_part instanceof TClassString
             && $container_type_part->as === 'object'
             && !$container_type_part->as_type
-            && !($container_type_part instanceof TTemplateParamClass && $container_type_part->union_bound !== null);
+            && $container_union_bound === null;
 
         // a class name is not the name of an enum, nor of an interface
         if ($container_type_part instanceof TClassString
@@ -226,7 +226,7 @@ final class ClassLikeStringComparator
         if ($input_type_part instanceof TClassString
             && $input_type_part->as === 'object'
             && !$input_type_part->as_type
-            && !($input_type_part instanceof TTemplateParamClass && $input_type_part->union_bound !== null)
+            && $input_union_bound === null
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
@@ -235,13 +235,6 @@ final class ClassLikeStringComparator
 
             return false;
         }
-
-        $container_union_bound = $container_type_part instanceof TTemplateParamClass
-            ? $container_type_part->union_bound
-            : null;
-        $input_union_bound = $input_type_part instanceof TTemplateParamClass
-            ? $input_type_part->union_bound
-            : null;
 
         if ($container_union_bound !== null || $input_union_bound !== null) {
             $fake_container_union = $container_union_bound ?? new Union([

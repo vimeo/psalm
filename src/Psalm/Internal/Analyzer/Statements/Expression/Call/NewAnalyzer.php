@@ -1815,47 +1815,64 @@ final class NewAnalyzer extends CallAnalyzer
 
             $new_types[] = new Union([$constructed_type]);
 
-            $fq_class_name = $class_type instanceof TTemplateParamClass
-                ? $class_type->as_type?->value
-                : ($constructed_type instanceof TNamedObject ? $constructed_type->value : null);
+            $fq_class_names = [];
+
+            if ($class_type instanceof TTemplateParamClass) {
+                $bound_objects = $class_type->getBoundNamedObjects();
+                if ($bound_objects !== null) {
+                    foreach ($bound_objects as $bound_object) {
+                        $fq_class_names[] = $bound_object->value;
+                    }
+                }
+            } elseif ($constructed_type instanceof TNamedObject) {
+                $fq_class_names[] = $constructed_type->value;
+            }
 
             // no class extends these
             $can_extend = !$class_type instanceof TLiteralClassString
                 && !$class_type instanceof TAnonymousClassInstance;
 
-            if ($fq_class_name !== null) {
-                // marks the constructor as used
-                $codebase->methodExists(
-                    new MethodIdentifier($fq_class_name, '__construct'),
-                    $context->calling_method_id,
-                    $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
-                    $statements_analyzer,
-                    $statements_analyzer->getFilePath(),
-                );
+            if ($fq_class_names !== []) {
+                foreach ($fq_class_names as $fq_class_name) {
+                    // marks the constructor as used
+                    $codebase->methodExists(
+                        new MethodIdentifier($fq_class_name, '__construct'),
+                        $context->calling_method_id,
+                        $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+                        $statements_analyzer,
+                        $statements_analyzer->getFilePath(),
+                    );
 
-                if ($can_extend) {
-                    self::checkDynamicInstantiationIsSafe(
+                    if ($can_extend) {
+                        self::checkDynamicInstantiationIsSafe(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $class_type,
+                            $fq_class_name,
+                            $unsafe_instantiation_reported,
+                        );
+                    }
+
+                    self::checkDynamicConstructorPurity(
                         $statements_analyzer,
                         $context,
                         $stmt,
-                        $class_type,
                         $fq_class_name,
-                        $unsafe_instantiation_reported,
+                        $can_extend,
                     );
                 }
+
+                continue;
             }
 
             self::checkDynamicConstructorPurity(
                 $statements_analyzer,
                 $context,
                 $stmt,
-                $fq_class_name,
+                null,
                 $can_extend,
             );
-
-            if ($fq_class_name !== null) {
-                continue;
-            }
 
             if ($class_type instanceof TString
                 && !$class_type instanceof TClassString

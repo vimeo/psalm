@@ -3496,9 +3496,9 @@ final class AssertionReconciler extends Reconciler
             return self::narrowTemplateToClass($codebase, $type_1_atomic, $type_2_atomic);
         }
 
-        if (($type_1_atomic instanceof TTemplateParamClass && $type_1_atomic->union_bound !== null
+        if (($type_1_atomic instanceof TTemplateParamClass && $type_1_atomic->getEffectiveUnionBound() !== null
                 && $type_2_atomic instanceof TClassString)
-            || ($type_2_atomic instanceof TTemplateParamClass && $type_2_atomic->union_bound !== null
+            || ($type_2_atomic instanceof TTemplateParamClass && $type_2_atomic->getEffectiveUnionBound() !== null
                 && $type_1_atomic instanceof TClassString)
         ) {
             return self::narrowTemplateParamClassWithClassString($codebase, $type_1_atomic, $type_2_atomic);
@@ -3706,16 +3706,20 @@ final class AssertionReconciler extends Reconciler
         TClassString $type_1_atomic,
         TClassString $type_2_atomic,
     ): ?TTemplateParamClass {
-        if ($type_1_atomic instanceof TTemplateParamClass && $type_1_atomic->union_bound !== null) {
+        if ($type_1_atomic instanceof TTemplateParamClass
+            && ($bound_1 = $type_1_atomic->getEffectiveUnionBound()) !== null
+        ) {
             $template_class = $type_1_atomic;
             $other_class = $type_2_atomic;
-            $existing_bound = $template_class->union_bound;
+            $existing_bound = $bound_1;
             $other_bound = $other_class->as_type !== null ? new Union([$other_class->as_type]) : null;
-        } elseif ($type_2_atomic instanceof TTemplateParamClass && $type_2_atomic->union_bound !== null) {
+        } elseif ($type_2_atomic instanceof TTemplateParamClass
+            && ($bound_2 = $type_2_atomic->getEffectiveUnionBound()) !== null
+        ) {
             $template_class = $type_2_atomic;
             $other_class = $type_1_atomic;
             $existing_bound = $other_class->as_type !== null ? new Union([$other_class->as_type]) : null;
-            $other_bound = $template_class->union_bound;
+            $other_bound = $bound_2;
         } else {
             return null;
         }
