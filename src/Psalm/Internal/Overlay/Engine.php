@@ -143,7 +143,7 @@ final class Engine
             $class_aliases,
             RuntimeDeclarations::getClassAliases($codebase, $paths),
         );
-        RuntimeConstants::requireSameValues($codebase, $declarations);
+        RuntimeConstants::requireSameValues($codebase, $declarations, $signatures);
         $removed = RuntimeDeclarations::getRemoved(
             $declarations,
             RuntimeDeclarations::getDeclarations($codebase, $paths),

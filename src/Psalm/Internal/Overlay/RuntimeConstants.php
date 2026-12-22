@@ -8,7 +8,6 @@ use Psalm\Codebase;
 use Psalm\Config;
 
 use function array_combine;
-use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -17,6 +16,7 @@ use function array_map;
 use function array_values;
 use function defined;
 use function implode;
+use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function realpath;
@@ -37,9 +37,10 @@ final class RuntimeConstants
 {
     /**
      * @param array<string, Declarations> $before what the overlaid files declared, see RuntimeDeclarations
+     * @param array<string, array{mixed, mixed}> $signatures of the overlaid files, see Pass::applyOverlays()
      * @throws OverlayFailure if an overlay can change a value that comes from the process
      */
-    public static function requireSameValues(Codebase $codebase, array $before): void
+    public static function requireSameValues(Codebase $codebase, array $before, array $signatures): void
     {
         $vendor_dir = $codebase->config->getProjectVendorDir();
         $real_vendor_dir = realpath($vendor_dir);
@@ -63,8 +64,13 @@ final class RuntimeConstants
         foreach ($before as $path => $declarations) {
             $names += self::getNames($declarations) + self::getNames($after[$path]);
 
-            $changed = self::getShortNames(array_diff_assoc($declarations['constants'], $after[$path]['constants'])
-                + array_diff_assoc($after[$path]['constants'], $declarations['constants']));
+            // global constants, class constants and enum cases
+            $changed = [];
+            foreach (StorageFingerprint::getDifferences(...$signatures[$path]) as [$leaf]) {
+                if (preg_match('#/(?:\w*constants|enum_cases)/([^/]+)#', $leaf, $matches)) {
+                    $changed += self::getShortNames([$matches[1] => true]);
+                }
+            }
             foreach (array_diff_key($words, [$path => true]) as $other_path => $other_words) {
                 foreach (array_intersect_key($changed, $other_words) as $name) {
                     throw self::getFailure($other_path . ' uses ' . $name . ', which changes in ' . $path);
@@ -122,7 +128,7 @@ final class RuntimeConstants
     }
 
     /**
-     * @param array<string, mixed> $declarations by name
+     * @param array<string, true> $declarations by name
      * @return array<string, string> the words of the names, without their namespaces
      * @psalm-pure
      */

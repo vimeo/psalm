@@ -404,6 +404,9 @@ final class OverlayOracleTest extends TestCase
             'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],
             'lib/derived.php uses SHOP_MAX_ITEMS',
         ];
+        yield 'class constant an autoload file is made of' => [
+            'boot', ['src/Letters.php', "'abc'", "'abd'"], 'src/boot.php uses ALL',
+        ];
         yield 'file with a constant whose type the scan does not know' => [
             'boot', ['src/boot.php', 'dirname(__DIR__)', 'dirname(__FILE__)'], 'src/boot.php tells the value of ROOT',
         ];

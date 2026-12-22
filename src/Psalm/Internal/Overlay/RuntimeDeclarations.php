@@ -33,8 +33,8 @@ use const JSON_THROW_ON_ERROR;
  * @psalm-type Declarations = array{
  *     functions: array<string, true>,
  *     classlikes: array<string, true>,
- *     constants: array<string, string>
- * } the constants with their types
+ *     constants: array<string, true>
+ * }
  * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
  * @internal
  */
@@ -62,9 +62,8 @@ final class RuntimeDeclarations
 
             $file_storage = $codebase->file_storage_provider->get($path);
             $constants = [];
-            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
-                // a function may define one of the file too
-                $constants[$constant] = ($constants[$constant] ?? '') . $type->getId() . ';';
+            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $_) {
+                $constants[$constant] = true;
             }
             $declarations[$path] = [
                 'functions' => array_fill_keys(array_keys($file_storage->functions), true),
@@ -132,7 +131,7 @@ final class RuntimeDeclarations
 
     /**
      * @param array<string, Declarations> $declarations
-     * @return array{array<string, true>, array<string, string>} the functions and the constants of all the files
+     * @return array{array<string, true>, array<string, true>} the functions and the constants of all the files
      * @psalm-pure
      */
     private static function merge(array $declarations): array
