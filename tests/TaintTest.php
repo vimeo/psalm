@@ -8756,6 +8756,78 @@ final class TaintTest extends TestCase
                     shell_exec((string) $values["a"]); // TaintedShell
                 }
                 filtered(["a" => ["options" => ["default" => (string) $_GET["default"]]]]);',
+            // as filter_input_array() does
+            'filterVarArray' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "text" => FILTER_SANITIZE_FULL_SPECIAL_CHARS,
+                    "quoted" => ["filter" => FILTER_SANITIZE_FULL_SPECIAL_CHARS, "flags" => FILTER_FLAG_NO_ENCODE_QUOTES],
+                    "encoded" => FILTER_SANITIZE_ENCODED,
+                    "raw" => FILTER_DEFAULT,
+                    "unfiltered" => ["flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                echo (string) $values["text"];
+                echo (string) $values["quoted"]; // TaintedTextWithQuotes
+                echo (string) $values["encoded"];
+                echo (string) $values["raw"]; // TaintedHtml, TaintedTextWithQuotes
+                echo (string) $values["unfiltered"][0]; // TaintedHtml, TaintedTextWithQuotes
+                $given = filter_var_array(["a" => "a", "b" => (string) $_GET["b"]], ["a" => FILTER_DEFAULT, "b" => FILTER_DEFAULT]);
+                echo (string) $given["a"];
+                echo (string) $given["b"]; // TaintedHtml, TaintedTextWithQuotes
+                /** @param array<string, int> $filters */
+                function filtered(array $filters): void {
+                    $values = (array) filter_var_array($_POST, $filters);
+                    echo (string) $values["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                echo (string) filter_var_array(...[$_POST, ["a" => FILTER_SANITIZE_SPECIAL_CHARS]])["a"];
+                /** @param array{0: array, 1?: array{a: 515}} $args */
+                function unpacked(array $args): void {
+                    $args[0] = $_POST;
+                    echo (string) filter_var_array(...$args)["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                /** @param array{a?: 515} $optional */
+                function optional(array $optional): void {
+                    $values = (array) filter_var_array($_POST, $optional);
+                    echo (string) $values["a"];
+                }',
+            // the same filter for all
+            'filterVarArrayWithOneFilter' => '<?php
+                $all = (array) filter_var_array((array) $_GET["a"], FILTER_SANITIZE_SPECIAL_CHARS);
+                echo (string) $all["b"];
+                foreach ($all as $key => $value) {
+                    echo $key; // TaintedHtml, TaintedTextWithQuotes
+                    foreach ((array) $value as $inner_key => $inner) {
+                        echo $inner_key; // TaintedHtml, TaintedTextWithQuotes
+                        echo (string) $inner;
+                    }
+                }
+                echo (string) filter_var_array($_POST, FILTER_DEFAULT)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                echo (string) filter_var_array($_POST)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                function filtered(int $filter): void {
+                    echo (string) filter_var_array($_POST, $filter)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                }',
+            'filterVarArrayKeys' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "id" => FILTER_VALIDATE_INT,
+                ]);
+                foreach ($values as $name => $_) {
+                    shell_exec((string) $name);
+                }
+                foreach ((array) $values["ids"] as $key => $first) {
+                    shell_exec((string) $key); // TaintedShell
+                    foreach ((array) $first as $second => $value) {
+                        shell_exec((string) $second); // TaintedShell
+                        shell_exec((string) $value);
+                    }
+                }',
+            // which are no flags
+            'filterEmptyOptions' => '<?php
+                foreach ((array) filter_var($_GET["a"], FILTER_VALIDATE_INT, []) as $key => $_) {
+                    shell_exec((string) $key);
+                }
+                foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, []) as $key => $_) {
+                    shell_exec((string) $key);
+                }',
             'filterCallbacks' => '<?php
                 function runNamed(string $value): string {
                     shell_exec($value); // TaintedShell
