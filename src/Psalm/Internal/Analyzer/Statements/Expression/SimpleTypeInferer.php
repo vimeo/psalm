@@ -15,25 +15,15 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Type\TypeCombiner;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use ReflectionProperty;
@@ -41,8 +31,6 @@ use ReflectionProperty;
 use function count;
 use function is_string;
 use function strtolower;
-
-use const PHP_INT_MAX;
 
 /**
  * This class takes a statement and return its type by analyzing each part of the statement if necessary
@@ -700,106 +688,7 @@ final class SimpleTypeInferer
         $array_creation_info = new ArrayCreationInfo();
 
         foreach ($stmt->items as $item) {
-            if (!self::handleArrayItem(
-                $codebase,
-                $nodes,
-                $array_creation_info,
-                $item,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            )) {
-                return null;
-            }
-        }
-
-        $item_key_type = null;
-        if ($array_creation_info->item_key_atomic_types) {
-            $item_key_type = TypeCombiner::combine(
-                $array_creation_info->item_key_atomic_types,
-            );
-        }
-
-        $item_value_type = null;
-        if ($array_creation_info->item_value_atomic_types) {
-            $item_value_type = TypeCombiner::combine(
-                $array_creation_info->item_value_atomic_types,
-            );
-        }
-
-        // if this array looks like an object-like array, let's return that instead
-        if ($item_value_type
-            && $item_key_type
-            && ($item_key_type->hasString() || $item_key_type->hasInt())
-            && $array_creation_info->can_create_objectlike
-            && $array_creation_info->property_types
-        ) {
-            $objectlike = TKeyedArray::make(
-                $array_creation_info->property_types,
-                $array_creation_info->class_strings,
-                null,
-                $array_creation_info->all_list,
-            );
-            return new Union([$objectlike]);
-        }
-
-        if (!$item_key_type || !$item_value_type) {
-            return null;
-        }
-
-        if ($array_creation_info->all_list) {
-            return $array_creation_info->can_be_empty
-                ? Type::getList($item_value_type)
-                : Type::getNonEmptyList($item_value_type);
-        }
-
-        $array_args = [$item_key_type, $item_value_type];
-
-        return new Union([
-            $array_creation_info->can_be_empty ? new TArray($array_args) : new TNonEmptyArray($array_args),
-        ]);
-    }
-
-    /**
-     * @param   ?array<string, ClassConstantStorage> $existing_class_constants
-     */
-    private static function handleArrayItem(
-        Codebase $codebase,
-        NodeDataProvider $nodes,
-        ArrayCreationInfo $array_creation_info,
-        PhpParser\Node\ArrayItem $item,
-        Aliases $aliases,
-        ?FileSource $file_source = null,
-        ?array $existing_class_constants = null,
-        ?string $fq_classlike_name = null,
-    ): bool {
-        if ($item->unpack) {
-            $unpacked_array_type = self::infer(
-                $codebase,
-                $nodes,
-                $item->value,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
-
-            if (!$unpacked_array_type) {
-                return false;
-            }
-
-            return self::handleUnpackedArray($array_creation_info, $unpacked_array_type);
-        }
-
-        $array_creation_info->can_be_empty = false;
-
-        $single_item_key_type = null;
-        $item_is_list_item = false;
-        $item_key_value = null;
-
-        if ($item->key) {
-            $single_item_key_type = self::infer(
+            $key_type = $item->key === null ? null : self::infer(
                 $codebase,
                 $nodes,
                 $item->key,
@@ -809,231 +698,30 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            if ($single_item_key_type) {
-                $key_type = $single_item_key_type;
-                if ($key_type->isNull()) {
-                    $key_type = Type::getString('');
-                }
-                if ($item->key instanceof PhpParser\Node\Scalar\String_
-                    && ArrayAnalyzer::getLiteralArrayKeyInt($item->key->value) !== false
-                ) {
-                    $key_type = Type::getInt(false, (int) $item->key->value);
-                }
+            $value_type = self::infer(
+                $codebase,
+                $nodes,
+                $item->value,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
 
-                $array_creation_info->addItemKeyTypes($key_type);
-
-                if ($key_type->isSingleStringLiteral()) {
-                    $item_key_literal_type = $key_type->getSingleStringLiteral();
-                    $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($item_key_literal_type->value);
-                    $item_key_value = $string_to_int === false ? $item_key_literal_type->value : $string_to_int;
-
-                    if (is_string($item_key_value) && $item_key_literal_type instanceof TLiteralClassString) {
-                        $array_creation_info->class_strings[$item_key_value] = true;
-                    }
-                } elseif ($key_type->isSingleIntLiteral()) {
-                    $item_key_value = $key_type->getSingleIntLiteral()->value;
-
-                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
-                        $item_key_value,
-                        $codebase->analysis_php_version_id >= 8_00_00,
-                    );
-                }
+            // what can't be inferred is left to ConstantTypeResolver
+            if ($value_type === null || ($item->key !== null && $key_type === null)) {
+                return null;
             }
-        } else {
-            if ($array_creation_info->int_offset === PHP_INT_MAX) {
-                return false;
-            }
-            $item_is_list_item = true;
-            $array_creation_info->int_key_seen = true;
-            if ($array_creation_info->int_offset_known) {
-                $item_key_value = ++$array_creation_info->int_offset;
-                $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
-            } else {
-                // appended after an unpacked array of unknown length, so at an unknown index
-                $array_creation_info->item_key_atomic_types[] = $array_creation_info->getAppendedIntKeyType();
-            }
-        }
 
-        $single_item_value_type = self::infer(
-            $codebase,
-            $nodes,
-            $item->value,
-            $aliases,
-            $file_source,
-            $existing_class_constants,
-            $fq_classlike_name,
-        );
-
-        if (!$single_item_value_type) {
-            return false;
-        }
-
-        $config = $codebase->config;
-
-        $array_creation_info->all_list = $array_creation_info->all_list && $item_is_list_item;
-
-        if ($item->key instanceof PhpParser\Node\Scalar\String_
-            || $item->key instanceof PhpParser\Node\Scalar\Int_
-            || !$item->key
-        ) {
-            if ($item_key_value !== null
-                && count($array_creation_info->property_types) <= $config->max_shaped_array_size
+            if ($item->unpack
+                ? !$array_creation_info->addConstantUnpackedArray($value_type)
+                : !$array_creation_info->addConstantItem($codebase, $key_type, $value_type)
             ) {
-                $array_creation_info->property_types[$item_key_value] = $single_item_value_type;
-            } else {
-                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
-                    Perf\Collector::cap('shaped_array.size');
-                }
-
-                $array_creation_info->can_create_objectlike = false;
-            }
-        } else {
-            $dim_type = $single_item_key_type;
-
-            if (!$dim_type) {
-                return false;
-            }
-
-            if (count($dim_type->getAtomicTypes()) > 1
-                || $dim_type->hasMixed()
-                || count($array_creation_info->property_types) > $config->max_shaped_array_size
-            ) {
-                if ($array_creation_info->can_create_objectlike
-                    && count($array_creation_info->property_types) > $config->max_shaped_array_size
-                ) {
-                    Perf\Collector::cap('shaped_array.size');
-                }
-
-                $array_creation_info->can_create_objectlike = false;
-            } else {
-                $atomic_type = $dim_type->getSingleAtomic();
-
-                if ($atomic_type instanceof TLiteralInt
-                    || $atomic_type instanceof TLiteralString
-                ) {
-                    if ($atomic_type instanceof TLiteralClassString) {
-                        $array_creation_info->class_strings[$atomic_type->value] = true;
-                    }
-
-                    $array_creation_info->property_types[$atomic_type->value] = $single_item_value_type;
-                } else {
-                    $array_creation_info->can_create_objectlike = false;
-                }
+                return Type::getArray();
             }
         }
 
-        $array_creation_info->addItemValueTypes($single_item_value_type);
-
-        return true;
-    }
-
-    private static function handleUnpackedArray(
-        ArrayCreationInfo $array_creation_info,
-        Union $unpacked_array_type,
-    ): bool {
-        $all_non_empty = true;
-
-        foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
-            if ($unpacked_atomic_type instanceof TKeyedArray) {
-                if (!$unpacked_atomic_type->isNonEmpty()) {
-                    $all_non_empty = false;
-                }
-
-                [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
-                    ? ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type)
-                    : [false, null];
-
-                foreach ($unpacked_atomic_type->properties as $key => $property_value) {
-                    if (is_string($key)) {
-                        $new_offset = $key;
-                        $array_creation_info->all_list = false;
-                        $array_creation_info->addItemValueTypes($property_value);
-                        if (isset($unpacked_atomic_type->class_strings[$key])) {
-                            $array_creation_info->class_strings[$key] = true;
-                            $array_creation_info->item_key_atomic_types[] = new TLiteralClassString($key);
-                        } else {
-                            $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($key);
-                        }
-                    } else {
-                        if ($array_creation_info->int_offset === PHP_INT_MAX) {
-                            return false;
-                        }
-                        $array_creation_info->int_key_seen = true;
-
-                        // an optional item may be missing, or a non-list shape's int keys may have unknown order and
-                        // count, so the length is unknown
-                        if ($property_value->possibly_undefined || $shape_int_offsets_unknown) {
-                            $array_creation_info->int_offset_known = false;
-                            $array_creation_info->can_create_objectlike = false;
-                        }
-
-                        if (!$array_creation_info->int_offset_known) {
-                            $array_creation_info->item_key_atomic_types[] =
-                                $array_creation_info->getAppendedIntKeyType();
-                            $array_creation_info->addItemValueTypes($property_value);
-                            continue;
-                        }
-
-                        $new_offset = ++$array_creation_info->int_offset;
-                        $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
-                        $array_creation_info->addItemValueTypes($property_value);
-                        $property_value = $combined_int_value ?? $property_value;
-                    }
-
-                    $array_creation_info->array_keys[$new_offset] = true;
-                    $array_creation_info->property_types[$new_offset] = $property_value;
-                }
-                if ($unpacked_atomic_type->fallback_params !== null
-                    && !$unpacked_atomic_type->fallback_params[0]->isNever()
-                ) {
-                    $array_creation_info->can_create_objectlike = false;
-
-                    if ($unpacked_atomic_type->fallback_params[0]->hasString()) {
-                        $array_creation_info->item_key_atomic_types[] = new TString();
-                        $array_creation_info->all_list = false;
-                    }
-
-                    if (ArrayAnalyzer::canHoldAnInt($unpacked_atomic_type->fallback_params[0])) {
-                        $array_creation_info->item_key_atomic_types[] = new TInt();
-                        $array_creation_info->int_offset_known = false;
-                        $array_creation_info->int_key_seen = true;
-                    }
-
-                    $array_creation_info->addItemValueTypes($unpacked_atomic_type->fallback_params[1]);
-                }
-            } elseif ($unpacked_atomic_type instanceof TArray) {
-                if (!$unpacked_atomic_type instanceof TNonEmptyArray) {
-                    $all_non_empty = false;
-                }
-                if ($unpacked_atomic_type->isEmptyArray()) {
-                    continue;
-                }
-                $array_creation_info->can_create_objectlike = false;
-
-                if ($unpacked_atomic_type->type_params[0]->hasString()) {
-                    $array_creation_info->item_key_atomic_types[] = new TString();
-                    $array_creation_info->all_list = false;
-                }
-
-                if ($unpacked_atomic_type->type_params[0]->hasInt()) {
-                    $array_creation_info->item_key_atomic_types[] = new TInt();
-                    $array_creation_info->int_offset_known = false;
-                    $array_creation_info->int_key_seen = true;
-                }
-
-                if (isset($unpacked_atomic_type->type_params[1])) {
-                    $array_creation_info->addItemValueTypes($unpacked_atomic_type->type_params[1]);
-                } else {
-                    $array_creation_info->item_value_atomic_types[] = new TMixed();
-                }
-            }
-        }
-
-        if ($all_non_empty) {
-            $array_creation_info->can_be_empty = false;
-        }
-
-        return true;
+        return $array_creation_info->getConstantArrayType();
     }
 
     /**
