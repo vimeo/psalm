@@ -1602,6 +1602,17 @@ final class DisjointArrayShapesTest extends TestCase
                     $a[9] = "z";',
                 'assertions' => ['$a===' => "array{5: 'x', 7: 1, 9: 'z'}|array{5: 'y', 7: 2, 9: 'z'}"],
             ],
+            'writeToAnIntOffsetOfEachListKeepsTheListsApart' => [
+                'code' => '<?php
+                    /** @return list{"x", int, 1}|list{"y", int, 2} */
+                    function f(): array {
+                        return random_int(0, 1) ? ["x", 1, 1] : ["y", 1, 2];
+                    }
+
+                    $a = f();
+                    $a[1] = "z";',
+                'assertions' => ['$a===' => "list{'x', 'z', 1}|list{'y', 'z', 2}"],
+            ],
             'nestedWriteToALiteralOffsetKeepsTheOtherKeysOfTheShapes' => [
                 'code' => '<?php
                     /** @return array{a: 1, b: "x", c: array{n: int}, d?: 1}|array{a: 2, b: "y", c: array{n: int}} */
@@ -2657,6 +2668,20 @@ final class DisjointArrayShapesTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'nestedWriteToATemplateOfDisjointShapesIsNoLongerTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{k: "a", n: array{m: int}}|array{k: "b", n: array{m: int}, z: 1}
+                     * @param T $a
+                     * @return T
+                     */
+                    function f(array $a): array {
+                        $a["n"]["m"] = 3;
+
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'keysOfDifferentShapesAreNeverBothSet' => [
                 'code' => '<?php
