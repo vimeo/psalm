@@ -1128,6 +1128,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\IteratorToArrayReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MbInternalEncodingReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MbStrtolowerReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\MergedArray::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MinMaxReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MktimeReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ParseUrlReturnTypeProvider::class,
