@@ -6301,13 +6301,63 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arraySpliceOfATemplateUsesItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<int>
+                     * @template R of list<string>
+                     * @param T $a
+                     * @param list<int> $b
+                     * @param R $replacement
+                     */
+                    function f(array $a, array $b, array $replacement): void {
+                        array_splice($a, 0, 1);
+                        /** @psalm-check-type-exact $a = list<int> */
+                        array_splice($b, 0, 1, $replacement);
+                        /** @psalm-check-type-exact $b = list<int|string> */
+                    }',
+            ],
+            'arraySpliceThatKeepsAnItemLeavesANonEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @param non-empty-list<int> $b
+                     * @param non-empty-list<int> $c
+                     * @param list<string> $replacement
+                     */
+                    function f(array $a, array $b, array $c, array $replacement): void {
+                        array_splice($a, 1);
+                        /** @psalm-check-type-exact $a = non-empty-list<int> */
+                        array_splice($b, -1, 0, $replacement);
+                        /** @psalm-check-type-exact $b = non-empty-list<int|string> */
+                        array_splice($c, 0, 1, $replacement);
+                        /** @psalm-check-type-exact $c = list<int|string> */
+                    }',
+            ],
+            'arraySpliceOfANullLengthRemovesNothingBeforePhp8' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        array_splice($a, 0, null);
+                        /** @psalm-check-type-exact $a = list<int> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NullArgument'],
+                'php_version' => '7.4',
+            ],
             'arraySpliceWithUnpackedArgumentsMayLeaveItems' => [
                 'code' => '<?php
-                    /** @param array{1: int} $length */
-                    function f(array $length): void {
+                    /**
+                     * @param array{1: int} $length
+                     * @param list<list<int>> $replacement
+                     */
+                    function f(array $length, array $replacement): void {
                         $a = ["x", "y"];
                         array_splice($a, 0, ...$length);
                         /** @psalm-check-type-exact $a = list<"x"|"y"> */
+                        $b = ["x", "y"];
+                        array_splice($b, 0, 1, ...$replacement);
+                        /** @psalm-check-type-exact $b = list<"x"|"y"|int> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -6446,7 +6496,7 @@ final class ArrayFunctionCallTest extends TestCase
                         array_splice($c, 0, 1);
                         array_shift($zero);
                         /** @psalm-check-type-exact $a = array<\'k\'|int<0, max>, 1|2> */
-                        /** @psalm-check-type-exact $b = non-empty-array<\'k\'|int<0, max>, 1|2|3> */
+                        /** @psalm-check-type-exact $b = array{k: 1, ...<int<0, max>, 2|3>} */
                         /** @psalm-check-type-exact $c = array<\'k\'|int<0, max>, 1|2> */
                         /** @psalm-check-type-exact $zero = array<\'k\'|0, int> */
                     }',
@@ -8302,6 +8352,47 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type $optional = list{0: null, 1: int|string, ...<float|int|string>} */
                     }',
             ],
+            'arrayUnshiftOfUnpackedIterablesAddsTheirValues' => [
+                'code' => '<?php
+                    /**
+                     * @param iterable<int, string> $iterable
+                     * @param Generator<int, string> $generator
+                     * @param class-string-map<T of Exception, T> $map
+                     * @param non-empty-list<string> $filled
+                     */
+                    function f(iterable $iterable, Generator $generator, array $map, array $filled): void {
+                        $a = $b = $c = [1];
+                        $d = [];
+                        array_unshift($a, ...$iterable);
+                        /** @psalm-check-type $a = non-empty-list<1|string> */
+                        array_unshift($b, ...$generator);
+                        /** @psalm-check-type $b = non-empty-list<1|string> */
+                        array_unshift($c, ...$map);
+                        /** @psalm-check-type $c = non-empty-list<1|Exception> */
+                        array_unshift($d, ...$filled);
+                        /** @psalm-check-type-exact $d = non-empty-list<string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayPushAndUnshiftKeepTheStringKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: int, l?: string, 3?: bool} $shape
+                     * @param list<float> $more
+                     * @param array<int<-9, -5>, int> $negative
+                     */
+                    function f(array $shape, array $more, array $negative): void {
+                        $a = $b = $shape;
+                        array_push($a, ...$more);
+                        /** @psalm-check-type-exact $a = array{3?: bool|float, k: int, l?: string, ...<int<0, max>, float>} */
+                        array_unshift($b, ...$more);
+                        /** @psalm-check-type-exact $b = array{k: int, l?: string, ...<int<0, max>, bool|float>} */
+                        array_push($negative, 2.5, ...$more);
+                        /** @psalm-check-type-exact $negative = non-empty-array<int, float|int> */
+                    }',
+            ],
             'arrayUnshiftOfAnUnpackedArrayWithoutValuesLeavesTheArray' => [
                 'code' => '<?php
                     /** @param array<never, never> $none */
@@ -8323,7 +8414,7 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $values): void {
                         $a = ["k" => 1];
                         array_push($a, ...$values);
-                        /** @psalm-check-type-exact $a = non-empty-array<\'k\'|int<0, max>, 1|string> */
+                        /** @psalm-check-type-exact $a = array{k: 1, ...<int<0, max>, string>} */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

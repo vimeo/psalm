@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -61,6 +62,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -339,7 +341,7 @@ final class ArrayFunctionArgumentsAnalyzer
     /**
      * The type of the values `...` passes to a function from an argument of this type
      */
-    private static function getUnpackedValueType(Union $arg_type): Union
+    private static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
     {
         $value_type = null;
 
@@ -348,18 +350,23 @@ final class ArrayFunctionArgumentsAnalyzer
                 $atomic_type = $atomic_type->getGenericArrayType();
             }
 
-            $value_type = Type::combineUnionTypes(
-                $value_type,
-                $atomic_type instanceof TArray ? $atomic_type->type_params[1] : Type::getMixed(),
-            );
+            $value_type = Type::combineUnionTypes($value_type, match (true) {
+                $atomic_type instanceof TArray => $atomic_type->type_params[1],
+                $atomic_type instanceof TClassStringMap => ClassStringMapBoundReplacer::getValueType($atomic_type),
+                $atomic_type->isIterable($codebase)
+                    => $codebase->getKeyValueParamsForTraversableObject($atomic_type)[1],
+                default => Type::getMixed(),
+            });
         }
 
-        return $value_type ?? Type::getMixed();
+        return $value_type;
     }
 
     /**
      * Returns the list after a value is appended to it, or, when unpacked, any number of values of this type, null when
      * it stays empty
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function appendToList(
         TKeyedArray|TArray|null $list,
@@ -423,6 +430,8 @@ final class ArrayFunctionArgumentsAnalyzer
 
     /**
      * Returns the list $list with its items after those of $start, null when both are empty
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function prependToList(
         TKeyedArray|TArray|null $start,
@@ -451,6 +460,73 @@ final class ArrayFunctionArgumentsAnalyzer
         return $list->isSealed() && $min_count === count($list->properties)
             ? $start
             : self::appendToList($start, $list->getGenericValueType(), true);
+    }
+
+    /**
+     * Returns the array, not a list, after values are added to it with new int keys
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addValues(
+        Atomic $array_type,
+        Union $added_type,
+        bool $surely_adds,
+        bool $renumbers_keys,
+        int $max_shaped_array_size,
+    ): Union {
+        // the key added follows the greatest one, which may be negative
+        $key_type = !$renumbers_keys && array_any(
+            ArrayType::infer($array_type)?->key->getAtomicTypes() ?? [],
+            static fn(Atomic $key): bool => ($key instanceof TLiteralInt && $key->value < 0)
+                || ($key instanceof TIntRange && ($key->min_bound === null || $key->min_bound < 0)),
+        ) ? Type::getInt() : Type::getListKey();
+
+        if ($array_type instanceof TKeyedArray
+            && array_any($array_type->properties, static fn(Union $_, int|string $key): bool => is_string($key))
+        ) {
+            $properties = [];
+
+            foreach ($array_type->properties as $key => $property) {
+                if (is_int($key) && $renumbers_keys) {
+                    $added_type = Type::combineUnionTypes($added_type, $property->setPossiblyUndefined(false));
+                } elseif (is_int($key) && $property->possibly_undefined) {
+                    $properties[$key] = Type::combineUnionTypes($property, $added_type)->setPossiblyUndefined(true);
+                } else {
+                    $properties[$key] = $property;
+                }
+            }
+
+            $shape = TKeyedArray::make(
+                $properties,
+                $array_type->class_strings,
+                [
+                    Type::combineUnionTypes($key_type, $array_type->fallback_params[0] ?? null),
+                    Type::combineUnionTypes($added_type, $array_type->fallback_params[1] ?? null),
+                ],
+                false,
+                $array_type->from_docblock,
+            );
+
+            return new Union([$surely_adds && $shape instanceof TKeyedArray ? $shape->setNonEmpty() : $shape]);
+        }
+
+        $type = Type::combineUnionTypes(
+            new Union([$array_type]),
+            new Union([
+                $surely_adds
+                    ? new TNonEmptyArray([$key_type, $added_type])
+                    : new TArray([$key_type, $added_type]),
+            ]),
+            null,
+            true,
+        );
+
+        return $renumbers_keys
+            ? $type->setTypes(array_map(
+                static fn(Atomic $atomic): Atomic => self::renumberIntKeys($atomic, $max_shaped_array_size),
+                $type->getAtomicTypes(),
+            ))
+            : $type;
     }
 
     /**
@@ -510,12 +586,9 @@ final class ArrayFunctionArgumentsAnalyzer
         $array_arg = $args[0]->value;
         $nb_args = count($args);
 
-        $unpacked_args = array_filter(
-            $args,
-            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
-        );
-
-        if ($method_id === 'array_push' && !$unpacked_args) {
+        if ($method_id === 'array_push'
+            && !array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+        ) {
             $node_data = $statements_analyzer->node_data;
             $node_data->markWrittenByReference($array_arg);
 
@@ -620,7 +693,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
             if ($arg->unpack) {
                 $unpacked_type = ArrayAnalyzer::getUnpackedType($codebase, $value_type);
-                $value_type = self::getUnpackedValueType($unpacked_type);
+                $value_type = self::getUnpackedValueType($codebase, $unpacked_type);
                 $surely_adds = $surely_adds || array_all(
                     $unpacked_type->getAtomicTypes(),
                     ArrayType::isNonEmpty(...),
@@ -641,44 +714,22 @@ final class ArrayFunctionArgumentsAnalyzer
                 $new_list = self::prependToList($new_list, $list);
             }
 
-            $by_ref_type = new Union([$new_list ?? $array_type]);
+            $by_ref_type = new Union([
+                $surely_adds && $new_list instanceof TKeyedArray
+                    ? $new_list->setNonEmpty()
+                    : $new_list ?? $array_type,
+            ]);
+        } elseif ($added_type && !$added_type->isNever()) {
+            // an internal function takes no unknown named argument, so the keys of an unpacked array are never kept
+            $by_ref_type = self::addValues(
+                $array_type,
+                $added_type,
+                $surely_adds,
+                $method_id === 'array_unshift',
+                $codebase->config->max_shaped_array_size,
+            );
         } else {
             $by_ref_type = new Union([$array_type]);
-
-            // the values are added with int keys: an internal function takes no unknown named argument, so the keys of
-            // an unpacked array are never kept
-            if ($added_type && !$added_type->isNever()) {
-                $key_type = $method_id === 'array_unshift'
-                    && $nb_args === 2
-                    && !$unpacked_args
-                    && !ArrayType::infer($array_type)?->key->hasInt()
-                        ? Type::getInt(false, 0)
-                        : Type::getListKey();
-
-                $by_ref_type = Type::combineUnionTypes(
-                    $by_ref_type,
-                    new Union([
-                        $surely_adds
-                            ? new TNonEmptyArray([$key_type, $added_type])
-                            : new TArray([$key_type, $added_type]),
-                    ]),
-                    null,
-                    true,
-                );
-            }
-
-            if ($method_id === 'array_unshift') {
-                $by_ref_type = new Union(
-                    array_map(
-                        static fn(Atomic $atomic): Atomic => self::renumberIntKeys(
-                            $atomic,
-                            $codebase->config->max_shaped_array_size,
-                        ),
-                        $by_ref_type->getAtomicTypes(),
-                    ),
-                    ['parent_nodes' => $by_ref_type->parent_nodes],
-                );
-            }
         }
 
         // the array now holds the values added to it too
@@ -749,8 +800,14 @@ final class ArrayFunctionArgumentsAnalyzer
     ): Union {
         $node_data = $statements_analyzer->node_data;
         $codebase = $statements_analyzer->codebase;
-        $array_type = $array_arg_type ? ArrayType::getOnlyArray($array_arg_type) : null;
+        // once spliced, the array is no longer of the template type, only of its bound
+        $array_type = $array_arg_type
+            ? ArrayType::getOnlyArray(ArrayAnalyzer::getUnpackedType($codebase, $array_arg_type))
+            : null;
         $removes_all = self::splicesWholeArray($statements_analyzer, $args, $array_type);
+        $stays_filled = $array_type
+            && ArrayType::isNonEmpty($array_type)
+            && self::spliceKeepsAnItem($statements_analyzer, $args);
 
         if ($array_type instanceof TKeyedArray) {
             $array_type = $array_type->getGenericArrayType();
@@ -772,60 +829,116 @@ final class ArrayFunctionArgumentsAnalyzer
         };
 
         $replacement_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'replacement')?->value;
+        $replacement_type = $replacement_arg ? $node_data->getType($replacement_arg) : null;
+        $surely_adds = false;
 
-        if (!$replacement_arg) {
-            return $removes_all ? Type::getEmptyArray() : $spliced_type;
-        }
-
-        $replacement_type = $node_data->getType($replacement_arg);
-
-        if (!$replacement_type) {
-            return $spliced_type;
-        }
-
-        if ($replacement_type->isString()) {
-            $replacement_type = new Union([
-                new TArray([Type::getInt(), $replacement_type]),
-            ], ['parent_nodes' => $replacement_type->parent_nodes]);
-
-            $node_data->setType($replacement_arg, $replacement_type);
-        }
-
-        if ($array_type && $replacement_type->hasArray()) {
-            $replacement_array_type = $replacement_type->getArray();
-
-            if ($replacement_array_type instanceof TArray && $replacement_array_type->isEmptyArray()) {
-                return $removes_all ? Type::getEmptyArray() : $spliced_type;
+        if ($replacement_arg && $replacement_type) {
+            if ($replacement_type->isString()) {
+                $node_data->setType($replacement_arg, new Union([
+                    new TArray([Type::getInt(), $replacement_type]),
+                ], ['parent_nodes' => $replacement_type->parent_nodes]));
             }
 
-            // the replacement values are inserted with new int keys
-            $value_type = $replacement_array_type instanceof TClassStringMap
-                ? ClassStringMapBoundReplacer::getValueType($replacement_array_type)
-                : ArrayType::infer($replacement_array_type)->value;
+            $surely_adds = array_all($replacement_type->getAtomicTypes(), ArrayType::isNonEmpty(...));
+        } else {
+            // an unpacked argument may hold the replacement
+            foreach ($args as $arg) {
+                if ($arg->unpack && ($unpacked_type = $node_data->getType($arg->value))) {
+                    $replacement_type = Type::combineUnionTypes(
+                        $replacement_type,
+                        self::getUnpackedValueType(
+                            $codebase,
+                            ArrayAnalyzer::getUnpackedType($codebase, $unpacked_type),
+                        )->addParentNodes($unpacked_type->parent_nodes),
+                    );
+                }
+            }
+        }
 
+        if ($removes_all
+            && (!$replacement_type || array_all(
+                $replacement_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray && $atomic->isEmptyArray(),
+            ))
+        ) {
+            return Type::getEmptyArray();
+        }
+
+        $value_type = $replacement_type ? self::getReplacementValueType($codebase, $replacement_type) : null;
+
+        // the replacement values are inserted with new int keys
+        if ($array_type && $value_type) {
             $spliced_type = TypeCombiner::combine([$array_type, Type::getListAtomic($value_type)]);
+        }
 
-            if (ArrayType::isNonEmpty($replacement_array_type)) {
-                $spliced_type = new Union(array_map(
-                    static fn(Atomic $atomic): Atomic => match (true) {
-                        $atomic instanceof TKeyedArray && $atomic->is_list
-                            => Type::getNonEmptyListAtomic($atomic->getGenericValueType()),
-                        $atomic instanceof TArray => new TNonEmptyArray($atomic->type_params),
-                        default => $atomic,
-                    },
-                    $spliced_type->getAtomicTypes(),
-                ));
-            }
+        if ($stays_filled || ($array_type && $surely_adds)) {
+            $spliced_type = $spliced_type->setTypes(array_map(
+                static fn(Atomic $atomic): Atomic => match (true) {
+                    $atomic instanceof TKeyedArray => $atomic->setNonEmpty(),
+                    $atomic instanceof TArray && !$atomic->isEmptyArray() => new TNonEmptyArray($atomic->type_params),
+                    default => $atomic,
+                },
+                $spliced_type->getAtomicTypes(),
+            ));
         }
 
         // the array now holds the replacement values too
-        return $spliced_type->addParentNodes($replacement_type->parent_nodes);
+        return $replacement_type ? $spliced_type->addParentNodes($replacement_type->parent_nodes) : $spliced_type;
+    }
+
+    /**
+     * The type of the values array_splice() inserts for a replacement of this type, null if there are none or if they
+     * aren't known
+     */
+    private static function getReplacementValueType(Codebase $codebase, Union $replacement_type): ?Union
+    {
+        $value_type = null;
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $replacement_type)->getAtomicTypes() as $atomic) {
+            $atomic_value_type = match (true) {
+                $atomic instanceof TString => new Union([$atomic]),
+                $atomic instanceof TArray,
+                $atomic instanceof TKeyedArray,
+                $atomic instanceof TClassStringMap => self::getUnpackedValueType($codebase, new Union([$atomic])),
+                default => null,
+            };
+
+            if ($atomic_value_type && !$atomic_value_type->isNever()) {
+                $value_type = Type::combineUnionTypes($value_type, $atomic_value_type);
+            }
+        }
+
+        return $value_type;
+    }
+
+    /**
+     * Whether array_splice() surely keeps an element of an array that has some: it starts after the first one, or
+     * removes none
+     *
+     * @param   list<PhpParser\Node\Arg>          $args
+     * @psalm-capabilities read-props
+     */
+    private static function spliceKeepsAnItem(StatementsAnalyzer $statements_analyzer, array $args): bool
+    {
+        $offset_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'offset');
+        $offset_type = $offset_arg ? $statements_analyzer->node_data->getType($offset_arg->value) : null;
+        $length_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'length');
+        $length_type = $length_arg ? $statements_analyzer->node_data->getType($length_arg->value) : null;
+
+        return ($offset_type && array_all(
+            $offset_type->getAtomicTypes(),
+            static fn(Atomic $offset): bool => (self::getLiteralInt($offset) ?? 0) > 0,
+        )) || ($length_type && array_all(
+            $length_type->getAtomicTypes(),
+            static fn(Atomic $length): bool => self::getLiteralInt($length) === 0,
+        ));
     }
 
     /**
      * Whether array_splice() removes every element of the array: from the offset 0, to the end or as many as it has
      *
      * @param   list<PhpParser\Node\Arg>          $args
+     * @psalm-capabilities read-props
      */
     private static function splicesWholeArray(
         StatementsAnalyzer $statements_analyzer,
@@ -858,9 +971,12 @@ final class ArrayFunctionArgumentsAnalyzer
         $length_type = $statements_analyzer->node_data->getType($length_arg->value);
         $array_size = $array_type ? ArrayType::infer($array_type)?->count : null;
 
+        // before PHP 8.0, null is converted to 0
+        $null_is_no_length = $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00;
+
         return $length_type && array_all(
             $length_type->getAtomicTypes(),
-            static fn(Atomic $length): bool => $length instanceof TNull
+            static fn(Atomic $length): bool => ($length instanceof TNull && $null_is_no_length)
                 || ($array_size !== null
                     && ($literal_length = self::getLiteralInt($length)) !== null
                     && $literal_length >= $array_size),
@@ -1332,7 +1448,7 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * @param array<int, FunctionLikeParameter> $params
+     * @param list<FunctionLikeParameter> $params
      * @return int<0, max>
      * @psalm-capabilities read-props
      */
