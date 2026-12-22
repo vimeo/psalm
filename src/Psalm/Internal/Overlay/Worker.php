@@ -87,7 +87,7 @@ final class Worker
                 $payload = serialize($frame);
                 $payload = pack('N', strlen($payload)) . $payload;
                 while ($payload !== '') {
-                    $written = fwrite($socket, $payload);
+                    $written = @fwrite($socket, $payload);
                     if ($written === false || $written === 0) {
                         // the parent is gone
                         self::stop();

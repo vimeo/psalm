@@ -7164,6 +7164,46 @@ final class CapabilitiesTest extends TestCase
                     PHP,
                 'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
             ],
+            'callOfACallableArrayOrANamedFunctionForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(string $_s): void { $this->child = null; }
+                    }
+                    function f(Owner $owner, bool $b): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $f = $b ? [$owner, 'reset'] : 'trim';
+                        $f('a');
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'callOfAClosureOrANamedFunctionForgetsAPropertyTheClosureWrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Owner {
+                        public ?int $id = null;
+                    }
+                    function f(Owner $owner, bool $b): int {
+                        if ($owner->id === null) {
+                            return 0;
+                        }
+                        $f = $b
+                            ? function (string $s) use ($owner): string { $owner->id = null; return $s; }
+                            : 'trim';
+                        $f('a');
+                        return $owner->id;
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:12',
+            ],
             'callableArrayOfExternalMutationFreeMethodForgetsMemoizedGetter' => [
                 'code' => <<<'PHP'
                     <?php
