@@ -39,6 +39,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_shift;
 use function array_unshift;
+use function array_values;
 use function count;
 use function is_int;
 use function is_string;
@@ -388,7 +389,9 @@ final class UnsetAnalyzer
             }
         }
 
-        return $array_type->setTypes($atomic_types);
+        return $atomic_types === array_values($array_type->getAtomicTypes())
+            ? $array_type
+            : $array_type->setTypes($atomic_types);
     }
 
     /**
@@ -502,7 +505,6 @@ final class UnsetAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $var,
     ): void {
         $codebase = $statements_analyzer->codebase;
-        $location = new CodeLocation($statements_analyzer, $var);
         $path = [];
         $element = $var;
         $element_type = null;
@@ -565,12 +567,14 @@ final class UnsetAnalyzer
 
             // what is bound by reference to the array, or holds something bound to it, loses the element too
             $context->writeToReferencesPossiblyBound($array_var_id, $new_type, $codebase);
-            ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
-                $statements_analyzer,
-                $context,
-                $array_var_id,
-                $location,
-            );
+            if ($context->references_in_scope) {
+                ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
+                    $statements_analyzer,
+                    $context,
+                    $array_var_id,
+                    new CodeLocation($statements_analyzer, $var),
+                );
+            }
 
             $element = $element->var;
             $element_type = $new_type;
@@ -600,59 +604,17 @@ final class UnsetAnalyzer
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $atomic_type->disjoint_shapes !== null && $key !== null) {
                 $changed = true;
-                $replaced_shapes = [];
+                $shapes = [];
                 foreach ($atomic_type->disjoint_shapes as $shape) {
-                    $replaced = self::replaceElement($codebase, new Union([$shape]), $key_type, $element_type, $path);
-                    foreach (($replaced ?? new Union([$shape]))->getAtomicTypes() as $replaced_shape) {
-                        $replaced_shapes[] = $replaced_shape;
-                    }
+                    $shapes[] = self::replaceItem($codebase, $shape, $key_type, $key, $element_type, $path);
                 }
-                foreach (TypeCombiner::combine($replaced_shapes, $codebase)->getAtomicTypes() as $replaced_type) {
-                    $atomic_types[] = $replaced_type;
+                foreach (TypeCombiner::combine($shapes, $codebase)->getAtomicTypes() as $shape) {
+                    $atomic_types[] = $shape;
                 }
                 continue;
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $changed = true;
-                $properties = $atomic_type->properties;
-                $fallback_params = $atomic_type->fallback_params;
-
-                if ($key !== null && isset($properties[$key])) {
-                    $properties[$key] = ($element_type !== null
-                        ? self::replaceWithElement($properties[$key], $element_type)
-                        : self::removePath($codebase, $properties[$key], $path)
-                    )->setPossiblyUndefined($properties[$key]->possibly_undefined);
-                } else {
-                    foreach ($properties as $property_key => $property) {
-                        if (self::canBeKey($key_type, $property_key)) {
-                            $properties[$property_key] = Type::combineUnionTypes(
-                                $property,
-                                self::removePath($codebase, $property, $path),
-                                $codebase,
-                            )->setPossiblyUndefined($property->possibly_undefined);
-                        }
-                    }
-
-                    if ($fallback_params !== null) {
-                        $fallback_params[1] = Type::combineUnionTypes(
-                            $fallback_params[1],
-                            self::removePath($codebase, $fallback_params[1], $path),
-                            $codebase,
-                        );
-                    }
-                }
-
-                $new_atomic_type = TKeyedArray::make(
-                    $properties,
-                    $atomic_type->class_strings,
-                    $fallback_params,
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                )->setNextKey($atomic_type->next_key);
-
-                // an element of a callable array is an object or a string, which unsetting through keeps
-                $atomic_type = $atomic_type->is_callable && $new_atomic_type instanceof TKeyedArray
-                    ? $new_atomic_type->setIsCallable(true)
-                    : $new_atomic_type;
+                $atomic_type = self::replaceItem($codebase, $atomic_type, $key_type, $key, $element_type, $path);
             } elseif ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {
                 $changed = true;
                 $atomic_type = $atomic_type->setTypeParams([
@@ -669,6 +631,61 @@ final class UnsetAnalyzer
         }
 
         return $changed ? $array_type->setTypes($atomic_types) : null;
+    }
+
+    /**
+     * $shape once the element under the keys $path is unset in its item under $key_type (see replaceElement()), which
+     * is $key when it can only be one
+     *
+     * @param non-empty-list<Union> $path
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function replaceItem(
+        Codebase $codebase,
+        TKeyedArray $shape,
+        Union $key_type,
+        int|string|null $key,
+        ?Union $element_type,
+        array $path,
+    ): TKeyedArray|TArray {
+        $properties = $shape->properties;
+        $fallback_params = $shape->fallback_params;
+
+        if ($key !== null && isset($properties[$key])) {
+            $properties[$key] = ($element_type !== null
+                ? self::replaceWithElement($properties[$key], $element_type)
+                : self::removePath($codebase, $properties[$key], $path)
+            )->setPossiblyUndefined($properties[$key]->possibly_undefined);
+        } else {
+            foreach ($properties as $property_key => $property) {
+                if (self::canBeKey($key_type, $property_key)) {
+                    $properties[$property_key] = Type::combineUnionTypes(
+                        $property,
+                        self::removePath($codebase, $property, $path),
+                        $codebase,
+                    )->setPossiblyUndefined($property->possibly_undefined);
+                }
+            }
+
+            if ($fallback_params !== null) {
+                $fallback_params[1] = Type::combineUnionTypes(
+                    $fallback_params[1],
+                    self::removePath($codebase, $fallback_params[1], $path),
+                    $codebase,
+                );
+            }
+        }
+
+        $new_shape = TKeyedArray::make(
+            $properties,
+            $shape->class_strings,
+            $fallback_params,
+            $shape->is_list,
+            $shape->from_docblock,
+        )->setNextKey($shape->next_key);
+
+        // the item of a callable array is an object or a string, which unsetting through keeps
+        return $new_shape instanceof TKeyedArray ? $new_shape->keepFlagsOf($shape) : $new_shape;
     }
 
     /**
