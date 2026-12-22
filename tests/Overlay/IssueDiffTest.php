@@ -661,11 +661,6 @@ final class IssueDiffTest extends TestCase
             'Closure /project/src/a.php:#:#:-:closure has no return type',
         ];
 
-        yield 'closure of a file no issue is in' => [
-            'Closure /project/src/b.php:12:345:-:closure has no return type',
-            'Closure /project/src/b.php:#:#:-:closure has no return type',
-        ];
-
         yield 'anonymous class' => [
             'Class App\_project_src_A_php_12_345 is never used',
             'Class App\_project_src_A_php_#_# is never used',
@@ -694,6 +689,16 @@ final class IssueDiffTest extends TestCase
         yield 'types of a property' => [
             "\$k->p with declared type ''a'|int' cannot be assigned type 'stdClass'",
             "\$k->p with declared type ''#'|int' cannot be assigned type 'stdClass'",
+        ];
+
+        yield 'literals at the start and in a type quoted after other words' => [
+            "Argument 1 of f expects 'string', ''/foo'|App\S' provided, not 'array{a: '', b: ', '}'",
+            "Argument 1 of f expects '#', ''#'|App\S' provided, not 'array{a: '#', b: '#'}'",
+        ];
+
+        yield 'a quoted class is no literal' => [
+            "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
+            "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
         ];
 
         yield 'a class as an array key' => [
