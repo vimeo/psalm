@@ -1807,6 +1807,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['RedundantCast'],
                 'php_version' => '8.1',
             ],
+            'classExistsInAFormTheOperandsDoNotFollowGuardsALaterOperandOfAnd' => [
+                'code' => '<?php
+                    function castInTheMiddle(bool $b): bool {
+                        return $b && (bool) class_exists("Missing\\Klass") && \Missing\Klass::run();
+                    }
+
+                    function castFirst(bool $b): bool {
+                        return (bool) class_exists("Missing\\Klass") && $b && \Missing\Klass::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCast'],
+            ],
             'negatedClassExistsInAFormTheOperandsDoNotFollowGuardsTheRightOperandOfOrInAnIf' => [
                 'code' => '<?php
                     function check(bool $a, bool $b, bool $c, bool $d): void {
@@ -3564,6 +3576,36 @@ final class FunctionCallTest extends TestCase
                                 echo 1;
                             }
                         }
+                    }',
+            ],
+            'functionExistsGuardsTheLaterOperandsOutsideAnIf' => [
+                'code' => '<?php
+                    function last_check(?string $s): bool {
+                        return $s !== null && function_exists("do_something_a") && do_something_a($s);
+                    }
+
+                    function first_check(bool $b): bool {
+                        return function_exists("do_something_b") && $b && do_something_b();
+                    }
+
+                    function callable_check(bool $b): bool {
+                        return is_callable("do_something_c") && $b && do_something_c();
+                    }
+
+                    function negated_flag(bool $b, bool $c): bool {
+                        return !$b && function_exists("do_something_d") && $c && do_something_d();
+                    }
+
+                    function negated_chain(?string $s): bool {
+                        return !($s !== null && function_exists("do_something_e") && do_something_e($s));
+                    }
+
+                    function unrelated_negated_check(): bool {
+                        return !function_exists("do_something_f") && function_exists("do_something_g") && do_something_g();
+                    }
+
+                    function constant_check(?string $s): bool {
+                        return $s !== null && defined("SOME_MISSING_CONSTANT") && SOME_MISSING_CONSTANT === 1;
                     }',
             ],
             'functionExistsGuardsOnlyTheFunctionsItNames' => [
@@ -11131,6 +11173,50 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:58 - Function unknown_function does not exist',
+            ],
+            'functionExistsDoesNotGuardAnotherFunctionInALaterOperandOutsideAnIf' => [
+                'code' => '<?php
+                    function run(?string $s): bool {
+                        return $s !== null && function_exists("strlen") && unknown_function();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:76 - Function unknown_function does not exist',
+            ],
+            'negatedFunctionExistsDoesNotGuardALaterOperandOutsideAnIf' => [
+                'code' => '<?php
+                    function run(bool $a): bool {
+                        return $a && !function_exists("missing") && missing();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:69 - Function missing does not exist',
+            ],
+            'negatedFunctionExistsDoesNotGuardTheOperandAfterTheNextOneOutsideAnIf' => [
+                'code' => '<?php
+                    function run(bool $a): bool {
+                        return !function_exists("missing") && $a && missing();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:69 - Function missing does not exist',
+            ],
+            'functionExistsInANegatedAndDoesNotGuardALaterOperandOutsideAnIf' => [
+                'code' => '<?php
+                    function run(bool $a): bool {
+                        return !(function_exists("missing") && $a) && missing();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:71 - Function missing does not exist',
+            ],
+            'negatedDefinedDoesNotGuardALaterOperandOutsideAnIf' => [
+                'code' => '<?php
+                    function run(bool $a): bool {
+                        return $a && !defined("MISSING") && MISSING === 1;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:61 - Const MISSING is not defined',
+            ],
+            'functionExistsDoesNotGuardTheFunctionAfterTheExpression' => [
+                'code' => '<?php
+                    function run(?string $s): bool {
+                        $_ran = $s !== null && function_exists("do_something") && do_something();
+
+                        return do_something();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Function do_something does not exist',
             ],
             'functionExistsDoesNotGuardAnotherFunctionInItsBody' => [
                 'code' => '<?php

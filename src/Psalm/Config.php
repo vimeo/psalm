@@ -151,6 +151,7 @@ use function rtrim;
 use function scandir;
 use function simplexml_import_dom;
 use function sort;
+use function spl_autoload_functions;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -697,6 +698,13 @@ final class Config
 
     /** @var list<ClassLoader> $autoloaders */
     private array $autoloaders = [];
+
+    /**
+     * The class loaders registered by the file of the `autoloader` config attribute
+     *
+     * @var list<ClassLoader>
+     */
+    private array $config_autoloader_class_loaders = [];
 
     public string $hash = '';
 
@@ -4400,12 +4408,19 @@ final class Config
             $codebase->classlikes->forgetMissingClassLikes();
 
             $autoloader = $this->autoloader;
+            $class_loaders_before = self::getRegisteredClassLoaders();
             $this->include_collector->runAndCollect(
                 fn() => ErrorHandler::runProjectCode(
                     'loading the autoloader ' . $autoloader,
                     $this->requireAutoloader(...),
                 ),
             );
+
+            foreach (self::getRegisteredClassLoaders() as $class_loader) {
+                if (!in_array($class_loader, $class_loaders_before, true)) {
+                    $this->config_autoloader_class_loaders[] = $class_loader;
+                }
+            }
         }
 
         $this->collectPredefinedConstants();
@@ -4440,6 +4455,46 @@ final class Config
                 return $f;
             }
         }
+        return false;
+    }
+
+    /**
+     * ClassLoader::getRegisteredLoaders() leaves out the loaders created without a vendor directory
+     *
+     * @return list<ClassLoader>
+     */
+    private static function getRegisteredClassLoaders(): array
+    {
+        $class_loaders = [];
+        foreach (spl_autoload_functions() as $autoload_function) {
+            if (is_array($autoload_function) && $autoload_function[0] instanceof ClassLoader) {
+                $class_loaders[] = $autoload_function[0];
+            }
+        }
+
+        return $class_loaders;
+    }
+
+    /**
+     * Whether a Composer class loader of the project has a file for the class-like, outside the packages the project
+     * doesn't depend on
+     *
+     * @internal
+     */
+    public function isClassLikeInProjectAutoloaders(string $fq_classlike_name): bool
+    {
+        $file_path = $this->getComposerFilePathForClassLike($fq_classlike_name);
+        if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+            return true;
+        }
+
+        foreach ($this->config_autoloader_class_loaders as $class_loader) {
+            $file_path = $class_loader->findFile($fq_classlike_name);
+            if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+                return true;
+            }
+        }
+
         return false;
     }
 
