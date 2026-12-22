@@ -341,7 +341,7 @@ final class NewAnalyzer extends CallAnalyzer
         if ($stmt->class instanceof PhpParser\Node\Name) {
             if (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
                 $fq_class_name = $codebase->classlikes->getUnAliasedName(
-                    ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->class, $statements_analyzer->getAliases()),
+                    ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context),
                 );
             } elseif ($context->self !== null) {
                 $class_storage = $codebase->classlike_storage_provider->get($context->self);

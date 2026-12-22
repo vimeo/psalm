@@ -209,7 +209,7 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
         } else {
-            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($class, $statements_analyzer->getAliases());
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $class, $context);
 
             if ($context->isPhantomClass($fq_class_name)) {
                 return true;

@@ -226,9 +226,14 @@ final class FileStatementsDiffer extends AstDiffer
         /** @var PhpParser\Node\Stmt */
         $stmt = $a ?? $b;
 
-        // the code using the import is found with $changed_imports_regex
         if ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-            return [[], [], [], [], []];
+            $use_ids = [];
+
+            foreach ($stmt->uses as $use) {
+                $use_ids[] = 'use:' . $use->getAlias()->name;
+            }
+
+            return [[], [], $use_ids, [], []];
         }
 
         $is_removed = $diff_elem->type === DiffElem::TYPE_REMOVE && !$stmt instanceof PhpParser\Node\Stmt\Namespace_;
@@ -300,10 +305,10 @@ final class FileStatementsDiffer extends AstDiffer
             $aliases[] = preg_quote(explode(' ', $key, 2)[1] ?? '', '/');
         }
 
-        // not a variable or a part of a longer name
+        // not a variable, a member or a part of a qualified name
         return $aliases === []
             ? null
-            : '/(?<![\\\\$\w\x80-\xff])(?:' . implode('|', $aliases) . ')(?![\w\x80-\xff])/i';
+            : '/(?<![\\\\$\w\x80-\xff]|->|::)(?:' . implode('|', $aliases) . ')(?![\w\x80-\xff])/i';
     }
 
     /**

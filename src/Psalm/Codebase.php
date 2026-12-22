@@ -725,15 +725,21 @@ final class Codebase
     }
 
     /**
-     * @deprecated Has no effect; will be removed in a future version. The code using an import is analysed again when
-     * the import changes, without recording a reference to it.
-     * @psalm-pure
+     * Records that the code described by $context resolves a class name
+     * through a `use` import alias of the given file, so that it gets
+     * re-analysed when the import changes.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addReferenceToUseAlias(
         string $alias,
         string $file_path,
         ?Context $context = null,
     ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::useAliasNode($alias, $file_path),
+            $context,
+        );
     }
 
     /**
