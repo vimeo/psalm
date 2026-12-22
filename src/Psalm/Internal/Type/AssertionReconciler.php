@@ -4807,10 +4807,8 @@ final class AssertionReconciler extends Reconciler
             return $new_type->getSingleAtomic();
         } else {
             return ($allow_string_comparison
-                && $assertion_type instanceof TNamedObject
-                // neither the objects nor the strings next to a template are dropped
+                && ($assertion_type instanceof TNamedObject || $assertion_type instanceof TTemplateParamClass)
                 && !$existing_has_object
-                && !$existing_has_string
                 ? self::narrowTemplatesOfStringsToClass(
                     $assertion,
                     $codebase,
@@ -4825,7 +4823,7 @@ final class AssertionReconciler extends Reconciler
      * A `T of string` that names the class A is a `T of class-string<A>`
      *
      * @param array<string, array<string, Union>> $template_type_map
-     * @return ?Union null when no part of the type is a template of strings that can name the class
+     * @return ?Union null when no part of the type is a template of strings, or when another part may be an object
      */
     private static function narrowTemplatesOfStringsToClass(
         IsAClass $assertion,
@@ -4836,8 +4834,19 @@ final class AssertionReconciler extends Reconciler
         $templates = [];
 
         foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
-            if (!$existing_type_part instanceof TTemplateParam || $existing_type_part->as->isMixed()) {
+            if (self::isNeitherObjectNorString($existing_type_part)) {
                 continue;
+            }
+
+            if (!$existing_type_part instanceof TTemplateParam
+                || !array_all(
+                    $existing_type_part->as->getAtomicTypes(),
+                    static fn(Atomic $part): bool => $part instanceof TString
+                        || $part instanceof TTemplateParam
+                        || self::isNeitherObjectNorString($part),
+                )
+            ) {
+                return null;
             }
 
             $bound = self::handleIsA(
@@ -4856,12 +4865,28 @@ final class AssertionReconciler extends Reconciler
                     : null;
             }
 
-            if ($bound !== null) {
-                $templates[] = $existing_type_part->replaceAs($bound);
+            if ($bound === null) {
+                return null;
             }
+
+            $templates[] = $existing_type_part->replaceAs($bound);
         }
 
         return $templates === [] ? null : new Union($templates);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNeitherObjectNorString(Atomic $type): bool
+    {
+        return $type instanceof TNull
+            || $type instanceof TArray
+            || $type instanceof TKeyedArray
+            || ($type instanceof Scalar
+                && !$type instanceof TString
+                && !$type instanceof TArrayKey
+                && !$type instanceof TScalar);
     }
 
     /**
