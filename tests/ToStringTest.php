@@ -398,10 +398,23 @@ final class ToStringTest extends TestCase
                     function takesStringable(object $o): void {}
 
                     /**
+                     * @template T of Stringable
+                     * @template TTag of Tag
                      * @param object{id: int}&Tag $tag_of_shape
                      * @param Stringable&Tag $tag
+                     * @param HasName&T $template
+                     * @param HasName&TTag $tag_template
                      */
-                    function f(HasName&Stringable $name, object $tag_of_shape, object $tag): void {
+                    function f(
+                        HasName&Stringable $name,
+                        object $tag_of_shape,
+                        object $tag,
+                        object $template,
+                        object $tag_template,
+                    ): void {
+                        takesStringable($template);
+                        show($template);
+                        showNonEmpty($tag_template);
                         takesStringable($name);
                         show($name);
                         show($tag_of_shape);
@@ -643,6 +656,41 @@ final class ToStringTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithATemplateOfABoundPartlyWithoutToStringIsNoString' => [
+                'code' => '<?php
+                    interface HasName {}
+                    final class Plain {}
+
+                    function show(string $s): void {}
+
+                    /**
+                     * @template T of Stringable|Plain
+                     * @param HasName&T $o
+                     */
+                    function f(object $o): void {
+                        show($o);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'toStringReturningOneOfTheExpectedLiteral' => [
+                'code' => '<?php
+                    class Side {
+                        /** @return "left"|"right" */
+                        public function __toString(): string { return "left"; }
+                    }
+
+                    /** @param "left" $s */
+                    function goLeft(string $s): void {}
+
+                    function f(Side $side): void {
+                        goLeft($side);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['ImplicitToStringCast'],
                 'php_version' => '8.1',
             ],
             'stringableObjectGivenWhereANonEmptyStringIsExpected' => [

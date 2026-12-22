@@ -916,7 +916,10 @@ final class AtomicTypeComparator
                         return true;
                     }
 
-                    $type_coerced = $type_coerced || $to_string_result->type_coerced;
+                    // the comparison of literals does not tell that one of them is expected where there are several
+                    $type_coerced = $type_coerced
+                        || $to_string_result->type_coerced
+                        || UnionTypeComparator::isContainedBy($codebase, $container_type, $to_string_type);
                 }
 
                 if ($atomic_comparison_result) {
@@ -1069,7 +1072,7 @@ final class AtomicTypeComparator
 
     /**
      * @return list<Atomic>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getBranchTypes(TConditional $conditional): array
     {
@@ -1084,7 +1087,10 @@ final class AtomicTypeComparator
      */
     private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
-        if (!$codebase->classOrInterfaceOrEnumExists($parent)) {
+        // a class can exist without being scanned
+        if (!$codebase->classOrInterfaceOrEnumExists($parent)
+            || !$codebase->classlike_storage_provider->has($codebase->classlikes->getUnAliasedName($child))
+        ) {
             return false;
         }
 
@@ -1119,10 +1125,36 @@ final class AtomicTypeComparator
                 if ($return_type !== null) {
                     $return_types[] = $return_type;
                 }
+            } elseif ($part instanceof TTemplateParam) {
+                $return_type = self::getToStringReturnTypeOfBound($codebase, $part->as);
+
+                if ($return_type !== null) {
+                    $return_types[] = $return_type;
+                }
             }
         }
 
         return $return_types;
+    }
+
+    /**
+     * What `__toString()` returns if each type of the bound of a template has it
+     */
+    private static function getToStringReturnTypeOfBound(Codebase $codebase, Union $bound): ?Union
+    {
+        $bound_return_type = null;
+
+        foreach ($bound->getAtomicTypes() as $bound_part) {
+            $return_types = self::getToStringReturnTypes($codebase, $bound_part);
+
+            if ($return_types === []) {
+                return null;
+            }
+
+            $bound_return_type = Type::combineUnionTypes($bound_return_type, $return_types[0], $codebase);
+        }
+
+        return $bound_return_type;
     }
 
     private static function getToStringReturnTypeOfClass(Codebase $codebase, TNamedObject $object): ?Union
