@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer;
 use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
@@ -806,17 +805,8 @@ final class CommentAnalyzer
                 );
 
                 if ($codebase->alter_code
-                    && $var_comment->type_start
-                    && $var_comment->type_end
-                    && $var_comment->line_number
+                    && ($type_location = $var_comment->getTypeLocation($statements_analyzer)) !== null
                 ) {
-                    $type_location = new DocblockTypeLocation(
-                        $statements_analyzer,
-                        $var_comment->type_start,
-                        $var_comment->type_end,
-                        $var_comment->line_number,
-                    );
-
                     $codebase->classlikes->handleDocblockTypeInMigration(
                         $codebase,
                         $statements_analyzer,
