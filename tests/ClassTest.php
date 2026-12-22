@@ -2387,6 +2387,16 @@ final class ClassTest extends TestCase
                         } else {
                             print_r(MISSING_CONSTANT);
                         }
+                    }
+
+                    function checkedConstantAfterTheIf(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!defined("OTHER_CONSTANT")) {
+                            return;
+                        }
+
+                        print_r(OTHER_CONSTANT);
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],

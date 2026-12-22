@@ -2972,6 +2972,23 @@ final class ReferenceConstraintTest extends TestCase
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
             ],
+            'byRefConstraintIsKeptAfterABranchThatReturnsBindsTheVariableElsewhere' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+
+                    function f(bool $c, string $o): void {
+                        $v = 5;
+                        if ($c) {
+                            fillInt($v);
+                        } else {
+                            $v = &$o;
+                            return;
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
             'byRefConstraintOfABranchThatThrowsIsKeptInACatch' => [
                 'code' => '<?php
                     function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
