@@ -688,7 +688,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $const_type ??= Type::getMixed();
 
-            $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
+            // the imports of classes don't apply to the name of a constant
+            $fq_const_name = ($this->aliases->namespace ?? '') !== ''
+                ? $this->aliases->namespace . '\\' . $const->name->name
+                : $const->name->name;
 
             // the constants of a namespace are known in every file, like its classes
             if (($this->codebase->register_stub_files

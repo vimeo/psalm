@@ -1492,12 +1492,7 @@ final class ArgumentsAnalyzer
         );
 
         if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
-            return ConstFetchAnalyzer::getConstType(
-                $statements_analyzer,
-                $expr->name->toString(),
-                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
-                $context,
-            );
+            return ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $expr, $context);
         }
 
         return $type;

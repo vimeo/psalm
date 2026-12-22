@@ -390,7 +390,7 @@ final class NamedFunctionCallHandler
             $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
             $const_type = $fq_const_name === null
                 ? null
-                : ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
+                : ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
 
             if ($const_type) {
                 $statements_analyzer->node_data->setType($real_stmt, $const_type);
@@ -602,7 +602,7 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, true, $context);
+        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
 
         if (!$const_type) {
             ConstFetchAnalyzer::setConstType(
