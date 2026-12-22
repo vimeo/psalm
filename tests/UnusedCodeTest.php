@@ -17,6 +17,7 @@ use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Storage\Capabilities;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 use function getcwd;
 use function ksort;
@@ -930,6 +931,101 @@ final class UnusedCodeTest extends TestCase
         self::assertSame(
             ['Cannot find explicit calls to method Child::action (but did find some potential callers)'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testDynamicCallsOfInheritedMethodsAreCollectedForTheParentOnly(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait T { public function b(): void {} }
+            trait U { public function c(): void {} }
+            class P {
+                use T;
+                use U { c as protected; }
+                public function a(): void {}
+                private function p(): void {}
+            }
+            class C extends P { public function own(): void {} }
+            class D extends P { use T; public function a(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $names = ['p::' => ['P::run' => true, 'outside' => true], 'c::' => ['C::run' => true]];
+        $collect = static function () use ($codebase, $names): array {
+            $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
+            foreach ($calls as $source => $classes) {
+                foreach ($classes as $class => $methods) {
+                    $calls[$source][$class] = array_keys($methods);
+                }
+            }
+
+            return $calls;
+        };
+
+        // the calls on C are possible only if it is reached, whether or not P is
+        $calls = $collect();
+        self::assertEqualsCanonicalizing(
+            ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
+            $calls['func p::run']['class c'],
+        );
+
+        $codebase->code_use_graph->addEdge('class c', 'class p');
+        $codebase->code_use_graph->addEdge('class d', 'class p');
+        $calls = $collect();
+
+        self::assertEqualsCanonicalizing(
+            ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
+            $calls['func p::run']['class p'],
+        );
+        // P has c() as protected
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], $calls['func p::run']['class c']);
+        self::assertEqualsCanonicalizing(['func d::a', 'func t::b', 'func u::c'], $calls['func p::run']['class d']);
+        // C::run() calls methods on C only, the inherited ones included
+        self::assertEqualsCanonicalizing(
+            ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
+            $calls['func c::run']['class c'],
+        );
+    }
+
+    public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface I { public function a(): int; }
+            trait T { public function b(): int { return 1; } }
+            class P {
+                use T;
+                public function a(): int { return 1; }
+                public function __destruct() {}
+            }
+            class C extends P implements I {}
+            class D extends C { use T; }
+            class X extends Y { public function e(): int { return 1; } }
+            class Y extends Z {}
+            class Z extends X {}');
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $graph = $this->project_analyzer->getCodebase()->code_use_graph;
+
+        self::assertSame(
+            ['func i::a' => true],
+            $graph->getReferencingNodes('func p::a', CodeUseGraph::EDGE_OVERRIDE),
+        );
+        self::assertSame(
+            ['return i::a' => true],
+            $graph->getReferencingNodes('return p::a', CodeUseGraph::EDGE_OVERRIDE),
+        );
+        self::assertArrayHasKey('func t::b', $graph->getReferencingNodes('func d::b', CodeUseGraph::EDGE_OVERRIDE));
+        self::assertSame(
+            ['class p' => true, 'class c' => true, 'class d' => true],
+            $graph->getReferencingNodes('func p::__destruct', CodeUseGraph::EDGE_IMPLICIT_CALL),
+        );
+        self::assertSame(
+            ['return x::e' => true],
+            $graph->getReferencingNodes('func x::e', CodeUseGraph::EDGE_RETURN),
         );
     }
 
