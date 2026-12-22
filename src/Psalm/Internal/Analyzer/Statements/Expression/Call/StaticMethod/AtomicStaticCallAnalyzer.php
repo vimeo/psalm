@@ -1499,6 +1499,7 @@ final class AtomicStaticCallAnalyzer
                 $static_fq_class_name,
                 $static_class_storage,
                 $pseudo_method_storage->return_type,
+                $method_id,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(
