@@ -303,6 +303,40 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'byRefVariableBeforeABreakOutOfACatchThatThrowsMayBeSetAfterTheLoop' => [
+                'code' => '<?php
+                    function isFatal(Exception $e, ?string &$reason): bool {
+                        $reason = $e->getMessage();
+                        return $reason !== "";
+                    }
+
+                    function connect(): string {
+                        return rand(0, 1) ? "a" : throw new Exception();
+                    }
+
+                    function f(): void {
+                        while (true) {
+                            try {
+                                echo connect();
+                                return;
+                            } catch (Exception $e) {
+                                if ($e->getCode() > 0) {
+                                    $stop = $e->getCode() > 5 && isFatal($e, $reason);
+                                    echo $stop ? "stop" : "go";
+                                }
+                                if ($e->getCode() > 3) {
+                                    break;
+                                }
+                                throw $e;
+                            }
+                        }
+
+                        echo isset($reason) ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfAPropertyAWhileWaitsForIsSetAfterTheLoop' => [
                 'code' => '<?php
                     final class Holder {
@@ -4107,6 +4141,54 @@ final class WhileTest extends TestCase
                                 break;
                             }
                             return;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variablePartOfAConditionAssignsBeforeABreakIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                echo rand(0, 1) && ($x = rand(1, 2)) ? 1 : 2;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variablePartOfAnElseConditionAssignsBeforeABreakIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1) || ($x = rand(0, 1))) {
+                                echo 1;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variablePartOfAConditionAssignsBeforeAContinueIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                echo rand(0, 1) && ($x = rand(1, 2)) ? 1 : 2;
+                            }
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
                         }
                         echo $x;
                     }',
