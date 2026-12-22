@@ -220,7 +220,6 @@ final class IfAnalyzer
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
 
-        $if_scope->if_actions = $final_actions;
         $if_scope->final_actions = $final_actions;
 
         if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
@@ -239,9 +238,11 @@ final class IfAnalyzer
         IfElseAnalyzer::mergeByRefConstraints(
             $statements_analyzer,
             $outer_context,
+            $old_if_context,
             $if_context,
             $if_scope,
             $stmt,
+            $has_ending_statements,
         );
 
         if (!$has_leaving_statements) {
@@ -272,14 +273,7 @@ final class IfAnalyzer
             }
 
             // unlike its assignments, the constants a `defined()` of the condition recorded exist after it
-            if ($if_scope->post_leaving_if_context) {
-                foreach ($outer_context->constants as $const_name => $const_type) {
-                    if (!isset($if_scope->post_leaving_if_context->constants[$const_name])) {
-                        $if_scope->post_leaving_if_context->constants[$const_name] = $const_type;
-                        $if_scope->post_leaving_if_context->vars_in_scope[$const_name] = $const_type;
-                    }
-                }
-            }
+            $if_scope->post_leaving_if_context?->addConstantsOf($outer_context);
 
             // If we're assigning inside
             if ($if_conditional_scope->assigned_in_conditional_var_ids
@@ -450,6 +444,16 @@ final class IfAnalyzer
     }
 
     /**
+     * Whether no code of the function runs after a branch: a catch or a finally may run after a return or a throw
+     *
+     * @psalm-mutation-free
+     */
+    public static function leavesForGood(Context $outer_context, bool $has_ending_statements): bool
+    {
+        return $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope;
+    }
+
+    /**
      * Track references set in a branch to make sure they aren't reused later: after a return or a throw, only a catch
      * or a finally can reuse those of its body
      *
@@ -465,7 +469,7 @@ final class IfAnalyzer
         bool $has_ending_statements,
         ?IfScope $if_scope,
     ): void {
-        $leaves_for_good = $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope;
+        $leaves_for_good = self::leavesForGood($outer_context, $has_ending_statements);
 
         $outer_context->updateReferencesPossiblyFromConfusingScope(
             $leaves_for_good ? $old_branch_context : $branch_context,
