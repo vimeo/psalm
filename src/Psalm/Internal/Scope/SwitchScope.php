@@ -53,6 +53,14 @@ final class SwitchScope
     public array $possibly_redefined_vars = [];
 
     /**
+     * The last type added to each of $possibly_redefined_vars, where adding it changed nothing: the cases that leave
+     * a variable alone all add the type it had before the switch
+     *
+     * @var array<string, Union>
+     */
+    public array $settled_types = [];
+
+    /**
      * The statements of the cases that fall through to the case being analysed, under the conditions they run in
      */
     public ?VirtualIf $fall_through_if = null;
