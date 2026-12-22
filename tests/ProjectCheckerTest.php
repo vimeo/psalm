@@ -33,7 +33,9 @@ use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
 use Psalm\Type\Union;
 
+use function array_fill_keys;
 use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function explode;
@@ -1193,6 +1195,39 @@ final class Bat
         );
     }
 
+    public function testAFileAsPathArgumentReportsTheIssuesOfAProjectTraitItUsesLikeAFullRun(): void
+    {
+        $expected = self::withSeparators(['MixedOperand src/Weeks.php:9:16', 'UndefinedConstant src/Weeks.php:9:16']);
+        $runs = [];
+
+        foreach (['default' => '', 'hideExternalErrors' => 'hideExternalErrors="true"'] as $config => $attributes) {
+            foreach (['full run' => null, 'directory' => ['src'], 'file' => ['src/UsesWeeks.php']] as $run => $paths) {
+                $runs[$config . ', ' . $run] = self::issuesOfFiles(
+                    $this->getIssuesOfTheOwnerLocationFixture(
+                        $paths,
+                        fixture: 'OwnerLocationEdges',
+                        attributes: $attributes,
+                    ),
+                    ['src/Weeks.php'],
+                );
+            }
+        }
+
+        $this->assertSame(array_fill_keys(array_keys($runs), $expected), $runs);
+    }
+
+    public function testAFileOutsideTheProjectAsPathArgumentReportsItsIssuesWithHideExternalErrors(): void
+    {
+        $this->assertSame(
+            self::withSeparators(['InvalidReturnStatement lib/Broken.php:7:12', 'InvalidReturnType lib/Broken.php:5:20']),
+            $this->getIssuesOfTheOwnerLocationFixture(
+                ['lib/Broken.php'],
+                fixture: 'OwnerLocationEdges',
+                attributes: 'hideExternalErrors="true"',
+            ),
+        );
+    }
+
     public function testIssuesAboutAProjectClassFoundInIgnoredCodeAreReportedAtTheClass(): void
     {
         $this->assertSame(
@@ -1371,6 +1406,8 @@ final class Bat
                     ' . $issue_handlers . '
                 </psalm>',
             ),
+            // as the psalm command does: a run on some paths analyses them only
+            $paths === null,
         );
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->project_analyzer->trackUnusedSuppressions();

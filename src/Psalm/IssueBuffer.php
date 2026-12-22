@@ -1223,6 +1223,8 @@ final class IssueBuffer
 
     /**
      * @param  array<string,array<string,array{o:int, s:array<int, string>}>>  $issue_baseline
+     * @param  ?list<string> $baseline_paths the paths of the run, for a run on some paths: the unused entries of
+     *                                       the baseline are reported for the files under them only
      */
     public static function finish(
         ProjectAnalyzer $project_analyzer,
@@ -1230,6 +1232,7 @@ final class IssueBuffer
         float $start_time,
         bool $add_stats = false,
         array $issue_baseline = [],
+        ?array $baseline_paths = null,
     ): void {
         $report_options = $project_analyzer->stdout_report_options;
 
@@ -1277,7 +1280,7 @@ final class IssueBuffer
         self::$baselined_issue_counts = [];
 
         if ($issue_baseline !== []) {
-            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline);
+            $issues_data = self::applyBaseline($codebase, $issues_data, $issue_baseline, $baseline_paths);
         }
 
         if ($codebase->config->find_unused_issue_handler_suppression && $is_full && !$codebase->diff_run) {
@@ -1443,10 +1446,15 @@ final class IssueBuffer
      *
      * @param array<string, list<IssueData>> $issues_data
      * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline
+     * @param ?list<string> $baseline_paths see finish()
      * @return array<string, list<IssueData>>
      */
-    private static function applyBaseline(Codebase $codebase, array $issues_data, array $issue_baseline): array
-    {
+    private static function applyBaseline(
+        Codebase $codebase,
+        array $issues_data,
+        array $issue_baseline,
+        ?array $baseline_paths,
+    ): array {
         $baselined_issue_counts = [];
 
         foreach ($issues_data as $file_issues) {
@@ -1470,6 +1478,16 @@ final class IssueBuffer
 
         if (!$codebase->config->find_unused_baseline_entry) {
             return $issues_data;
+        }
+
+        // a run on some paths can't tell whether the issues of the other files are gone, though the whole baseline
+        // applies to the issues it finds in them, such as those of a trait the given files use
+        if ($baseline_paths !== null) {
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths(
+                $issue_baseline,
+                $codebase->config->base_dir,
+                $baseline_paths,
+            );
         }
 
         // a run of some files can't tell whether these issues are gone

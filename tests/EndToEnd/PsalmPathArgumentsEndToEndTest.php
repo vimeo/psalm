@@ -87,21 +87,7 @@ final class PsalmPathArgumentsEndToEndTest extends PsalmEndToEndTestCase
 
     public function testAFileAsPathArgumentReportsTheIssuesOfATraitOutsideTheProjectLikeAFullRun(): void
     {
-        file_put_contents(
-            self::$tmpDir . '/psalm.xml',
-            '<?xml version="1.0"?>
-            <psalm errorLevel="1" findUnusedCode="false" runTaintAnalysis="false">
-                <projectFiles><directory name="src" /></projectFiles>
-                <extraFiles><directory name="lib" /></extraFiles>
-            </psalm>',
-        );
-        unlink(self::$tmpDir . '/src/FileWithErrors.php');
-        mkdir(self::$tmpDir . '/lib');
-        file_put_contents(
-            self::$tmpDir . '/lib/HasCount.php',
-            "<?php\n\ntrait HasCount\n{\n    public function count(): int\n    {\n        return \"many\";\n    }\n}\n",
-        );
-        file_put_contents(self::$tmpDir . '/src/Counter.php', "<?php\n\nfinal class Counter\n{\n    use HasCount;\n}\n");
+        $this->initProjectUsingATraitOutsideTheProject();
 
         try {
             $full_run = $this->getReportedIssues([]);
@@ -115,6 +101,44 @@ final class PsalmPathArgumentsEndToEndTest extends PsalmEndToEndTestCase
             str_replace(DIRECTORY_SEPARATOR, '/', $full_run),
         );
         $this->assertSame($full_run, $path_argument);
+    }
+
+    public function testAFileAsPathArgumentAppliesTheBaselineOfTheTraitOutsideTheProjectItUses(): void
+    {
+        $this->initProjectUsingATraitOutsideTheProject();
+
+        try {
+            // the full run reports the issue of lib/HasCount.php that it records
+            $this->runPsalm(['--no-progress', '--no-cache', '--set-baseline=psalm-baseline.xml'], self::$tmpDir, true);
+
+            $result = $this->runPsalm(['--no-progress', '--no-cache', self::$tmpDir . '/src/Counter.php'], self::$tmpDir);
+        } finally {
+            self::recursiveRemoveDirectory(self::$tmpDir . '/lib');
+        }
+
+        $this->assertSame(0, $result['CODE']);
+    }
+
+    /**
+     * A project whose class src/Counter.php uses a trait of lib/, outside the project, with an issue
+     */
+    private function initProjectUsingATraitOutsideTheProject(): void
+    {
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1" findUnusedCode="false" runTaintAnalysis="false" findUnusedBaselineEntry="true">
+                <projectFiles><directory name="src" /></projectFiles>
+                <extraFiles><directory name="lib" /></extraFiles>
+            </psalm>',
+        );
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        mkdir(self::$tmpDir . '/lib');
+        file_put_contents(
+            self::$tmpDir . '/lib/HasCount.php',
+            "<?php\n\ntrait HasCount\n{\n    public function count(): int\n    {\n        return \"many\";\n    }\n}\n",
+        );
+        file_put_contents(self::$tmpDir . '/src/Counter.php', "<?php\n\nfinal class Counter\n{\n    use HasCount;\n}\n");
     }
 
     /**

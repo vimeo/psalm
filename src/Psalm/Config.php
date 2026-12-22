@@ -2917,8 +2917,9 @@ final class Config
             return false;
         }
 
+        // a file of the project is not external: a run on some files reports its issues as a full run does
         if (!self::canReportIssuesOfFile($project_analyzer, $file_path)
-            && ($this->hide_external_errors
+            && (($this->hide_external_errors && !$this->isInProjectDirs($file_path))
                 || !$this->isRequiredByReportedFile($project_analyzer, $file_path))
         ) {
             return false;
