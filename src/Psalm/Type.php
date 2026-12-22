@@ -1183,7 +1183,7 @@ abstract class Type
                     $allow_interface_equality,
                     $allow_float_int_equality,
                 ) && !$comparison_result_1_in_2->to_string_cast;
-                $type_2_in_1 = UnionTypeComparator::isContainedBy(
+                $type_2_in_1 = !$type_1_in_2 && UnionTypeComparator::isContainedBy(
                     $codebase,
                     $type_2,
                     $type_1,
