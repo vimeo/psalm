@@ -198,7 +198,9 @@ final class ExpressionIdentifier
     }
 
     /**
-     * The name of `A::$name`, or of `A::${'name'}` once the name is analysed
+     * The name of `A::$name`, of `A::${'name'}`, or of `A::$$name` once `$name` is analysed
+     *
+     * @psalm-capabilities read-props
      */
     private static function getStaticPropertyName(
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -208,9 +210,13 @@ final class ExpressionIdentifier
             return $stmt->name->name;
         }
 
-        $name = $source instanceof StatementsAnalyzer
-            ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
-            : null;
+        if ($stmt->name instanceof PhpParser\Node\Scalar\String_) {
+            $name = $stmt->name->value;
+        } else {
+            $name = $source instanceof StatementsAnalyzer
+                ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
+                : null;
+        }
 
         return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
