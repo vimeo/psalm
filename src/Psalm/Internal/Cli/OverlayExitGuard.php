@@ -129,6 +129,8 @@ final class OverlayExitGuard
 
     private static bool $answered = false;
 
+    private static bool $failed = false;
+
     private static bool $json = false;
 
     /** The kind of failure an unexpected exit is: what Psalm was doing */
@@ -396,6 +398,7 @@ final class OverlayExitGuard
     public static function fail(string $kind, string $message): never
     {
         self::$answered = true;
+        self::$failed = true;
 
         $teardown = self::$teardown;
         self::$teardown = null;
@@ -415,6 +418,11 @@ final class OverlayExitGuard
         }
 
         self::stopWatchdog();
+
+        if (self::$failed) {
+            // the shutdown functions after this one do not run: one of them would exit with a code of its own
+            exit(255);
+        }
 
         if (self::$answered) {
             return;

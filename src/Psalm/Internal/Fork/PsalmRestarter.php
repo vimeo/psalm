@@ -337,8 +337,8 @@ final class PsalmRestarter extends XdebugHandler
     private function restartForOverlay(array $command): never
     {
         // the restarted process keeps the deadline
-        OverlayExitGuard::answered();
         set_time_limit(0);
+        OverlayExitGuard::answered();
 
         // Ctrl-C ends the restarted process, and this one answers for it. The restarted process would inherit SIG_IGN,
         // but no handler
