@@ -40,6 +40,7 @@ use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
+use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -156,6 +157,7 @@ final class ArrayAssignmentAnalyzer
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
+     * @param bool $root_is_analyzed whether the expression holding the array was analyzed already
      * @return false|null
      */
     public static function updateArrayType(
@@ -166,6 +168,7 @@ final class ArrayAssignmentAnalyzer
         Context $context,
         bool $assigns_root_property = true,
         bool $by_reference = false,
+        bool $root_is_analyzed = false,
     ): ?bool {
         $root_array_expr = $stmt;
 
@@ -179,16 +182,43 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
-        ExpressionAnalyzer::analyze(
-            $statements_analyzer,
-            $root_array_expr,
-            $context,
-            true,
-        );
+        if (!$root_is_analyzed) {
+            ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $root_array_expr,
+                $context,
+                true,
+            );
+        }
 
         $codebase = $statements_analyzer->codebase;
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+
+        // in a loop, the append may have been done already
+        $append = $context->inside_loop
+            ? null
+            : self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
+
+        if ($append !== null) {
+            [$append_stmt, $next_key] = $append;
+            $append_stmt->dim = new VirtualInt($next_key, $append_stmt->getAttributes());
+
+            try {
+                return self::updateArrayType(
+                    $statements_analyzer,
+                    $stmt,
+                    $assign_value,
+                    $assignment_type,
+                    $context,
+                    $assigns_root_property,
+                    $by_reference,
+                    true,
+                );
+            } finally {
+                $append_stmt->dim = null;
+            }
+        }
 
         [$types_before_write, $keeps_types] = self::getTypesBeforeWrite($statements_analyzer, $context, $child_stmts);
 
@@ -477,6 +507,90 @@ final class ArrayAssignmentAnalyzer
                 $context,
             );
         }
+    }
+
+    /**
+     * The append that writes under a known key which isn't the one after the last item, as unset() removed items
+     * there, and that key: it is a write under it
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
+     *     arrays holding it
+     * @return array{PhpParser\Node\Expr\ArrayDimFetch, int}|null
+     */
+    private static function getAppendUnderAnotherKey(
+        StatementsAnalyzer $statements_analyzer,
+        Union $array_type,
+        array $child_stmts,
+    ): ?array {
+        foreach (array_reverse($child_stmts) as $child_stmt) {
+            $array = $array_type->isSingleAtomic() ? $array_type->getSingleAtomic() : null;
+
+            if (!$array instanceof TKeyedArray && !$array instanceof TArray) {
+                return null;
+            }
+
+            if ($child_stmt->dim === null) {
+                return $array->next_key !== null && $array->next_key !== false ? [$child_stmt, $array->next_key] : null;
+            }
+
+            $key_values = self::getDimKeyValues($statements_analyzer, $child_stmt->dim);
+
+            if (!$array instanceof TKeyedArray
+                || count($key_values) !== 1
+                || !isset($array->properties[$key_values[0]->value])
+                // the append may create the array
+                || $array->properties[$key_values[0]->value]->possibly_undefined
+            ) {
+                return null;
+            }
+
+            $array_type = $array->properties[$key_values[0]->value];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type of the array $stmt writes an item to
+     */
+    private static function getWrittenArrayType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?string $array_var_id,
+        Union $array_type,
+    ): Union {
+        $array_type = self::fetchItemOfAnOverwrittenKey($statements_analyzer, $stmt->var, $array_var_id, $array_type);
+
+        return $stmt->dim ? $array_type : self::addArrayAnAppendCreates($statements_analyzer, $stmt, $array_type);
+    }
+
+    /**
+     * An append to an array that may be missing, as an array holding it may be, creates it: its key is then 0, not
+     * the one after the items unset() removed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addArrayAnAppendCreates(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $append_stmt,
+        Union $array_type,
+    ): Union {
+        $array = $array_type->getAtomicTypes()['array'] ?? null;
+
+        if ((!$array instanceof TKeyedArray && !$array instanceof TArray) || $array->next_key === null) {
+            return $array_type;
+        }
+
+        $may_be_missing = $array_type->possibly_undefined;
+
+        for ($expr = $append_stmt->var; !$may_be_missing && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch;) {
+            $expr = $expr->var;
+            $may_be_missing = $statements_analyzer->node_data->getType($expr)->possibly_undefined ?? false;
+        }
+
+        return $may_be_missing
+            ? Type::combineUnionTypes($array_type, Type::getEmptyArray(), $statements_analyzer->getCodebase())
+            : $array_type;
     }
 
     /**
@@ -2819,9 +2933,9 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
             }
 
-            $array_type = self::fetchItemOfAnOverwrittenKey(
+            $array_type = self::getWrittenArrayType(
                 $statements_analyzer,
-                $child_stmt->var,
+                $child_stmt,
                 $parent_var_id,
                 $array_type,
             );
