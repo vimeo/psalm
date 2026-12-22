@@ -814,6 +814,19 @@ final class Analyzer
             $this->removeCodeUseReferencesForFile($codebase, $file_path);
         }
 
+        if ($codebase->diff_methods) {
+            // the issues and maps of the files to analyse are only saved if the analysis succeeds: until then none of
+            // their methods counts as analysed, and the diffs applied above are not applied again
+            $file_reference_provider->setAnalyzedMethods(
+                array_diff_key($this->analyzed_methods, $this->files_to_analyze),
+            );
+            $file_reference_provider->setExistingIssues(
+                array_diff_key($this->existing_issues, $this->files_to_analyze),
+            );
+            $file_reference_provider->setFileMaps($this->file_maps);
+            $statements_provider->resetDiffs();
+        }
+
         foreach ($this->existing_issues as $file_path => $issues) {
             if (!isset($this->files_to_analyze[$file_path])) {
                 unset($this->existing_issues[$file_path]);
@@ -826,16 +839,6 @@ final class Analyzer
 
         $file_reference_provider->setMethodDependencies(array_filter($method_dependencies));
         $file_reference_provider->setMethodParamUses(array_filter($method_param_uses));
-
-        if ($codebase->diff_methods) {
-            // the issues and maps of the files to analyse are only saved if the analysis succeeds: until then none of
-            // their methods counts as analysed, and the diffs applied above are not applied again
-            $file_reference_provider->setAnalyzedMethods(
-                array_diff_key($this->analyzed_methods, $this->files_to_analyze),
-            );
-            $file_reference_provider->setFileMaps($this->file_maps);
-            $statements_provider->resetDiffs();
-        }
     }
 
     /**
@@ -1087,6 +1090,8 @@ final class Analyzer
 
     /**
      * Whether the class is, extends or uses the other one, or is unknown (#3671)
+     *
+     * @psalm-capabilities read-props
      */
     private static function mayInheritFrom(Codebase $codebase, string $class, string $other_class): bool
     {
