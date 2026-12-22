@@ -207,6 +207,55 @@ final class OverlayEndToEndTest extends TestCase
         yield 'array key with a backslash' => ['foo(): int', '["a" => 1]["App\\\\" . "B"]', '["a" => 1]["App\\\\"]'];
     }
 
+    public function testAnotherSeparatorInAPreExistingErrorIsNotNew(): void
+    {
+        $csv = '<?php namespace App;
+            final class Csv
+            {
+                /**
+                 * @param array<string, string> $formats
+                 * @return array<string, int>
+                 */
+                public function separators(array $formats): array
+                {
+                    $separators = [];
+                    foreach ($formats as $name => $format) {
+                        $separators[$name] = $format === "csv" ? "," : ";";
+                    }
+
+                    return $separators;
+                }
+            }';
+        $this->writeFiles(['Csv.php' => $csv]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/Csv.php' => str_replace('";"', '"|"', $csv)]);
+
+        $this->assertSame([], $envelope['new_issues']);
+        $this->assertSame(0, $code);
+    }
+
+    public function testAnotherTypeInAPreExistingErrorIsNew(): void
+    {
+        $docs = '<?php namespace App;
+            final class Docs
+            {
+                /**
+                 * @param string $x
+                 */
+                public function f(int $x): void
+                {
+                }
+            }';
+        $this->writeFiles(['Docs.php' => $docs]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/Docs.php' => str_replace('@param string', '@param bool', $docs)]);
+
+        $this->assertSame([['MismatchingDocblockParamType', 'src/Docs.php', 'error']], self::summarize($envelope));
+        $this->assertSame(2, $code);
+    }
+
     public function testNoForkPathGivesTheSameAnswer(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);

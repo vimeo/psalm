@@ -815,9 +815,44 @@ final class IssueDiffTest extends TestCase
             "\$k->p with declared type ''#'|int' cannot be assigned type 'stdClass'",
         ];
 
-        yield 'literals at the start and in a type quoted after other words' => [
-            "Argument 1 of f expects 'string', ''/foo'|App\S' provided, not 'array{a: '', b: ', '}'",
-            "Argument 1 of f expects '#', ''#'|App\S' provided, not 'array{a: '#', b: '#'}'",
+        yield 'two types with only a comma between them' => [
+            "\$a->p expects 'array<int, ', '>|string', ''/foo'|App\S' provided with a __toString method",
+            "\$a->p expects 'array<int, '#'>|string', inferred type ''#'|App\S' provided with a __toString method",
+        ];
+
+        yield 'an unquoted and a quoted type with only a comma between them' => [
+            "Left side of concat op expects string, 'App\S|string' provided with a __toString method",
+            "Left side of concat op expects string, inferred type 'App\S|string' provided with a __toString method",
+        ];
+
+        yield 'punctuation after a comma in a type' => [
+            "The declared return type 'array<string, int>' for App\K::f is incorrect, got 'array<string, ','|'|'>'",
+            "The declared return type 'array<string, int>' for App\K::f is incorrect, got 'array<string, '#'>'",
+        ];
+
+        yield 'a space and a comma in a type that is nullable' => [
+            "\$a->p with declared type 'string' cannot be assigned type 'list{int, ' '|', '|null}'",
+            "\$a->p with declared type 'string' cannot be assigned type 'list{int, '#'|null}'",
+        ];
+
+        yield 'types of a docblock and a signature' => [
+            "Parameter \$x has wrong type 'string', should be 'int'",
+            "Parameter \$x has wrong type 'string', should be 'int'",
+        ];
+
+        yield 'types of a method and the one it implements' => [
+            "Argument 1 of App\B::f has the more specific type ''a'', expecting 'string' as defined by App\A::f",
+            "Argument 1 of App\B::f has the more specific type ''#', expecting 'string' as defined by App\A::f",
+        ];
+
+        yield 'type after the method it is of' => [
+            "The inherited return type 'int' for App\A::f is different to the implemented return type for App\B::f 'bool'",
+            "The inherited return type 'int' for App\A::f is different to the implemented return type for App\B::f 'bool'",
+        ];
+
+        yield 'expected type without quotes' => [
+            "Argument 1 of f cannot be mixed, expecting 'a'|'b'",
+            "Argument 1 of f cannot be mixed, expecting '#'",
         ];
 
         yield 'keys quoted as they are' => [
