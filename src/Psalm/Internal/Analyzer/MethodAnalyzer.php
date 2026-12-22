@@ -9,11 +9,13 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidEnumMethod;
 use Psalm\Issue\InvalidStaticInvocation;
 use Psalm\Issue\MethodSignatureMustOmitReturnType;
@@ -21,7 +23,6 @@ use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -301,16 +302,16 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     public static function isMethodVisible(
         MethodIdentifier $method_id,
         Context $context,
-        StatementsSource $source,
+        StatementsAnalyzer $statements_analyzer,
     ): bool {
-        $codebase = $source->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $fq_classlike_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;
 
         if ($codebase->methods->visibility_provider->has($fq_classlike_name)) {
             $method_visible = $codebase->methods->visibility_provider->isMethodVisible(
-                $source,
+                $statements_analyzer,
                 $fq_classlike_name,
                 $method_name,
                 $context,
@@ -333,7 +334,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             $method_id,
             $declaring_method_id,
             $context,
-            $source,
+            $statements_analyzer,
             false,
         ) === null;
     }
@@ -436,9 +437,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         );
     }
 
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     */
     public static function checkMethodSignatureMustOmitReturnType(
         MethodStorage $method_storage,
         CodeLocation $code_location,
+        array $suppressed_issues,
         ?int $analysis_php_version_id = null,
     ): void {
         if ($method_storage->signature_return_type === null) {
@@ -471,6 +476,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
                 'Method ' . $method_storage->cased_name . ' must not declare a return type',
                 $code_location,
             ),
+            $suppressed_issues,
         );
     }
 
@@ -487,10 +493,52 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         );
     }
 
+    /**
+     * A call through a method without a body runs an implementation, so its `@psalm-taint-escape` only removes taints
+     * from what the method itself makes flow to its return: a `@psalm-flow` or a taint source, its own or one of the
+     * methods it overrides
+     */
+    protected function checkTaintEscapeWithoutEffect(): void
+    {
+        $storage = $this->storage;
+
+        if ($this->function->stmts !== null
+            || ($storage->removed_taints === 0 && $storage->conditionally_removed_taints === [])
+            || $storage->return_source_params !== []
+            || $storage->return_source_this !== null
+            || $storage->return_source_callable_params !== []
+            || $storage->taint_source_types !== 0
+            || $storage->taint_source_keys !== []
+            || $storage->conditional_taint_sources !== []
+            // `@psalm-taint-source none` hides the sources of the overridden methods, which the escape would apply to
+            || (!$storage->no_taint_source
+                && (MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
+                    || MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources(
+                        $this->codebase,
+                        $this->getMethodId(),
+                    ) !== []))
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidDocblock(
+                '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+                new CodeLocation($this, $this->function, null, true),
+            ),
+            $this->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     */
     public static function checkForbiddenEnumMethod(
         MethodStorage $method_storage,
         ClassLikeStorage $enum_storage,
         int $analysis_php_version_id,
+        array $suppressed_issues,
     ): void {
         if ($method_storage->cased_name === null || $method_storage->location === null) {
             return;
@@ -500,27 +548,36 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         if (in_array($method_name_lc, self::FORBIDDEN_ENUM_METHODS, true)
             && !($method_name_lc === '__debuginfo' && $analysis_php_version_id >= 8_06_00)
         ) {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if ($method_name_lc === 'cases') {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
 
         if ($enum_storage->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
-            IssueBuffer::maybeAdd(new InvalidEnumMethod(
-                'Enums cannot define ' . $method_storage->cased_name,
-                $method_storage->location,
-                $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
-            ));
+            IssueBuffer::maybeAdd(
+                new InvalidEnumMethod(
+                    'Enums cannot define ' . $method_storage->cased_name,
+                    $method_storage->location,
+                    $method_storage->defining_fqcln . '::' . $method_storage->cased_name,
+                ),
+                $suppressed_issues,
+            );
         }
     }
 }

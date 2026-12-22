@@ -55,9 +55,7 @@ final class PropertyTypeProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'PropertyType')
-            : $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'PropertyType');
     }
 
     /**

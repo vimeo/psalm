@@ -912,13 +912,7 @@ final class InternalCallMapHandler
     ): ?int {
         $name = self::getAnalysedParamName($function_id, $newest_name, $storage->params);
 
-        foreach ($storage->params as $offset => $param) {
-            if ($param->name === $name) {
-                return $offset;
-            }
-        }
-
-        return null;
+        return $name !== null ? $storage->getParamOffset($name) : null;
     }
 
     /**

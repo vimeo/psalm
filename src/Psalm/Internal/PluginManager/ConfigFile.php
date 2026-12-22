@@ -14,11 +14,14 @@ use RuntimeException;
 use function assert;
 use function file_get_contents;
 use function file_put_contents;
+use function iterator_to_array;
+use function ltrim;
 use function sprintf;
 use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strtolower;
 use function substr;
 use function trim;
 
@@ -30,8 +33,6 @@ final class ConfigFile
     private string $path;
 
     private ?string $psalm_header = null;
-
-    private ?int $psalm_tag_end_pos = null;
 
     public function __construct(
         private readonly string $current_dir,
@@ -53,6 +54,16 @@ final class ConfigFile
         return Config::loadFromXMLFile($this->path, $this->current_dir);
     }
 
+    /**
+     * Whether two class names are the same whatever their case and leading backslash, as Config compares them
+     *
+     * @psalm-pure
+     */
+    public static function isSameClass(string $a, string $b): bool
+    {
+        return strtolower(ltrim($a, '\\')) === strtolower(ltrim($b, '\\'));
+    }
+
     public function removePlugin(string $plugin_class): void
     {
         $config_xml = $this->readXml();
@@ -69,14 +80,14 @@ final class ConfigFile
 
         $plugin_elements = $plugins_element->getElementsByTagName('pluginClass');
 
-        foreach ($plugin_elements as $plugin_element) {
-            if ($plugin_element->getAttribute('class') === $plugin_class) {
+        // a copy, as the list is live
+        foreach (iterator_to_array($plugin_elements) as $plugin_element) {
+            if (self::isSameClass($plugin_element->getAttribute('class'), $plugin_class)) {
                 self::removeWithItsLine($plugin_element);
-                break;
             }
         }
 
-        if (!$plugin_elements->length) {
+        if ($plugins_element->firstElementChild === null) {
             // avoid breaking old psalm binaries, whose schema did not allow empty plugins
             self::removeWithItsLine($plugins_element);
         }
@@ -91,15 +102,14 @@ final class ConfigFile
         $psalm_root = $config_xml->getElementsByTagName('psalm')->item(0);
         $plugins_elements = $psalm_root->getElementsByTagName('plugins');
         if (!$plugins_elements->length) {
-            $plugins_element = $config_xml->createElement('plugins');
+            $plugins_element = $config_xml->createElementNS($psalm_root->namespaceURI, 'plugins');
             self::appendIndented($psalm_root, $plugins_element);
         } else {
             /** @var DOMElement */
             $plugins_element = $plugins_elements->item(0);
         }
 
-        $plugin_class_element = $config_xml->createElement('pluginClass');
-        $plugin_class_element->setAttribute('xmlns', Config::CONFIG_NAMESPACE);
+        $plugin_class_element = $config_xml->createElementNS($psalm_root->namespaceURI, 'pluginClass');
         $plugin_class_element->setAttribute('class', $plugin_class);
         self::appendIndented($plugins_element, $plugin_class_element);
 
@@ -124,13 +134,11 @@ final class ConfigFile
         }
 
         // the root may be indented itself, as its end tag shows
-        $root_end = $root->lastChild;
-        $root_indent = $root_end instanceof DOMText
-            && trim($root_end->data) === ''
-            && ($line_end = strrpos($root_end->data, "\n")) !== false
-            && str_starts_with($root_children_indent, substr($root_end->data, $line_end + 1))
-                ? substr($root_end->data, $line_end + 1)
-                : '';
+        $root_indent = self::lastLineOf($root->lastChild) ?? '';
+        if (!str_starts_with($root_children_indent, $root_indent)) {
+            $root_indent = '';
+        }
+
         $unit = substr($root_children_indent, strlen($root_indent));
 
         $parent_indent = $parent === $root ? $root_indent : (self::indentOf($parent) ?? $root_indent);
@@ -154,15 +162,24 @@ final class ConfigFile
      */
     private static function indentOf(DOMNode $node): ?string
     {
-        $previous = $node->previousSibling;
-        if (!$previous instanceof DOMText
-            || trim($previous->data) !== ''
-            || ($line_end = strrpos($previous->data, "\n")) === false
+        return self::lastLineOf($node->previousSibling);
+    }
+
+    /**
+     * What $whitespace puts on its last line, or null if it is not whitespace that spans several lines
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function lastLineOf(?DOMNode $whitespace): ?string
+    {
+        if (!$whitespace instanceof DOMText
+            || trim($whitespace->data) !== ''
+            || ($line_end = strrpos($whitespace->data, "\n")) === false
         ) {
             return null;
         }
 
-        return substr($previous->data, $line_end + 1);
+        return substr($whitespace->data, $line_end + 1);
     }
 
     /**
@@ -189,7 +206,6 @@ final class ConfigFile
             $tag_end = strpos($file_contents, '>', $tag_start + 1);
 
             if ($tag_end !== false) {
-                $this->psalm_tag_end_pos = $tag_end;
                 $this->psalm_header = substr($file_contents, 0, $tag_end);
             }
         }
@@ -209,8 +225,7 @@ final class ConfigFile
 
             if ($tag_end !== false
                 && ($new_file_contents[$tag_end - 1] !== '/')
-                && $this->psalm_tag_end_pos
-                && $this->psalm_header
+                && $this->psalm_header !== null
             ) {
                 $new_file_contents = $this->psalm_header . substr($new_file_contents, $tag_end);
             }

@@ -2453,6 +2453,79 @@ final class MagicMethodAnnotationTest extends TestCase
                     /** @var I2 $i */
                     consumeString($i->foo());',
             ],
+            'magicStaticMethodInheritanceOnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @method static int make()
+                     * @method static string name()
+                     */
+                    interface I {
+                        public static function __callStatic(string $name, array $arguments): mixed;
+                    }
+
+                    /** @method static float name() */
+                    interface I2 extends I {}
+
+                    interface I3 extends I2 {}
+
+                    abstract class C implements I3 {}
+
+                    /**
+                     * @param class-string<I2> $i2
+                     * @param class-string<I3> $i3
+                     * @param class-string<C> $c
+                     */
+                    function make(string $i2, string $i3, string $c): array {
+                        return [$i2::make(), $i3::make(), $c::make(), $i3::name(), $c::name()];
+                    }
+
+                    /** @var class-string<I2> $class */
+                    $made = $class::make();
+                    /** @var class-string<I3> $child */
+                    $name = $child::name();',
+                'assertions' => [
+                    '$made===' => 'int',
+                    '$name===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodTagOfAParentInterfaceDescribingItsOwnMethodIsInherited' => [
+                'code' => '<?php
+                    /** @method static int make() */
+                    interface Tagged {
+                        /** @return int|string */
+                        public static function make();
+                    }
+
+                    interface Child extends Tagged {}
+
+                    /** @var class-string<Tagged> $tagged */
+                    $made = $tagged::make();
+                    /** @var class-string<Child> $child */
+                    $child_made = $child::make();',
+                'assertions' => [
+                    '$made===' => 'int',
+                    '$child_made===' => 'int',
+                ],
+            ],
+            'staticMethodOfAnInterfaceWinsOverTheStaticMethodTagOfAParentInterface' => [
+                'code' => '<?php
+                    /** @method static string make() */
+                    interface Tagged {}
+
+                    interface Declaring {
+                        public static function make(): int;
+                    }
+
+                    interface Both extends Declaring, Tagged {}
+
+                    /** @var class-string<Both> $class */
+                    $made = $class::make();',
+                'assertions' => [
+                    '$made===' => 'int',
+                ],
+            ],
             'magicStaticMethodInheritance' => [
                 'code' => '<?php
                     /**
@@ -4313,7 +4386,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     class B extends A {}',
                 'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:33',
             ],
-            'magicMethodRepeatedInTheDocblockIsReportedOnItsFirstLine' => [
+            'magicMethodRepeatedInTheDocblockIsReportedOnItsLastLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4331,7 +4404,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D foo(string $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
             ],
             'magicMethodMismatchIsReportedOnItsOwnDocblockOfASecondClass' => [
                 'code' => '<?php
@@ -4359,7 +4432,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     class E extends A {}',
                 'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:',
             ],
-            'magicMethodTextAlsoInTheDescriptionIsReportedOnTheDescriptionLine' => [
+            'magicMethodTextAlsoInTheDescriptionIsReportedOnTheTagLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4377,9 +4450,9 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D foo(string $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
             ],
-            'magicMethodWithExtraSpacesIsReportedOnTheFirstDocblockLine' => [
+            'magicMethodWithExtraSpacesIsReportedOnTheTagLine' => [
                 'code' => '<?php
                     class C {}
                     class D {}
@@ -4395,7 +4468,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method D   foo(string  $s)
                      */
                     class B extends A {}',
-                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
             ],
             'parseBadMethodAnnotation' => [
                 'code' => '<?php

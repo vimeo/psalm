@@ -162,7 +162,7 @@ final class PurityArguments
      * templates to, and are not compared invariantly. The bound of a bounded type template
      * (`@template T as object`) is still the argument, as it is without purity templates.
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getOmittedArgument(Union $bound): Union
     {
