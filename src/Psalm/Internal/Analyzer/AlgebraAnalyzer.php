@@ -33,19 +33,15 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_column;
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
-use function array_keys;
 use function array_merge;
 use function array_values;
 use function count;
 use function implode;
-use function preg_match;
-use function preg_quote;
 use function reset;
 use function spl_object_id;
-use function str_starts_with;
-use function strpbrk;
 
 /**
  * @internal
@@ -165,7 +161,8 @@ final class AlgebraAnalyzer
         // the assertion is only known to be uncertain when this narrows the type: the reconciler may return the
         // asserted type or an empty union instead of never when it is impossible, or the type unchanged when it
         // can't tell
-        return $failed_reconciliation === Reconciler::RECONCILIATION_EMPTY
+        return $narrowed_type === $type
+            || $failed_reconciliation === Reconciler::RECONCILIATION_EMPTY
             || $narrowed_type->isUnionEmpty()
             || $narrowed_type->isNever()
             || !UnionTypeComparator::isContainedBy($codebase, $narrowed_type, $type)
@@ -173,37 +170,37 @@ final class AlgebraAnalyzer
     }
 
     /**
-     * The variable of a clause that is only `isset($var)`, when it is a plain local one: `isset($a['k'])` and
-     * `isset($o->p)` can be true while the value is null (`ArrayAccess::offsetExists()`, `__isset()`)
+     * Whether the clause is only `$var !== null`, and an earlier one only `isset($var)`. This is for a plain variable:
+     * `isset($a['k'])` and `isset($o->p)` can be true while the value is null (`ArrayAccess::offsetExists()`,
+     * `__isset()`)
      *
+     * @param list<Clause> $earlier_clauses
      * @psalm-pure
      */
-    private static function getIssetVarId(Clause $clause): ?string
+    private static function isNotNullAfterIsset(Clause $clause, array $earlier_clauses): bool
     {
         $assertion = self::getSingleAssertion($clause);
 
-        return $assertion !== null
-            && $assertion[1] instanceof IsIsset
-            && str_starts_with($assertion[0], '$')
-            && strpbrk($assertion[0], '[-:') === false
-                ? $assertion[0]
-                : null;
-    }
+        if ($assertion === null
+            || !$assertion[1] instanceof IsNotType
+            || !$assertion[1]->type instanceof TNull
+            || !ExpressionIdentifier::isPlainVarId($assertion[0])
+        ) {
+            return false;
+        }
 
-    /**
-     * The variable of a clause that is only `$var !== null`
-     *
-     * @psalm-pure
-     */
-    private static function getNotNullVarId(Clause $clause): ?string
-    {
-        $assertion = self::getSingleAssertion($clause);
+        foreach ($earlier_clauses as $earlier_clause) {
+            $earlier_assertion = self::getSingleAssertion($earlier_clause);
 
-        return $assertion !== null
-            && $assertion[1] instanceof IsNotType
-            && $assertion[1]->type instanceof TNull
-                ? $assertion[0]
-                : null;
+            if ($earlier_assertion !== null
+                && $earlier_assertion[0] === $assertion[0]
+                && $earlier_assertion[1] instanceof IsIsset
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -229,10 +226,10 @@ final class AlgebraAnalyzer
      * Whether the clause tests one of the variables, an item or property of one, or an item whose key is one
      * (`$a[$i]` for `$i`)
      *
-     * @param array<string, int> $var_ids
+     * @param array<string, mixed> $var_ids
      * @psalm-pure
      */
-    private static function testsAnyVar(Clause $clause, array $var_ids): bool
+    public static function testsAnyVar(Clause $clause, array $var_ids): bool
     {
         foreach ($clause->possibilities as $key => $_) {
             if (isset($var_ids[$key])) {
@@ -303,66 +300,14 @@ final class AlgebraAnalyzer
         array $formula_1,
         array $formula_2,
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node $stmt,
+        PhpParser\Node\Expr $stmt,
         array $new_assigned_var_ids,
         bool $formula_2_is_of_stmt = true,
     ): void {
-        $formula_1_hashes = [];
+        self::reportRepeatedClauses($formula_1, $formula_2, $statements_analyzer, $stmt, $new_assigned_var_ids);
 
-        foreach ($formula_1 as $formula_1_clause) {
-            $formula_1_hashes[$formula_1_clause->hash] = true;
-        }
-
-        $formula_2_hashes = [];
-
-        $isset_var_ids = [];
-
-        foreach ($formula_1 as $formula_1_clause) {
-            $isset_var_id = self::getIssetVarId($formula_1_clause);
-
-            if ($isset_var_id !== null) {
-                $isset_var_ids[$isset_var_id] = true;
-            }
-        }
-
-        foreach ($formula_2 as $formula_2_clause) {
-            $hash = $formula_2_clause->hash;
-
-            $not_null_var_id = self::getNotNullVarId($formula_2_clause);
-
-            if (!$formula_2_clause->generated
-                && !$formula_2_clause->wedge
-                && $formula_2_clause->reconcilable
-                && (isset($formula_1_hashes[$hash])
-                    || isset($formula_2_hashes[$hash])
-                    // isset($x) already says that $x is not null
-                    || ($not_null_var_id !== null && isset($isset_var_ids[$not_null_var_id])))
-                && !self::testsAnyVar($formula_2_clause, $new_assigned_var_ids)
-                && !self::hasUnidentifiedPossibility($formula_2_clause)
-                && !self::testsSymbolCheckVar($formula_2_clause)
-            ) {
-                IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        $formula_2_clause . ' has already been asserted',
-                        new CodeLocation($statements_analyzer, $stmt),
-                        'already asserted ' . $formula_2_clause,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
-            $formula_2_hashes[$hash] = true;
-
-            $isset_var_id = self::getIssetVarId($formula_2_clause);
-
-            if ($isset_var_id !== null) {
-                $isset_var_ids[$isset_var_id] = true;
-            }
-        }
-
-        // no clause of $formula_1, or of a part of it, can imply a clause of a negation, and the operands of an ||
-        // before one are false where it is evaluated
-        if (!self::hasImplyingClause($formula_1) && count(self::getOrOperands($stmt)) < 2) {
+        // the operands of an || before one are false where it is evaluated
+        if (!self::canImplyNegationOf($formula_1, $formula_2) && self::getOrOperands($stmt) === []) {
             return;
         }
 
@@ -372,14 +317,14 @@ final class AlgebraAnalyzer
         try {
             $negated_formula2 = Algebra::negateFormula($formula_2, true);
         } catch (ComplicatedExpressionException) {
-            if (!$formula_2_is_of_stmt || !$stmt instanceof PhpParser\Node\Expr) {
+            if (!$formula_2_is_of_stmt) {
                 return;
             }
 
             // the negation of an || is that of each of its operands, which is much smaller than the negation of its CNF
             $operand_formulas = self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
 
-            if ($operand_formulas === null || $operand_formulas === []) {
+            if ($operand_formulas === []) {
                 return;
             }
 
@@ -402,14 +347,74 @@ final class AlgebraAnalyzer
             return;
         }
 
-        // a condition with an operand of an || that can never be true is no paradox as a whole, but the operand is
-        // dead code
-        $operand_formulas ??= self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
+        self::reportImpossibleOperands(
+            $formula_1,
+            $operand_formulas ?? self::getNegatedOrOperandFormulas($stmt, $statements_analyzer),
+            $statements_analyzer,
+        );
+    }
 
-        if ($operand_formulas === null || $operand_formulas === []) {
-            return;
+    /**
+     * Reports the clauses of $formula_2 that $formula_1, or an earlier clause of $formula_2, already has
+     *
+     * @param  list<Clause>   $formula_1
+     * @param  list<Clause>   $formula_2
+     * @param  array<string, int>  $new_assigned_var_ids
+     */
+    private static function reportRepeatedClauses(
+        array $formula_1,
+        array $formula_2,
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        array $new_assigned_var_ids,
+    ): void {
+        $asserted_hashes = [];
+
+        foreach ($formula_1 as $clause) {
+            $asserted_hashes[$clause->hash] = true;
         }
 
+        $earlier_clauses = $formula_1;
+
+        foreach ($formula_2 as $clause) {
+            if (!$clause->generated
+                && !$clause->wedge
+                && $clause->reconcilable
+                && (isset($asserted_hashes[$clause->hash])
+                    || self::isNotNullAfterIsset($clause, $earlier_clauses))
+                && !self::testsAnyVar($clause, $new_assigned_var_ids)
+                && !self::hasUnidentifiedPossibility($clause)
+                && !self::testsSymbolCheckVar($clause)
+            ) {
+                $clause_string = (string) $clause;
+
+                IssueBuffer::maybeAdd(
+                    new RedundantCondition(
+                        $clause_string . ' has already been asserted',
+                        new CodeLocation($statements_analyzer, $stmt),
+                        'already asserted ' . $clause_string,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            $asserted_hashes[$clause->hash] = true;
+            $earlier_clauses[] = $clause;
+        }
+    }
+
+    /**
+     * A condition with an operand of an || that can never be true is no paradox as a whole, but the operand is dead
+     * code
+     *
+     * @param list<Clause> $formula_1
+     * @param list<array{PhpParser\Node\Expr, list<Clause>}> $operand_formulas see getNegatedOrOperandFormulas()
+     */
+    private static function reportImpossibleOperands(
+        array $formula_1,
+        array $operand_formulas,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
         $assigned_var_ids = [];
         $false_operands_formula = [];
 
@@ -432,27 +437,17 @@ final class AlgebraAnalyzer
             // an operand is evaluated where the operands before it are false, unless it changes what they said
             $established_formula = $operand_has_call ? $formula_1 : [...$formula_1, ...$false_operands_formula];
 
-            $operand_formula_1 = $assigned_var_ids === [] ? $established_formula : array_values(array_filter(
-                $established_formula,
-                static function (Clause $clause) use ($assigned_var_ids): bool {
-                    foreach ($clause->possibilities as $key => $_) {
-                        foreach (array_keys($assigned_var_ids) as $assigned_var_id) {
-                            if (preg_match('/^' . preg_quote($assigned_var_id, '/') . '(\[|-|$)/', $key)) {
-                                return false;
-                            }
-                        }
-                    }
+            if ($assigned_var_ids !== []) {
+                $established_formula = array_values(array_filter(
+                    $established_formula,
+                    static fn(Clause $clause): bool => !self::testsAnyVar($clause, $assigned_var_ids),
+                ));
+            }
 
-                    return true;
-                },
-            ));
+            $implication = self::findImplication($established_formula, $negated_operand_formula);
 
-            $operand_implication = self::findImplication($operand_formula_1, $negated_operand_formula);
-
-            if ($operand_implication !== null
-                && !self::isImpossibleByTypes($statements_analyzer, $operand)
-            ) {
-                self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
+            if ($implication !== null && !self::isImpossibleByTypes($statements_analyzer, $operand)) {
+                self::reportParadox($statements_analyzer, $operand, $implication[0], $implication[1]);
             }
 
             $false_operands_formula = $operand_has_call
@@ -486,15 +481,15 @@ final class AlgebraAnalyzer
     }
 
     /**
-     * The operands of the `||` the expression is, each with its negated formula: none for any other expression, null
-     * if one of them is too complicated to negate
+     * The operands of the `||` the expression is, each with its negated formula: none for any other expression, or if
+     * one of them is too complicated to negate
      *
-     * @return list<array{PhpParser\Node\Expr, list<Clause>}>|null
+     * @return list<array{PhpParser\Node\Expr, list<Clause>}>
      */
     private static function getNegatedOrOperandFormulas(
-        PhpParser\Node $stmt,
+        PhpParser\Node\Expr $stmt,
         StatementsAnalyzer $statements_analyzer,
-    ): ?array {
+    ): array {
         $operand_formulas = [];
 
         foreach (self::getOrOperands($stmt) as $operand) {
@@ -511,7 +506,7 @@ final class AlgebraAnalyzer
                 );
                 $operand_formulas[] = [$operand, Algebra::negateFormula($operand_formula, true)];
             } catch (ComplicatedExpressionException) {
-                return null;
+                return [];
             }
         }
 
@@ -524,7 +519,7 @@ final class AlgebraAnalyzer
      * @return list<PhpParser\Node\Expr>
      * @psalm-capabilities read-props
      */
-    private static function getOrOperands(PhpParser\Node $expr): array
+    private static function getOrOperands(PhpParser\Node\Expr $expr): array
     {
         if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             && !$expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
@@ -543,20 +538,36 @@ final class AlgebraAnalyzer
     }
 
     /**
-     * Whether findImplication() can find an implication of one of the clauses
+     * Whether findImplication() can find an implication of a clause of the negation of $formula_2, which only has
+     * variables of $formula_2
      *
-     * @param list<Clause> $formula
+     * @param list<Clause> $formula_1
+     * @param list<Clause> $formula_2
      * @psalm-pure
      */
-    private static function hasImplyingClause(array $formula): bool
+    private static function canImplyNegationOf(array $formula_1, array $formula_2): bool
     {
-        foreach ($formula as $clause) {
-            if ($clause->reconcilable && !$clause->wedge && !self::hasUnidentifiedPossibility($clause)) {
+        $vars = [];
+
+        foreach ($formula_2 as $clause) {
+            $vars += $clause->possibilities;
+        }
+
+        foreach ($formula_1 as $clause) {
+            if (array_diff_key($clause->possibilities, $vars) === [] && self::canImply($clause)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function canImply(Clause $clause): bool
+    {
+        return $clause->reconcilable && !$clause->wedge && !self::hasUnidentifiedPossibility($clause);
     }
 
     /**
@@ -570,79 +581,67 @@ final class AlgebraAnalyzer
      */
     private static function findImplication(array $formula_1, array $negated_formula2): ?array
     {
-        $implying_clause_count = 0;
-        $negated_clause_count = 0;
         $first_implication = null;
 
-        foreach ($negated_formula2 as $negated_clause_2) {
-            if (!$negated_clause_2->reconcilable || $negated_clause_2->wedge) {
+        foreach ($negated_formula2 as $negated_clause) {
+            if (!$negated_clause->reconcilable || $negated_clause->wedge) {
                 continue;
             }
 
-            ++$negated_clause_count;
+            $implying_clause = self::findImplyingClause($formula_1, $negated_clause);
 
-            foreach ($formula_1 as $clause_1) {
-                if ($negated_clause_2 === $clause_1
-                    || !$clause_1->reconcilable
-                    || $clause_1->wedge
-                    || self::hasUnidentifiedPossibility($clause_1)
+            if ($implying_clause === null) {
+                return null;
+            }
+
+            $first_implication ??= [$negated_clause, $implying_clause];
+        }
+
+        return $first_implication;
+    }
+
+    /**
+     * @param list<Clause> $formula
+     * @psalm-pure
+     */
+    private static function findImplyingClause(array $formula, Clause $implied_clause): ?Clause
+    {
+        foreach ($formula as $clause) {
+            foreach ($clause->possibilities as $key => $possibilities) {
+                /** @psalm-suppress LooseEqualityComparison the same assertions, in any order */
+                if (!isset($implied_clause->possibilities[$key])
+                    || $implied_clause->possibilities[$key] != $possibilities
                 ) {
-                    continue;
+                    continue 2;
                 }
+            }
 
-                $negated_clause_2_contains_1_possibilities = true;
-
-                foreach ($clause_1->possibilities as $key => $keyed_possibilities) {
-                    if (!isset($negated_clause_2->possibilities[$key])) {
-                        $negated_clause_2_contains_1_possibilities = false;
-                        break;
-                    }
-
-                    /** @psalm-suppress LooseEqualityComparison the same assertions, in any order */
-                    if ($negated_clause_2->possibilities[$key] != $keyed_possibilities) {
-                        $negated_clause_2_contains_1_possibilities = false;
-                        break;
-                    }
-                }
-
-                if ($negated_clause_2_contains_1_possibilities) {
-                    ++$implying_clause_count;
-                    $first_implication ??= [$negated_clause_2, $clause_1];
-
-                    break;
-                }
+            if (self::canImply($clause)) {
+                return $clause;
             }
         }
 
-        return $first_implication !== null && $implying_clause_count === $negated_clause_count
-            ? $first_implication
-            : null;
+        return null;
     }
 
     private static function reportParadox(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node $stmt,
+        PhpParser\Node\Expr $stmt,
         Clause $negated_clause_2,
         Clause $clause_1,
     ): void {
         $mini_formula_2 = Algebra::negateFormula([$negated_clause_2], true);
 
-        if (!$mini_formula_2[0]->wedge) {
-            if (count($mini_formula_2) > 1) {
-                $paradox_message = 'Condition ((' . implode(') && (', $mini_formula_2) . '))'
-                    . ' contradicts a previously-established condition (' . $clause_1 . ')';
-            } else {
-                $paradox_message = 'Condition (' . $mini_formula_2[0] . ')'
-                    . ' contradicts a previously-established condition (' . $clause_1 . ')';
-            }
-        } else {
-            $paradox_message = 'Condition not(' . $negated_clause_2 . ')'
-                . ' contradicts a previously-established condition (' . $clause_1 . ')';
-        }
+        $condition = match (true) {
+            $mini_formula_2[0]->wedge => 'not(' . (string) $negated_clause_2 . ')',
+            count($mini_formula_2) > 1 => '((' . implode(') && (', $mini_formula_2) . '))',
+            default => '(' . (string) $mini_formula_2[0] . ')',
+        };
 
         IssueBuffer::maybeAdd(
             new ParadoxicalCondition(
-                $paradox_message,
+                'Condition ' . $condition
+                    . ' contradicts a previously-established condition (' . (string) $clause_1 . ')',
                 new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
