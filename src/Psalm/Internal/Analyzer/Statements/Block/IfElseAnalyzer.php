@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -208,6 +209,7 @@ final class IfElseAnalyzer
                 $pre_condition_context,
                 $else_context,
                 $else_rederived_var_ids,
+                !OrAnalyzer::isOr($stmt->cond),
             );
         }
         $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);

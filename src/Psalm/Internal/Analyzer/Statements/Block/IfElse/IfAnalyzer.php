@@ -286,6 +286,7 @@ final class IfAnalyzer
                     $if_scope->post_leaving_if_context,
                     $outer_context,
                     $if_conditional_scope->assigned_in_conditional_var_ids,
+                    false,
                 );
             }
         }
@@ -487,6 +488,7 @@ final class IfAnalyzer
      * expression that ran there is asserted in turn, from the context before the condition
      *
      * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param bool $keeps_mixed_assignments see NodeDataProvider::startTrial()
      */
     public static function addConditionallyAssignedVarsToContext(
         StatementsAnalyzer $statements_analyzer,
@@ -494,6 +496,7 @@ final class IfAnalyzer
         Context $post_leaving_if_context,
         Context $post_if_context,
         array $assigned_in_conditional_var_ids,
+        bool $keeps_mixed_assignments,
         bool $cond_result = false,
     ): void {
         // this filters out coercions to expected types in ArgumentAnalyzer
@@ -504,7 +507,7 @@ final class IfAnalyzer
         }
 
         // if there was no assignment in the first expression it's safe to proceed
-        $statements_analyzer->node_data->startTrial();
+        $statements_analyzer->node_data->startTrial($keeps_mixed_assignments);
         $edits_before = IssueBuffer::startDiscardedRecording(is_trial: true);
 
         try {

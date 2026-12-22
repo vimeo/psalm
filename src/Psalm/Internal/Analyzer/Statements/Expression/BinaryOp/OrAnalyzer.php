@@ -255,6 +255,7 @@ final class OrAnalyzer
                 $post_leaving_if_context,
                 $right_context,
                 $left_assigned_var_ids,
+                !self::isOr($stmt->left),
             );
         }
 
@@ -863,7 +864,7 @@ final class OrAnalyzer
      * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp\BooleanOr|PhpParser\Node\Expr\BinaryOp\LogicalOr $expr
      * @psalm-pure
      */
-    private static function isOr(PhpParser\Node\Expr $expr): bool
+    public static function isOr(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;

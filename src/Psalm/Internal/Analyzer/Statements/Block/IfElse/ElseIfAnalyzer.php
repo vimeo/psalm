@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
@@ -124,6 +125,7 @@ final class ElseIfAnalyzer
                 clone $pre_conditional_context,
                 $else_context,
                 $assigned_in_conditional_var_ids,
+                !OrAnalyzer::isOr($elseif->cond),
             );
 
             foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $offset) {
