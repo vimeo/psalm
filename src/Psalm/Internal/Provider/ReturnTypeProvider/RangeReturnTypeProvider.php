@@ -15,8 +15,8 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Union;
 
 /**
- * A float bound always gives floats. Between int bounds, a float step gives floats too, but ints since PHP 8.3 if it
- * has no fractional part. The stub gives the type of the calls this doesn't decide.
+ * A float bound or a fractional step always gives floats. Between int bounds, a float step without fractional part
+ * gives ints since PHP 8.3. The stub gives the type of the calls this doesn't decide.
  *
  * @internal
  */
@@ -35,35 +35,26 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
-        $call_args = $event->getCallArgs();
-        $start = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 0, 'start');
-        $end = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 1, 'end');
-
-        if ($start === null || $end === null) {
-            return null;
-        }
-
         $source = $event->getStatementsSource();
         $node_type_provider = $source->getNodeTypeProvider();
-        $start_type = $node_type_provider->getType($start->value);
-        $end_type = $node_type_provider->getType($end->value);
+        $arg_types = [];
+
+        foreach (['start', 'end', 'step'] as $position => $name) {
+            $arg = ArgumentsAnalyzer::getArgByPositionOrName($event->getCallArgs(), $position, $name);
+            $arg_types[] = $arg === null ? null : $node_type_provider->getType($arg->value);
+        }
+
+        [$start_type, $end_type, $step_type] = $arg_types;
+
+        foreach ([$start_type, $end_type] as $bound_type) {
+            if ($bound_type?->isFloat() === true) {
+                return self::getListOf(new TFloat($bound_type->from_docblock));
+            }
+        }
 
         if ($start_type === null
             || $end_type === null
-            || !self::isIntOrFloat($start_type)
-            || !self::isIntOrFloat($end_type)
-        ) {
-            return null;
-        }
-
-        if ($start_type->isFloat() || $end_type->isFloat()) {
-            return Type::getNonEmptyList(Type::getFloat());
-        }
-
-        $step = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 2, 'step');
-        $step_type = $step === null ? null : $node_type_provider->getType($step->value);
-
-        if ($step_type === null
+            || $step_type === null
             || !$step_type->allFloatLiterals()
             || $source->getCodebase()->analysis_php_version_id < 8_03_00
         ) {
@@ -71,36 +62,32 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
         }
 
         $has_whole_step = false;
-        $has_other_step = false;
+        $has_fractional_step = false;
 
         foreach ($step_type->getLiteralFloats() as $literal_step) {
             if (ArithmeticOpAnalyzer::isExactInt($literal_step->value)) {
                 $has_whole_step = true;
             } else {
-                $has_other_step = true;
+                $has_fractional_step = true;
             }
         }
 
         if (!$has_whole_step) {
-            return Type::getNonEmptyList(Type::getFloat());
+            return self::getListOf(new TFloat($step_type->from_docblock));
         }
 
-        return !$has_other_step && $start_type->isInt() && $end_type->isInt()
-            ? Type::getNonEmptyList(Type::getInt())
+        return !$has_fractional_step && $start_type->isInt() && $end_type->isInt()
+            ? self::getListOf(new TInt(
+                $start_type->from_docblock || $end_type->from_docblock || $step_type->from_docblock,
+            ))
             : null;
     }
 
     /**
      * @psalm-pure
      */
-    private static function isIntOrFloat(Union $type): bool
+    private static function getListOf(TInt|TFloat $item_type): Union
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TInt && !$atomic_type instanceof TFloat) {
-                return false;
-            }
-        }
-
-        return true;
+        return Type::getNonEmptyList(new Union([$item_type]), $item_type->from_docblock);
     }
 }
