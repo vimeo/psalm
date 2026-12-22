@@ -7569,7 +7569,7 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'mb_strtolowerOfAClassStringIsNonEmpty' => [
+            'mb_strtolowerOfAStringThatIsNeverEmptyIsNonEmpty' => [
                 'code' => '<?php
                     /** @var class-string $a */
                     $a = stdClass::class;
@@ -7580,11 +7580,25 @@ final class FunctionCallTest extends TestCase
                     $d = mb_strtolower($a);
                     $e = mb_strtolower($b);
                     $f = mb_strtolower($c);
+                    $g = mb_strtolower(get_class(new stdClass()));
+
+                    /**
+                     * @template C of class-string
+                     * @template S of non-empty-string
+                     * @param C $class
+                     * @param S $string
+                     * @param trait-string $trait
+                     * @return list<non-empty-lowercase-string>
+                     */
+                    function lower(string $class, string $string, string $trait): array {
+                        return [mb_strtolower($class), mb_strtolower($string), mb_strtolower($trait)];
+                    }
                 ',
                 'assertions' => [
                     '$d===' => 'non-empty-lowercase-string',
                     '$e===' => 'non-empty-lowercase-string',
                     '$f===' => 'lowercase-string',
+                    '$g===' => 'non-empty-lowercase-string',
                 ],
             ],
             'count_charsProducesArrayOrString' => [
