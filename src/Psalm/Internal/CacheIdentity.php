@@ -56,7 +56,6 @@ final class CacheIdentity
         'threads' => 'how the process runs',
         'scan_threads' => 'how the process runs',
         'force_jit' => 'how the process runs',
-        'autoloaders' => 'the class loaders of the process',
         'include_collector' => 'the files the process included',
 
         'long_scan_warning' => 'when the progress warns about a slow file',
@@ -80,6 +79,7 @@ final class CacheIdentity
         'composer_packages' => 'read from the composer.json of a package when a file of it is analysed',
         'project_vendor_dir' => 'memoized when a file of a package is analysed',
 
+        'autoloaders' => 'the scan finds the classes of the project with them: each new one would empty the cache',
         'predefined_constants' => 'the bootstrap of the project defines some: each new one would empty the cache',
         'collected_constants' => 'the bootstrap of the project defines some: each new one would empty the cache',
         'predefined_functions' => 'the bootstrap of the project defines some: each new one would empty the cache',
