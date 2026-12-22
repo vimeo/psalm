@@ -347,6 +347,115 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringContainsString('stub.phpstub changed', $message);
     }
 
+    /**
+     * @param string $file what changes after the recording, outside the project files
+     */
+    #[DataProvider('provideFilesOutsideTheProject')]
+    public function testAChangeOutsideTheProjectFilesMakesTheIndexStale(string $file, string $reason): void
+    {
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            ['</projectFiles>', '</psalm>'],
+            [
+                '</projectFiles><extraFiles><directory name="lib" /></extraFiles>',
+                '<stubs><directory name="stubs" /></stubs></psalm>',
+            ],
+            self::CONFIG,
+        ));
+        file_put_contents(
+            $this->project . '/composer.json',
+            '{"autoload": {"psr-4": {"App\\\\": "src/", "Shared\\\\": "shared/"}, "files": ["shared/helpers.php"]}}',
+        );
+        foreach (['lib', 'stubs', 'shared'] as $directory) {
+            mkdir($this->project . '/' . $directory);
+        }
+        file_put_contents($this->project . '/lib/V.php', '<?php namespace Lib; class V {}');
+        file_put_contents($this->project . '/stubs/a.phpstub', '<?php class StubBase {}');
+        file_put_contents($this->project . '/shared/helpers.php', '<?php function shared(): int { return 1; }');
+        file_put_contents($this->project . '/shared/S.php', '<?php namespace Shared; class S {}');
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+        $this->writeFiles(['A.php' => self::A, 'UsesS.php' => '<?php namespace App; final class UsesS extends \Shared\S {}']);
+        $this->recordReferences();
+        // it answers before
+        $this->overlay(['src/A.php' => self::A]);
+
+        file_put_contents($this->project . '/' . $file, '<?php class Added {}');
+
+        [$kind, $message] = $this->failure(['--overlay=src/A.php=src/A.php']);
+        $this->assertSame('references_stale', $kind);
+        $this->assertStringContainsString($file . ' ' . $reason, str_replace('\\', '/', $message));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideFilesOutsideTheProject(): iterable
+    {
+        yield 'an autoloaded file' => ['shared/helpers.php', 'changed'];
+        yield 'a class the autoloader finds' => ['shared/S.php', 'changed'];
+        yield 'an added extra file' => ['lib/W.php', 'was added'];
+        yield 'an added stub file' => ['stubs/b.phpstub', 'was added'];
+    }
+
+    public function testRecordingAgainAfterAConsolidationReplacesTheIndex(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '--consolidate-cache'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        $this->writeFiles(['A.php' => str_replace('return 1;', 'return 2;', self::A)]);
+        $this->recordReferences();
+
+        [$code] = $this->overlay(['src/A.php' => self::A]);
+        $this->assertSame(0, $code);
+    }
+
+    /**
+     * An answer that compares a file as it was with one as it is now is none
+     */
+    public function testAFileThatChangesDuringAFreshRunIsNoAnswer(): void
+    {
+        if (getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        }
+
+        $this->writeSlowProject();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="EditingPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents($this->project . '/EditingPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+            final class EditingPlugin implements AfterFileAnalysisInterface {
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void {
+                    if (getenv("PSALM_OVERLAY_FRESH") === "1") {
+                        file_put_contents(__DIR__ . "/src/UseFn.php", " ", FILE_APPEND);
+                    }
+                }
+            }');
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string'),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertSame('project_changed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
     public function testConfigInASubdirectory(): void
     {
         mkdir($this->project . '/cfg');

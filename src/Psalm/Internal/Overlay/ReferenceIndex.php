@@ -11,6 +11,7 @@ use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
+use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_values;
@@ -74,6 +75,16 @@ final class ReferenceIndex
         }
 
         $members = $file_reference_provider->getFilesReferencingMembers($codebase);
+
+        // the other files the run read: autoloaded ones, packages of a path repository. composer.lock covers vendor
+        foreach ($codebase->scanner->getScannedFiles() as $file_path => $_) {
+            if (!array_key_exists($file_path, $stamps)
+                && !$codebase->config->isInProjectVendorDir($file_path)
+                && !$codebase->scanner->isStubFile($file_path)
+            ) {
+                $stamps[$file_path] = $codebase->scanner->getScannedFileHash($file_path);
+            }
+        }
 
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
@@ -139,8 +150,9 @@ final class ReferenceIndex
      * Why the index does not describe the project as it is, null if it does
      *
      * @param array<string, string> $project_files
+     * @param array<string> $other_files the extra files and the stub files
      */
-    public function getStaleReason(array $project_files): ?string
+    public function getStaleReason(array $project_files, array $other_files): ?string
     {
         if (count($project_files) !== count($this->project_files)) {
             return 'the set of project files changed';
@@ -149,6 +161,12 @@ final class ReferenceIndex
         foreach ($this->project_files as $file_path) {
             if (!isset($project_files[$file_path])) {
                 return $file_path . ' is not a project file any more';
+            }
+        }
+
+        foreach ($other_files as $file_path) {
+            if (!array_key_exists($file_path, $this->stamps)) {
+                return $file_path . ' was added';
             }
         }
 
