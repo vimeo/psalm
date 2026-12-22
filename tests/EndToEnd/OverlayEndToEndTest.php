@@ -9,6 +9,8 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Tests\Config\Plugin\FactsPlugin;
+use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\Config\Plugin\PartialInputsPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -490,6 +492,20 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
         $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+    }
+
+    public function testNotModelledLeavesOutThePluginsThatDeclareAllTheirInputs(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->writeFacts(
+            '<pluginClass class="' . FixableIssuePlugin::class . '"/>'
+                . '<pluginClass class="' . PartialInputsPlugin::class . '"/>',
+        );
+        $this->recordReferences();
+
+        [, $envelope] = $this->overlay(['src/A.php' => self::A]);
+
+        $this->assertSame(['FixableIssuePlugin', 'PartialInputsPlugin'], $envelope['not_modelled']);
     }
 
     public function testAnOverlayOfAPluginInputIsUnsupported(): void
@@ -1146,14 +1162,14 @@ final class OverlayEndToEndTest extends TestCase
         }
     }
 
-    /** Enables FactsPlugin, which reads a file that deprecates no class */
-    private function writeFacts(): void
+    /** Enables FactsPlugin, which reads a file that deprecates no class, and the given plugins */
+    private function writeFacts(string $plugins = ''): void
     {
         mkdir($this->project . '/facts');
         file_put_contents($this->project . '/facts/deprecated.txt', '');
         file_put_contents($this->project . '/psalm.xml', str_replace(
             '</psalm>',
-            '<plugins>' . FactsPlugin::DECLARATION . '</plugins></psalm>',
+            '<plugins>' . FactsPlugin::DECLARATION . $plugins . '</plugins></psalm>',
             self::CONFIG,
         ));
     }
