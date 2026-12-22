@@ -1,0 +1,10 @@
+<?php
+
+namespace Vendor;
+
+class Gateway
+{
+    public function fee(): int
+    {
+    }
+}
