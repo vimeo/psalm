@@ -808,6 +808,7 @@ final class CommentAnalyzer
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer, $var),
                     $statements_analyzer->getSuppressedIssues(),
+                    context: $context,
                 );
 
                 if ($codebase->alter_code

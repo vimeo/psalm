@@ -3218,6 +3218,17 @@ final class AnalysisStopTest extends TestCase
             }'));
     }
 
+    public function testArgumentsOfAMissingAttributeAreSkippedInALoopToo(): void
+    {
+        self::assertSame(['UndefinedAttributeClass 3', 'UndefinedAttributeClass 5'], $this->getIssues('<?php
+            function f(): void {
+                echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                for ($i = 0; $i < 3; $i++) {
+                    echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                }
+            }'));
+    }
+
     public function testTypeOfAPropertyAMissingTraitMayAssignIsNotSuggested(): void
     {
         $this->getIssues('<?php
