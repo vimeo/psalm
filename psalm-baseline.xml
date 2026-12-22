@@ -2058,10 +2058,7 @@
   </file>
   <file src="src/Psalm/Storage/EnumCaseStorage.php">
     <ImpureMethodCall>
-      <code><![CDATA[ConstantTypeResolver::resolve(
-                $classlikes,
-                $case_value,
-            )]]></code>
+      <code><![CDATA[ConstantTypeResolver::resolveUnion($classlikes, $this->value)]]></code>
     </ImpureMethodCall>
   </file>
   <file src="src/Psalm/Storage/FunctionLikeStorage.php">
