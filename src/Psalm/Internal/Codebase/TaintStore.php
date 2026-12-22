@@ -27,6 +27,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -47,7 +48,6 @@ use Psalm\Type\Union;
 use function array_filter;
 use function array_pop;
 use function array_values;
-use function count;
 use function explode;
 use function in_array;
 use function ltrim;
@@ -586,25 +586,19 @@ final class TaintStore
     public static function getArgsByParam(FunctionLikeStorage $storage, array $args): ?array
     {
         $by_param = [];
-        $param_count = count($storage->params);
 
         foreach (array_values($args) as $index => $arg) {
             if ($arg->unpack) {
                 return null;
             }
 
-            $offset = $index;
-            if ($arg->name !== null) {
-                $offset = $storage->getParamOffset($arg->name->name);
+            $offset = ArgumentsAnalyzer::getParamOffsetOfArg($storage->params, $arg, $index);
 
-                if ($offset === null) {
-                    return null;
-                }
-            } elseif ($param_count !== 0 && $index >= $param_count && $storage->params[$param_count - 1]->is_variadic) {
-                $offset = $param_count - 1;
+            if ($offset === null && $arg->name !== null) {
+                return null;
             }
 
-            $by_param[$offset][] = $arg;
+            $by_param[$offset ?? $index][] = $arg;
         }
 
         return $by_param;

@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
@@ -54,12 +55,14 @@ use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_fill_keys;
 use function array_keys;
 use function array_pop;
@@ -1634,6 +1637,11 @@ final class FunctionLikeNodeScanner
                 $stmt->stmts,
                 static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
             );
+            $storage->only_this_properties_used = $stmt->stmts !== null
+                && !$storage->stubbed
+                && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
+                ? $this->getOnlyThisPropertiesUsed($stmt->stmts)
+                : null;
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(
@@ -1873,5 +1881,66 @@ final class FunctionLikeNodeScanner
         foreach ($this->storage->params as $offset => $param) {
             $param->sinks |= InternalCallMapHandler::getParamTaintSinks($function_id, $offset);
         }
+    }
+
+    /**
+     * The names of the properties of `$this` the body of a method uses, or null if it may use the object otherwise,
+     * and so what a parent class keeps in it: `$this` itself, a property of a name not known statically, included code,
+     * or a call that can give `$this` to a method of a parent class, as static calls and those of callables do
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return ?list<string>
+     */
+    private function getOnlyThisPropertiesUsed(array $stmts): ?array
+    {
+        $property_names = [];
+        $property_objects = [];
+
+        $other_use = (new PhpParser\NodeFinder())->findFirst(
+            $stmts,
+            function (PhpParser\Node $node) use (&$property_names, &$property_objects): bool {
+                if ($node instanceof PhpParser\Node\Expr\PropertyFetch
+                    && $node->var instanceof PhpParser\Node\Expr\Variable
+                    && $node->var->name === 'this'
+                    && $node->name instanceof PhpParser\Node\Identifier
+                ) {
+                    $property_names[] = $node->name->name;
+                    $property_objects[spl_object_id($node->var)] = true;
+
+                    return false;
+                }
+
+                if ($node instanceof PhpParser\Node\Expr\FuncCall) {
+                    return !$node->name instanceof PhpParser\Node\Name
+                        || $this->mayCallACallable($node->name);
+                }
+
+                return $node instanceof PhpParser\Node\Expr\StaticCall
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_
+                    || ($node instanceof PhpParser\Node\Expr\Variable
+                        && $node->name === 'this'
+                        && !isset($property_objects[spl_object_id($node)]));
+            },
+        );
+
+        return $other_use === null ? $property_names : null;
+    }
+
+    /**
+     * Whether the name may be that of a builtin function that takes a callable, which it calls with the `$this` of its
+     * caller
+     */
+    private function mayCallACallable(PhpParser\Node\Name $name): bool
+    {
+        $function_name = $this->aliases->functions[strtolower($name->toString())] ?? $name->getLast();
+
+        return array_any(
+            InternalCallMapHandler::getCallablesFromCallMap($function_name) ?? [],
+            static fn(TCallable $callable): bool => array_any(
+                $callable->params ?? [],
+                static fn(FunctionLikeParameter $param): bool => str_contains($param->type?->getId() ?? '', 'callable'),
+            ),
+        );
     }
 }

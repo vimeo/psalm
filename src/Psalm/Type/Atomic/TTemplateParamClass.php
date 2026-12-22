@@ -104,12 +104,18 @@ final class TTemplateParamClass extends TClassString
         $bound_template = $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null;
 
         // the class a template bound stands for is the one its own bound names
-        $bound_class = $bound_template !== null
-            ? ($bound_template->as->isSingleAtomic() ? $bound_template->as->getSingleAtomic() : null)
-            : $bound_atomic_type;
+        $bound_class = $bound_atomic_type;
+        $extra_types = [];
+
+        while ($bound_class instanceof TTemplateParam) {
+            $extra_types += $bound_class->extra_types;
+            $bound_class = $bound_class->as->isSingleAtomic() ? $bound_class->as->getSingleAtomic() : null;
+        }
 
         if (!$bound_class instanceof TNamedObject) {
             $bound_class = null;
+        } elseif ($extra_types !== []) {
+            $bound_class = $bound_class->setIntersectionTypes($bound_class->extra_types + $extra_types);
         }
 
         return new self(
@@ -156,10 +162,6 @@ final class TTemplateParamClass extends TClassString
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->is_interface || $this->is_enum) {
-            return $this->getKind() . '<' . $this->param_name . '>';
-        }
-
-        return $this->param_name . '::class';
+        return $this->getKind() . '<' . $this->param_name . '>';
     }
 }
