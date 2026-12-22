@@ -5952,6 +5952,64 @@ final class ClosureTest extends TestCase
                     }
                     PHP,
             ],
+            'functionExistsInOuterScopeOfClosures' => [
+                'code' => '<?php
+                    function f(string $name): void {
+                        if (function_exists("guarded_function")) {
+                            $arrow = fn(): mixed => guarded_function();
+                            $closure = function (): mixed {
+                                return guarded_function();
+                            };
+                            $arrow();
+                            $closure();
+                        }
+
+                        if (function_exists($name)) {
+                            $unknown = fn(): mixed => unknown_function();
+                            $unknown();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constantCheckInOuterScopeOfAClosure' => [
+                'code' => '<?php
+                    function f(string $name): void {
+                        if (defined($name)) {
+                            $constant = fn(): mixed => UNKNOWN_CONSTANT;
+                            $constant();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCheckInOuterScopeOfAClosure' => [
+                'code' => '<?php
+                    function f(string $name, ArrayObject $object): void {
+                        if (method_exists($object, $name)) {
+                            $method = function () use ($object): mixed {
+                                return $object->unknownMethod();
+                            };
+                            $method();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedInferredReturnType', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'variableOfExtractInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(): mixed => $extracted;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnByReferenceVariableInClosure' => [
                 'code' => '<?php
                     function &(): int {
@@ -6084,6 +6142,54 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'narrowedReadonlyPropertyOfThisHoldsInClosures' => [
+                'code' => '<?php
+                    final class Box {
+                        public function __construct(private readonly ?string $value = null) {}
+
+                        public function f(): void {
+                            if ($this->value === null) {
+                                return;
+                            }
+
+                            $arrow = fn(): string => $this->value;
+                            $closure = function (): string {
+                                return $this->value;
+                            };
+                            $nested = fn(): Closure => function (): string {
+                                return $this->value;
+                            };
+
+                            echo $arrow() . $closure();
+                            $nested();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedThisHoldsInClosures' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Item {
+                        public function f(): void {
+                            if ($this instanceof HasName) {
+                                $arrow = fn(): string => $this->name();
+                                $closure = function (): string {
+                                    return $this->name();
+                                };
+
+                                echo $arrow() . $closure();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'narrowedOffsetHoldsInAnArrowFunction' => [
                 'code' => '<?php
@@ -8463,6 +8569,19 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'thisInAnArrowFunctionInAStaticArrowFunction' => [
+                'code' => '<?php
+                    class C {
+                        public int $a = 1;
+                        public function f(): Closure {
+                            return static fn(): Closure => fn(): int => $this->a;
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidScope',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'FirstClassCallable:WithNew' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8507,6 +8626,38 @@ final class ClosureTest extends TestCase
                         return fn($number) => fn($text) => $text;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'narrowedMutablePropertyOfThisIsNotKnownInAClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        private ?string $value = null;
+
+                        public function f(): void {
+                            if ($this->value === null) {
+                                return;
+                            }
+
+                            $closure = function (): string {
+                                return $this->value;
+                            };
+                            $this->value = null;
+
+                            echo $closure();
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'functionCheckOfTheOuterScopeOnlyCoversItsFunction' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (function_exists("guarded_function")) {
+                            $arrow = fn(): mixed => other_function();
+                            $arrow();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'narrowedReadonlyPropertyThatAllowsPrivateMutationIsNotKnownInAnArrowFunction' => [
                 'code' => '<?php
