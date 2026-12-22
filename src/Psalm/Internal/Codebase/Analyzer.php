@@ -1988,10 +1988,6 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
-        $read_log = \Psalm\Internal\ReadLog::path() !== null;
-        if ($read_log) {
-            \Psalm\Internal\ReadLog::$unit = $file_path;
-        }
         \Psalm\Internal\UnitLog::begin($file_path);
 
         try {
@@ -1999,10 +1995,6 @@ final class Analyzer
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
-        } finally {
-            if ($read_log) {
-                \Psalm\Internal\ReadLog::$unit = null;
-            }
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();

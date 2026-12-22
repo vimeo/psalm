@@ -50,6 +50,11 @@ class FileProvider
      */
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$sources[$file_path] = true;
+            \Psalm\Internal\ReadLog::trace('s:' . $file_path);
+        }
+
         if (!$go_to_source) {
             if (isset($this->temp_files[$file_path])) {
                 return $this->temp_files[$file_path]['content'];
@@ -85,6 +90,11 @@ class FileProvider
      */
     public function getContentsHash(string $file_path): string
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$sources[$file_path] = true;
+            \Psalm\Internal\ReadLog::trace('s:' . $file_path);
+        }
+
         if (isset($this->temp_files[$file_path])) {
             return hash('xxh128', $this->temp_files[$file_path]['content']);
         }
@@ -242,11 +252,21 @@ class FileProvider
 
     public function fileExists(string $file_path): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$paths[$file_path] = true;
+            \Psalm\Internal\ReadLog::trace('e:' . $file_path);
+        }
+
         return file_exists($file_path);
     }
 
     public function isDirectory(string $file_path): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$paths[$file_path] = true;
+            \Psalm\Internal\ReadLog::trace('e:' . $file_path);
+        }
+
         return is_dir($file_path);
     }
 

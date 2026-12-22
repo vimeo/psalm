@@ -85,6 +85,9 @@ final class UnitLog
     /** @var array<string, array<string, string>> storage key => field => hash, as of the end of the last unit that read it */
     private static array $storage_hashes = [];
 
+    /** @var array<string, array<string, string>> the same, as of the end of populate */
+    private static array $populated_hashes = [];
+
     /** @var array<string, mixed> */
     private static array $statics = [];
 
@@ -203,6 +206,7 @@ final class UnitLog
         foreach (FileStorageProvider::getAll() as $name => $storage) {
             self::$storage_hashes['f:' . $name] = self::hashStorage($storage);
         }
+        self::$populated_hashes = self::$storage_hashes;
     }
 
     public static function begin(string $unit): void
@@ -215,8 +219,7 @@ final class UnitLog
         self::$entries = [];
         self::$statics = self::snapshot();
         self::$unit = $unit;
-        ReadLog::$unit = $unit;
-        ReadLog::$reads[$unit] = [];
+        ReadLog::start($unit);
     }
 
     public static function end(): void
@@ -226,15 +229,14 @@ final class UnitLog
         }
 
         $unit = self::$unit;
-        self::$unit = null;
-        ReadLog::$unit = null;
-
-        $reads = ReadLog::$reads[$unit];
+        $reads = ReadLog::stop();
         foreach ($reads as $key => $_) {
             if (!self::isDropped('reads', 'read', $key)) {
                 self::$entries['reads'][$key] = 1;
             }
         }
+
+        self::$unit = null;
 
         // writes to storages: only those the unit fetched can have changed, checkStorages() tells whether that holds
         foreach ($reads as $key => $_) {
@@ -244,6 +246,14 @@ final class UnitLog
             }
             $hashes = self::hashStorage($storage);
             $before = self::$storage_hashes[$key] ?? [];
+            $populated = self::$populated_hashes[$key] ?? [];
+            if ($before !== $populated) {
+                foreach ($before + $populated as $field => $_hash) {
+                    if (($before[$field] ?? '') !== ($populated[$field] ?? '')) {
+                        self::$entries['dirty'][$key . ' ' . $field] = 1;
+                    }
+                }
+            }
             if ($hashes !== $before) {
                 foreach ($hashes + $before as $field => $_hash) {
                     if (($hashes[$field] ?? '') !== ($before[$field] ?? '')) {
@@ -282,7 +292,6 @@ final class UnitLog
         }
 
         self::$entries = [];
-        unset(ReadLog::$reads[$unit]);
     }
 
     /** Storages that changed since the unit that last read them: writes that hashing what a unit fetched misses */
@@ -332,8 +341,8 @@ final class UnitLog
             if (isset(self::$entries[$kind][$entry]) || ++self::$droppable !== self::$drop[1]) {
                 return false;
             }
-            self::$dropped = [(string) (self::$unit ?? \array_key_last(ReadLog::$reads)), $entry];
-        } elseif (self::$dropped !== [(string) (self::$unit ?? \array_key_last(ReadLog::$reads)), $entry]) {
+            self::$dropped = [(string) self::$unit, $entry];
+        } elseif (self::$dropped !== [(string) self::$unit, $entry]) {
             return false;
         }
 

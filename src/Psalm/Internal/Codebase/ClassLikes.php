@@ -383,6 +383,11 @@ final class ClassLikes
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($fq_class_name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($fq_class_name));
+        }
+
         $fq_class_name_lc = strtolower($fq_class_name);
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
@@ -687,6 +692,11 @@ final class ClassLikes
      */
     private function hasCorrectCasing(string $name, int $kind): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($name));
+        }
+
         return isset($this->existing_classlike_aliases[$name])
             || (($this->classlike_kinds[$name] ?? 0) & $kind) !== 0;
     }
@@ -771,6 +781,11 @@ final class ClassLikes
      */
     public function isReplacedByAlias(string $name): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($name));
+        }
+
         return isset($this->never_declared_classlikes[strtolower($name)]) && $this->getUnAliasedName($name) !== $name;
     }
 
@@ -793,12 +808,22 @@ final class ClassLikes
      */
     public function isClassAlias(string $name): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($name));
+        }
+
         return isset($this->classlike_aliases_map[strtolower($name)]);
     }
 
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($alias_name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($alias_name));
+        }
+
         // a name that is no alias is its own: the loop below would return it too
         if ($this->classlike_aliases_map === [] || !isset($this->classlike_aliases_map[strtolower($alias_name)])) {
             return $alias_name;
@@ -844,6 +869,11 @@ final class ClassLikes
      */
     public function getUnAliasedNameLc(string $alias_name): string
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$names[strtolower($alias_name)] = true;
+            \Psalm\Internal\ReadLog::trace('n:' . strtolower($alias_name));
+        }
+
         $alias_name_lc = strtolower($alias_name);
 
         return isset($this->classlike_aliases_map[$alias_name_lc])

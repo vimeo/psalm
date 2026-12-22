@@ -108,6 +108,11 @@ final class Functions
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
     ): ?FunctionStorage {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$functions[\ltrim(strtolower($function_id), '\\')] = true;
+            \Psalm\Internal\ReadLog::trace('fn:' . \ltrim(strtolower($function_id), '\\'));
+        }
+
         if ($function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
         }
@@ -201,6 +206,11 @@ final class Functions
      */
     public function isNameOfAFunction(string $name, ?string $file_path): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$functions[\ltrim(strtolower($name), '\\')] = true;
+            \Psalm\Internal\ReadLog::trace('fn:' . \ltrim(strtolower($name), '\\'));
+        }
+
         if (InternalCallMapHandler::inCallMap($name)) {
             return true;
         }
@@ -303,6 +313,11 @@ final class Functions
      */
     public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$functions[\ltrim(strtolower($function_id), '\\')] = true;
+            \Psalm\Internal\ReadLog::trace('fn:' . \ltrim(strtolower($function_id), '\\'));
+        }
+
         $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
 
         return $declaring_file_path !== null
@@ -336,6 +351,11 @@ final class Functions
      */
     public function hasStubbedFunction(string $function_id): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$functions[\ltrim(strtolower($function_id), '\\')] = true;
+            \Psalm\Internal\ReadLog::trace('fn:' . \ltrim(strtolower($function_id), '\\'));
+        }
+
         return isset(self::$stubbed_functions[strtolower($function_id)]);
     }
 
@@ -355,6 +375,11 @@ final class Functions
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
     ): bool {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$functions[\ltrim(strtolower($function_id), '\\')] = true;
+            \Psalm\Internal\ReadLog::trace('fn:' . \ltrim(strtolower($function_id), '\\'));
+        }
+
         if ($this->existence_provider->has($function_id)) {
             $function_exists = $this->existence_provider->doesFunctionExist($statements_analyzer, $function_id);
 

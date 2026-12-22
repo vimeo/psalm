@@ -537,6 +537,10 @@ final class IncludeAnalyzer
         ) {
             $file = $current_directory . DIRECTORY_SEPARATOR . $file_name;
 
+            if (\Psalm\Internal\ReadLog::$on) {
+                \Psalm\Internal\ReadLog::$paths[$file] = true;
+            }
+
             if (file_exists($file)) {
                 return $file;
             }
@@ -559,6 +563,10 @@ final class IncludeAnalyzer
             }
 
             $file = $prefix . $ds . $file_name;
+
+            if (\Psalm\Internal\ReadLog::$on) {
+                \Psalm\Internal\ReadLog::$paths[$file] = true;
+            }
 
             if (file_exists($file)) {
                 return $file;

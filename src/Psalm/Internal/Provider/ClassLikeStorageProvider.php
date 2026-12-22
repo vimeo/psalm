@@ -46,12 +46,9 @@ final class ClassLikeStorageProvider
     {
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
-        if (\Psalm\Internal\ReadLog::$unit !== null) {
-            \Psalm\Internal\ReadLog::$calls++;
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$classes[$fq_classlike_name_lc] = true;
             \Psalm\Internal\ReadLog::trace('c:' . $fq_classlike_name_lc);
-            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit][
-                (isset(self::$storage[$fq_classlike_name_lc]) ? 'c:' : '!c:') . $fq_classlike_name_lc
-            ] = true;
         }
 
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
@@ -66,11 +63,9 @@ final class ClassLikeStorageProvider
     {
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
-        if (\Psalm\Internal\ReadLog::$unit !== null) {
-            \Psalm\Internal\ReadLog::$calls++;
-            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit][
-                (isset(self::$storage[$fq_classlike_name_lc]) ? 'c:' : '!c:') . $fq_classlike_name_lc
-            ] = true;
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$classes[$fq_classlike_name_lc] = true;
+            \Psalm\Internal\ReadLog::trace('c:' . $fq_classlike_name_lc);
         }
 
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
@@ -113,6 +108,11 @@ final class ClassLikeStorageProvider
      */
     public static function getAll(): array
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$lists['classes'] = true;
+            \Psalm\Internal\ReadLog::trace('*classes');
+        }
+
         return self::$storage;
     }
 

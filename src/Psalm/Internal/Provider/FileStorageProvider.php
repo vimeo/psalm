@@ -44,12 +44,14 @@ final class FileStorageProvider
      */
     public function get(string $file_path): FileStorage
     {
-        if (\Psalm\Internal\ReadLog::$unit !== null) {
-            \Psalm\Internal\ReadLog::$calls++;
-            \Psalm\Internal\ReadLog::$reads[\Psalm\Internal\ReadLog::$unit]['f:' . strtolower($file_path)] = true;
+        $file_path_lc = strtolower($file_path);
+
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$files[$file_path_lc] = true;
+            \Psalm\Internal\ReadLog::trace('f:' . $file_path_lc);
         }
 
-        return self::$storage[strtolower($file_path)]
+        return self::$storage[$file_path_lc]
             ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
     }
 
@@ -68,6 +70,10 @@ final class FileStorageProvider
     {
         $original_file_path = $file_path;
         $file_path = strtolower($file_path);
+
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$files[$file_path] = true;
+        }
 
         if (isset(self::$storage[$file_path])) {
             return true;
@@ -117,6 +123,11 @@ final class FileStorageProvider
      */
     public static function getAll(): array
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$lists['files'] = true;
+            \Psalm\Internal\ReadLog::trace('*files');
+        }
+
         return self::$storage;
     }
 

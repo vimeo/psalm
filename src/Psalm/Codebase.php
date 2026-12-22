@@ -1832,6 +1832,11 @@ final class Codebase
      */
     public function isDeprecatedGlobalConstant(string $const_id): bool
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$constants[$const_id] = true;
+            \Psalm\Internal\ReadLog::trace('k:' . $const_id);
+        }
+
         return isset(self::$deprecated_stubbed_constants[$const_id]);
     }
 
@@ -1860,6 +1865,11 @@ final class Codebase
      */
     public function getStubbedConstantType(string $const_id): ?Union
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$constants[$const_id] = true;
+            \Psalm\Internal\ReadLog::trace('k:' . $const_id);
+        }
+
         return self::$stubbed_constants[$const_id] ?? null;
     }
 
@@ -1896,6 +1906,11 @@ final class Codebase
      */
     public function getUnresolvedGlobalConstant(string $const_id): ?UnresolvedConstantComponent
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$constants[$const_id] = true;
+            \Psalm\Internal\ReadLog::trace('k:' . $const_id);
+        }
+
         return self::$unresolved_stubbed_constants[$const_id] ?? null;
     }
 
