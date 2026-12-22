@@ -293,31 +293,6 @@ final class ConcatAnalyzer
     }
 
     /**
-     * Adds the sinks of position $string_context for the string that the value of $expr, already analyzed, converts to,
-     * a part of the string being built
-     */
-    public static function addPositionSinksForExpression(
-        StatementsAnalyzer $statements_analyzer,
-        StringContext $string_context,
-        PhpParser\Node\Expr $expr,
-        Context $context,
-    ): void {
-        $type = $statements_analyzer->node_data->getType($expr);
-
-        if ($type === null || $string_context->getSinkTaints() === 0) {
-            return;
-        }
-
-        self::addPositionSinks(
-            $statements_analyzer,
-            $string_context,
-            CastAnalyzer::getStringConversionParentNodes($statements_analyzer, $context, $expr, $type),
-            $type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
-            new CodeLocation($statements_analyzer, $expr),
-        );
-    }
-
-    /**
      * The literal strings $expr, already analyzed, can start with as far as they are known: none if it can start with
      * anything
      *

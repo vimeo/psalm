@@ -1407,9 +1407,11 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * An object put in an attribute is what its __toString() returns, however the string is built
+     * An object put in an attribute is what its __toString() returns, however the string is built, and a number once
+     * formatted as one
      */
-    public function testObjectsConvertedToStringsInAttributes(): void
+    #[DataProvider('providerTrackingUnusedVariables')]
+    public function testObjectsConvertedToStringsInAttributes(bool $find_unused_variables): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -1418,41 +1420,70 @@ final class TaintTest extends TestCase
                 public function __construct(private string $url) {}
                 public function __toString(): string { return htmlspecialchars($this->url); }
             }
+            /** @psalm-immutable */
             final class Id {
                 public function __construct(private string $id) {}
                 public function __toString(): string { return (string) (int) $this->id; }
             }
-            $link = new Link((string) ($_GET["url"] ?? ""));
-            $id = new Id((string) ($_GET["id"] ?? ""));
+            /** @psalm-taint-specialize */
+            final class Previous {
+                public string $value = "safe";
+                public function __toString(): string {
+                    $previous = $this->value;
+                    $this->value = (string) ($_GET["next"] ?? "");
+                    return $previous;
+                }
+            }
+            $url = (string) ($_GET["url"] ?? "");
+            $link = new Link($url);
+            $id = new Id($url);
             echo "<a href=" . $link . ">";
             echo "<a href={$link}>";
             echo sprintf("<a href=%s>", $link);
             echo "<a href=" . $id . ">";
             echo "<a href={$id}>";
             echo sprintf("<a href=%s>", $id);
+            echo sprintf("<a href=%d>", $url);
+            echo sprintf("<a href=%d>", $link);
+            $concatenated = new Previous();
+            echo "<a href=" . $concatenated . ">";
+            $interpolated = new Previous();
+            echo "<a href={$interpolated}>";
+            $formatted = new Previous();
+            echo sprintf("<a href=%s>", $formatted);
         ');
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->find_unused_variables = $find_unused_variables;
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
 
         $this->analyzeFile($file_path, new Context(), false);
 
         $issues = array_values(array_filter(
             IssueBuffer::getIssuesDataForFile($file_path),
-            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+            static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
         ));
 
         self::assertEqualsCanonicalizing(
             [
-                [12, 'TaintedHtmlAttribute'],
-                [12, 'TaintedUrlScheme'],
-                [13, 'TaintedHtmlAttribute'],
-                [13, 'TaintedUrlScheme'],
-                [14, 'TaintedHtmlAttribute'],
-                [14, 'TaintedUrlScheme'],
+                [23, 'TaintedHtmlAttribute'],
+                [23, 'TaintedUrlScheme'],
+                [24, 'TaintedHtmlAttribute'],
+                [24, 'TaintedUrlScheme'],
+                [25, 'TaintedHtmlAttribute'],
+                [25, 'TaintedUrlScheme'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTrackingUnusedVariables(): array
+    {
+        return ['taintOnly' => [false], 'trackingUnusedVariables' => [true]];
     }
 
     /**

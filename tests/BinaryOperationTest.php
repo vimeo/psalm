@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BooleanNot;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\PrettyPrinter\Standard;
-use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -591,6 +591,7 @@ final class BinaryOperationTest extends TestCase
 
     /**
      * @return array<string, array{bool, list<array{int, string}>}>
+     * @psalm-pure
      */
     public static function providerConcatenationWithAnOperandValidForSomeTypes(): array
     {
