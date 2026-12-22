@@ -802,6 +802,49 @@ final class IntersectionTypeTest extends TestCase
                         takesList($shapes);
                     }',
             ],
+            'methodOfAnIntersectionReturnsWhatTheReturnTypesOfBothShare' => [
+                'code' => '<?php
+                    interface A {
+                        /** @return array<array-key, int> */
+                        public function getArray(): array;
+                        /** @return list<mixed> */
+                        public function getList(): array;
+                        /** @return callable-string */
+                        public function getCallable(): string;
+                        /** @return class-string */
+                        public function getClass(): string;
+                    }
+                    interface B {
+                        /** @return array<int, scalar> */
+                        public function getArray(): array;
+                        /** @return iterable<int, string> */
+                        public function getList(): iterable;
+                        /** @return lowercase-string */
+                        public function getCallable(): string;
+                        /** @return literal-string */
+                        public function getClass(): string;
+                    }
+                    /** @var A&B $ab */
+                    $ab = $GLOBALS["ab"];
+                    $array = $ab->getArray();
+                    $list = $ab->getList();
+                    $callable = $ab->getCallable();
+                    $class = $ab->getClass();',
+                'assertions' => [
+                    '$array===' => 'array<int, int>',
+                    '$list===' => 'list<string>',
+                    '$callable===' => 'callable-string',
+                    '$class===' => 'class-string',
+                ],
+            ],
+            'shapesWithOverlappingArraysAndStringsAreIntersected' => [
+                'code' => '<?php
+                    /** @var array{a: list<mixed>, b: class-string}&array{a: iterable<int, string>, b: literal-string} $shape */
+                    $shape = $GLOBALS["shape"];',
+                'assertions' => [
+                    '$shape===' => 'array{a: list<string>, b: class-string}',
+                ],
+            ],
             'intersectionOfShapesKeepsTheOtherKeysAndTheClassStringKeys' => [
                 'code' => '<?php
                     final class Foo {}

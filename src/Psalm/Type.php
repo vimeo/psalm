@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm;
 
 use InvalidArgumentException;
-use LogicException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -47,7 +46,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
-use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -75,6 +73,7 @@ use function array_key_exists;
 use function array_key_first;
 use function array_merge;
 use function array_pop;
+use function array_replace;
 use function array_shift;
 use function array_values;
 use function count;
@@ -758,153 +757,121 @@ abstract class Type
     ): Union {
         Perf\Collector::work('type.union_combinations');
 
-        if ($type_2 === null && $type_1 === null) {
-            throw new UnexpectedValueException('At least one type must be provided to combine');
-        }
+        if ($type_1 === null || $type_2 === null || $type_1 === $type_2) {
+            $type = $type_1 ?? $type_2;
 
-        if ($type_1 === null) {
-            if ($possibly_undefined !== null) {
-                return $type_2->setPossiblyUndefined($possibly_undefined);
+            if ($type === null) {
+                throw new UnexpectedValueException('At least one type must be provided to combine');
             }
-            return $type_2;
-        }
 
-        if ($type_2 === null) {
-            if ($possibly_undefined !== null) {
-                return $type_1->setPossiblyUndefined($possibly_undefined);
-            }
-            return $type_1;
+            return $possibly_undefined === null ? $type : $type->setPossiblyUndefined($possibly_undefined);
         }
-
-        if ($type_1 === $type_2) {
-            if ($possibly_undefined !== null) {
-                return $type_1->setPossiblyUndefined($possibly_undefined);
-            }
-            return $type_1;
-        }
-
-        $recursive_union = ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
-            && !($overwrite_empty_array && $overwrite_array_values)
-            ? TypeCombiner::combineRecursive($type_1, $type_2, $codebase)
-            : null;
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
             $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
                 ? new Union([TMixed::number()])
                 : self::getMixed();
-            if ($type_1->had_template && $type_2->had_template) {
-                $combined_type->had_template = true;
+        } elseif ($type_1->failed_reconciliation !== $type_2->failed_reconciliation) {
+            [$type, $failed_type] = $type_1->failed_reconciliation ? [$type_2, $type_1] : [$type_1, $type_2];
+
+            if ($failed_type->isFromTypeVariable()) {
+                $type = $type->setFromTypeVariable(true);
             }
+
+            return $type->setProperties([
+                'parent_nodes' => [...$type->parent_nodes, ...$failed_type->parent_nodes],
+                'possibly_undefined' => $possibly_undefined ?? $type->possibly_undefined,
+            ]);
+        } elseif (($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
+            && !($overwrite_empty_array && $overwrite_array_values)
+            && ($recursive_union = TypeCombiner::combineRecursive($type_1, $type_2, $codebase)) !== null
+        ) {
+            $combined_type = $recursive_union;
+        } elseif (self::holdsLiteral($type_1, $type_2, $literal_limit)
+            || (!$overwrite_empty_array
+                && self::haveSameTypes($type_1, $type_2, $allow_mixed_union, $literal_limit))
+        ) {
+            // combining keeps the last of equal literals, in the place of the first
+            $combined_type = new Union(array_replace($type_1->getAtomicTypes(), $type_2->getAtomicTypes()));
         } else {
-            $both_failed_reconciliation = false;
+            $combined_type = TypeCombiner::combine(
+                array_merge(
+                    array_values($type_1->getAtomicTypes()),
+                    array_values($type_2->getAtomicTypes()),
+                ),
+                $codebase,
+                $overwrite_empty_array,
+                $allow_mixed_union,
+                $literal_limit,
+                $overwrite_array_values,
+            );
+        }
 
-            if ($type_1->failed_reconciliation) {
-                if ($type_2->failed_reconciliation) {
-                    $both_failed_reconciliation = true;
-                } else {
-                    if ($type_1->isFromTypeVariable()) {
-                        $type_2 = $type_2->setFromTypeVariable(true);
-                    }
+        if (!$type_1->initialized || !$type_2->initialized) {
+            $combined_type->initialized = false;
+        }
 
-                    return $type_2->setProperties([
-                        'parent_nodes' => [...$type_2->parent_nodes, ...$type_1->parent_nodes],
-                        'possibly_undefined' => $possibly_undefined ?? $type_2->possibly_undefined,
-                    ]);
-                }
-            } elseif ($type_2->failed_reconciliation) {
-                if ($type_2->isFromTypeVariable()) {
-                    $type_1 = $type_1->setFromTypeVariable(true);
-                }
+        if ($type_1->from_docblock || $type_2->from_docblock) {
+            $combined_type->from_docblock = true;
+        }
 
-                return $type_1->setProperties([
-                    'parent_nodes' => [...$type_1->parent_nodes, ...$type_2->parent_nodes],
-                    'possibly_undefined' => $possibly_undefined ?? $type_1->possibly_undefined,
-                ]);
-            }
+        if ($type_1->from_calculation || $type_2->from_calculation) {
+            $combined_type->from_calculation = true;
+        }
 
-            $combined_type = $recursive_union ?? (self::holdsLiteral($type_1, $type_2, $literal_limit)
-                || (!$overwrite_empty_array
-                    && self::haveSameTypes($type_1, $type_2, $allow_mixed_union, $literal_limit))
-                // combining keeps the last of equal literals, in the place of the first
-                ? new Union([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()])
-                : TypeCombiner::combine(
-                    array_merge(
-                        array_values($type_1->getAtomicTypes()),
-                        array_values($type_2->getAtomicTypes()),
-                    ),
-                    $codebase,
-                    $overwrite_empty_array,
-                    $allow_mixed_union,
-                    $literal_limit,
-                    $overwrite_array_values,
-                ));
+        if ($type_1->from_array_key || $type_2->from_array_key) {
+            $combined_type->from_array_key = true;
+        }
 
-            if (!$type_1->initialized || !$type_2->initialized) {
-                $combined_type->initialized = false;
-            }
+        if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
+            $combined_type->ignore_nullable_issues = true;
+        }
 
-            if ($type_1->from_docblock || $type_2->from_docblock) {
-                $combined_type->from_docblock = true;
-            }
+        if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
+            $combined_type->ignore_falsable_issues = true;
+        }
 
-            if ($type_1->from_calculation || $type_2->from_calculation) {
-                $combined_type->from_calculation = true;
-            }
+        if ($type_1->explicit_never || $type_2->explicit_never) {
+            $combined_type->explicit_never = true;
+        }
 
-            if ($type_1->from_array_key || $type_2->from_array_key) {
-                $combined_type->from_array_key = true;
-            }
+        if ($type_1->from_global_state || $type_2->from_global_state) {
+            $combined_type->from_global_state = true;
+        }
 
-            if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
-                $combined_type->ignore_nullable_issues = true;
-            }
+        if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
+            $combined_type->possibly_filled_by_include = true;
+        }
 
-            if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
-                $combined_type->ignore_falsable_issues = true;
-            }
+        if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+            $combined_type->possibly_missing_offset = true;
+        }
 
-            if ($type_1->explicit_never || $type_2->explicit_never) {
-                $combined_type->explicit_never = true;
-            }
+        if ($type_1->had_template && $type_2->had_template) {
+            $combined_type->had_template = true;
+        }
 
-            if ($type_1->from_global_state || $type_2->from_global_state) {
-                $combined_type->from_global_state = true;
-            }
+        // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
+        if ($type_1->reference_free
+            ? $type_2->reference_free || $type_2->holdsNoObject()
+            : $type_2->reference_free && $type_1->holdsNoObject()
+        ) {
+            $combined_type->reference_free = true;
+        }
 
-            if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
-                $combined_type->possibly_filled_by_include = true;
-            }
+        if ($type_1->closure_state && $type_2->closure_state) {
+            $combined_type->closure_state = true;
+        }
 
-            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
-                $combined_type->possibly_missing_offset = true;
-            }
+        // `$this` of a mutation-free method stays immutable in every branch
+        if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+            $combined_type->allow_mutations = false;
+        }
 
-            if ($type_1->had_template && $type_2->had_template) {
-                $combined_type->had_template = true;
-            }
+        $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
 
-            // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
-            if ($type_1->reference_free
-                ? $type_2->reference_free || $type_2->holdsNoObject()
-                : $type_2->reference_free && $type_1->holdsNoObject()
-            ) {
-                $combined_type->reference_free = true;
-            }
-
-            if ($type_1->closure_state && $type_2->closure_state) {
-                $combined_type->closure_state = true;
-            }
-
-            // `$this` of a mutation-free method stays immutable in every branch
-            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
-                $combined_type->allow_mutations = false;
-            }
-
-            $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
-
-            if ($both_failed_reconciliation) {
-                $combined_type->failed_reconciliation = true;
-            }
+        if ($type_1->failed_reconciliation && $type_2->failed_reconciliation) {
+            $combined_type->failed_reconciliation = true;
         }
 
         if ($possibly_undefined !== null) {
@@ -1073,7 +1040,6 @@ abstract class Type
             return $type_1;
         }
 
-        $intersection_performed = false;
         $type_1_mixed = $type_1->isMixed();
         $type_2_mixed = $type_2->isMixed();
 
@@ -1093,77 +1059,67 @@ abstract class Type
             }
 
             return new Union([$narrowest_mixed], ['possibly_undefined' => $possibly_undefined]);
-        } else {
-            $both_failed_reconciliation = false;
+        }
 
-            if ($type_1->failed_reconciliation) {
-                if ($type_2->failed_reconciliation) {
-                    $both_failed_reconciliation = true;
+        if ($type_1->failed_reconciliation !== $type_2->failed_reconciliation) {
+            return $type_1->failed_reconciliation ? $type_2 : $type_1;
+        }
+
+        if ($type_1_mixed || $type_2_mixed) {
+            return ($type_1_mixed ? $type_2 : $type_1)->setPossiblyUndefined($possibly_undefined);
+        }
+
+        if (($template_of_intersection = self::intersectTemplateKeyOrValueOf(
+            $type_1,
+            $type_2,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        )) !== null) {
+            $combined_type = new MutableUnion([$template_of_intersection]);
+        } else {
+            $combined_type = null;
+            $intersection_performed = false;
+
+            // a literal only intersects the same literal and the types that aren't literals
+            $type_2_atomics = array_values($type_2->getAtomicTypes());
+            $type_2_non_literals = [];
+            $type_2_literal_offsets = [];
+
+            foreach ($type_2_atomics as $offset => $type_2_atomic) {
+                if (self::isExactLiteral($type_2_atomic)) {
+                    $type_2_literal_offsets[$type_2_atomic->getKey()] = $offset;
                 } else {
-                    return $type_2;
+                    $type_2_non_literals[$offset] = $type_2_atomic;
                 }
-            } elseif ($type_2->failed_reconciliation) {
-                return $type_1;
             }
 
-            if ($type_1_mixed) {
-                $combined_type = $type_2->getBuilder();
-                $intersection_performed = true;
-            } elseif ($type_2_mixed) {
-                $combined_type = $type_1->getBuilder();
-                $intersection_performed = true;
-            } elseif (($template_of_intersection = self::intersectTemplateKeyOrValueOf(
-                $type_1,
-                $type_2,
-                $codebase,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-            )) !== null) {
-                $combined_type = new MutableUnion([$template_of_intersection]);
-                $intersection_performed = true;
-            } else {
-                $combined_type = null;
+            foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
+                if (!self::isExactLiteral($type_1_atomic)) {
+                    $type_2_candidates = $type_2_atomics;
+                } else {
+                    $type_2_candidates = $type_2_non_literals;
+                    $same_literal_offset = $type_2_literal_offsets[$type_1_atomic->getKey()] ?? null;
 
-                // a literal only intersects the same literal and the types that aren't literals
-                $type_2_atomics = array_values($type_2->getAtomicTypes());
-                $type_2_non_literals = [];
-                $type_2_literal_offsets = [];
-
-                foreach ($type_2_atomics as $offset => $type_2_atomic) {
-                    if (self::isExactLiteral($type_2_atomic)) {
-                        $type_2_literal_offsets[$type_2_atomic->getKey()] = $offset;
-                    } else {
-                        $type_2_non_literals[$offset] = $type_2_atomic;
+                    if ($same_literal_offset !== null) {
+                        $type_2_candidates[$same_literal_offset] = $type_2_atomics[$same_literal_offset];
+                        ksort($type_2_candidates);
                     }
                 }
 
-                foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
-                    if (!self::isExactLiteral($type_1_atomic)) {
-                        $type_2_candidates = $type_2_atomics;
-                    } else {
-                        $type_2_candidates = $type_2_non_literals;
-                        $same_literal_offset = $type_2_literal_offsets[$type_1_atomic->getKey()] ?? null;
-
-                        if ($same_literal_offset !== null) {
-                            $type_2_candidates[$same_literal_offset] = $type_2_atomics[$same_literal_offset];
-                            ksort($type_2_candidates);
-                        }
-                    }
-
-                    foreach ($type_2_candidates as $type_2_atomic) {
-                        foreach (self::intersectAtomicTypesOrParts(
-                            $type_1_atomic,
-                            $type_2_atomic,
-                            $codebase,
-                            $intersection_performed,
-                            $allow_interface_equality,
-                            $allow_float_int_equality,
-                        ) as $intersection_atomic) {
-                            if (null === $combined_type) {
-                                $combined_type = new MutableUnion([$intersection_atomic]);
-                            } else {
-                                $combined_type->addType($intersection_atomic);
-                            }
+                foreach ($type_2_candidates as $type_2_atomic) {
+                    foreach (self::intersectAtomicTypesOrParts(
+                        $type_1_atomic,
+                        $type_2_atomic,
+                        $codebase,
+                        $intersection_performed,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                    ) as $intersection_atomic) {
+                        if (null === $combined_type) {
+                            $combined_type = new MutableUnion([$intersection_atomic]);
+                        } else {
+                            $combined_type->addType($intersection_atomic);
                         }
                     }
                 }
@@ -1173,7 +1129,8 @@ abstract class Type
             if (!$intersection_performed) {
                 $comparison_result_1_in_2 = new TypeComparisonResult();
                 $comparison_result_2_in_1 = new TypeComparisonResult();
-                $type_1_in_2 = UnionTypeComparator::isContainedBy(
+
+                if (UnionTypeComparator::isContainedBy(
                     $codebase,
                     $type_1,
                     $type_2,
@@ -1182,8 +1139,9 @@ abstract class Type
                     $comparison_result_1_in_2,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                ) && !$comparison_result_1_in_2->to_string_cast;
-                $type_2_in_1 = UnionTypeComparator::isContainedBy(
+                ) && !$comparison_result_1_in_2->to_string_cast) {
+                    $combined_type = $type_1->getBuilder();
+                } elseif (UnionTypeComparator::isContainedBy(
                     $codebase,
                     $type_2,
                     $type_1,
@@ -1192,60 +1150,51 @@ abstract class Type
                     $comparison_result_2_in_1,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                ) && !$comparison_result_2_in_1->to_string_cast;
-                if ($type_1_in_2) {
-                    $intersection_performed = true;
-                    $combined_type = $type_1->getBuilder();
-                } elseif ($type_2_in_1) {
-                    $intersection_performed = true;
+                ) && !$comparison_result_2_in_1->to_string_cast) {
                     $combined_type = $type_2->getBuilder();
                 }
             }
-
-            if ($combined_type !== null) {
-                if (!$type_1->initialized && !$type_2->initialized) {
-                    $combined_type->initialized = false;
-                }
-
-                if ($type_1->possibly_undefined_from_try && $type_2->possibly_undefined_from_try) {
-                    $combined_type->possibly_undefined_from_try = true;
-                }
-
-                if ($type_1->from_docblock && $type_2->from_docblock) {
-                    $combined_type->from_docblock = true;
-                }
-
-                if ($type_1->from_calculation && $type_2->from_calculation) {
-                    $combined_type->from_calculation = true;
-                }
-
-                if ($type_1->from_array_key && $type_2->from_array_key) {
-                    $combined_type->from_array_key = true;
-                }
-
-                if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
-                    $combined_type->ignore_nullable_issues = true;
-                }
-
-                if ($type_1->ignore_falsable_issues && $type_2->ignore_falsable_issues) {
-                    $combined_type->ignore_falsable_issues = true;
-                }
-
-                if ($both_failed_reconciliation) {
-                    $combined_type->failed_reconciliation = true;
-                }
-
-                $combined_type->possibly_undefined = $possibly_undefined;
-
-                $combined_type = $combined_type->freeze();
-            }
         }
 
-        if (!$intersection_performed && $type_1->getId() !== $type_2->getId()) {
+        if ($combined_type === null) {
             return null;
         }
 
-        return $combined_type;
+        if (!$type_1->initialized && !$type_2->initialized) {
+            $combined_type->initialized = false;
+        }
+
+        if ($type_1->possibly_undefined_from_try && $type_2->possibly_undefined_from_try) {
+            $combined_type->possibly_undefined_from_try = true;
+        }
+
+        if ($type_1->from_docblock && $type_2->from_docblock) {
+            $combined_type->from_docblock = true;
+        }
+
+        if ($type_1->from_calculation && $type_2->from_calculation) {
+            $combined_type->from_calculation = true;
+        }
+
+        if ($type_1->from_array_key && $type_2->from_array_key) {
+            $combined_type->from_array_key = true;
+        }
+
+        if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
+            $combined_type->ignore_nullable_issues = true;
+        }
+
+        if ($type_1->ignore_falsable_issues && $type_2->ignore_falsable_issues) {
+            $combined_type->ignore_falsable_issues = true;
+        }
+
+        if ($type_1->failed_reconciliation && $type_2->failed_reconciliation) {
+            $combined_type->failed_reconciliation = true;
+        }
+
+        $combined_type->possibly_undefined = $possibly_undefined;
+
+        return $combined_type->freeze();
     }
 
     /**
@@ -1279,27 +1228,21 @@ abstract class Type
             return null;
         }
 
-        $key_type = self::intersectUnionTypes(
-            $type_1_atomic->type_params[0],
-            $type_2_atomic->type_params[0],
-            $codebase,
-            $allow_interface_equality,
-            $allow_float_int_equality,
-        );
-        $value_type = self::intersectUnionTypes(
-            $type_1_atomic->type_params[1],
-            $type_2_atomic->type_params[1],
+        $type_params = self::intersectKeyAndValue(
+            $type_1_atomic,
+            $type_2_atomic,
+            false,
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
         );
 
-        if ($key_type === null || $value_type === null || $key_type->isNever() || $value_type->isNever()) {
+        if ($type_params === null) {
             return null;
         }
 
         return $type_1_atomic
-            ->setTypeParams([$key_type, $value_type])
+            ->setTypeParams($type_params)
             ->setPurity($purity)
             ->setIntersectionTypes(array_merge($type_1_atomic->extra_types, $type_2_atomic->extra_types));
     }
@@ -1324,16 +1267,42 @@ abstract class Type
             return null;
         }
 
+        $type_params = self::intersectKeyAndValue(
+            $array_atomic,
+            $iterable_atomic,
+            false,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        return $type_params === null ? null : $array_atomic->setTypeParams($type_params);
+    }
+
+    /**
+     * The intersections of the keys and of the values, or null when one of them has no value
+     *
+     * @param bool $allow_never whether the intersection can be an empty array, which has no key and no value
+     * @return array{Union, Union}|null
+     */
+    private static function intersectKeyAndValue(
+        TArray|TIterable $type_1_atomic,
+        TArray|TIterable $type_2_atomic,
+        bool $allow_never,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): ?array {
         $key_intersection = self::intersectUnionTypes(
-            $array_atomic->type_params[0],
-            $iterable_atomic->type_params[0],
+            $type_1_atomic->type_params[0],
+            $type_2_atomic->type_params[0],
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
         );
         $value_intersection = self::intersectUnionTypes(
-            $array_atomic->type_params[1],
-            $iterable_atomic->type_params[1],
+            $type_1_atomic->type_params[1],
+            $type_2_atomic->type_params[1],
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
@@ -1341,13 +1310,12 @@ abstract class Type
 
         if ($key_intersection === null
             || $value_intersection === null
-            || $key_intersection->isNever()
-            || $value_intersection->isNever()
+            || (!$allow_never && ($key_intersection->isNever() || $value_intersection->isNever()))
         ) {
             return null;
         }
 
-        return $array_atomic->setTypeParams([$key_intersection, $value_intersection]);
+        return [$key_intersection, $value_intersection];
     }
 
     /**
@@ -1387,8 +1355,9 @@ abstract class Type
             return null;
         }
 
+        $own_type = $template_of instanceof TTemplateKeyOf ? $key_type : $value_type;
         $narrowed_type = self::intersectUnionTypes(
-            $template_of instanceof TTemplateKeyOf ? $key_type : $value_type,
+            $own_type,
             $other_type,
             $codebase,
             $allow_interface_equality,
@@ -1399,7 +1368,7 @@ abstract class Type
             return null;
         }
 
-        if ($narrowed_type->getId() === ($template_of instanceof TTemplateKeyOf ? $key_type : $value_type)->getId()) {
+        if ($narrowed_type->getId() === $own_type->getId()) {
             return $template_of;
         }
 
@@ -1430,6 +1399,8 @@ abstract class Type
         );
 
         if ($intersection_atomic !== null) {
+            $intersection_performed = true;
+
             return [$intersection_atomic];
         }
 
@@ -1473,29 +1444,16 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): ?TArray {
-        $key_intersection = self::intersectUnionTypes(
-            $type_1_atomic->type_params[0],
-            $type_2_atomic->type_params[0],
-            $codebase,
-            $allow_interface_equality,
-            $allow_float_int_equality,
-        );
-        $value_intersection = self::intersectUnionTypes(
-            $type_1_atomic->type_params[1],
-            $type_2_atomic->type_params[1],
+        $type_params = self::intersectKeyAndValue(
+            $type_1_atomic,
+            $type_2_atomic,
+            !$target instanceof TNonEmptyArray,
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
         );
 
-        if ($key_intersection === null
-            || $value_intersection === null
-            || ($target instanceof TNonEmptyArray && ($key_intersection->isNever() || $value_intersection->isNever()))
-        ) {
-            return null;
-        }
-
-        return $target->setTypeParams([$key_intersection, $value_intersection]);
+        return $type_params === null ? null : $target->setTypeParams($type_params);
     }
 
     /**
@@ -1548,20 +1506,16 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): ?Atomic {
-        if ($type_1_atomic instanceof TString
-            && $type_2_atomic instanceof TString
-            && ($refined_string = StringRefinement::intersect($type_1_atomic, $type_2_atomic)) !== null
-        ) {
-            return $refined_string;
+        if ($type_1_atomic instanceof TString && $type_2_atomic instanceof TString) {
+            return self::intersectOverlappingStrings($type_1_atomic, $type_2_atomic);
         }
 
-        if ($type_1_atomic instanceof TArray
-            && $type_2_atomic instanceof TArray
-            && ($type_1_atomic instanceof TNonEmptyArray || $type_2_atomic instanceof TNonEmptyArray)
-        ) {
+        if ($type_1_atomic instanceof TArray && $type_2_atomic instanceof TArray) {
             // e.g. array<string, int> and non-empty-array are non-empty-array<string, int>
             return self::intersectArrayParams(
-                $type_1_atomic instanceof TNonEmptyArray ? $type_1_atomic : $type_2_atomic,
+                $type_2_atomic instanceof TNonEmptyArray && !$type_1_atomic instanceof TNonEmptyArray
+                    ? $type_2_atomic
+                    : $type_1_atomic,
                 $type_1_atomic,
                 $type_2_atomic,
                 $codebase,
@@ -1570,46 +1524,83 @@ abstract class Type
             );
         }
 
-        $array_iterable_intersection = self::intersectArrayWithIterable(
+        foreach ([[$type_1_atomic, $type_2_atomic], [$type_2_atomic, $type_1_atomic]] as [$list, $other]) {
+            if ($list instanceof TKeyedArray
+                && $list->isGenericList()
+                && ($other instanceof TArray || $other instanceof TIterable)
+            ) {
+                return self::intersectOverlappingList(
+                    $list,
+                    $other,
+                    $codebase,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                );
+            }
+        }
+
+        return self::intersectArrayWithIterable(
             $codebase,
             $type_1_atomic,
             $type_2_atomic,
             $allow_interface_equality,
             $allow_float_int_equality,
         );
+    }
 
-        if ($array_iterable_intersection !== null) {
-            return $array_iterable_intersection;
+    /**
+     * e.g. list<int|string> and iterable<int, string|bool> are list<string>
+     */
+    private static function intersectOverlappingList(
+        TKeyedArray $list,
+        TArray|TIterable $other,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): TKeyedArray|TArray|null {
+        $type_params = self::intersectKeyAndValue(
+            new TArray([self::getListKey(), $list->fallback_params[1]]),
+            $other,
+            false,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        if ($type_params === null) {
+            return null;
         }
 
-        if ($type_1_atomic instanceof TString
-            && $type_2_atomic instanceof TString
-            && StringRefinement::get($type_1_atomic) !== null
-            && StringRefinement::get($type_2_atomic) !== null
-        ) {
-            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
-            return $type_2_atomic instanceof TNonspecificLiteralString
-                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
-                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
-        }
+        return $list->isNonEmpty() || $other instanceof TNonEmptyArray
+            ? self::getNonEmptyListAtomic($type_params[1], $list->from_docblock)
+            : self::getListAtomic($type_params[1], $list->from_docblock);
+    }
 
-        if (($type_1_atomic instanceof TNonspecificLiteralString
-                && $type_2_atomic instanceof TNonEmptyString)
-            || ($type_1_atomic instanceof TNonEmptyString
-                && $type_2_atomic instanceof TNonspecificLiteralString)
-        ) {
-            return new TNonEmptyNonspecificLiteralString();
-        }
+    /**
+     * Where Psalm has no type for both, the one of them that says more, e.g. lowercase-string and literal-string are
+     * literal-string
+     *
+     * @psalm-pure
+     */
+    private static function intersectOverlappingStrings(TString $type_1, TString $type_2): ?TString
+    {
+        return ($type_2 instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2, $type_1)
+                : StringRefinement::intersectAsserted($type_1, $type_2))
+            ?? StringRefinement::intersectDecimalIntString($type_1, $type_2)
+            ?? match (true) {
+                $type_1 instanceof TSingleLetter && self::isLowercaseOrLiteralString($type_2) => $type_1,
+                $type_2 instanceof TSingleLetter && self::isLowercaseOrLiteralString($type_1) => $type_2,
+                default => null,
+            };
+    }
 
-        if (($type_1_atomic instanceof TLowercaseString
-                && $type_2_atomic instanceof TNonEmptyString)
-            || ($type_1_atomic instanceof TNonEmptyString
-                && $type_2_atomic instanceof TLowercaseString)
-        ) {
-            return new TNonEmptyLowercaseString();
-        }
-
-        return null;
+    /**
+     * @psalm-pure
+     */
+    private static function isLowercaseOrLiteralString(TString $type): bool
+    {
+        return $type instanceof TLowercaseString || $type instanceof TNonspecificLiteralString;
     }
 
     private static function intersectAtomicTypes(
@@ -1617,27 +1608,23 @@ abstract class Type
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool &$intersection_performed,
-        bool $allow_interface_equality = false,
-        bool $allow_float_int_equality = true,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
     ): ?Atomic {
         $intersection_atomic = null;
         $wider_type = null;
         if ($type_1_atomic instanceof TNamedObject
             && $type_2_atomic instanceof TNamedObject
         ) {
-            if (($type_1_atomic->value === $type_2_atomic->value
-                && $type_1_atomic::class === TNamedObject::class
-                && $type_2_atomic::class !== TNamedObject::class)
+            $is_plain_1 = $type_1_atomic::class === TNamedObject::class;
+
+            // the other one is the narrower type, e.g. a generic object
+            if ($type_1_atomic->value === $type_2_atomic->value
+                && $is_plain_1 !== ($type_2_atomic::class === TNamedObject::class)
             ) {
-                $intersection_atomic = $type_2_atomic;
-                $wider_type = $type_1_atomic;
-                $intersection_performed = true;
-            } elseif (($type_1_atomic->value === $type_2_atomic->value
-                && $type_2_atomic::class === TNamedObject::class
-                && $type_1_atomic::class !== TNamedObject::class)
-            ) {
-                $intersection_atomic = $type_1_atomic;
-                $wider_type = $type_2_atomic;
+                [$intersection_atomic, $wider_type] = $is_plain_1
+                    ? [$type_2_atomic, $type_1_atomic]
+                    : [$type_1_atomic, $type_2_atomic];
                 $intersection_performed = true;
             }
         }
@@ -1649,7 +1636,6 @@ abstract class Type
             if ($int_intersection
                 && ($int_intersection->min_bound !== null || $int_intersection->max_bound !== null)
             ) {
-                $intersection_performed = true;
                 if ($int_intersection->min_bound !== null
                     && $int_intersection->min_bound === $int_intersection->max_bound
                 ) {
@@ -1669,8 +1655,6 @@ abstract class Type
                 $allow_float_int_equality,
             )) !== null
         ) {
-            $intersection_performed = true;
-
             return $iterable_intersection;
         }
 
@@ -1710,7 +1694,6 @@ abstract class Type
                         $allow_interface_equality,
                         $allow_float_int_equality,
                     );
-                    $intersection_performed = $intersection_performed || $intersection_atomic !== null;
                 }
 
                 if ($intersection_atomic
@@ -1749,9 +1732,7 @@ abstract class Type
                 $type_1_atomic,
                 $type_2_atomic,
                 $intersection_atomic,
-                $wider_type,
                 $codebase,
-                $intersection_performed,
             );
         }
 
@@ -1759,15 +1740,16 @@ abstract class Type
     }
 
     /**
-     * The intersection of two types that support intersection, from the narrower and the wider one if known
+     * The intersection of two types that support intersection, $narrower_atomic being the one the other holds, if any
+     *
+     * @param TIterable|TNamedObject|TTemplateParam|TObjectWithProperties $type_1_atomic
+     * @param TIterable|TNamedObject|TTemplateParam|TObjectWithProperties $type_2_atomic
      */
     private static function intersectIntersectionTypes(
         Atomic $type_1_atomic,
         Atomic $type_2_atomic,
-        ?Atomic $intersection_atomic,
-        ?Atomic $wider_type,
+        ?Atomic $narrower_atomic,
         Codebase $codebase,
-        bool &$intersection_performed,
     ): ?Atomic {
         if ($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject) {
             try {
@@ -1779,39 +1761,16 @@ abstract class Type
                     && $second_is_class
                     && !self::areSameClassWithObjectShapes($type_1_atomic, $type_2_atomic)
                 ) {
-                    return $intersection_atomic;
+                    return $narrower_atomic;
                 }
             } catch (InvalidArgumentException) {
                 // Ignore non-existing classes during initial scan
             }
         }
-        if ($intersection_atomic === null && $wider_type === null) {
-            $intersection_atomic = $type_1_atomic;
-            $wider_type = $type_2_atomic;
-        }
-        if ($intersection_atomic === null || $wider_type === null) {
-            throw new LogicException(
-                '$intersection_atomic and $wider_type should be both set or null.'
-                . ' Check the preceding code for errors.'
-                . ' Did you forget to assign one of the variables?',
-            );
-        }
-        if (!self::mayHaveIntersection($intersection_atomic, $codebase)
-            || !self::mayHaveIntersection($wider_type, $codebase)
-        ) {
-            throw new LogicException(
-                '$intersection_atomic and $wider_type should be both support intersection.'
-                . ' Check the preceding code for errors.',
-            );
-        }
 
-        $intersection_atomic = self::intersectWithWiderType($codebase, $intersection_atomic, $wider_type);
-
-        if ($intersection_atomic !== null) {
-            $intersection_performed = true;
-        }
-
-        return $intersection_atomic;
+        return $narrower_atomic === $type_2_atomic
+            ? self::intersectWithWiderType($codebase, $type_2_atomic, $type_1_atomic)
+            : self::intersectWithWiderType($codebase, $type_1_atomic, $type_2_atomic);
     }
 
     /**
@@ -1895,6 +1854,9 @@ abstract class Type
     /**
      * Both types support intersection, and a template whose bound no object can satisfy (e.g. `string`)
      * isn't intersected with a class
+     *
+     * @psalm-assert-if-true TIterable|TNamedObject|TTemplateParam|TObjectWithProperties $type_1
+     * @psalm-assert-if-true TIterable|TNamedObject|TTemplateParam|TObjectWithProperties $type_2
      */
     private static function mayIntersect(Atomic $type_1, Atomic $type_2, Codebase $codebase): bool
     {
@@ -1902,13 +1864,11 @@ abstract class Type
             return false;
         }
 
-        if ($type_2 instanceof TTemplateParam) {
-            [$type_1, $type_2] = [$type_2, $type_1];
-        }
+        [$template, $other] = $type_2 instanceof TTemplateParam ? [$type_2, $type_1] : [$type_1, $type_2];
 
-        return !($type_1 instanceof TTemplateParam
-            && $type_2 instanceof TNamedObject
-            && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $type_1->as, new Union([$type_2])));
+        return !($template instanceof TTemplateParam
+            && $other instanceof TNamedObject
+            && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $template->as, new Union([$other])));
     }
 
     /**
