@@ -123,15 +123,8 @@ final class BinaryOpAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            ConcatAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->left,
-                $stmt->right,
-                $context,
-                $result_type,
-            );
-
-            $stmt_type = $result_type ?? Type::getString();
+            $stmt_type = ConcatAnalyzer::analyze($statements_analyzer, $stmt->left, $stmt->right, $context)
+                ?? Type::getString();
 
             if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
                 $stmt_type = self::taintConcat($statements_analyzer, $graph, $stmt, $context, $stmt_type);
