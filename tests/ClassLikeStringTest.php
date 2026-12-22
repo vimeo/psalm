@@ -1979,6 +1979,36 @@ final class ClassLikeStringTest extends TestCase
                         return is_a($class, HasName::class, true) ? $class::name() : "";
                     }',
             ],
+            'isARemovesAClassStringOfATemplateThatCannotBeOfTheClass' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class A {
+                        public static function a(): void {}
+                    }
+                    final class FinalB {}
+
+                    /**
+                     * @template T of FinalB
+                     * @param class-string<T>|class-string<A> $class
+                     */
+                    function nextToAClassString(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            /** @psalm-check-type-exact $class = class-string<A&HasName> */;
+                            $class::a();
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of FinalB
+                     * @param class-string<T>|class-string<U> $class
+                     */
+                    function nextToATemplate(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            $class::a();
+                        }
+                    }',
+            ],
             'isANarrowsTheObjectsAndEachClassStringOfAUnion' => [
                 'code' => '<?php
                     interface HasName {
