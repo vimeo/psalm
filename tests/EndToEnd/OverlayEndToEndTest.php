@@ -453,7 +453,7 @@ final class OverlayEndToEndTest extends TestCase
      */
     public function testAFileThatChangesDuringAFreshRunIsNoAnswer(): void
     {
-        if (getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+        if (!function_exists('pcntl_fork') || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
             $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
         }
 
