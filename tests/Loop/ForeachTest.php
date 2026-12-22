@@ -5264,12 +5264,21 @@ final class ForeachTest extends TestCase
                         abstract public function getIterator(): SeekableIterator;
                     }
 
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Numbered implements Iterator {
+                        abstract public function key(): int;
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Rows implements IteratorAggregate {
+                        abstract public function getIterator(): Numbered;
+                    }
+
                     /**
                      * @param list<int>|IteratorAggregate<int, string> $a
                      * @param list<int>|Names $b
                      * @param list<int>|Letters $c
                      */
-                    function f($a, $b, $c, ?Data $data): void {
+                    function f($a, $b, $c, ?Data $data, ?Rows $rows): void {
                         foreach ($a as $v) {
                             /** @psalm-check-type-exact $v = int|string */
                         }
@@ -5282,6 +5291,11 @@ final class ForeachTest extends TestCase
                         /** @psalm-suppress MixedAssignment */
                         foreach ($data ?? [] as $v) {
                             /** @psalm-check-type-exact $v = mixed */
+                        }
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($rows ?? [] as $k => $v) {
+                            /** @psalm-check-type-exact $k = int */;
+                            /** @psalm-check-type-exact $v = mixed */;
                         }
                     }
                     PHP,
