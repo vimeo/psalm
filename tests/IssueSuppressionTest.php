@@ -905,6 +905,39 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
             ],
+            'declaredTypesOfAMethodAtClassLevel' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    final class IntBox {}
+
+                    /** @psalm-suppress InvalidTemplateParam, UndefinedDocblockClass */
+                    abstract class C {
+                        /** @param IntBox<string> $box */
+                        public function a(IntBox $box): void {}
+
+                        /** @return IntBox<string> */
+                        abstract public function b(): IntBox;
+
+                        /** @param Missing $missing */
+                        public function c($missing): void {}
+                    }',
+            ],
+            'varianceOfAPropertyTypeAtPropertyLevel' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    final class Box {
+                        /**
+                         * @var T
+                         * @psalm-suppress InvalidTemplateParam
+                         */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }',
+            ],
             'methodSignatureMismatchSuppressedAtClassLevel' => [
                 'code' => '<?php
                     class ParentClass {
