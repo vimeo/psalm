@@ -1349,6 +1349,54 @@ final class ReferenceTest extends TestCase
                     '$out===' => 'array{a: array{b: \'z\'}}',
                 ],
             ],
+            'unsetThroughAReferenceToAnArrayItemChangesTheArray' => [
+                'code' => '<?php
+                    $a = ["k" => ["x" => 1, "y" => 2]];
+                    $r = &$a["k"];
+                    unset($r["x"]);
+
+                    $b = ["k" => ["l" => ["x" => 1, "y" => 2]]];
+                    $s = &$b["k"];
+                    unset($s["l"]["x"]);
+
+                    $c = ["k" => ["l" => ["x" => 1, "y" => 2]]];
+                    $t = &$c["k"]["l"];
+                    unset($t["x"]);
+
+                    $u = ["x" => 1, "y" => 2];
+                    $d = [];
+                    $d["k"] = &$u;
+                    unset($u["x"]);
+
+                    $e = ["k" => ["x" => 1, "y" => 2]];
+                    $v = &$e["k"];
+                    unset($e["k"]);
+                    unset($v["x"]);',
+                'assertions' => [
+                    '$a===' => 'array{k: array{y: 2}}',
+                    '$b===' => 'array{k: array{l: array{y: 2}}}',
+                    '$c===' => 'array{k: array{l: array{y: 2}}}',
+                    '$d===' => 'array{k: array{y: 2}}',
+                    '$e===' => 'array<never, never>',
+                    '$v===' => 'array{y: 2}',
+                ],
+            ],
+            'unsetThroughAPossibleReferenceMayChangeTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1, "y" => 2];
+                    $b = ["k" => ["x" => 1, "y" => 2]];
+                    $r = ["x" => 1, "y" => 2];
+                    $s = ["x" => 1, "y" => 2];
+                    if (rand(0, 1)) {
+                        $r = &$a;
+                        $s = &$b["k"];
+                    }
+                    unset($r["x"], $s["x"]);',
+                'assertions' => [
+                    '$a===' => 'array{x?: 1, y: 2}',
+                    '$b===' => 'array{k: array{x?: 1, y: 2}}',
+                ],
+            ],
             'catchIntoReferenceToOffsetChangesArrayType' => [
                 'code' => '<?php
                     $a = ["x" => 1];
@@ -4850,6 +4898,19 @@ final class ReferenceTest extends TestCase
                         $r = 1;
                         $d["k"] = $s;
                         return $a[$d["k"]];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAReferenceToAnArrayItemOfTheReturnedArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x: int, y: int}} $a
+                     * @return array{k: array{x: int, y: int}}
+                     */
+                    function f(array $a): array {
+                        $r = &$a["k"];
+                        unset($r["x"]);
+                        return $a;
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
