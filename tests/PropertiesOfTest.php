@@ -631,6 +631,52 @@ final class PropertiesOfTest extends TestCase
                         /** @psalm-check-type-exact $props = array{v: list<int>, next: ListBox<int>|null} */;
                     }',
             ],
+            'propertiesOfStaticKeepTheTypeArgumentsOfTheObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+
+                        /** @return properties-of<static> */
+                        public static function make(): array {
+                            throw new Exception();
+                        }
+
+                        /** @param properties-of<static> $p */
+                        public function fill(array $p): void {
+                            $this->v = $p["v"] ?? $this->props()["v"];
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {
+                        /** @var ?U */
+                        public $u = null;
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /** @param ListBox<int> $l */
+                    function get(ListBox $l): void {
+                        $list = $l->props();
+                        $int = (new IntBox())->props();
+                        $static = IntBox::make();
+                        $l->fill(["v" => [1], "u" => 1]);
+                        /** @psalm-check-type-exact $list = array{u: int|null, v: list<int>|null} */;
+                        /** @psalm-check-type-exact $int = array{v: int|null} */;
+                        /** @psalm-check-type-exact $static = array{v: int|null} */;
+                    }',
+            ],
             'propertiesInheritedFromAGenericClassHaveTheTypeArgumentsPassedToIt' => [
                 'code' => '<?php
                     /** @template T */

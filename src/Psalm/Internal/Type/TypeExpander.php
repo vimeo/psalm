@@ -2378,6 +2378,24 @@ final class TypeExpander
         $return_type = $this->replaceSelfAndParent($return_type);
         $static_class = self::getStaticClass($this->self_class, $this->static_class_type);
 
+        if (strtolower($return_type->classlike_type->value) === 'static') {
+            if ($this->static_class_type === null
+                && $this->self_class !== null
+                && $this->codebase->classlikes->getStorageFor($this->self_class)?->template_types !== null
+            ) {
+                // the type arguments of the object are not known yet
+                return [$return_type];
+            }
+
+            if ($this->static_class_type instanceof TGenericObject) {
+                $return_type = new TPropertiesOf(
+                    $this->static_class_type,
+                    $return_type->visibility_filter,
+                    $return_type->from_docblock,
+                );
+            }
+        }
+
         if ($static_class !== null) {
             $return_type = $return_type->replaceClassLike('static', $static_class);
         }
@@ -2469,11 +2487,11 @@ final class TypeExpander
                     // an untyped property exists and holds anything
                     $type = $property->type ?? Type::getMixed();
 
-                    if ($property_source->template_types) {
+                    if (($property_source->template_types ?? []) !== []) {
                         $type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                             $this->codebase,
                             $type,
-                            self::getWithOwnTemplates($class_type, $class_storage, $property_source),
+                            self::getWithOwnTemplates($class_type, $class_storage),
                             $class_storage,
                             $property_source,
                             false,
@@ -2500,12 +2518,13 @@ final class TypeExpander
     }
 
     /**
-     * The class with its own templates for type arguments if it has none, to read what it passes to $declaring_storage
+     * The class with its own templates for type arguments if it has none, to read what it passes to its parents
+     *
+     * @psalm-capabilities read-props
      */
     private static function getWithOwnTemplates(
         TNamedObject $class_type,
         ClassLikeStorage $class_storage,
-        ClassLikeStorage $declaring_storage,
     ): TGenericObject {
         if ($class_type instanceof TGenericObject) {
             return $class_type;
@@ -2519,8 +2538,8 @@ final class TypeExpander
             }
         }
 
-        // a class without templates passes no argument of its own: these are not read
-        return new TGenericObject($class_storage->name, $type_params ?: $declaring_storage->getClassTemplateTypes());
+        // the argument of a class without templates is not read
+        return new TGenericObject($class_storage->name, $type_params === [] ? [Type::getMixed()] : $type_params);
     }
 
     /**
