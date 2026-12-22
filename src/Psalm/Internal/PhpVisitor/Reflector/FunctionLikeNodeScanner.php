@@ -1076,10 +1076,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($steps as $step) {
             if (!$step instanceof PhpParser\Node\Expr) {
-                $assignment_mapper = new AssignmentMapVisitor($class_name);
-                $traverser = new PhpParser\NodeTraverser();
-                $traverser->addVisitor($assignment_mapper);
-                $traverser->traverse([$step]);
+                $assignment_mapper = AssignmentMapVisitor::collect([$step], $class_name);
 
                 $assigned_var_ids += $assignment_mapper->getWrittenVarIds() + $assignment_mapper->getDefinedVarIds();
                 $assertions = self::getLastingAssertions(

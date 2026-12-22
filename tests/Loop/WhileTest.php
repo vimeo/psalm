@@ -1242,6 +1242,220 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whilePropertyChangedByAStaticCallIsCheckedAgain' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+                    }
+
+                    final class A extends Base {
+                        private static ?string $last = null;
+
+                        private static function setLast(): void {
+                            self::$last = "a";
+                        }
+
+                        public static function inAStaticMethod(): void {
+                            self::$last = null;
+
+                            while (rand(0, 1)) {
+                                if (self::$last !== null) {
+                                    echo self::$last;
+                                }
+
+                                self::setLast();
+                            }
+                        }
+
+                        public function inAMethod(): void {
+                            $this->name = null;
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                parent::setName();
+                            }
+                        }
+                    }',
+            ],
+            'whilePropertyChangedByANullsafeCallIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->name = null;
+
+                        while (rand(0, 1)) {
+                            if ($a->name !== null) {
+                                echo $a->name;
+                            }
+
+                            $a?->setName();
+                        }
+                    }',
+                'assertions' => [],
+                // $a is never null
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'php_version' => '8.0',
+            ],
+            'whilePropertyChangedByACallableIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $name = null;
+
+                        public function setName(): void {
+                            $this->name = "a";
+                        }
+
+                        public function calledByAFunction(): void {
+                            $this->name = null;
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                call_user_func([$this, "setName"]);
+                            }
+                        }
+
+                        public function calledDirectly(): void {
+                            $this->name = null;
+                            $set_name = $this->setName(...);
+
+                            while (rand(0, 1)) {
+                                if ($this->name !== null) {
+                                    echo $this->name;
+                                }
+
+                                $set_name();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'loopPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $name = null;
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $a->name = null;
+
+                        for (;;) {
+                            if ($a->name !== null) {
+                                echo $a->name;
+                            }
+
+                            "a" |> $a->setName(...);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'loopStaticPropertyChangedByAPipedMethodIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        private static ?string $last = null;
+
+                        private static function setLast(string $last): void {
+                            self::$last = $last;
+                        }
+
+                        public static function f(): void {
+                            self::$last = null;
+
+                            for (;;) {
+                                if (self::$last !== null) {
+                                    echo self::$last;
+                                }
+
+                                "a" |> self::setLast(...);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'whileGlobalChangedByAFunctionIsCheckedAgain' => [
+                'code' => '<?php
+                    function set_last(): void {
+                        $GLOBALS["last"] = 1;
+                    }
+
+                    function f(): void {
+                        /** @var ?int $last */
+                        global $last;
+                        $last = null;
+
+                        while (rand(0, 1)) {
+                            if ($last !== null) {
+                                echo "again";
+                            }
+
+                            set_last();
+                        }
+                    }',
+            ],
+            'whileVariableChangedByExtractIsCheckedAgain' => [
+                'code' => '<?php
+                    function g(): void {
+                        $x = null;
+
+                        while (rand(0, 1)) {
+                            if ($x !== null) {
+                                echo "again";
+                            }
+
+                            extract(["x" => "a"]);
+                        }
+                    }',
+            ],
+            'whilePropertyWithAQuotedNameIsCheckedAgain' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $j = null;
+                    }
+
+                    function num(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function f(A $a): int {
+                        $a->{"j"} = null;
+
+                        for (;;) {
+                            if ($a->{"j"} !== null) {
+                                break;
+                            }
+
+                            $a->{"j"} = num();
+                        }
+
+                        return $a->{"j"};
+                    }',
+            ],
             'whileVariableOnlyACatchWritesIsReadByTheNextIteration' => [
                 'code' => <<<'PHP'
                     <?php
