@@ -2127,6 +2127,65 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * An inherited constant has the value its class or interface declares, with the `self::` and `parent::` of that
+     * class. The `self::` of the value of a constant of a trait is the class using it, so its bits are unknown.
+     */
+    public function testInheritedConstantFlagsHaveTheValueTheirClassDeclares(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface HasFlags {
+                public const FROM_INTERFACE = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            class Root {
+                public const TAG = JSON_HEX_TAG;
+            }
+
+            class Base extends Root implements HasFlags {
+                public const AMP = JSON_HEX_AMP;
+                public const FROM_BASE = parent::TAG | self::AMP;
+                public const REDECLARED = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            trait HasTraitFlags {
+                public const FROM_TRAIT = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            final class Child extends Base {
+                use HasTraitFlags;
+
+                public const AMP = 0;
+                public const REDECLARED = 0;
+
+                public function f(): void {
+                    echo json_encode($_GET["a"], self::FROM_INTERFACE);
+                    echo json_encode($_GET["b"], self::FROM_BASE);
+                    echo json_encode($_GET["c"], parent::REDECLARED);
+                    echo json_encode($_GET["d"], self::REDECLARED);
+                    echo json_encode($_GET["e"], self::FROM_TRAIT);
+                }
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [30, 31],
+            array_map(static fn(IssueData $issue): int => $issue->line_from, $issues),
+        );
+    }
+
     /** PHP always runs the statements of a `declare` block: what they declare is as known as without it */
     public function testFlagsOfAClassInADeclareBlockEscape(): void
     {
