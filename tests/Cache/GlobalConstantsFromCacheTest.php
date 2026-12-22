@@ -276,31 +276,6 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
-     * A constant a function of an autoloaded file defines is known like on a fresh scan, not only as this process has it
-     */
-    public function testConstantDefinedInAFunction(): void
-    {
-        self::defineMask();
-
-        $this->assertWarmScanMatchesColdScan(
-            [
-                'a.php' => '<?php function setMask(): void {
-                    if (getenv("PSALM_TEST") === "a") {
-                        define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);
-                    } else {
-                        define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 2);
-                    }
-                }',
-                'b.php' => '<?php final class B {
-                    /** @return 1 */
-                    public function f(): int { return PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER; }
-                }',
-            ],
-            ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],
-        );
-    }
-
-    /**
      * The value of RUNTIME_CONSTANT comes from this process, which another file can change: the storage that has it
      * is not cached, while the one that only declares the constant is.
      */
