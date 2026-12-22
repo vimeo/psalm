@@ -1738,6 +1738,13 @@ final class ClassTest extends TestCase
 
                     echo A_A::class;',
             ],
+            'classAliasWithAFunctionNameInUppercase' => [
+                'code' => '<?php
+                    class A {}
+                    CLASS_ALIAS("A", "B");
+
+                    function b(): B { return new B(); }',
+            ],
             'classAliasTrait' => [
                 'code' => '<?php
                     trait FeatureV1 {}
