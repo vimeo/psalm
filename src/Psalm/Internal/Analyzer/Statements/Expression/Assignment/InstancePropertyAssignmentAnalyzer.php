@@ -2732,9 +2732,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         return $floats === []
             ? $value_type
-            : $value_type->getBuilder()
-                ->setTypes(TypeCombiner::combine([...$other_types, ...$floats], $codebase)->getAtomicTypes())
-                ->freeze();
+            : $value_type->setTypes(TypeCombiner::combine([...$other_types, ...$floats], $codebase)->getAtomicTypes());
     }
 
     /**
