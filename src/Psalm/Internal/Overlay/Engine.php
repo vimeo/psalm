@@ -144,6 +144,7 @@ final class Engine
         if ($strategy === Strategy::Fresh) {
             // another process loads the project as it is now, and would fail for a reason of its own
             $this->requireUnchangedProject();
+            Pass::rejectRemovedLoadedClass($signatures, $this->registry_files);
         }
 
         if ($request->whole_project) {

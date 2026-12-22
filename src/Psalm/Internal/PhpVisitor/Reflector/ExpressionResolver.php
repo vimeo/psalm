@@ -15,6 +15,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -41,7 +42,6 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Storage\FileStorage;
-use Psalm\Type;
 use ReflectionClass;
 use ReflectionFunction;
 
@@ -289,32 +289,11 @@ final class ExpressionResolver
                 return new ScalarValue($aliases->namespace);
             }
 
-            // `use const A\SOME;` makes the unqualified `SOME` the constant of A, whatever PHP constant it shadows
-            if ($stmt->name->isUnqualified() && isset($aliases->constants[$stmt->name->getFirst()])) {
-                return new Constant($aliases->constants[$stmt->name->getFirst()], true, $aliases->namespace ?? '');
-            }
-
-            // `namespace\SOME` names a constant of the current namespace, and `use const` doesn't apply to it
-            if ($stmt->name instanceof PhpParser\Node\Name\Relative) {
-                return new Constant(
-                    Type::getFQCLNFromString($stmt->name->toCodeString(), $aliases),
-                    true,
-                    $aliases->namespace ?? '',
-                );
-            }
-
-            // a qualified name is resolved with the imports of the file declaring it, as PHP does
-            if ($stmt->name->isQualified()) {
-                return new Constant(
-                    Type::getFQCLNFromString($stmt->name->toString(), $aliases),
-                    true,
-                    $aliases->namespace ?? '',
-                );
-            }
+            [$fq_const_name, $fallback_const_name] = ConstFetchAnalyzer::resolveName($stmt->name, $aliases);
 
             return new Constant(
-                $stmt->name->toString(),
-                $stmt->name instanceof PhpParser\Node\Name\FullyQualified,
+                $fallback_const_name ?? $fq_const_name,
+                $fallback_const_name === null,
                 $aliases->namespace ?? '',
             );
         }

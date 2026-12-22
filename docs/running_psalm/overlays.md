@@ -42,7 +42,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 
 ## What counts as new
 
-An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message. The positions and the literal values a message quotes are left out. With `return "1";` already reported in `A::foo()`:
+An issue is new when the analysis with the overlays has it more often than the analysis without them, comparing the file, the type and the message. The positions and the literal values a message quotes are left out (and types, in the message of a plugin that quotes them after words Psalm's own messages do not use). With `return "1";` already reported in `A::foo()`:
 
 ```php
 return  "1";       // not new: the same issue on a moved or rewritten line
@@ -139,7 +139,7 @@ if (!class_exists('App\Old')) {
 }
 
 // in one such file, with const BASE = 1; in another
-const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
+const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE can stay 2
 
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
@@ -162,7 +162,7 @@ echo '{"overlays": [{"path": "src/A.php", "contents": "<?php ..."}, {"path": "sr
 
 Relative paths are relative to the directory Psalm runs in, on every transport: `--overlay`, `--overlays-from` and the server.
 
-Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
+Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. So does an overlay that removes a class of an autoload file next to a change that needs a separate process: that process would load the class again. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
 
 ## Timeouts
 
@@ -172,7 +172,7 @@ Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`,
 
 The time runs until the caller has read the answer. If Psalm waits where PHP handles no signal (for a lock, for example), it is killed a second after the timeout: the exit status is then `255`, or the signal if Psalm did not have to restart PHP with other settings.
 
-Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`.
+Without pcntl (Windows), the deadline is PHP's time limit, which counts whole seconds: a run may take up to a second longer than its timeout, and a run that finishes past its timeout still exits with `timeout`. On Linux without pcntl, that limit counts CPU time only, so the time Psalm waits is not included, and a signal to the command stops only its first process.
 
 ## Protocol versions
 

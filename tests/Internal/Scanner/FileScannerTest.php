@@ -101,6 +101,75 @@ final class FileScannerTest extends TestCase
         self::assertArrayHasKey('foo\\bar\\selfoutclass', $file_storage->referenced_classlikes);
     }
 
+    public function testDocblockClassesOfAPromotedPropertyAreQueuedForScanningInAFileNotAnalyzed(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            class SomeClass {
+                public function __construct(
+                    /** @var list<Bar\Item> */
+                    public array $items,
+                ) {}
+            }');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', false);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertArrayHasKey('foo\\bar\\item', $file_storage->referenced_classlikes);
+    }
+
+    #[DataProvider('providerFunctionsReadingTheirArguments')]
+    public function testFunctionReadingItsArgumentsTakesAnyNumberOfThem(string $body, bool $is_variadic): void
+    {
+        // the bodies of a file that is not analyzed are not scanned
+        foreach ([true, false] as $will_analyze) {
+            $file_provider = new FakeFileProvider();
+            $codebase = new Codebase(
+                new TestConfig(),
+                new Providers($file_provider),
+            );
+
+            $file_provider->registerFile('/dir/file.php', '<?php
+                namespace Foo;
+
+                function some_function() {' . $body . '}');
+
+            $file_scanner = new FileScanner('/dir/file.php', 'file.php', $will_analyze);
+            $file_storage = new FileStorage('/dir/file.php');
+            $file_scanner->scan($codebase, $file_storage);
+
+            self::assertSame($is_variadic, $file_storage->functions['foo\\some_function']->variadic);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerFunctionsReadingTheirArguments(): iterable
+    {
+        return [
+            'assigned' => ['$args = func_get_args();', true],
+            'compared' => ['if (func_num_args() == 2 && true) {}', true],
+            'returned' => ['return array_sum(\func_get_args());', true],
+            'nested' => ['foreach ([1] as $i) { if ($i) { echo func_get_arg($i); } }', true],
+            'inUpperCase' => ['return FUNC_NUM_ARGS();', true],
+            'inAnArgumentOfAnAnonymousClass' => ['return new class(func_get_args()) {};', true],
+            'inAnArrowFunction' => ['return fn() => func_get_args();', false],
+            'inAClosure' => ['return function () { return func_get_args(); };', false],
+            'inAMethod' => ['return new class { function run() { return func_get_args(); } };', false],
+            'inAString' => ['return "func_get_args()";', false],
+        ];
+    }
+
     public function testClosureAssignmentDocblockInNamedClassDoesNotSeeOuterFunctionTemplates(): void
     {
         $file_provider = new FakeFileProvider();

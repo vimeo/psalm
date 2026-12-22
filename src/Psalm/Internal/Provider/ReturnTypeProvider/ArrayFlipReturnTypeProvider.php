@@ -70,7 +70,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
             return null;
         }
         if ($array instanceof TArray && $array->isEmptyArray()) {
-            return $array_type;
+            return $array_type->setTypes([$array->setNextKey(null)]);
         }
 
         $codebase = $statements_source->getCodebase();

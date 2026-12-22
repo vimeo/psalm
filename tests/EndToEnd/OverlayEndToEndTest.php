@@ -228,6 +228,55 @@ final class OverlayEndToEndTest extends TestCase
         yield 'array key with a backslash' => ['foo(): int', '["a" => 1]["App\\\\" . "B"]', '["a" => 1]["App\\\\"]'];
     }
 
+    public function testAnotherSeparatorInAPreExistingErrorIsNotNew(): void
+    {
+        $csv = '<?php namespace App;
+            final class Csv
+            {
+                /**
+                 * @param array<string, string> $formats
+                 * @return array<string, int>
+                 */
+                public function separators(array $formats): array
+                {
+                    $separators = [];
+                    foreach ($formats as $name => $format) {
+                        $separators[$name] = $format === "csv" ? "," : ";";
+                    }
+
+                    return $separators;
+                }
+            }';
+        $this->writeFiles(['Csv.php' => $csv]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/Csv.php' => str_replace('";"', '"|"', $csv)]);
+
+        $this->assertSame([], $envelope['new_issues']);
+        $this->assertSame(0, $code);
+    }
+
+    public function testAnotherTypeInAPreExistingErrorIsNew(): void
+    {
+        $docs = '<?php namespace App;
+            final class Docs
+            {
+                /**
+                 * @param string $x
+                 */
+                public function f(int $x): void
+                {
+                }
+            }';
+        $this->writeFiles(['Docs.php' => $docs]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/Docs.php' => str_replace('@param string', '@param bool', $docs)]);
+
+        $this->assertSame([['MismatchingDocblockParamType', 'src/Docs.php', 'error']], self::summarize($envelope));
+        $this->assertSame(2, $code);
+    }
+
     public function testServerAnswersLikeTheCommand(): void
     {
         $this->skipWithoutServer();
@@ -2622,15 +2671,23 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
-     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
+     * As a project declares its functions: Composer loads src/functions.php into every process
      */
-    private function writeSlowProject(): void
+    private function autoloadFunctions(): void
     {
         file_put_contents(
             $this->project . '/composer.json',
             '{"autoload": {"psr-4": {"App\\\\": "src/"}, "files": ["src/functions.php"]}}',
         );
         self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+    }
+
+    /**
+     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
+     */
+    private function writeSlowProject(): void
+    {
+        $this->autoloadFunctions();
         $this->writeFiles(['functions.php' => self::slowFunctions('int'), 'UseFn.php' => self::USE_FN]);
     }
 
@@ -2887,6 +2944,81 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * Each of the two alone has an answer
+     */
+    public function testAFreshProcessCannotForgetAClassOfAnAutoloadedFile(): void
+    {
+        $functions = '<?php namespace App; function helper(int $i): int { return $i; } final class X {}';
+        $constant = '<?php namespace App; final class A { public const Y = 1; }';
+        $this->writeFiles([
+            'functions.php' => $functions,
+            'A.php' => $constant,
+            'C.php' => '<?php namespace App;
+                final class C { public function g(object $o): bool { return $o instanceof X; } }',
+        ]);
+        $this->autoloadFunctions();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            json_encode(['overlays' => [
+                ['path' => 'src/functions.php', 'contents' => str_replace(' final class X {}', '', $functions)],
+                ['path' => 'src/A.php', 'contents' => str_replace('Y = 1', 'Y = 2', $constant)],
+            ]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('unsupported', self::decodeError($process->getOutput()), $process->getOutput());
+        $this->assertStringContainsString('cannot remove the class app\\x from it', $process->getErrorOutput());
+    }
+
+    /**
+     * A fresh process finds the overlay of the file, unlike one that Composer always loads
+     */
+    public function testAFreshProcessForgetsAClassOnlyAPluginLoads(): void
+    {
+        $constant = '<?php namespace App; final class A { public const Y = 1; }';
+        $this->writeFiles([
+            'X.php' => '<?php namespace App; final class X {}',
+            'A.php' => $constant,
+            'C.php' => '<?php namespace App;
+                final class C { public function g(object $o): bool { return $o instanceof X; } }',
+        ]);
+        file_put_contents($this->project . '/LoadingPlugin.php', '<?php
+            final class LoadingPlugin implements \Psalm\Plugin\PluginEntryPointInterface
+            {
+                public function __invoke(
+                    \Psalm\Plugin\RegistrationInterface $registration,
+                    ?SimpleXMLElement $config = null,
+                ): void {
+                    class_exists(\App\X::class);
+                }
+            }');
+        file_put_contents(
+            $this->project . '/composer.json',
+            '{"autoload": {"psr-4": {"App\\\\": "src/"}, "classmap": ["LoadingPlugin.php"]}}',
+        );
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="LoadingPlugin"/></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay([
+            'src/X.php' => '<?php namespace App; final class Z {}',
+            'src/A.php' => str_replace('Y = 1', 'Y = 2', $constant),
+        ]);
+
+        $this->assertSame([['UndefinedClass', 'src/C.php', 'error']], self::summarize($envelope));
+        $this->assertSame(2, $code);
+    }
+
+    /**
      * The dependents the reference index finds, and the files a change reaches without an edge
      *
      * @param array<string, string> $files
@@ -2904,12 +3036,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles($files);
 
         if (isset($files['functions.php'])) {
-            // as a project declares its functions
-            file_put_contents(
-                $this->project . '/composer.json',
-                '{"autoload": {"psr-4": {"App\\\\": "src/"}, "files": ["src/functions.php"]}}',
-            );
-            self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+            $this->autoloadFunctions();
         }
 
         $this->recordReferences();
@@ -3066,9 +3193,9 @@ final class OverlayEndToEndTest extends TestCase
             ],
             ['src/E.php' => '<?php namespace App; final class E { public $p = 1; }'],
             [
-                ['LessSpecificReturnStatement', 'src/B.php', 'error'],
                 ['MissingPropertyType', 'src/E.php', 'error'],
-                ['MoreSpecificReturnType', 'src/B.php', 'error'],
+                ['MixedReturnTypeCoercion', 'src/B.php', 'error'],
+                ['MixedReturnTypeCoercion', 'src/B.php', 'error'],
             ],
         ];
 

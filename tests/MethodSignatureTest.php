@@ -1922,6 +1922,23 @@ final class MethodSignatureTest extends TestCase
                         public function foo() {}
                     }',
             ],
+            'allowEmptyReturnInSubclassWithNullableReturnType' => [
+                'code' => '<?php
+                    class A {
+                        /** @return ?int */
+                        public function foo(bool $b) {
+                            return $b ? 5 : null;
+                        }
+                    }
+
+                    class B extends A {
+                        public function foo(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+                        }
+                    }',
+            ],
             'selfReturnShouldBeParent' => [
                 'code' => '<?php
                     class A {
