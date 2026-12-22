@@ -1020,9 +1020,7 @@ final class ProjectAnalyzer
             $source_name,
         );
 
-        while ($trait_storage = $this->getTraitGivingConstant($declaring_storage, $source_name)) {
-            $declaring_storage = $trait_storage;
-        }
+        $declaring_storage = $this->getTraitDeclaringConstant($declaring_storage, $source_name) ?? $declaring_storage;
 
         // neither the declaration nor the uses of the constant of a trait are renamed
         if ($declaring_storage->is_trait) {
@@ -1065,19 +1063,29 @@ final class ProjectAnalyzer
     }
 
     /**
-     * The trait that $class_storage uses and has the constant from: it has a copy of it, with the same location
+     * The trait that $class_storage has the constant from: it has a copy of it, with the same location
      *
+     * @param array<string, true> $visited the traits gone through, which may use each other
      * @psalm-capabilities read-props
      */
-    private function getTraitGivingConstant(ClassLikeStorage $class_storage, string $constant_name): ?ClassLikeStorage
-    {
+    private function getTraitDeclaringConstant(
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+        array $visited = [],
+    ): ?ClassLikeStorage {
         $location = ($class_storage->constants[$constant_name] ?? null)?->location;
 
         foreach ($class_storage->used_traits as $trait) {
-            $trait_storage = $this->codebase->classlike_storage_provider->get($trait);
+            $trait_storage = $this->codebase->classlikes->getStorageFor($trait);
 
-            if ($location !== null && ($trait_storage->constants[$constant_name] ?? null)?->location === $location) {
-                return $trait_storage;
+            if ($location !== null
+                && $trait_storage !== null
+                && !isset($visited[$trait_storage->name])
+                && ($trait_storage->constants[$constant_name] ?? null)?->location === $location
+            ) {
+                $visited[$trait_storage->name] = true;
+
+                return $this->getTraitDeclaringConstant($trait_storage, $constant_name, $visited) ?? $trait_storage;
             }
         }
 
@@ -1252,18 +1260,11 @@ final class ProjectAnalyzer
         foreach ($this->codebase->classes_to_move as $source => $destination) {
             $file_path = $this->codebase->classlike_storage_provider->get($source)->location?->file_path;
 
-            if ($file_path === null || isset($moved_files[$file_path])) {
-                continue;
-            }
-
-            // a file follows the class it is named after
-            $file_name_lc = strtolower(basename($file_path, '.php'));
-            $eponymous_classes = array_filter(
-                array_keys($this->codebase->file_storage_provider->get($file_path)->classlikes_in_file),
-                static fn(string $class_name_lc): bool => str_ends_with('\\' . $class_name_lc, '\\' . $file_name_lc),
-            );
-
-            if ($eponymous_classes !== [] && !in_array($source, $eponymous_classes, true)) {
+            // a file declaring several of the classes follows the one it is named after
+            if ($file_path === null
+                || (isset($moved_files[$file_path])
+                    && !str_ends_with('\\' . $source, '\\' . strtolower(basename($file_path, '.php'))))
+            ) {
                 continue;
             }
 
