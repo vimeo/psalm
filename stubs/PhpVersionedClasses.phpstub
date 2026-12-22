@@ -12,15 +12,22 @@
 // `readonly` in particular is spelled `@readonly` (immutable classes are readonly already).
 
 namespace {
-    /** @since 8.0 */
+    /**
+     * @since 8.0
+     * @psalm-purity-template TPurity(impure)
+     */
     interface Stringable
     {
-        /** @return string */
+        /**
+         * @psalm-capabilities read-props
+         * @psalm-purity-from-template TPurity
+         * @return string
+         */
         function __toString();
     }
 
     /**
-     * @template TClass as object
+     * @template-covariant TClass as object
      *
      * @since 8.0
      */
@@ -118,6 +125,14 @@ namespace {
         }
     }
 
+    /** @since 8.0 */
+    final class Socket
+    {
+        private function __construct()
+        {
+        }
+    }
+
     /** @since 8.1 */
     interface UnitEnum {
         /**
@@ -162,12 +177,20 @@ namespace {
     }
 
     /**
+     * @template-covariant T of UnitEnum = UnitEnum
+     * @extends ReflectionClass<T>
      * @psalm-immutable
      * @since 8.1
      */
     class ReflectionEnum extends ReflectionClass implements Reflector
     {
-        public function getBackingType(): ?ReflectionType;
+        /**
+         * @param T|class-string<T>|enum-string<T>|string $objectOrClass
+         * @psalm-pure
+         */
+        public function __construct(object|string $objectOrClass) {}
+
+        public function getBackingType(): ?ReflectionNamedType;
         public function getCase(string $name): ReflectionEnumUnitCase;
         /** @return list<ReflectionEnumUnitCase> */
         public function getCases(): array;

@@ -1,0 +1,10 @@
+<?php
+
+/**
+ * @method TaggedForeignKey onDelete(string $action)
+ */
+class TaggedForeignKey
+{
+    /** @param list<mixed> $arguments */
+    public function __call(string $name, array $arguments): static {}
+}

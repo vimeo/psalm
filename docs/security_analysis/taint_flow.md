@@ -19,7 +19,7 @@ echo $x;
 of the flow:
 
 ```
-"$_GET specialized in src/a.php:64" -> "$_GET['a'] from src/a.php:64-68"
+"$_GET specialized in src/a.php:64-68" -> "$_GET['a'] from src/a.php:64-68"
 "$_GET['a'] from src/a.php:64-68" -> "string-cast from src/a.php:64-73"
 "string-cast from src/a.php:64-73" -> "call to wrap from src/a.php:64-73"
 "call to wrap from src/a.php:64-73" -> "wrap#1 specialized in src/a.php:59"
@@ -273,8 +273,8 @@ echo Cache::get('title_1');   // no issue
   its subclasses and their parents and interfaces, but not through unrelated classes.
 + `[*]` is any key: `($values) -> Store::$data[*]` for a method storing an array of keys and values, and
   `Store::$data[*] -> return` for one returning what is stored under any key. `[$keys[*]]` is each key of a list, as
-  for `mGet(array $keys)`. In nested stores, like `Store::$data[$namespace][$key]`, only the first key tells the values
-  apart.
+  for `mGet(array $keys)`, or each argument of a variadic parameter, as for `mGet(string ...$keys)`. In nested stores,
+  like `Store::$data[$namespace][$key]`, only the first key tells the values apart.
 + Keys are told apart by what the analysis knows of them. Literal strings, integers and class names give exact keys.
   An integer and its decimal string, like `7` and `'7'`, give the same key. Otherwise the analysis uses what it knows
   of the key's start: the start of a concatenation, of an interpolated string, of a `sprintf()` format up to its first
@@ -703,7 +703,14 @@ Plugins can add flows that annotations can't express with these `Codebase` metho
   `$value_type` flow into it. To make an expression carry what reaches the node, use
   `$type->addParentNodes([$node])`.
 + `getTaintPropertyNode('Class::$name')`: the node holding a property's value. The property doesn't need to be declared.
-+ `addTaintSink($taint_id, $location, $taints)`: adds a sink and returns it.
++ `addTaintSink($taint_id, $location, $taints, $message)`: adds a sink and returns it. Sinks with one id for the same
+  expression combine their taints. With a `$message`, the issues for the flows of `$taints` into the sink have that
+  message instead of the usual one of their type. Their CWE ids stay those of the issue type:
+
+  ```php
+  $codebase->addTaintSink('my-plugin:raw', $location, TaintKind::INPUT_HTML, 'Template::raw() prints its value unescaped: use Template::text()');
+  // TaintedHtml: Template::raw() prints its value unescaped: use Template::text() (CWE-79)
+  ```
 + `addTaintPath($source, $from, $to, $path_type = '=', $added_taints = 0, $removed_taints = 0)`: connects two nodes.
 + `addTaintPropertyAssignment($source, $value, 'Class::$name')`: assigns the node `$value` to an instance property
   of an object of the class, as `$object->name = ` does: what the parent classes sharing the property and the

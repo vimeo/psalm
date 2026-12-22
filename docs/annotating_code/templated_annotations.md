@@ -217,6 +217,45 @@ $users->save(1, new User()); // no issue
 $users->save(2, new DateTime()); // InvalidArgument
 ```
 
+Each tag also has a `@psalm-` spelling (`@psalm-extends`, `@psalm-implements`, `@psalm-use`), used when a docblock has several:
+
+```php
+/**
+ * @phpstan-extends Collection<int, object>
+ * @psalm-extends Collection<int, User>
+ */
+final class UserList extends Collection {} // Collection<int, User>
+```
+
+### Static methods
+
+A class template can be used in the docblock of a static method. A call on a class that extends or implements the templated one takes what it binds the template to. A call naming the templated class itself infers the template from the arguments:
+
+```php
+<?php
+/** @template T */
+abstract class Registry {
+    /**
+     * @param list<T> $items
+     * @return list<T>
+     */
+    public static function sorted(array $items): array {
+        sort($items);
+        return $items;
+    }
+}
+
+/** @extends Registry<int> */
+final class IntRegistry extends Registry {}
+
+IntRegistry::sorted([2, 1]); // no issue
+IntRegistry::sorted(['a']); // InvalidArgument
+
+$sorted = Registry::sorted(['b', 'a']); // list<'a'|'b'>
+```
+
+A static property can't have a class template in its type (`InvalidDocblock`): it is shared by every class extending the templated one, so no single binding holds for it. Psalm uses the template's bound there instead.
+
 ## Template constraints
 
 `@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type, except for a function template without default: its constraint is the native type of its `@param T` parameters if they all have the same one, or else the native return type if the function has `@return T`.
@@ -509,6 +548,14 @@ function countAnimals(Collection $animals): int {
 function f(Collection $dogs): void {
     addCat($dogs); // InvalidArgument
     countAnimals($dogs); // InvalidArgument
+}
+
+/**
+ * @template T of Animal
+ * @param Collection<T> $collection
+ */
+function g(Collection $collection): void {
+    addCat($collection); // InvalidArgument
 }
 ```
 
@@ -878,6 +925,33 @@ function f(Box $cats, Box $animals): void {
 ```
 
 Both fit a `Box<*>` parameter. A keyword that contradicts `@template-covariant` or `@template-contravariant` is reported as [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md), and one in `@extends`, `@implements` or `@use` as [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md).
+
+An assertion on such a template says nothing when it fails, since the type checked is not known:
+
+```php
+<?php
+interface Node {}
+
+/** @template T of Node */
+interface Handler {
+    /** @psalm-assert-if-true T $node */
+    public function supports(Node $node): bool;
+}
+
+/** @param Handler<covariant Node> $handler */
+function some(Node $node, Handler $handler): void {
+    if (!$handler->supports($node)) { // no issue, as with Handler<*>
+        echo "unsupported";
+    }
+}
+
+/** @param Handler<Node> $handler */
+function every(Node $node, Handler $handler): void {
+    if (!$handler->supports($node)) { // TypeDoesNotContainType
+        echo "unsupported";
+    }
+}
+```
 
 The keyword comes once, before a type argument of a class:
 

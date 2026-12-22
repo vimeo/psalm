@@ -82,6 +82,153 @@ final class NamespaceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'qualifiedNameStartingWithAClassKeywordIsNotTheKeyword' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page
+                        {
+                            public const NAME = "page";
+
+                            public function render(): string
+                            {
+                                return "rendered";
+                            }
+                        }
+                    }
+
+                    namespace App\\Parent {
+                        final class Guardian
+                        {
+                            public function name(): string
+                            {
+                                return "guardian";
+                            }
+                        }
+                    }
+
+                    namespace App\\Self {
+                        final class Portrait {}
+                    }
+
+                    namespace App {
+                        class Base {}
+
+                        final class Controller extends Base
+                        {
+                            public function handle(object $x): string
+                            {
+                                if ($x instanceof Static\\Page) {
+                                    return $x->render();
+                                }
+
+                                if ($x instanceof Parent\\Guardian) {
+                                    return $x->name();
+                                }
+
+                                return Static\\Page::NAME
+                                    . (new Static\\Page())->render()
+                                    . Static\\Page::class;
+                            }
+
+                            public function classConstant(): void
+                            {
+                                $name = Static\\Page::class;
+                                /** @psalm-check-type-exact $name = \\App\\Static\\Page::class */;
+                                echo $name;
+                            }
+
+                            public function typed(Static\\Page $page, Parent\\Guardian $guardian): Self\\Portrait
+                            {
+                                echo $page->render(), $guardian->name();
+
+                                return new Self\\Portrait();
+                            }
+
+                            public function keywords(object $x): static
+                            {
+                                if ($x instanceof self || $x instanceof static) {
+                                    return new static();
+                                }
+
+                                return $this;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unionOfQualifiedNamesStartingWithAClassKeywordHasNoDuplicate' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page {}
+                        final class Other {}
+                    }
+
+                    namespace App {
+                        function f(Static\\Page|Static\\Other $x): void {
+                            echo $x::class;
+                        }
+
+                        final class Holder {
+                            public Static\\Page|Static\\Other|null $held = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'qualifiedConstantNamedLikeALiteralIsNotTheLiteral' => [
+                'code' => '<?php
+                    namespace App\\Null {
+                        const VALUE = 1;
+                    }
+
+                    namespace App {
+                        function assertedAgainst(?int $x): void {
+                            if ($x === Null\\VALUE) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                            if (Null\\VALUE === $x) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                        }
+
+                        function defaultValue(int $p = Null\\VALUE): void {
+                            /** @psalm-check-type-exact $p = int */;
+                            echo $p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'relativeQualifiedConstantIsNotAGlobalOneOfTheSameName' => [
+                'code' => '<?php
+                    namespace Sub {
+                        const BAR = "global-sub";
+                    }
+
+                    namespace App\\Sub {
+                        const BAR = 1;
+                    }
+
+                    namespace App {
+                        final class C
+                        {
+                            public const X = Sub\\BAR;
+                        }
+
+                        function f(): void {
+                            $x = C::X;
+                            /** @psalm-check-type-exact $x = 1 */;
+                            echo $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'emptyNamespace' => [
                 'code' => '<?php
                     namespace A {
@@ -261,6 +408,33 @@ final class NamespaceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'instanceofAQualifiedNameStartingWithAClassKeywordIsAnUndefinedClass' => [
+                'code' => '<?php
+                    namespace App {
+                        function f(object $x): void {
+                            if ($x instanceof Static\\Missing) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:47 - Class, interface or enum named App\\Static\\Missing does not exist',
+            ],
+            'importedFunctionIsNotANamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function foo(): void {}
+                    }
+                    namespace Lib\foo {
+                        function bar(): void {}
+                    }
+                    namespace App {
+                        use function Lib\foo;
+
+                        foo();
+                        foo\bar();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Function App\foo\bar does not exist',
+            ],
             'callNamespacedFunctionFromEmptyNamespace' => [
                 'code' => '<?php
                     namespace A {

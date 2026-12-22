@@ -8,7 +8,9 @@
          colors="true"
          executionOrder="random"
          failOnDeprecation="true"
+         failOnWarning="true"
          displayDetailsOnTestsThatTriggerDeprecations="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
 >
     <source>
         <include>
@@ -37,6 +39,10 @@
             <file>src/Psalm/Internal/Provider/ParserCacheProvider.php</file>
         </exclude>
     </source>
+
+    <extensions>
+        <bootstrap class="Psalm\Tests\CollectCyclesExtension"/>
+    </extensions>
 
     <testsuites>
         <testsuite name="psalm">

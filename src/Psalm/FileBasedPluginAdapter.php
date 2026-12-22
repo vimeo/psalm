@@ -6,6 +6,7 @@ namespace Psalm;
 
 use Override;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\RegistrationInterface;
@@ -45,8 +46,11 @@ final class FileBasedPluginAdapter implements PluginEntryPointInterface
     {
         $fq_class_name = $this->getPluginClassForPath($this->path);
 
-        /** @psalm-suppress UnresolvableInclude */
-        require_once($this->path);
+        ErrorHandler::runProjectCode(
+            'loading the plugin file ' . $this->path,
+            /** @psalm-suppress UnresolvableInclude */
+            fn(): mixed => require_once($this->path),
+        );
 
         assert(class_exists($fq_class_name));
 

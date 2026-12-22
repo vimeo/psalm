@@ -15,7 +15,7 @@ final class CountingParserCacheProvider extends ParserCacheProvider
     public array $loads = [];
 
     /**
-     * @return array{list<Stmt>, list<Error>}|null
+     * @return array{list<Stmt>|null, list<Error>}|null
      */
     #[Override]
     public function loadStatementsFromCache(string $file_path, ?string $file_content_hash): ?array

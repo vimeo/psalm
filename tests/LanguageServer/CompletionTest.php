@@ -6,10 +6,12 @@ namespace Psalm\Tests\LanguageServer;
 
 use LanguageServerProtocol\Position;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -18,6 +20,14 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+
+use function array_keys;
+use function explode;
+use function in_array;
+use function str_replace;
+use function strlen;
+use function strpos;
+use function substr;
 
 final class CompletionTest extends TestCase
 {
@@ -31,13 +41,20 @@ final class CompletionTest extends TestCase
         $this->file_provider = new FakeFileProvider();
 
         $config = new TestConfig();
+        // the language server loads the stubs of all extensions: keep those with a class named like the Exception that
+        // is to be completed first
+        foreach (array_keys($config->php_extensions) as $extension) {
+            if (!in_array($extension, ['ffi', 'mongodb', 'rdkafka'], true)) {
+                $config->disableExtension($extension);
+            }
+        }
         // the completions of functions use the ones of PHPUnit
         $config->setProjectPackages(['phpunit/phpunit' => true]);
         $config->collectPredefinedFunctions();
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -733,6 +750,109 @@ final class CompletionTest extends TestCase
         $this->assertSame('baz()', $completion_items[1]->insertText);
     }
 
+    public function testCompletionAfterANullsafeOperator(): void
+    {
+        $this->assertCompletions(
+            'final class A {
+                public ?A $next = null;
+                public function foo(): void {}
+            }
+            function f(?A $a): void {
+                $a?->next?->|
+            }',
+            ['foo()', 'next'],
+        );
+        $this->assertCompletions(
+            'final class A {
+                public function foo(): void {}
+            }
+            function f(?A $a): void {
+                $a?->fo|o();
+            }',
+            ['foo()'],
+        );
+    }
+
+    public function testCompletionOnAValueOfATemplateType(): void
+    {
+        $this->assertCompletions(
+            'class A {
+                const C = 1;
+                public function foo(): void {}
+            }
+            /**
+             * @template T of A
+             * @param T $a
+             */
+            function f($a): void {
+                $a->|
+            }',
+            // a constant is not a member of an object
+            ['foo()'],
+        );
+    }
+
+    public function testCompletionOfArrayKeysKeepsWhatQuotesHold(): void
+    {
+        $items = $this->codebase->getCompletionItemsForArrayKeys(
+            'array{\'x:y as z\': int, \'enum(A::B)\': int, "a\nb:c as d": int, sql: \'id::text as name\', case: enum(E::A)}',
+        );
+
+        $texts = [];
+        foreach ($items as $item) {
+            $texts[] = $item->label;
+        }
+
+        $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
+    }
+
+    public function testCompletionOfTheCasesOfAnEnum(): void
+    {
+        $enum = 'enum Suit {
+                const Wild = self::Spades;
+                case Hearts;
+                case Spades;
+                public function color(): string { return ""; }
+            }';
+
+        $this->assertCompletions($enum . ' Suit::|', ['cases()', 'Hearts', 'Spades', 'Wild']);
+        $this->assertCompletions(
+            $enum . ' function f(): void { $suit = Suit::Hearts; $suit->| }',
+            ['cases()', 'color()'],
+        );
+    }
+
+    /**
+     * @param list<string> $expected the texts inserted at the `|` of the code
+     */
+    private function assertCompletions(string $code, array $expected): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $offset = (int) strpos('<?php ' . $code, '|');
+        $code = str_replace('|', '', '<?php ' . $code);
+
+        $this->addFile('somefile.php', $code);
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $this->codebase->getCompletionDataAtPosition(
+            'somefile.php',
+            PositionConverter::fromOffset($offset, $code),
+        );
+        $this->assertNotNull($completion_data);
+
+        $items = $this->codebase->getCompletionItemsForClassishThing($completion_data[0], $completion_data[1]);
+        $texts = [];
+        foreach ($items as $item) {
+            $texts[] = $item->insertText;
+        }
+
+        $this->assertEqualsCanonicalizing($expected, $texts);
+    }
+
     public function testCompletionOnNewExceptionWithoutNamespace(): void
     {
         $codebase = $this->codebase;
@@ -848,6 +968,55 @@ final class CompletionTest extends TestCase
         $this->assertSame(44, $completion_items[0]->additionalTextEdits[0]->range->start->character);
         $this->assertSame(3, $completion_items[0]->additionalTextEdits[0]->range->end->line);
         $this->assertSame(44, $completion_items[0]->additionalTextEdits[0]->range->end->character);
+    }
+
+    #[DataProvider('providerUseEdits')]
+    public function testTheUseEditCountsUtf16CodeUnits(string $code, Position $position, Position $expected): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile('somefile.php', $code);
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $this->codebase->getCompletionDataAtPosition('somefile.php', $position);
+        $this->assertNotNull($completion_data);
+
+        $completion_items = $this->codebase->getCompletionItemsForPartialSymbol(
+            $completion_data[0],
+            $completion_data[2],
+            'somefile.php',
+        );
+
+        $this->assertCount(1, $completion_items);
+        $this->assertNotNull($completion_items[0]->additionalTextEdits);
+        $this->assertCount(1, $completion_items[0]->additionalTextEdits);
+        $this->assertEquals($expected, $completion_items[0]->additionalTextEdits[0]->range->start);
+    }
+
+    /**
+     * @return iterable<string, array{string, Position, Position}>
+     * @psalm-pure
+     */
+    public static function providerUseEdits(): iterable
+    {
+        yield 'after the last use' => [
+            "<?php\nnamespace Bar;\n/* é😀 */ use LogicException;\n/* é😀 */ new ArrayO",
+            new Position(3, 20),
+            new Position(2, 29),
+        ];
+        yield 'before the first statement' => [
+            "<?php\nnamespace Bar;\n/* é😀 */ new ArrayO",
+            new Position(2, 20),
+            new Position(2, 10),
+        ];
+        yield 'on the first line of the file' => [
+            '<?php namespace Bar; new ArrayO',
+            new Position(0, 31),
+            new Position(0, 21),
+        ];
     }
 
     public function testCompletionOnNamespaceWithFullyQualified(): void
@@ -1054,6 +1223,124 @@ final class CompletionTest extends TestCase
 
         $completion_items = $codebase->getCompletionItemsForPartialSymbol($completion_data[0], $completion_data[2], 'somefile.php');
         $this->assertCount(0, $completion_items);
+    }
+
+    /**
+     * @param list<string> $expected_labels
+     */
+    #[DataProvider('providerFunctionNamesInNamespaces')]
+    public function testCompletionForFunctionNamesIsRelativeToTheNamespaceAndItsUses(
+        string $code,
+        array $expected_labels,
+    ): void {
+        $codebase = $this->codebase;
+        $codebase->config->throw_exception = false;
+
+        [$before, $after] = explode('|', $code);
+        $code = $before . $after;
+        $this->addFile('somefile.php', $code);
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $codebase->getCompletionDataAtPosition(
+            'somefile.php',
+            PositionConverter::fromOffset(strlen($before), $code),
+        );
+        $this->assertNotNull($completion_data);
+
+        $labels = [];
+        foreach ($codebase->getCompletionItemsForPartialSymbol(
+            $completion_data[0],
+            $completion_data[2],
+            'somefile.php',
+        ) as $completion_item) {
+            $labels[] = $completion_item->label;
+        }
+
+        $this->assertSame($expected_labels, $labels);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerFunctionNamesInNamespaces(): iterable
+    {
+        yield 'a namespace and one of its parents are used' => [
+            '<?php
+                namespace App\Utils\Strings { function implodeAll(): void {} }
+                namespace Bar {
+                    use App\Utils;
+                    use App\Utils\Strings;
+                    implodeA|; }',
+            ['Strings\implodeAll'],
+        ];
+        yield 'the current namespace' => [
+            '<?php
+                namespace Bar;
+                function implodeAll(): void {}
+                implodeA|;',
+            ['implodeAll'],
+        ];
+        yield 'the current namespace, whose function an import hides' => [
+            '<?php
+                namespace Bar { function implodeAll(): void {} }
+                namespace Bar {
+                    use function Other\implodeAll;
+                    implodeA|; }',
+            ['\Bar\implodeAll'],
+        ];
+        yield 'the current namespace, whose sub-namespace an import hides' => [
+            '<?php
+                namespace Bar\Strings { function implodeAll(): void {} }
+                namespace Bar {
+                    use Other\Strings;
+                    Strings\implodeA|; }',
+            ['\Bar\Strings\implodeAll'],
+        ];
+        yield 'a function imported with its casing' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    implodeA|; }',
+            ['\App\Utils\implodeAll'],
+        ];
+        yield 'a function imported with an alias' => [
+            '<?php
+                namespace App\Utils { function joinAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\joinAll as implodeAll;
+                    implodeA|; }',
+            ['\App\Utils\joinAll'],
+        ];
+        yield 'a function imported with another casing than the one typed' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    ImplodeA|; }',
+            [],
+        ];
+        yield 'an imported function is not in the global namespace' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Bar {
+                    use function App\Utils\implodeAll;
+                    \implodeA|; }',
+            [],
+        ];
+        yield 'the uses of the second namespace of the file' => [
+            '<?php
+                namespace App\Utils { function implodeAll(): void {} }
+                namespace Foo { use App\Utils as First; }
+                namespace Bar {
+                    use App\Utils as Second;
+                    implodeA|; }',
+            ['Second\implodeAll'],
+        ];
     }
 
     public function testGetMatchingFunctionNames(): void
@@ -1475,6 +1762,72 @@ final class CompletionTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $type = $codebase->getTypeContextAtPosition('somefile.php', new Position(5, 24));
+        $this->assertSame('string', (string) $type);
+    }
+
+    /**
+     * @param array{string, int, string} $expected_argument the function, the argument number and the code of it
+     */
+    #[DataProvider('providerNestedCalls')]
+    public function testTheArgumentOfTheInnermostCallIsUsed(
+        string $call,
+        string $expected_type,
+        array $expected_argument,
+    ): void {
+        $codebase = $this->codebase;
+        $codebase->config->throw_exception = false;
+
+        $prefix = "<?php\nfunction outer(string \$a, bool \$b): string { return ''; }\n"
+            . "function inner(int \$a, float \$b): string { return ''; }\n";
+        [$before, $after] = explode('|', $call);
+        $contents = $prefix . $before . $after . ';';
+        $this->addFile('somefile.php', $contents);
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $position = PositionConverter::fromOffset(strlen($prefix . $before), $contents);
+
+        $this->assertSame($expected_type, (string) $codebase->getTypeContextAtPosition('somefile.php', $position));
+
+        $argument = $codebase->getFunctionArgumentAtPosition('somefile.php', $position);
+        $this->assertNotNull($argument);
+        [$function, $argument_number, $range] = $argument;
+        $start = PositionConverter::toOffset($range->start, $contents);
+        $end = PositionConverter::toOffset($range->end, $contents);
+        $this->assertSame(
+            $expected_argument,
+            [$function, $argument_number, substr($contents, $start, $end - $start)],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array{string, int, string}}>
+     * @psalm-pure
+     */
+    public static function providerNestedCalls(): iterable
+    {
+        yield 'the inner call' => ['outer(inner(|), true)', 'int', ['inner', 0, '']];
+        yield 'the second argument of the inner call' => ['outer(inner(1, |), true)', 'float', ['inner', 1, ' ']];
+        yield 'after the inner call' => ['outer(inner(1, 1.0), |)', 'bool', ['outer', 1, ' ']];
+        yield 'before the inner call' => ['outer(|inner(1, 1.0))', 'string', ['outer', 0, 'inner(1, 1.0)']];
+    }
+
+    public function testTypeContextCountsUtf16CodeUnits(): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php\nfunction my_func(string \$a, bool \$b): void {}\n/* é😀 */ my_func()",
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $type = $this->codebase->getTypeContextAtPosition('somefile.php', new Position(2, 18));
         $this->assertSame('string', (string) $type);
     }
 

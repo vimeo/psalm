@@ -9,12 +9,11 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 
-use function array_key_last;
 use function is_string;
 
 /**
@@ -66,7 +65,7 @@ final class ByRefArgumentAnalyzer
                 continue;
             }
 
-            $param = self::getParam($params, $arg, $index);
+            $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $index);
 
             if ($param === null || !$param->by_ref) {
                 continue;
@@ -122,37 +121,6 @@ final class ByRefArgumentAnalyzer
     }
 
     /**
-     * @param array<int, FunctionLikeParameter> $params
-     * @psalm-mutation-free
-     */
-    private static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
-    {
-        if ($arg->name !== null) {
-            $name = $arg->name->toString();
-
-            foreach ($params as $param) {
-                if ($param->name === $name) {
-                    return $param;
-                }
-            }
-
-            return null;
-        }
-
-        if (isset($params[$index])) {
-            return $params[$index];
-        }
-
-        if ($params === []) {
-            return null;
-        }
-
-        $last = $params[array_key_last($params)];
-
-        return $last->is_variadic ? $last : null;
-    }
-
-    /**
      * What writing the given expression through a reference costs the current scope.
      *
      * @return CapabilitySet
@@ -181,7 +149,7 @@ final class ByRefArgumentAnalyzer
         }
 
         if ($root instanceof Expr\PropertyFetch) {
-            $is_this = MethodCallPurityAnalyzer::isReceiverThis($root->var);
+            $is_this = ReturnsThisAnalyzer::isReceiverThis($root->var);
 
             // a property of an object nobody else holds, like a fresh clone, is like a local
             if (!$is_this && $statements_analyzer->node_data->isPureCompatible($root->var)) {

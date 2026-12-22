@@ -1,0 +1,9 @@
+<?php
+
+class PreloadedStubWithATypoedAnnotation
+{
+    /**
+     * @psalm-retrun string
+     */
+    public function get() {}
+}

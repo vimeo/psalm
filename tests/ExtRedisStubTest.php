@@ -20,6 +20,31 @@ final class ExtRedisStubTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'return types follow phpredis 6' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis): void {
+                        $read_timeout = $redis->getReadTimeout();
+                        /** @psalm-check-type-exact $read_timeout = float */
+                        $timeout = $redis->getTimeout();
+                        /** @psalm-check-type-exact $timeout = false|float */
+                        $added = $redis->zAdd('key', 1.0, 'member');
+                        /** @psalm-check-type-exact $added = Redis|false|float|int */
+                        $stored = $redis->geosearchstore('dst', 'src', 'member', 1, 'km');
+                        /** @psalm-check-type-exact $stored = Redis|array<array-key, mixed>|false|int */
+                        $size = $redis->dbSize();
+                        /** @psalm-check-type-exact $size = Redis|false|int */
+                        $length = $redis->xlen('key');
+                        /** @psalm-check-type-exact $length = Redis|false|int */
+                        $trimmed = $redis->xtrim('key', '1');
+                        /** @psalm-check-type-exact $trimmed = Redis|false|int */
+                        $diff = $redis->zdiffstore('dst', ['a']);
+                        /** @psalm-check-type-exact $diff = Redis|false|int */
+                        $bits = $redis->bitop('AND', 'dst', 'src');
+                        /** @psalm-check-type-exact $bits = Redis|false|int */
+                    }
+                    PHP,
+            ],
             'keys returns a list of strings' => [
                 'code' => <<<'PHP'
                     <?php

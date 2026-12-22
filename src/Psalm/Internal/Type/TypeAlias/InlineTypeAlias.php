@@ -18,10 +18,12 @@ final class InlineTypeAlias implements TypeAlias
     use UnserializeMemoryUsageSuppressionTrait;
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string}> $replacement_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $replacement_tokens
      * @psalm-mutation-free
      */
-    public function __construct(public readonly array $replacement_tokens)
-    {
+    public function __construct(
+        public readonly array $replacement_tokens,
+        public readonly bool $is_recursive = false,
+    ) {
     }
 }

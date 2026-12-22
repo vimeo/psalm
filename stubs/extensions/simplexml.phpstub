@@ -3,11 +3,6 @@
 /**
  * @param class-string<SimpleXMLElement> $class_name
  * @return SimpleXMLElement|false
- *
- * @psalm-taint-sink file $filename
- * @psalm-taint-sink ssrf $filename
- * @psalm-taint-sink url_component $filename
- * @psalm-taint-sink url_path $filename
  */
 function simplexml_load_file(string $filename, ?string $class_name = SimpleXMLElement::class, int $options = 0, string $namespace_or_prefix = '', bool $is_prefix = false) {}
 
@@ -29,7 +24,7 @@ function simplexml_import_dom(DOMNode $node, ?string $class_name = 'SimpleXMLEle
  * @param class-string<SimpleXMLElement> $class_name
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
- * @php-from 8.1
+ * @since 8.1
  */
 function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
 
@@ -116,7 +111,7 @@ class SimpleXMLIterator extends SimpleXMLElement implements RecursiveIterator, C
 
 /**
  * @implements RecursiveIterator<string, SimpleXMLElement>
- * @php-from 8.0
+ * @since 8.0
  */
 class SimpleXMLElement implements Stringable, Countable, RecursiveIterator
 {
@@ -137,7 +132,7 @@ class SimpleXMLElement implements Stringable, Countable, RecursiveIterator
     public function getChildren(): ?SimpleXMLElement {}
 }
 
-/** @php-from 8.0 */
+/** @since 8.0 */
 class SimpleXMLIterator extends SimpleXMLElement
 {
     public function current(): SimpleXMLElement {}

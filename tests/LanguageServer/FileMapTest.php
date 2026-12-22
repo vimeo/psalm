@@ -36,7 +36,7 @@ final class FileMapTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -124,6 +124,24 @@ final class FileMapTest extends TestCase
             ],
             $type_map,
         );
+    }
+
+    public function testAConstantIsReferencedByTheNameOfTheOneRead(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const OWN = 1;
+
+                echo OWN, PHP_EOL;',
+        );
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+
+        $this->assertSame(['App\OWN', 'PHP_EOL'], array_column($reference_map, 1));
     }
 
     public function testReferencesAreRecordedForLanguageServer(): void

@@ -55,9 +55,7 @@ final class PropertyExistenceProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'PropertyExistence')
-            : $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'PropertyExistence');
     }
 
     /**

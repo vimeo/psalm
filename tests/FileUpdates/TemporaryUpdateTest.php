@@ -44,7 +44,7 @@ final class TemporaryUpdateTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),

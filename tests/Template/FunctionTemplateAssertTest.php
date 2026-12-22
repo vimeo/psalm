@@ -218,6 +218,32 @@ final class FunctionTemplateAssertTest extends TestCase
                         assertInstanceOf(A::class, $a);
                     }',
             ],
+            'equalityAssertionIfTrueOfATemplateOfSeveralValuesIsNotNegated' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $expected
+                     * @psalm-assert-if-true =T $actual
+                     */
+                    function isSame(mixed $expected, mixed $actual): bool {
+                        return $expected === $actual;
+                    }
+
+                    /**
+                     * @param 1|2|3 $actual
+                     * @param 1|2 $expected
+                     */
+                    function f(int $actual, int $expected): void {
+                        if (isSame($expected, $actual)) {
+                            /** @psalm-check-type-exact $actual = 1|2 */
+                        } else {
+                            /** @psalm-check-type-exact $actual = 1|2|3 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowCanBeSameAfterAssertion' => [
                 'code' => '<?php
                     namespace Bar;

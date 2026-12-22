@@ -26,6 +26,9 @@ use const PHP_BINARY;
  */
 final class PsalterDryRunEndToEndTest extends PsalmEndToEndTestCase
 {
+    use CachesPsalmInit;
+    use FastPsalterProcesses;
+
     public function testPsalterDryRunPrintsEachChangedFileOnceForOverlappingPaths(): void
     {
         $this->runPsalmInit();
@@ -95,6 +98,7 @@ final class PsalterDryRunEndToEndTest extends PsalmEndToEndTestCase
 
     public function testPsalterDryRunExitsWithCode2AndLeavesFilesUnchangedWhenFilesWouldChange(): void
     {
+        self::asAUserWould();
         $this->runPsalmInit();
         $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
         $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
@@ -207,6 +211,7 @@ final class PsalterDryRunEndToEndTest extends PsalmEndToEndTestCase
         array $file_args,
         string $expected_error,
     ): void {
+        self::asAUserWould();
         $source = $this->writeAFileWithAMissingReturnType();
 
         $process = self::newProcess(

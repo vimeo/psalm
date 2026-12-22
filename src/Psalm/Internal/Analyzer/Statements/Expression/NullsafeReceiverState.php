@@ -17,6 +17,6 @@ enum NullsafeReceiverState
     /** The receiver can be null */
     case Nullable;
 
-    /** The receiver is a variable that may be undefined */
+    /** The receiver is a variable that may be undefined, or an item that the array may not have */
     case Undefined;
 }

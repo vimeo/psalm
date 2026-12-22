@@ -1,0 +1,8 @@
+<?php
+
+namespace Lib;
+
+class Point
+{
+    public function __construct(public int $x, public private(set) int $z) {}
+}

@@ -34,7 +34,7 @@ final class WebmozartAssertLibraryStubTypesTest extends LibraryStubsTestCase
     #[Override]
     protected static function getReportedIssueTypePrefixes(): array
     {
-        return ['Invalid'];
+        return ['Invalid', 'PossiblyInvalidArgument'];
     }
 
     /**
@@ -143,7 +143,7 @@ final class WebmozartAssertLibraryStubTypesTest extends LibraryStubsTestCase
                         return count(Assert::allNotNull($i));
                     }',
                 [
-                    'InvalidArgument on line 14',
+                    'PossiblyInvalidArgument on line 14',
                 ],
             ],
             'emptyAssertionsReturnTheValuesEmptyIsTrueFor' => [

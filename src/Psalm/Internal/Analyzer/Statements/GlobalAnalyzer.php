@@ -8,8 +8,8 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -19,13 +19,13 @@ use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureGlobalVariable;
 use Psalm\Issue\InvalidGlobal;
+use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function array_pop;
@@ -81,7 +81,7 @@ final class GlobalAnalyzer
             );
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
         $function_storage = $source instanceof FunctionLikeAnalyzer
             ? $source->getFunctionLikeStorage($statements_analyzer)
@@ -96,6 +96,8 @@ final class GlobalAnalyzer
             $stmt,
         );
 
+        $var_types = AssignmentAnalyzer::getDeclaredVarTypes($statements_analyzer, $stmt, $context);
+
         foreach ($stmt->vars as $var) {
             if (!$var instanceof PhpParser\Node\Expr\Variable) {
                 continue;
@@ -108,6 +110,16 @@ final class GlobalAnalyzer
             $var_name = $var->name;
             $var_id = '$' . $var_name;
 
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as global variable',
+                    new CodeLocation($statements_analyzer, $var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
+            }
+
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
 
             // the variable is bound to the global instead: what it was bound to by reference keeps its value
@@ -115,18 +127,7 @@ final class GlobalAnalyzer
                 $context->removePossibleReference($var_id);
             }
 
-            $doc_comment = $stmt->getDocComment();
-            $comment_type = null;
-
-            if ($doc_comment) {
-                $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $var);
-                $comment_type = CommentAnalyzer::populateVarTypesFromDocblock(
-                    $var_comments,
-                    $var,
-                    $context,
-                    $statements_analyzer,
-                );
-            }
+            $comment_type = $var_types[$var_id] ?? null;
 
             // `self` and `static` of a `@global` tag are the class the function is in
             if (isset($function_storage->global_types[$var_id])) {
@@ -147,7 +148,10 @@ final class GlobalAnalyzer
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
                 $context->vars_possibly_in_scope[$var_id] = true;
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $comment_type,
+                    declared_type: $comment_type,
+                );
             } else {
                 if ($var->name === 'argv' || $var->name === 'argc') {
                     $context->vars_in_scope[$var_id] =
@@ -264,9 +268,17 @@ final class GlobalAnalyzer
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
+            $parent_nodes = $context->vars_in_scope[$var_id]->parent_nodes;
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, DataFlowNode::getForGlobalVariable($name))) {
+                continue;
+            }
+
+            $global_node = self::getGlobalNode($taint_flow_graph, $name);
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $global_node, '=');
             }
         }
@@ -307,7 +319,7 @@ final class GlobalAnalyzer
             return;
         }
 
-        $analysis_php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+        $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
 
         foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
@@ -320,25 +332,53 @@ final class GlobalAnalyzer
             $declared_type = $context->bound_globals[$var_id]
                 ?? VariableFetchAnalyzer::getGlobalType($var_id, $analysis_php_version_id);
 
-            // the callee may not write the global, and the variable may not reference it on every path: keep what it
-            // held (vanilla mixed already contains it)
-            $type = isset($context->vars_in_scope[$var_id]) && !$declared_type->isVanillaMixed()
-                ? Type::combineUnionTypes(
-                    $context->vars_in_scope[$var_id]->setProperties(['parent_nodes' => []]),
-                    $declared_type,
-                )
-                : $declared_type;
-
-            // the global may hold another object or array now: what is known of its properties and items is gone
-            if (isset($context->vars_in_scope[$var_id])) {
-                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id], $type, $statements_analyzer);
-            } else {
-                $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
-            }
-
-            $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
+            self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             $context->vars_possibly_in_scope[$var_id] = true;
         }
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
+     * scope: they hold what they held or the type this scope declares for them again.
+     */
+    public static function forgetGlobalsWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        foreach ($context->bound_globals as $var_id => $declared_type) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
+            }
+        }
+    }
+
+    /**
+     * What a global bound in this scope holds once something else may have written it: what it held or the type
+     * this scope declares for it, still linked to the `global` statement and to the node of the global
+     */
+    private static function forgetBoundGlobal(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $declared_type,
+    ): void {
+        $held_type = $context->vars_in_scope[$var_id] ?? null;
+
+        // the variable may not reference the global on every path: keep what it held (vanilla mixed already
+        // contains it)
+        $type = $held_type !== null && !$declared_type->isVanillaMixed()
+            ? Type::combineUnionTypes($held_type, $declared_type)
+            : $declared_type;
+
+        // the global may hold another object or array now: what is known of its properties and items is gone
+        if ($held_type !== null) {
+            $context->removeDescendents($var_id, $held_type, $type, $statements_analyzer);
+            $type = $type->setProperties(['parent_nodes' => $held_type->parent_nodes]);
+        } else {
+            $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
+        }
+
+        $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
     }
 
     /**
@@ -389,7 +429,7 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
         $seen[$storage] = true;
@@ -427,11 +467,7 @@ final class GlobalAnalyzer
         $parts = explode('::', $function_like_id, 2);
 
         if (!isset($parts[1])) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, $function_like_id);
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, $function_like_id);
         }
 
         [$fq_class_name, $method_name] = $parts;

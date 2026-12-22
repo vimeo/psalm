@@ -143,6 +143,73 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'ReflectionEnum is generic like ReflectionClass' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @template T of UnitEnum
+             * @param ReflectionEnum<T> $enum
+             * @return class-string<T>
+             */
+            function enumName(ReflectionEnum $enum): string
+            {
+                return $enum->getName();
+            }
+
+            $name = enumName(new ReflectionEnum(Suit::class));',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'ReflectionEnum subclass with @extends ReflectionEnum<Suit> is a ReflectionClass of the enum' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @extends ReflectionEnum<Suit>
+             * @psalm-immutable
+             */
+            final class SuitReflection extends ReflectionEnum
+            {
+                public function __construct()
+                {
+                    parent::__construct(Suit::class);
+                }
+            }
+
+            /** @param ReflectionClass<UnitEnum> $class */
+            function takesClass(ReflectionClass $class): string
+            {
+                return $class->getName();
+            }
+
+            $name = (new SuitReflection())->getName();
+            $same = takesClass(new SuitReflection());',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'ReflectionEnum takes a string, also one checked with enum_exists' => [
+            'code' => '<?php
+            function f(string $name): bool
+            {
+                if (enum_exists($name)) {
+                    return (new ReflectionEnum($name))->isBacked();
+                }
+
+                return (new ReflectionEnum($name))->isBacked();
+            }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
             'code' => '<?php
             $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
@@ -395,13 +462,13 @@ final class CoreStubsTest extends TestCase
             }
             ',
         ];
-        yield 'sprintf yields a string for possible empty string param' => [
+        yield 'sprintf yields an empty string for an empty string param' => [
             'code' => '<?php
 
             $a = sprintf("%s", "");
             ',
             'assertions' => [
-                '$a===' => 'string',
+                '$a===' => "''",
             ],
         ];
         yield 'sprintf accepts Stringable values' => [
@@ -539,6 +606,57 @@ final class CoreStubsTest extends TestCase
                 '$e===' => 'non-empty-string',
             ],
         ];
+        yield 'str_starts_with/str_ends_with/str_contains with a non-falsy needle assert non-falsy-string' => [ // #9410
+            'code' => '<?php
+                /**
+                 * @param non-empty-string $unknown
+                 * @param non-falsy-string $needle
+                 */
+                function f(
+                    string $a,
+                    string $b,
+                    string $c,
+                    string $d,
+                    string $e,
+                    string $f,
+                    string $g,
+                    string $unknown,
+                    string $needle,
+                ): void {
+                    if (str_starts_with($a, $needle)) {
+                        /** @psalm-check-type-exact $a = non-falsy-string */;
+                    }
+
+                    if (str_ends_with($b, $needle)) {
+                        /** @psalm-check-type-exact $b = non-falsy-string */;
+                    }
+
+                    if (str_contains($c, $needle)) {
+                        /** @psalm-check-type-exact $c = non-falsy-string */;
+                    }
+
+                    // "0" starts with "0"
+                    if (str_starts_with($d, "0")) {
+                        /** @psalm-check-type-exact $d = non-empty-string */;
+                    }
+
+                    // the needle may be "0"
+                    if (str_starts_with($e, $unknown)) {
+                        /** @psalm-check-type-exact $e = non-empty-string */;
+                    }
+
+                    if (str_ends_with($f, "0")) {
+                        /** @psalm-check-type-exact $f = non-empty-string */;
+                    }
+
+                    if (str_contains($g, "0")) {
+                        /** @psalm-check-type-exact $g = non-empty-string */;
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'strpos and stripos found with a needle that may be empty assert nothing of the haystack' => [
             'code' => '<?php
                 function contains(string $haystack, string $needle): bool {
@@ -574,6 +692,10 @@ final class CoreStubsTest extends TestCase
                 $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
                 $case_insensitive_with_non_empty_needle = stripos($h, needle()) !== false ? $h : "-";
                 $truthy_with_needle_that_may_be_empty = strpos($h, haystack()) ? $h : "-";
+                $with_non_falsy_needle = strpos($h, "ab") !== false ? $h : "-";
+                $with_zero_needle = strpos($h, "0") !== false ? $h : "-";
+                $case_insensitive_with_non_falsy_needle = stripos($h, "ab", 1) !== false ? $h : "-";
+                $case_insensitive_with_zero_needle = stripos($h, "0") !== false ? $h : "-";
             ',
             'assertions' => [
                 '$with_empty_needle===' => 'string',
@@ -581,6 +703,10 @@ final class CoreStubsTest extends TestCase
                 '$case_insensitive_with_empty_needle===' => 'string',
                 '$case_insensitive_with_non_empty_needle===' => 'non-empty-string',
                 '$truthy_with_needle_that_may_be_empty===' => 'string',
+                '$with_non_falsy_needle===' => 'non-falsy-string',
+                '$with_zero_needle===' => 'non-empty-string',
+                '$case_insensitive_with_non_falsy_needle===' => 'non-falsy-string',
+                '$case_insensitive_with_zero_needle===' => 'non-empty-string',
             ],
             'ignored_issues' => ['RiskyTruthyFalsyComparison'],
         ];
@@ -799,6 +925,19 @@ final class CoreStubsTest extends TestCase
                 '$d===' => 'DOMDocument|null',
             ],
         ];
+        yield 'saveXML() of a whole document is not empty' => [
+            'code' => '<?php
+                $doc = new DOMDocument();
+                $whole = $doc->saveXML();
+                $withoutDeclaration = $doc->saveXML(null, LIBXML_NOXMLDECL);
+                $node = $doc->saveXML($doc->createTextNode(""));
+            ',
+            'assertions' => [
+                '$whole===' => 'false|non-empty-string',
+                '$withoutDeclaration===' => 'false|string',
+                '$node===' => 'false|string',
+            ],
+        ];
         yield 'ownerDocument of a node without a document is checked before it is used' => [
             'code' => '<?php
                 $node = new DOMElement("foo");
@@ -817,6 +956,16 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'ReflectionEnum of a class that is not an enum' => [
+            'code' => '<?php
+            class NotAnEnum {}
+
+            /** @param ReflectionEnum<NotAnEnum> $enum */
+            function f(ReflectionEnum $enum): void {}',
+            'error_message' => 'InvalidTemplateParam',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
         yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
             'code' => '<?php
             /** @param Iterator<string, int> $iterator */

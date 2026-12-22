@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -13,6 +14,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralString;
 
 use function array_column;
+use function array_map;
 use function mb_internal_encoding;
 use function sort;
 
@@ -112,6 +114,61 @@ final class ReturnTypeTest extends TestCase
         );
     }
 
+    public function testParamOfAConditionalReturnTypeIsNotMoreSpecificThanTheDeclaredType(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? non-empty-list<int> : list<int>)
+                 */
+                function fill(array $values): array {
+                    if (rand(0, 1)) {
+                        return $values;
+                    }
+
+                    return [1, 2];
+                }
+
+                /**
+                 * @param list<int> $values
+                 * @return ($values is non-empty-list ? array<int> : array<string>)
+                 */
+                function wider(array $values): array {
+                    return $values;
+                }
+
+                /**
+                 * @param int|string $x
+                 * @return ($x is int ? array{int|string, int} : array{int|string, int})
+                 */
+                function narrowed($x): array {
+                    $original = $x;
+                    if (is_int($x)) {
+                        return [$original, $x];
+                    }
+                    exit;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [['LessSpecificReturnType', 16]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUnicodeEscapeOfADocblockStringLiteralIsNotTheInternalEncoding(): void
     {
         $encoding = mb_internal_encoding();
@@ -136,6 +193,32 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOfAClassThatExtendsATemplateWithNeverMayReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    abstract class Option
+                    {
+                        /**
+                         * @template TElse
+                         * @param callable(): TElse $else
+                         * @return TElse|TValue
+                         */
+                        abstract public function getOr(callable $else);
+                    }
+
+                    /**
+                     * @template-extends Option<never>
+                     */
+                    final class None extends Option
+                    {
+                        public function getOr(callable $else)
+                        {
+                            return $else();
+                        }
+                    }',
+            ],
             'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
                 'code' => '<?php
                     final class Foo {}
@@ -407,6 +490,26 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'returnTypeIsInheritedFromTheMostDerivedInterfaceNamingItsParentInAnotherCase' => [
+                'code' => '<?php
+                    interface Base {
+                        /** @return list<int> */
+                        public function all(): array;
+                    }
+                    interface Narrow extends base {
+                        /** @return non-empty-list<int> */
+                        public function all(): array;
+                    }
+                    final class Both implements Base, Narrow {
+                        public function all(): array { return [1]; }
+                    }
+
+                    $all = (new Both())->all();',
+                'assertions' => [
+                    '$all===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+            ],
             'returnTypeIsInheritedFromTwoGenericInterfacesResolvingToTheSameOne' => [
                 'code' => '<?php
                     /** @template T */
@@ -650,6 +753,40 @@ final class ReturnTypeTest extends TestCase
                         return "b";
                     }',
             ],
+            'nullableReturnTypeOfATraitMethodAndOfAChildClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(bool $b): ?int {
+                            return $b ? 1 : null;
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield 1;
+                        }
+                    }',
+            ],
+            'mismatchingDocblockReturnTypeIsNotCheckedForNullInATemplatedChildClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {}
+
+                    /** @extends A<int> */
+                    final class B extends A {
+                        /** @return int */
+                        public function name(bool $b): ?string {
+                            return $b ? "a" : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MismatchingDocblockReturnType'],
+            ],
             'mixedDocblockReturnTypeOfAGenerator' => [
                 'code' => '<?php
                     /**
@@ -693,6 +830,23 @@ final class ReturnTypeTest extends TestCase
                             yield 1;
                         }
                     }',
+            ],
+            'toStringOfAnInterfaceImplicitlyStringableInheritsTheStringableSignature' => [
+                'code' => '<?php
+                    interface Named {
+                        public function __toString();
+                    }
+
+                    interface ExplicitlyNamed extends Stringable {
+                        public function __toString();
+                    }
+
+                    function name(Named $n): string {
+                        return $n->__toString();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'narrowerNativeReturnTypeWinsOverInheritedDocblockWithStringable' => [
                 'code' => '<?php
@@ -788,7 +942,7 @@ final class ReturnTypeTest extends TestCase
                     }
 
                     $s = (new B())->render();',
-                'assertions' => ['$s===' => 'Stringable'],
+                'assertions' => ['$s===' => 'Stringable[impure]'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -926,6 +1080,45 @@ final class ReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'returnAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    $c = function (bool $b) {
+                        check($b);
+
+                        return "x";
+                    };
+
+                    $s = $c(false);',
+                'assertions' => [
+                    '$s===' => "'x'",
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'neverDeclaredWrappingACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    /** @return int|never */
+                    function foo() {
+                        stop();
+
+                        return 1;
+                    }',
             ],
             'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
                 'code' => '<?php
@@ -2055,6 +2248,187 @@ final class ReturnTypeTest extends TestCase
                     '$res===' => 'iterable<int, decimal-int-string>',
                 ],
             ],
+            'closureReturnedAsAVoidOneMayReturnAValue' => [
+                'code' => '<?php
+                    final class Logger {
+                        public function log(string $s): bool {
+                            return $s !== "";
+                        }
+
+                        /** @return Closure(string): void */
+                        public function arrow(): Closure {
+                            return fn(string $s) => $this->log($s);
+                        }
+
+                        /** @return callable(string): void */
+                        public function closure(): callable {
+                            return function (string $s) {
+                                return $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function mixedReturn(): Closure {
+                            return fn(string $s): mixed => $this->log($s);
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturn(): Closure {
+                            return function (string $s) {
+                                if ($s === "") {
+                                    return;
+                                }
+
+                                $this->log($s);
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function noReturnStatement(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    $f = function (): int {
+                                        return 1;
+                                    };
+                                    $this->log($s . $f());
+                                }
+                            };
+                        }
+
+                        /** @return Closure(): void */
+                        public function generator(): Closure {
+                            return function () {
+                                yield 1;
+                            };
+                        }
+
+                        /** @return callable(string): void */
+                        public function emptyBody(): callable {
+                            return function (string $_s) {
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function valueOnSomePaths(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    return $this->log($s);
+                                }
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureParamKeepsItsNullDefault' => [
+                'code' => '<?php
+                    /** @return Closure(string): bool */
+                    function typed(): Closure {
+                        return function (?string $a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }
+
+                    /** @return Closure(string): bool */
+                    function untyped(): Closure {
+                        return function ($a = null): bool {
+                            return $a === null || $a === "a";
+                        };
+                    }',
+            ],
+            'returnedClosureParamDefaultIsCheckedAgainstItsDeclaredType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return function (int|string $a = "x"): bool {
+                            return $a === 1;
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnedClosureKeepsItsDocblockParamType' => [
+                'code' => '<?php
+                    /** @return Closure(int): bool */
+                    function f(): Closure {
+                        return
+                            /** @param int|string $a */
+                            function ($a): bool {
+                                return is_string($a);
+                            };
+                    }',
+            ],
+            'returnedVariadicClosureTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @return Closure(int, string): bool */
+                    function f(): Closure {
+                        return function (...$a): bool {
+                            return $a !== [];
+                        };
+                    }
+
+                    /** @return Closure(int...): bool */
+                    function g(): Closure {
+                        return function ($a, $b): bool {
+                            return $a > $b;
+                        };
+                    }',
+            ],
+            'infersClosureTypesFromANullableReturnType' => [
+                'code' => '<?php
+                    /** @return null|Closure(int): list<int> */
+                    function f(bool $b): ?Closure {
+                        if ($b) {
+                            return null;
+                        }
+
+                        return fn($a) => [$a];
+                    }',
+            ],
+            'returnedGenericClosureIsTypedByItsReturnType' => [
+                'code' => '<?php
+                    /** @return Closure<T>(T): list<T> */
+                    function f(): Closure {
+                        return fn($a) => [$a];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'returnedClosureInATraitIsTypedForEachClass' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Closure(static): int */
+                        public function getter(): Closure {
+                            return fn($x) => $x->get();
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+            ],
+            'varAboveReturnForgetsTheElementsOfThePreviousType' => [
+                'code' => '<?php
+                    /** @param array{k: int|string} $x */
+                    function f(array $x): int {
+                        if (is_string($x["k"])) {
+                            /** @var array{k: int} $x */
+                            return $x["k"];
+                        }
+
+                        return 1;
+                    }',
+            ],
             'infersObjectShapeOfCastScalar' => [
                 'code' => '<?php
                     function returnsInt(): int {
@@ -2528,6 +2902,214 @@ final class ReturnTypeTest extends TestCase
                         return $x;
                     }
                     PHP,
+            ],
+            'returnByReferenceCallOnAUnionOfClassesThatBothReturnAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        private int $w = 1;
+
+                        public function &value(): int {
+                            return $this->w;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAnIntersectionOneOfWhosePartsReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(A&I $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallOnAnIntersectionWhosePartReturningAReferenceIsLast' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    function &f(I&A $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallThroughAMagicCallReturningByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        private int $w = 1;
+
+                        /** @param list<mixed> $args */
+                        public function &__call(string $name, array $args): int {
+                            return $this->w;
+                        }
+                    }
+
+                    function &f(B $x): int {
+                        return $x->value();
+                    }
+
+                    function &g(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceItemOfAnArrayObjectOrOfWhatACallReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param ArrayObject<string, int> $a */
+                    function &item(ArrayObject $a): int {
+                        return $a["k"];
+                    }
+
+                    /** @return list<int> */
+                    function values(): array {
+                        return [1];
+                    }
+
+                    function &first(): int {
+                        return values()[0];
+                    }
+                    PHP,
+            ],
+            'returnByReferenceArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Registry {
+                        /** @var array<string, list<int>> */
+                        private array $lists = ['a' => [1]];
+
+                        /** @return list<int> */
+                        public function &get(string $key): array {
+                            return $this->lists[$key];
+                        }
+                    }
+                    PHP,
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        public static function &shared(): array {
+                            /** @var array $shared */
+                            static $shared = [];
+                            return $shared;
+                        }
+                    }
+
+                    function &free(): array {
+                        /** @var array $free */
+                        static $free = [];
+                        return $free;
+                    }
+
+                    final class PagedQuery extends Query {
+                        /** @return array<string, int> */
+                        #[\Override]
+                        public function &getRange(): array {
+                            return parent::getRange();
+                        }
+
+                        public function &viaStatic(): array {
+                            return Query::shared();
+                        }
+
+                        public function &viaMethod(): array {
+                            return $this->getRange();
+                        }
+
+                        public function &viaFunction(): array {
+                            return free();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceOfAnItemOfAVariableRoot' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $arr
+                     */
+                    function &item(array &$arr, string $k): int {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @param array<string, array<string, int>> $arr
+                     */
+                    function &nestedItem(array &$arr, string $k): int {
+                        return $arr[$k]['x'];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'returnedReferenceAssignmentExpressionHasType' => [
                 'code' => <<<'PHP'
@@ -3259,6 +3841,63 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedNeverOfATemplatedParentRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverOfAParentExtendedWithNeverRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<never> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverBesideATemplateAloneRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
             'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -3267,6 +3906,14 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
+            ],
+            'misplacedVarAboveReturn' => [
+                'code' => '<?php
+                    function f(int $x): int {
+                        /** @var $x int */
+                        return $x;
+                    }',
+                'error_message' => 'MissingDocblockType',
             ],
             'mixedDocblockOfAVoidMethodIsMismatching' => [
                 'code' => '<?php
@@ -3723,6 +4370,60 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Not all code paths of foo end in a return statement, the generator return type string expected',
             ],
+            'pureGeneratorReturnsImplicitlyOnAPath' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, int, mixed, string>
+                     */
+                    function foo(bool $r): Generator {
+                        if ($r) {
+                            return "string";
+                        }
+
+                        yield 1;
+                    }',
+                'error_message' => 'Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'wrongReturnForTheNullableTypeOfATraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(): ?int {
+                            return [];
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:50',
+            ],
+            'wrongYieldForTheNullableTypeOfAMethodOfAChildClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'wrongYieldForTheNullableTypeOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return iterable<int, int>|null */
+                        public function ids();
+                    }
+
+                    final class A implements I {
+                        public function ids() {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
+            ],
             'voidNeverDeclaredWithOnlyAnImplicitReturn' => [
                 'code' => '<?php
                     /**
@@ -3734,6 +4435,55 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'MoreSpecificReturnType',
+            ],
+            'missingReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return int|never */
+                    function check(bool $b) {
+                        if ($b) {
+                            exit(1);
+                        }
+
+                        return 1;
+                    }
+
+                    function foo(bool $b) {
+                        check($b);
+
+                        return "x";
+                    }',
+                'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
+            ],
+            'missingReturnTypeOfAGeneratorYieldingAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function gen() {
+                        stop();
+                        yield 1;
+                    }',
+                'error_message' => 'Method gen does not have a return type, expecting Generator<int, 1, mixed, null',
+            ],
+            'missingVoidReturnTypeAfterACallThatMayNotReturn' => [
+                'code' => '<?php
+                    /** @return void|never */
+                    function stop() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+                    }
+
+                    function foo() {
+                        stop();
+
+                        return;
+                    }',
+                'error_message' => 'Method foo does not have a return type, expecting void',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturnInAMethod' => [
                 'code' => '<?php
@@ -3826,11 +4576,11 @@ final class ReturnTypeTest extends TestCase
             ],
             'unrepresentableScalarIntersection' => [
                 'code' => '<?php
-                    /** @return literal-string&non-falsy-string */
+                    /** @return literal-string&lowercase-string */
                     function f(): string {
                         return "1";
                     }',
-                'error_message' => 'Psalm has no type for the intersection of literal-string and non-falsy-string',
+                'error_message' => 'Psalm has no type for the intersection of literal-string and lowercase-string',
             ],
             'nonFalsyNumericStringRejectsZero' => [
                 'code' => '<?php
@@ -4566,6 +5316,362 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        private array $range = ['start' => 1];
+
+                        public function byValue(): array {
+                            return $this->range;
+                        }
+
+                        public function &byReference(): array {
+                            return $this->byValue();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfAnIntersectionAndAClassThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f((A&I)|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'returnByReferenceCallOnAnIntersectionNoPartOfWhichReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {
+                        public function value(): int;
+                    }
+
+                    interface J {
+                        public function value(): int;
+                    }
+
+                    function &f(I&J $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesOneOfWhichReturnsAValueThroughAMagicCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @method int value() */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(A|B $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallOnAUnionOfClassesTheFirstOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private int $v = 1;
+
+                        public function &value(): int {
+                            return $this->v;
+                        }
+                    }
+
+                    final class B {
+                        public function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    function &f(B|A $x): int {
+                        return $x->value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceStaticCallOnAUnionOfClassesOneOfWhichReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static int $v = 1;
+
+                        public static function &value(): int {
+                            return self::$v;
+                        }
+                    }
+
+                    final class B {
+                        public static function value(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $c */
+                    function &f(string $c): int {
+                        return $c::value();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfAClassConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class M {
+                        const MAP = ["a" => 1];
+
+                        public function &get(string $k): int {
+                            return self::MAP[$k];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfALiteralArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function &f(): int {
+                        return [1][0];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCharacterOfAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function &f(string &$s): string {
+                        return $s[0];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceItemOfAnArrayAccessWhoseOffsetGetReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class AA implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): int { return 1; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function &f(AA $a): int {
+                        return $a["k"];
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'returnByReferenceCallThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &viaNullsafe(?Query $query): ?array {
+                        return $query?->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceCallFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferencePropertyFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->range;
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceStaticCallOfANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()::shared();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceItemThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function &viaNullsafe(?Holder $holder): ?int {
+                            return $holder?->items['x'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:16',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'returnByReferenceNonVariableInFunction' => [
                 'code' => <<<'PHP'

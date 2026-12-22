@@ -295,6 +295,51 @@ final public const FOO_BAR = 15;
                     'Ns\A::FOO' => 'Ns\A::BAR',
                 ],
             ],
+            'renameClassConstantFetchedThroughASubclass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+                    }
+
+                    class B extends A {
+                        public function bar() : void {
+                            echo self::FOO . static::FOO . B::FOO;
+                        }
+                    }
+
+                    class C extends A {
+                        const FOO = 16;
+
+                        public function bar() : void {
+                            echo self::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 15;
+                    }
+
+                    class B extends A {
+                        public function bar() : void {
+                            echo self::BAR . static::BAR . B::BAR;
+                        }
+                    }
+
+                    class C extends A {
+                        const FOO = 16;
+
+                        public function bar() : void {
+                            echo self::FOO;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
             'moveClassConstantFetchedOnAnInstance' => [
                 'input' => '<?php
                     namespace Ns;

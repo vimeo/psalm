@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Context;
 use Psalm\Exception\RefactorException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -91,6 +92,33 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
 
         $this->assertSame(['ns1\a' => 'Ns2\A'], $this->project_analyzer->getCodebase()->classes_to_move);
+    }
+
+    #[TestWith(['App\User\*'])]
+    #[TestWith(['app\user\*'])]
+    public function testAClassNamedLikeTheStartOfTheNamespaceIsNotMovedWithIt(string $source): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php namespace App { class User {} } namespace App\User { class Name {} class Mail {} }',
+        );
+        $this->project_analyzer->refactorCodeAfterCompletion([$source => 'App\Account\*']);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['app\user\name' => 'App\Account\Name', 'app\user\mail' => 'App\Account\Mail'],
+            $this->project_analyzer->getCodebase()->classes_to_move,
+        );
     }
 
     public function testAClassOfAFileWithSeveralNamespacesIsNotMovedIntoTheGlobalNamespace(): void

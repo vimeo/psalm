@@ -173,7 +173,9 @@ namespace {
     const RD_KAFKA_OFFSET_INVALID = -1001;
     const RD_KAFKA_PARTITION_UA = -1;
     const RD_KAFKA_PRODUCER = 0;
+    /** @var int<1, max> */
     const RD_KAFKA_VERSION = 525568;
+    /** @var int<1, max> */
     const RD_KAFKA_BUILD_VERSION = 17236223;
     const RD_KAFKA_CONF_UNKNOWN = -2;
     const RD_KAFKA_CONF_INVALID = -1;

@@ -941,7 +941,7 @@ final class ValueOfTemplateTest extends TestCase
                      * @return value-of<T>|null
                      */
                     function getValue(string $value, $array) {
-                        if (in_array($value, $array)) {
+                        if (in_array($value, $array, false)) {
                             return $value;
                         }
                         return null;

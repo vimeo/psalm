@@ -100,11 +100,12 @@ final class FakeFileProvider extends FileProvider
      * @psalm-external-mutation-free
      */
     #[Override]
-    public function openFile(string $file_path): void
+    public function openFile(string $file_path, ?string $file_contents = null): void
     {
-        parent::openFile($file_path);
-        if (isset($this->fake_files[$file_path])) {
-            $this->open_buffers[$file_path] = $this->fake_files[$file_path];
+        parent::openFile($file_path, $file_contents);
+        $file_contents ??= $this->fake_files[$file_path] ?? null;
+        if ($file_contents !== null) {
+            $this->open_buffers[$file_path] = $file_contents;
         }
     }
 

@@ -18,9 +18,14 @@ final class IsNotLooselyEqual extends Assertion
     use UnserializeMemoryUsageSuppressionTrait;
     /**
      * @param ?string $comparand what the value is compared with, when its type has more than one value
+     * @param bool $is_negatable false for an equality assertion of a docblock (`=5`), which doesn't say anything where
+     *  the condition is false
      */
-    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
-    {
+    public function __construct(
+        public readonly Atomic $type,
+        public readonly ?string $comparand = null,
+        public readonly bool $is_negatable = true,
+    ) {
     }
 
     /**
@@ -35,7 +40,7 @@ final class IsNotLooselyEqual extends Assertion
     #[Override]
     public function getNegation(): Assertion
     {
-        return new IsLooselyEqual($this->type, $this->comparand);
+        return $this->is_negatable ? new IsLooselyEqual($this->type, $this->comparand) : new Any();
     }
 
     /**
@@ -50,7 +55,8 @@ final class IsNotLooselyEqual extends Assertion
     public function __toString(): string
     {
         return '!~' . IsType::getTypeKey($this->type)
-            . ($this->comparand === null ? '' : '@' . $this->comparand);
+            . ($this->comparand === null ? '' : '@' . $this->comparand)
+            . ($this->is_negatable ? '' : ' (one way)');
     }
 
     #[Override]
@@ -65,7 +71,7 @@ final class IsNotLooselyEqual extends Assertion
     #[Override]
     public function setAtomicType(Atomic $type): self
     {
-        return new static($type, $this->comparand);
+        return new static($type, $this->comparand, $this->is_negatable);
     }
 
     #[Override]

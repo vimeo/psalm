@@ -1,8 +1,8 @@
 <?php
 
-// The capabilities (see docs/annotating_code/purity_model.md) of psr/log. Loaded when the analysed code uses
-// the package (see Config::visitStubFiles()). The signatures are those of psr/log 2, without the `void` return types
-// psr/log 3 adds, so that the loggers written for psr/log 1 and 2 still match them.
+// The capabilities (see docs/annotating_code/purity_model.md) and the taint sinks of psr/log. Loaded when the analysed
+// code uses the package (see Config::visitStubFiles()). The signatures are those of psr/log 2, without the `void`
+// return types psr/log 3 adds, so that the loggers written for psr/log 1 and 2 still match them.
 //
 // A logger may write files, sockets and buffers (io, the objects it holds), read the request, the process and the
 // clock (read-globals, time) and count in static state (write-globals): every capability but write-refs.
@@ -32,6 +32,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function emergency(string|\Stringable $message, array $context = []);
     /**
@@ -43,6 +45,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function alert(string|\Stringable $message, array $context = []);
     /**
@@ -53,6 +57,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function critical(string|\Stringable $message, array $context = []);
     /**
@@ -62,6 +68,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function error(string|\Stringable $message, array $context = []);
     /**
@@ -73,6 +81,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function warning(string|\Stringable $message, array $context = []);
     /**
@@ -81,6 +91,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function notice(string|\Stringable $message, array $context = []);
     /**
@@ -91,6 +103,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function info(string|\Stringable $message, array $context = []);
     /**
@@ -99,6 +113,8 @@ interface LoggerInterface
      * @param mixed[] $context
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function debug(string|\Stringable $message, array $context = []);
     /**
@@ -110,6 +126,8 @@ interface LoggerInterface
      * @throws \Psr\Log\InvalidArgumentException
      * @return void
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function log($level, string|\Stringable $message, array $context = []);
 }

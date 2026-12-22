@@ -51,10 +51,12 @@ final class ComposerLock
      */
     public function getPlugins(): array
     {
-        $pluginPackages = $this->getAllPluginPackages();
         $ret = [];
-        foreach ($pluginPackages as $package) {
-            $ret[$package['name']] = $package['extra']['psalm']['pluginClass'];
+        /** @psalm-suppress MixedAssignment */
+        foreach ($this->getAllPackages() as $package) {
+            if ($this->isPlugin($package)) {
+                $ret[$package['name']] = $package['extra']['psalm']['pluginClass'];
+            }
         }
 
         return $ret;
@@ -78,23 +80,6 @@ final class ComposerLock
         return $contents;
     }
 
-    /**
-     * @return list<array{name:string,extra:array{psalm:array{pluginClass:string}}}>
-     */
-    private function getAllPluginPackages(): array
-    {
-        $packages = $this->getAllPackages();
-        $ret = [];
-        /** @psalm-suppress MixedAssignment */
-        foreach ($packages as $package) {
-            if ($this->isPlugin($package)) {
-                $ret[] = $package;
-            }
-        }
-
-        return $ret;
-    }
-
     private function getAllPackages(): array
     {
         $packages = [];
@@ -108,10 +93,8 @@ final class ComposerLock
             }
             $packages = array_merge(
                 $packages,
-                array_merge(
-                    $composer_lock_contents['packages'],
-                    $composer_lock_contents['packages-dev'],
-                ),
+                $composer_lock_contents['packages'],
+                $composer_lock_contents['packages-dev'],
             );
         }
 

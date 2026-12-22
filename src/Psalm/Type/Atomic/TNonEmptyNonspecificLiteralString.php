@@ -13,7 +13,7 @@ use Override;
  * @psalm-immutable
  * @api
  */
-final class TNonEmptyNonspecificLiteralString extends TNonspecificLiteralString
+class TNonEmptyNonspecificLiteralString extends TNonspecificLiteralString
 {
     /**
      * @psalm-pure

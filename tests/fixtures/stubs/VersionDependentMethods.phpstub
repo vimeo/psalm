@@ -14,3 +14,23 @@ class SomeClass
      */
     public function something() {}
 }
+
+/** @since 7.0 */
+class VersionDependentClass
+{
+    public function value(): int {}
+}
+
+/** @since 8.0 */
+class VersionDependentClass
+{
+    public function value(): string {}
+}
+
+/** @since 7.0 */
+function versionDependentFunction(): int {}
+
+/** @since 8.0 */
+function versionDependentFunction(): string {}
+
+function versionDependentFunction(): bool {}

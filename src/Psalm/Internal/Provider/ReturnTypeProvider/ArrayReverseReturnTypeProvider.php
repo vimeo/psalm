@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -57,12 +58,15 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         $first_arg_array = $first_arg
             && ($first_arg_type = $statements_source->node_data->getType($first_arg))
-            && $first_arg_type->hasType('array')
-            && $first_arg_type->isArray()
-            && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
+            && (($array_atomic_type = ArrayType::getOnlyArray($first_arg_type)) instanceof TArray
                 || $array_atomic_type instanceof TKeyedArray)
         ? $array_atomic_type
         : null;
+
+        if ($first_arg_type?->isNever()) {
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            return Type::getEmptyArray();
+        }
 
         if (!$first_arg_array || !$first_arg_type) {
             return Type::getArray();
@@ -146,7 +150,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 $reversed_array_items[$i] = $reversed_array_items[$i]->setPossiblyUndefined(true);
             }
 
-            return new Union([$first_arg_array->setProperties($reversed_array_items)]);
+            return new Union([$first_arg_array->setNextKey(null)->setProperties($reversed_array_items)]);
         }
 
         if ($first_arg_array instanceof TKeyedArray && !$first_arg_array->fallback_params) {
@@ -171,7 +175,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         [$key_type, $value_type] = $generic_array->type_params;
 
         if ($key_type->isNever()) {
-            return new Union([$generic_array]);
+            return new Union([$generic_array->setNextKey(null)]);
         }
 
         if ($key_type->isInt(true)) {
@@ -229,7 +233,11 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         Union $first_arg_type,
     ): Union {
         if ($first_arg_array instanceof TArray) {
-            return $first_arg_type;
+            $first_arg_array = $first_arg_array->setNextKey(null);
+
+            return $first_arg_type->isSingleAtomic()
+                ? $first_arg_type->setTypes([$first_arg_array])
+                : new Union([$first_arg_array]);
         }
 
         if ($first_arg_array->is_list) {

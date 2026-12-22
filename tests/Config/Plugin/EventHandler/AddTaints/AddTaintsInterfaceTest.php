@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\InitializesFilePluginsTrait;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -25,6 +26,8 @@ use const DIRECTORY_SEPARATOR;
 
 final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -82,7 +85,7 @@ final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
                 </psalm>',
             ),
         );
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
     }
 
     private function setupProjectAnalyzerWithActiveRecordPlugin(): void
@@ -108,7 +111,7 @@ final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
                 </psalm>',
             ),
         );
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
     }
 
     private function expectTaintedHtml(): void
@@ -130,6 +133,28 @@ final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
             '<?php // --taint-analysis
 
             echo $bad_data;
+            ',
+        );
+
+        $this->expectTaintedHtml();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintBadDataVariablesFirstReadAfterEval(): void
+    {
+        $this->setupProjectAnalyzerWithTaintBadDataPlugin();
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+
+            eval("");
+            foreach ($bad_data as $item) {
+                echo $item;
+            }
             ',
         );
 

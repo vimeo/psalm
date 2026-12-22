@@ -22,10 +22,27 @@ function runCode(string $command) {
 }
 ```
 
+The arguments of a command given as an array are escaped, but Psalm reports all those after the `-c` of a shell, and all
+those of `ssh`, which the shell of the server runs:
+
+```php
+<?php
+
+$name = (string) $_GET["name"];
+
+proc_open(["ls", $name], [], $pipes); // no issue
+proc_open([$name, "-l"], [], $pipes); // TaintedShell
+proc_open(["bash", "-c", "ls " . $name], [], $pipes); // TaintedShell
+proc_open(["bash", "-c", "ls " . escapeshellarg($name)], [], $pipes); // no issue
+proc_open(["ssh", "example.com", "ls", $name], [], $pipes); // TaintedShell
+proc_open(["bash", "-c", 'ls "$1"', "bash", $name], [], $pipes); // TaintedShell
+proc_open(["bash", "script.sh", $name], [], $pipes); // no issue
+```
+
 ## Mitigations
 
 - Avoid the shell: use the PHP function that does the job.
-- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`.
+- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`, without a shell (`bash -c`) as the program.
 - Check input against an allowlist.
 
 ## Further resources

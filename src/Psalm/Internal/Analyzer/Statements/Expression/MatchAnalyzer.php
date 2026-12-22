@@ -12,6 +12,9 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -26,13 +29,18 @@ use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
+use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
@@ -41,9 +49,11 @@ use function array_map;
 use function array_merge;
 use function array_reverse;
 use function array_shift;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
+use function intdiv;
 use function spl_object_id;
 use function str_starts_with;
 use function substr;
@@ -124,7 +134,7 @@ final class MatchAnalyzer
                 }
             } elseif ($stmt->cond instanceof PhpParser\Node\Expr\ClassConstFetch
                 && $stmt->cond->name instanceof PhpParser\Node\Identifier
-                && $stmt->cond->name->toString() === 'class'
+                && $stmt->cond->name->toLowerString() === 'class'
             ) {
                 // do nothing
             } elseif ($is_match_on_a_bool) {
@@ -154,34 +164,17 @@ final class MatchAnalyzer
             }
         }
 
-        $arms = $stmt->arms;
-        $flattened_arms = [];
+        $arms = [];
         $last_arm = null;
 
-        foreach ($arms as $arm) {
+        foreach ($stmt->arms as $arm) {
             if ($arm->conds === null) {
                 $last_arm = $arm;
-                continue;
-            }
-
-            // analysed once per condition, the body would see only that condition's narrowing
-            if ($is_match_on_a_bool) {
-                $flattened_arms[] = $arm;
-                continue;
-            }
-
-            foreach ($arm->conds as $cond) {
-                // conditions that share their attributes would share the clause key of an expression
-                // that is not a variable
-                $flattened_arms[] = new PhpParser\Node\MatchArm(
-                    [$cond],
-                    $arm->body,
-                    $cond->getAttributes(),
-                );
+            } else {
+                $arms[] = $arm;
             }
         }
 
-        $arms = $flattened_arms;
         $arms = array_reverse($arms);
         $last_arm ??= array_shift($arms);
 
@@ -189,7 +182,7 @@ final class MatchAnalyzer
             IssueBuffer::maybeAdd(
                 new UnhandledMatchCondition(
                     'This match expression does not match anything',
-                    new CodeLocation($statements_analyzer->getSource(), $match_condition),
+                    new CodeLocation($statements_analyzer, $match_condition),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -201,12 +194,7 @@ final class MatchAnalyzer
             $ternary = $last_arm->body;
         } else {
             $ternary = new VirtualTernary(
-                self::convertCondsToConditional(
-                    $last_arm->conds,
-                    $match_condition,
-                    $last_arm->getAttributes(),
-                    $is_match_on_a_bool,
-                ),
+                self::getArmCondition($last_arm->conds, $match_condition, $last_arm->getAttributes()),
                 $last_arm->body,
                 new VirtualThrow(
                     new VirtualNew(
@@ -228,12 +216,7 @@ final class MatchAnalyzer
             }
 
             $ternary = new VirtualTernary(
-                self::convertCondsToConditional(
-                    $arm->conds,
-                    $match_condition,
-                    $arm->getAttributes(),
-                    $is_match_on_a_bool,
-                ),
+                self::getArmCondition($arm->conds, $match_condition, $arm->getAttributes()),
                 $arm->body,
                 $ternary,
                 $arm->getAttributes(),
@@ -267,8 +250,14 @@ final class MatchAnalyzer
             return false;
         }
 
+        if (!$is_match_on_a_bool) {
+            foreach ($stmt->arms as $arm) {
+                self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
+            }
+        }
+
         if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             $all_conds = $last_arm->conds;
 
@@ -311,11 +300,10 @@ final class MatchAnalyzer
                         : $cond_identical;
                 }
             } else {
-                $all_match_condition = self::convertCondsToConditional(
+                $all_match_condition = self::getConditionOfAllArms(
                     $all_conds,
                     $match_condition,
                     $match_condition->getAttributes(),
-                    false,
                 );
             }
 
@@ -407,7 +395,7 @@ final class MatchAnalyzer
                             new UnhandledMatchCondition(
                                 'This match expression is not exhaustive - consider values '
                                     . $vars_in_scope_reconciled[$switch_var_id]->getId(),
-                                new CodeLocation($statements_analyzer->getSource(), $match_condition),
+                                new CodeLocation($statements_analyzer, $match_condition),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -455,31 +443,124 @@ final class MatchAnalyzer
     }
 
     /**
+     * Reports the values an arm lists twice, unless the type of the subject can exclude the value: the analysis of the
+     * second comparison reported it as impossible then
+     *
+     * @param array<PhpParser\Node\Expr> $conds
+     */
+    private static function checkRepeatedValues(
+        StatementsAnalyzer $statements_analyzer,
+        array $conds,
+        ?Union $subject_type,
+    ): void {
+        $values = [];
+
+        foreach ($conds as $cond) {
+            $cond_type = $statements_analyzer->node_data->getType($cond);
+
+            if (!$cond_type?->isSingleAtomic() || $cond_type->from_docblock) {
+                continue;
+            }
+
+            $value = $cond_type->getSingleAtomic();
+
+            if (!$value instanceof TLiteralInt
+                && !$value instanceof TLiteralString
+                && !$value instanceof TLiteralFloat
+                && !$value instanceof TEnumCase
+                && !$value instanceof TNull
+                && !$value instanceof TTrue
+                && !$value instanceof TFalse
+            ) {
+                continue;
+            }
+
+            $key = $value->getKey();
+
+            if (!isset($values[$key])) {
+                $values[$key] = true;
+                continue;
+            }
+
+            if ($subject_type) {
+                $other_values = AssertionReconciler::reconcile(
+                    new IsNotIdentical($value),
+                    $subject_type,
+                    null,
+                    $statements_analyzer,
+                    false,
+                    [],
+                );
+
+                if ($other_values->isNever()
+                    || !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $statements_analyzer->codebase,
+                        $other_values,
+                        $cond_type,
+                    )
+                ) {
+                    continue;
+                }
+            }
+
+            IssueBuffer::maybeAdd(
+                new ParadoxicalCondition(
+                    $value->getId() . ' is already one of the values of this match arm',
+                    new CodeLocation($statements_analyzer, $cond),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * An `||` chain, where each condition keeps its own location and clause key, and narrows what it tests whatever the
+     * subject is: `in_array()` narrows only its needle
+     *
      * @param non-empty-list<PhpParser\Node\Expr> $conds
      * @param array<string, mixed> $attributes
      */
-    private static function convertCondsToConditional(
+    private static function getArmCondition(
         array $conds,
         PhpParser\Node\Expr $match_condition,
         array $attributes,
-        bool $is_match_on_a_bool,
     ): PhpParser\Node\Expr {
-        // in_array() narrows only its needle, and the needle of `match (true)` or `match (false)` is a constant: its
-        // conditions narrow only in an `||` chain, where each keeps its own location and clause key
-        if ($is_match_on_a_bool) {
-            $conditional = null;
+        $middle = intdiv(count($conds), 2);
+        $left = array_slice($conds, 0, $middle);
+        $right = array_slice($conds, $middle);
 
-            foreach ($conds as $cond) {
-                $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
-
-                $conditional = $conditional
-                    ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
-                    : $cond_identical;
-            }
-
-            return $conditional;
+        // each condition of a chain excludes the values of all those before it: halves keep a long one from taking
+        // quadratically many exclusions
+        if ($middle > 4 && $left !== [] && $right !== []) {
+            return new VirtualBooleanOr(
+                self::getArmCondition($left, $match_condition, $attributes),
+                self::getArmCondition($right, $match_condition, $attributes),
+                $attributes,
+            );
         }
 
+        $conditional = null;
+
+        foreach ($conds as $cond) {
+            $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
+
+            $conditional = $conditional
+                ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
+                : $cond_identical;
+        }
+
+        return $conditional;
+    }
+
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr> $conds
+     * @param array<string, mixed> $attributes
+     */
+    private static function getConditionOfAllArms(
+        array $conds,
+        PhpParser\Node\Expr $match_condition,
+        array $attributes,
+    ): PhpParser\Node\Expr {
         if (count($conds) === 1) {
             return new VirtualIdentical(
                 $match_condition,

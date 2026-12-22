@@ -123,7 +123,8 @@ Each image must load every extension in the version-specific manifest returned b
 `php bin/stubs/build_docker.php --extensions-plain <version>`. Generation fails
 before writing a callmap if its PHP version or a required extension is wrong.
 `dictionaries/autogen/CallMapExtensions_*.php` records the extension of each
-reflected API. These manifests describe coverage; they do not list every PHP extension.
+reflected API, and the generator merges these files into `dictionaries/CallMapExtensions.php`, which Psalm reads.
+These manifests describe coverage; they do not list every PHP extension.
 For example, the current images do not load `bz2`, `calendar` or `dba`.
 Their handwritten entries can therefore lack reflected signature metadata.
 

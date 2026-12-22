@@ -40,6 +40,9 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
 use function array_fill_keys;
+use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function in_array;
@@ -100,15 +103,15 @@ final class CliOutput
      * Whether the code being analyzed only runs from the command line: that of a function-like with `@psalm-cli-only`
      * or requiring an instance of a class with `@psalm-cli-only-instances`, of a method of a class with the former, of
      * an instance method of a class with the latter, the top-level code of a file a plugin marked (or included from
-     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure in them
+     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
      */
     public static function isInCliOnlyCode(StatementsAnalyzer $statements_analyzer, Context $context): bool
     {
-        if (self::isNarrowedToCli($context)) {
+        if (self::isNarrowedToCli($context) || $context->in_cli_only_anonymous_class) {
             return true;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $source = $statements_analyzer->getSource();
 
         // a closure runs in the process of the code creating it
@@ -173,7 +176,7 @@ final class CliOutput
 
         if (!$cli_only
             && $context->calling_method_id !== null
-            && $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
+            && $statements_analyzer->codebase->code_use_graph->recordsEdges()
         ) {
             $graph->addCliOutputSink($sink->id, $context->calling_method_id);
         }
@@ -205,28 +208,37 @@ final class CliOutput
     }
 
     /**
-     * The private methods that only run from the command line: those the code use graph only reaches through the
-     * methods known to only run from it. Any other code, a call with a dynamic name in it included, can't reach them.
+     * The methods of $method_ids that only run from the command line: private methods the code use graph only reaches
+     * through the methods known to only run from it. Any other code, a call with a dynamic name in it included, can't
+     * reach them.
      *
+     * @param array<string, true> $method_ids
      * @return array<lowercase-string, true> the method ids
      */
-    public static function getCliOnlyMethods(Codebase $codebase): array
+    public static function getCliOnlyMethods(Codebase $codebase, array $method_ids): array
     {
         [$cli_only, $private] = self::getMethodNodes($codebase);
 
-        if ($cli_only === [] || $private === []) {
+        $private_methods = array_filter($private);
+        if ($cli_only === [] || array_intersect_key(array_flip($private_methods), $method_ids) === []) {
             return [];
         }
 
         $methods = [];
+        // a call with a dynamic name only matters to the walk when it may call a private method: any other method is
+        // an entry point of its own
         $reached = $codebase->code_use_graph->getOnlyReachableThrough(
             $cli_only,
             static fn(string $node_id): bool => !array_key_exists($node_id, $private),
-            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
+            $codebase->classlikes->getPotentialDynamicMethodCalls(
+                $codebase->analyzer->getMixedMemberNames(),
+                $private_methods,
+            ),
         );
         foreach ($reached as $node_id => $_) {
-            if (isset($private[$node_id])) {
-                $methods[$private[$node_id]] = true;
+            $method_id = $private[$node_id] ?? null;
+            if ($method_id !== null && isset($method_ids[$method_id])) {
+                $methods[$method_id] = true;
             }
         }
 
@@ -432,7 +444,7 @@ final class CliOutput
         }
 
         if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
-            $printed = $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
+            $printed = $statements_analyzer->codebase->code_use_graph->recordsEdges()
                 ? $context->calling_method_id ?? false
                 : false;
         }
@@ -479,7 +491,7 @@ final class CliOutput
         MethodIdentifier $method_id,
         CodeLocation $code_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!self::isCliOnlyMethod($codebase, $method_id)) {
             return;
         }
@@ -514,7 +526,7 @@ final class CliOutput
         ClassLikeStorage $storage,
         New_ $stmt,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $constructor_id = new MethodIdentifier($storage->name, '__construct');
 
         $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($constructor_id);
@@ -629,7 +641,7 @@ final class CliOutput
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         foreach ($overrides as $overridden_method_id) {
             IssueBuffer::maybeAdd(
                 new CliOnlyCall(

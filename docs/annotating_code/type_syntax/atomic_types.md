@@ -41,6 +41,7 @@ Atomic types are the basic building block of all type information used in Psalm.
     * [true, false](value_types.md#true-false)
     * [6, 7.0, "forty-two" and 'forty two'](value_types.md#some_string-4-314)
     * [Foo\Bar::MY_SCALAR_CONST](value_types.md#regular-class-constants)
+    * [MY_GLOBAL_CONST](value_types.md#global-constants)
 * [Utility types](utility_types.md)
     * [(T is true ? string : bool)](conditional_types.md)
     * [`key-of<T>`](utility_types.md#key-oft)

@@ -24,6 +24,8 @@ final class PatternCharactersTest extends TestCase
         yield 'a brace that is a literal' => ['/^a{<}$/', TaintKind::INPUT_HTML, false];
         yield 'vertical whitespace' => ['/^[a\v]+$/D', TaintKind::INPUT_HEADER, false];
         yield 'an octal escape' => ['/^\012$/D', TaintKind::INPUT_HEADER, false];
+        yield 'a hexadecimal escape' => ['/^[a\x3c]+$/', TaintKind::INPUT_HTML, false];
+        yield 'a hexadecimal escape of one digit' => ['/^\x3x$/', TaintKind::INPUT_HTML, false];
         yield 'a dot, which can make the parent directory' => ['/^[a-z.]+$/', TaintKind::INPUT_FILE, false];
         yield 'no directory separator nor dot' => ['/^[a-z_-]+$/', TaintKind::INPUT_FILE, true];
         yield 'a trailing newline, which ends a shell command' => ['/^[a-z]+$/', TaintKind::INPUT_SHELL, false];

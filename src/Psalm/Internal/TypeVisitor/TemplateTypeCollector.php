@@ -33,12 +33,16 @@ final class TemplateTypeCollector extends TypeVisitor
      *     the `T` of `T[K]` count too
      * @param bool $with_bounds whether the templates in the bound (`as`) of a template count too
      * @param bool $with_callable_owned whether the templates a callable type declares count too
+     * @param bool $with_conditionals whether the templates of a conditional type count, the one it is on included
+     * @param bool $with_conditional_branches without $with_conditionals, whether those of its branches count
      * @psalm-mutation-free
      */
     public function __construct(
         private readonly bool $with_derived = false,
         private readonly bool $with_bounds = true,
         private readonly bool $with_callable_owned = false,
+        private readonly bool $with_conditionals = true,
+        private readonly bool $with_conditional_branches = false,
     ) {
     }
 
@@ -48,6 +52,15 @@ final class TemplateTypeCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
+        if ($type instanceof TConditional && !$this->with_conditionals) {
+            if ($this->with_conditional_branches) {
+                $this->traverse($type->if_type);
+                $this->traverse($type->else_type);
+            }
+
+            return self::DONT_TRAVERSE_CHILDREN;
+        }
+
         if (($type instanceof TTemplateParam
                 || $type instanceof TTemplateParamClass
                 || $type instanceof TConditional

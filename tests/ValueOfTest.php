@@ -63,6 +63,38 @@ final class ValueOfTest extends TestCase
                     }
                 ',
             ],
+            'valueOfWildcardOfArrayConstants' => [
+                'code' => '<?php
+                    final class S {
+                        const M_ONE = ["c" => 1];
+                        const M_TWO = ["d" => 2];
+
+                        /** @param value-of<self::M_*> $v */
+                        public function values(int $v): void {
+                            echo $v;
+                        }
+                    }
+
+                    (new S())->values(1);
+                    (new S())->values(2);
+                ',
+            ],
+            'valueOfWildcardOfConstantsHoldingArrays' => [
+                'code' => '<?php
+                    final class S {
+                        const M_ONE = ["a" => ["x" => 1]];
+                        const M_TWO = ["b" => ["y" => 2]];
+
+                        /** @param value-of<self::M_*> $v */
+                        public function values(array $v): void {
+                            print_r($v);
+                        }
+                    }
+
+                    (new S())->values(["x" => 1]);
+                    (new S())->values(["y" => 2]);
+                ',
+            ],
             'valueOfAsArray' => [
                 'code' => '<?php
                     class A {

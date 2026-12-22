@@ -92,7 +92,7 @@ final class HashTaints
             return $type;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
 
         $result = DataFlowNode::getForAssignment($function_id . ' result', $location);
         $graph->addNode($result);

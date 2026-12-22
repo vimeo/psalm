@@ -34,7 +34,7 @@ final class RandReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     {
         $call_args = $event->getCallArgs();
         if (count($call_args) === 0) {
-            return Type::getInt();
+            return Type::getIntRange(0, null);
         }
 
         if (count($call_args) !== 2) {

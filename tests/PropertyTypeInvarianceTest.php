@@ -923,6 +923,9 @@ final class PropertyTypeInvarianceTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with another default value
+                'php_version' => '8.5',
             ],
             'propertyTypeComputedFromTemplatesIsNotInherited' => [
                 'code' => '<?php
@@ -1005,7 +1008,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                     final class ChildClass extends ParentClass {
                         public function __construct(public ?Dep $dep) {}
                     }',
-                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:60',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -11,13 +11,17 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -30,6 +34,7 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function count;
 use function spl_object_id;
 use function str_contains;
 
@@ -43,20 +48,41 @@ final class TernaryAnalyzer
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        if ($stmt instanceof VirtualTernary) {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        }
+
+        // a written ternary is only in isset mode at the root of a fetch chain (`(isset($a) ? $a : $b->c)->d ?? 1`),
+        // which PHP evaluates normally; the ternary made for a `?->` fetch keeps the mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        try {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        } finally {
+            $context->inside_isset = $was_inside_isset;
+        }
+    }
+
+    private static function analyzeTernary(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Ternary $stmt,
+        Context $context,
+    ): bool {
+        $codebase = $statements_analyzer->codebase;
 
         $if_scope = new IfScope();
 
+        $context->calculateClauseNegations();
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
 
         try {
             // the else of an `||` is analysed again from where the condition started, not from where it ended
-            $pre_condition_context = $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                    ? clone $context
-                    : null;
+            $pre_condition_context = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
+                ? clone $context
+                : null;
 
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
                 $statements_analyzer,
@@ -109,7 +135,7 @@ final class TernaryAnalyzer
         if ($reconcilable_if_types) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                $active_if_types,
+                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -117,7 +143,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $if_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->cond),
+                new CodeLocation($statements_analyzer, $stmt->cond),
             );
 
             if ($changed_var_ids) {
@@ -146,6 +172,7 @@ final class TernaryAnalyzer
                 $pre_condition_context,
                 $t_else_context,
                 $else_rederived_var_ids,
+                !OrAnalyzer::isOr($stmt->cond),
             );
         }
 
@@ -160,7 +187,9 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
+        $t_else_context->clauses = $if_scope->addNegatedClauses(
+            $t_else_context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+        );
 
         $changed_var_ids = [];
 
@@ -175,7 +204,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getTemplateTypeMap() ?: [],
                 $t_else_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->else),
+                new CodeLocation($statements_analyzer, $stmt->else),
             );
 
             $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
@@ -207,8 +236,27 @@ final class TernaryAnalyzer
             $context->removeClausesOfVarsChangedIn($t_else_context);
         }
 
+        // what a branch forgot by assigning its object or array isn't known after the ternary
+        if (!$if_exits) {
+            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
+        if (!$else_exits) {
+            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
+
+            $context->detachReferencesReboundIn(
+                $completing_context,
+                $statements_analyzer,
+                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
+            );
 
             foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -235,6 +283,9 @@ final class TernaryAnalyzer
             ];
 
             $context->keepReferencesPossiblyBoundIn($completing_context);
+            $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
+
+            $context->possibly_assigned_var_ids += $completing_context->possibly_assigned_var_ids;
 
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
@@ -247,6 +298,9 @@ final class TernaryAnalyzer
 
         $context->keepReferencesPossiblyBoundIn($if_context);
         $context->keepReferencesPossiblyBoundIn($t_else_context);
+        $context->keepReferencesReleasedOnEveryPath(
+            array_intersect_key($if_context->released_references, $t_else_context->released_references),
+        );
 
         // the branches start with the assignments made before the ternary
         $assign_var_ifs = array_diff_assoc($if_context->assigned_var_ids, $context->assigned_var_ids);
@@ -297,7 +351,14 @@ final class TernaryAnalyzer
             $stmt,
         );
 
+        // an enclosing ternary needs to know what either branch possibly assigned
+        $context->possibly_assigned_var_ids += $if_context->possibly_assigned_var_ids
+            + $t_else_context->possibly_assigned_var_ids;
+
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
+
+        $context->mergeVariableChecks($if_context);
+        $context->mergeVariableChecks($t_else_context);
 
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
@@ -391,7 +452,11 @@ final class TernaryAnalyzer
 
         //these vars were changed in both branches
         foreach ($redef_all as $redef_var_id) {
-            if (self::keepsOuterMixedType(
+            // when no branch leaves it mixed, the union of their types is all it can be
+            $is_mixed_in_a_branch = $if_context->vars_in_scope[$redef_var_id]->hasMixed()
+                || $t_else_context->vars_in_scope[$redef_var_id]->hasMixed();
+
+            if ($is_mixed_in_a_branch && self::keepsOuterMixedType(
                 $statements_analyzer,
                 $context,
                 $if_context,
@@ -494,7 +559,7 @@ final class TernaryAnalyzer
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $outer_type = $outer_context->vars_in_scope[$var_id];
         $branch_type = $branch_context->vars_in_scope[$var_id];
 
@@ -509,7 +574,7 @@ final class TernaryAnalyzer
         return $branch !== null
             && !isset($condition_assigned_var_ids[$var_id])
             && IfAnalyzer::isNarrowedMixed($codebase, $branch_type, $outer_type)
-            && !IfAnalyzer::mayAssignAsAWhole([new VirtualExpression($branch)], $var_id, $statements_analyzer);
+            && !(new BranchWrites([new VirtualExpression($branch)], $statements_analyzer))->mayAssignAsAWhole($var_id);
     }
 
     /**
@@ -571,7 +636,7 @@ final class TernaryAnalyzer
                 $statements_analyzer,
                 $context->inside_loop,
                 [],
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
             );
 

@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
-use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
@@ -18,7 +17,6 @@ use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Scalar\InterpolatedString;
-use PhpParser\Node\Scalar\MagicConst\Class_;
 use PhpParser\Node\Scalar\MagicConst\Function_;
 use PhpParser\Node\Scalar\MagicConst\Method;
 use Psalm\Aliases;
@@ -27,12 +25,12 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -42,18 +40,20 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_filter;
-use function array_pop;
+use function array_keys;
 use function array_values;
 use function count;
-use function explode;
 use function in_array;
+use function is_string;
 use function ltrim;
 use function str_ends_with;
 use function strlen;
 use function strpos;
+use function strstr;
 use function strtolower;
 use function substr;
 
@@ -110,7 +110,7 @@ final class TaintStore
 
         $key = null;
         if ($flow->store_key !== null) {
-            $key = self::getParamOffset($storage, $flow->store_key);
+            $key = $storage->getParamOffset($flow->store_key);
             if ($key === null) {
                 return;
             }
@@ -120,7 +120,7 @@ final class TaintStore
             // `Store::$data[$key] -> $callback()`: what the callables given to the parameter are called with
             $callable_param = null;
             if ($flow->callable_param !== null) {
-                $callable_param = self::getParamOffset($storage, $flow->callable_param);
+                $callable_param = $storage->getParamOffset($flow->callable_param);
                 if ($callable_param === null) {
                     return;
                 }
@@ -143,7 +143,7 @@ final class TaintStore
         foreach ($flow->sources as $source_param) {
             // what the callables given to the parameter return
             $is_callable = str_ends_with($source_param, '()');
-            $offset = self::getParamOffset($storage, $is_callable ? substr($source_param, 0, -2) : $source_param);
+            $offset = $storage->getParamOffset($is_callable ? substr($source_param, 0, -2) : $source_param);
             if ($offset === null) {
                 continue;
             }
@@ -192,26 +192,44 @@ final class TaintStore
             return $return_type;
         }
 
-        $args = self::getArgsByParam($storage, $args);
-        if ($args === null) {
-            // an unpacked or unknown named argument: which parameters they are given to is unknown
-            return $return_type;
-        }
+        $args = self::getPossibleArgsByParam($storage, $args);
 
-        foreach ($storage->taint_store_writes as $write) {
+        foreach ($storage->taint_store_writes as $index => $write) {
+            // a node for each flow of each method called (of the classes of a union): what `($a) -> Store::$data[$x]`
+            // stores isn't under the key of another flow
             $write_node = DataFlowNode::getForAssignment(
-                'store write ' . $write['store'],
+                'store write ' . $write['store'] . ' by ' . ($cased_function_id ?? '') . ' ' . $index,
                 $call_location,
+                label: 'store write ' . $write['store'],
             );
 
             $has_value = false;
             foreach ($write['params'] as $offset) {
                 foreach ($args[$offset] ?? [] as $arg) {
                     $arg_type = $statements_analyzer->node_data->getType($arg->value);
-                    foreach ($arg_type->parent_nodes ?? [] as $parent_node) {
-                        $graph->addPath($parent_node, $write_node, $write['path_type']);
-                        $has_value = true;
+                    if ($arg_type === null || $arg_type->parent_nodes === []) {
+                        continue;
                     }
+
+                    $value_nodes = $arg_type->parent_nodes;
+                    if ($arg->unpack) {
+                        $item_node = DataFlowNode::getForAssignment(
+                            'unpacked argument',
+                            new CodeLocation($statements_analyzer, $arg->value),
+                        );
+                        $graph->addNode($item_node);
+                        foreach ($value_nodes as $array_node) {
+                            $graph->addPath($array_node, $item_node, 'arrayvalue-fetch');
+                        }
+
+                        $value_nodes = [$item_node];
+                    }
+
+                    foreach ($value_nodes as $value_node) {
+                        $graph->addPath($value_node, $write_node, $write['path_type']);
+                    }
+
+                    $has_value = true;
                 }
             }
 
@@ -222,7 +240,7 @@ final class TaintStore
                 }
 
                 $callable_return_node = FunctionCallReturnTypeFetcher::getCallableParamReturnNode(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $storage,
                     $cased_function_id,
                     $method_id,
@@ -240,9 +258,10 @@ final class TaintStore
 
             $graph->addNode($write_node);
 
-            $names = self::getKeyNames($statements_analyzer, $write['key'], $write['is_list'], $args);
-            foreach (self::getStores($statements_analyzer->getCodebase(), $write, $method_id, true) as $store) {
-                self::addWrite($graph, $store, $names, $write_node, $write['path_type']);
+            $names = self::getKeyNames($statements_analyzer, $storage, $write['key'], $write['is_list'], $args);
+            foreach (self::getStores($statements_analyzer->codebase, $write, $method_id, true) as $store) {
+                // the paths into $write_node are already of the type of the flow
+                self::addWrite($graph, $store, $names, $write_node, 'arg');
             }
         }
 
@@ -256,7 +275,7 @@ final class TaintStore
 
                 $read_node = DataFlowNode::getForCallableParamStoreRead(
                     $method_id
-                        ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->getCodebase(), $method_id)
+                        ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->codebase, $method_id)
                         : $cased_function_id,
                     $read['callable_param'],
                     $specialization_location,
@@ -269,8 +288,8 @@ final class TaintStore
             }
             $graph->addNode($read_node);
 
-            $names = self::getKeyNames($statements_analyzer, $read['key'], $read['is_list'], $args);
-            foreach (self::getStores($statements_analyzer->getCodebase(), $read, $method_id, false) as $store) {
+            $names = self::getKeyNames($statements_analyzer, $storage, $read['key'], $read['is_list'], $args);
+            foreach (self::getStores($statements_analyzer->codebase, $read, $method_id, false) as $store) {
                 self::addRead($graph, $store, $names, $read_node, $read['path_type']);
             }
 
@@ -304,52 +323,23 @@ final class TaintStore
             return [$flow['store']];
         }
 
-        $parts = explode('::$', $flow['store'], 2);
-        if (!isset($parts[1])) {
-            return [$flow['store']];
-        }
-
-        $property = $parts[1];
+        $property = (string) strstr($flow['store'], '::$');
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
         if (!$is_write) {
-            return [$class_storage->name . '::$' . $property];
-        }
-
-        // the class and all its descendants (dependent_classlikes only lists the direct ones), with their ancestors
-        $classes = [];
-        $seen = [];
-        $pending = [strtolower($class_storage->name)];
-        while (($class = array_pop($pending)) !== null) {
-            if (isset($seen[$class]) || !$codebase->classlike_storage_provider->has($class)) {
-                continue;
-            }
-
-            $seen[$class] = true;
-            $storage = $codebase->classlike_storage_provider->get($class);
-            $classes[$storage->name] = true;
-
-            foreach ($storage->dependent_classlikes as $dependent => $_) {
-                $pending[] = $dependent;
-            }
-
-            foreach ([
-                ...$storage->parent_classes,
-                ...$storage->parent_interfaces,
-                ...$storage->class_implements,
-            ] as $ancestor) {
-                if ($codebase->classlike_storage_provider->has($ancestor)) {
-                    $classes[$codebase->classlike_storage_provider->get($ancestor)->name] = true;
-                }
-            }
+            return [$class_storage->name . $property];
         }
 
         $stores = [];
-        foreach ($classes as $class => $_) {
-            $stores[] = $class . '::$' . $property;
+        foreach ([$class_storage, ...ReceiverPropertyTaints::getSubclasses($codebase, $class_storage)] as $class) {
+            $stores[$class->name . $property] = true;
+
+            foreach (ReceiverPropertyTaints::getAncestors($codebase, $class) as $ancestor) {
+                $stores[$ancestor->name . $property] = true;
+            }
         }
 
-        return $stores;
+        return array_keys($stores);
     }
 
     /**
@@ -405,7 +395,7 @@ final class TaintStore
         }
 
         $type = $statements_analyzer->node_data->getType($expr);
-        $names = $type === null ? null : self::getExactNames($statements_analyzer->getCodebase(), $type);
+        $names = $type === null ? null : self::getExactNames($statements_analyzer->codebase, $type);
 
         return $names ?? [[false, self::getKnownStart($statements_analyzer, $expr) ?? '']];
     }
@@ -431,10 +421,7 @@ final class TaintStore
             return;
         }
 
-        $start = self::getKnownStart($statements_analyzer, $assigned);
-        if ($start !== null && $start !== '') {
-            $graph->addStringStart($var_node, $start);
-        }
+        self::recordStart($graph, $var_node, self::getKnownStart($statements_analyzer, $assigned));
     }
 
     /**
@@ -462,12 +449,7 @@ final class TaintStore
             $start = $previous_start === null ? null : StringStartScanner::getCommonStart($start, $previous_start);
         }
 
-        // a loop analyzes the assignment again with more previous nodes: what it recorded then may not hold anymore
-        if ($start === null || $start === '') {
-            $graph->removeStringStart($array_node);
-        } else {
-            $graph->addStringStart($array_node, $start);
-        }
+        self::recordStart($graph, $array_node, $start);
     }
 
     /**
@@ -484,9 +466,25 @@ final class TaintStore
             return;
         }
 
-        $start = self::getStartOfNodes($statements_analyzer, $outer_type->parent_nodes);
-        if ($start !== null && $start !== '') {
-            $graph->addStringStart($use_node, $start);
+        self::recordStart(
+            $graph,
+            $use_node,
+            self::getStartOfNodes($statements_analyzer, $outer_type->parent_nodes),
+        );
+    }
+
+    /**
+     * Records the start of what $node holds. A loop analyzes an assignment again with more nodes reaching it: what was
+     * recorded for it before may not hold anymore.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function recordStart(TaintFlowGraph $graph, DataFlowNode $node, ?string $start): void
+    {
+        if ($start === null || $start === '') {
+            $graph->removeStringStart($node);
+        } else {
+            $graph->addStringStart($node, $start);
         }
     }
 
@@ -506,16 +504,7 @@ final class TaintStore
         }
 
         if ($expr instanceof Concat) {
-            $left_start = self::getKnownStart($statements_analyzer, $expr->left);
-            if ($left_start !== null && self::isSingleLiteral($statements_analyzer, $expr->left)) {
-                return $left_start . (self::getKnownStart($statements_analyzer, $expr->right) ?? '');
-            }
-
-            return $left_start;
-        }
-
-        if ($expr instanceof Class_) {
-            return $statements_analyzer->getFQCLN();
+            return self::getStartOfParts($statements_analyzer, [$expr->left, $expr->right]);
         }
 
         // the analysis knows the names of the methods and functions: one it doesn't know is a closure's
@@ -523,24 +512,13 @@ final class TaintStore
             return '{closure';
         }
 
-        // the parts up to the first the analysis doesn't know all of, then what it knows of that one
         if ($expr instanceof InterpolatedString) {
-            $start = '';
+            $parts = [];
             foreach ($expr->parts as $part) {
-                if ($part instanceof InterpolatedStringPart) {
-                    $start .= $part->value;
-                    continue;
-                }
-
-                $part_start = self::getKnownStart($statements_analyzer, $part);
-                if ($part_start === null || !self::isSingleLiteral($statements_analyzer, $part)) {
-                    return $start . ($part_start ?? '');
-                }
-
-                $start .= $part_start;
+                $parts[] = $part instanceof InterpolatedStringPart ? $part->value : $part;
             }
 
-            return $start;
+            return self::getStartOfParts($statements_analyzer, $parts);
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()) {
@@ -586,47 +564,64 @@ final class TaintStore
     public static function getArgsByParam(FunctionLikeStorage $storage, array $args): ?array
     {
         $by_param = [];
-        $param_count = count($storage->params);
 
         foreach (array_values($args) as $index => $arg) {
             if ($arg->unpack) {
                 return null;
             }
 
-            $offset = $index;
-            if ($arg->name !== null) {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === $arg->name->name) {
-                        $offset = $i;
-                    }
-                }
+            $offset = ArgumentsAnalyzer::getParamOffsetOfArg($storage->params, $arg, $index);
 
-                if ($offset === null) {
-                    return null;
-                }
-            } elseif ($param_count !== 0 && $index >= $param_count && $storage->params[$param_count - 1]->is_variadic) {
-                $offset = $param_count - 1;
+            if ($offset === null && $arg->name !== null) {
+                return null;
             }
 
-            $by_param[$offset][] = $arg;
+            $by_param[$offset ?? $index][] = $arg;
         }
 
         return $by_param;
     }
 
     /**
-     * @psalm-mutation-free
+     * The arguments each parameter may be given: an unpacked one may give any of the parameters the arguments before it
+     * don't
+     *
+     * @param array<array-key, Arg> $args
+     * @return array<int, list<Arg>>
+     * @psalm-capabilities read-props
      */
-    public static function getParamOffset(FunctionLikeStorage $storage, string $param_name): ?int
+    private static function getPossibleArgsByParam(FunctionLikeStorage $storage, array $args): array
     {
-        foreach ($storage->params as $i => $param_storage) {
-            if ($param_storage->name === $param_name) {
-                return $i;
+        $by_param = [];
+        $unpacked_offset = null;
+
+        foreach (array_values($args) as $index => $arg) {
+            // an array unpacked before may be empty
+            $offset = $arg->unpack && $unpacked_offset !== null
+                ? $unpacked_offset
+                : ArgumentsAnalyzer::getParamOffsetOfArg($storage->params, $arg, $index);
+            if ($offset === null) {
+                continue;
+            }
+
+            if ($arg->name !== null && !$storage->params[$offset]->is_variadic) {
+                // an array unpacked before can't give the parameter too
+                $by_param[$offset] = [$arg];
+                continue;
+            }
+
+            if (!$arg->unpack) {
+                $by_param[$offset][] = $arg;
+                continue;
+            }
+
+            $unpacked_offset = $offset;
+            for ($param_count = count($storage->params); $offset < $param_count; $offset++) {
+                $by_param[$offset][] = $arg;
             }
         }
 
-        return null;
+        return $by_param;
     }
 
     /**
@@ -635,23 +630,53 @@ final class TaintStore
      */
     private static function getKeyNames(
         StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
         ?int $key,
         bool $is_list,
         array $args,
     ): array {
-        if ($key === null) {
+        if ($key === null || !isset($args[$key][0])) {
             return [[false, '']];
         }
 
-        $key_expr = isset($args[$key][0]) ? $args[$key][0]->value : null;
-        if (!$is_list || $key_expr === null) {
-            return self::getNames($statements_analyzer, $key_expr);
+        $param = $storage->params[$key];
+
+        // an unpacked array may be too short to give the parameter anything else than its default
+        if ($param->is_optional && !$param->is_variadic && $args[$key][0]->unpack) {
+            return [[false, '']];
         }
 
-        // a list of keys: those of its items, else those its type allows
-        if ($key_expr instanceof Array_) {
+        $names = [];
+        foreach ($args[$key] as $arg) {
+            // each argument of a variadic parameter is a key, or a list of keys
+            $is_key_list = $is_list && (!$param->is_variadic
+                || $statements_analyzer->node_data->getType($arg->value)?->hasArray() === true);
+
+            $arg_names = match (true) {
+                // a list of lists
+                $arg->unpack && $is_list && !$param->is_variadic => [[false, '']],
+                $arg->unpack || $is_key_list => self::getItemNames($statements_analyzer, $arg->value),
+                default => self::getNames($statements_analyzer, $arg->value),
+            };
+
+            foreach ($arg_names as $name) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The names the items of a list can be: those of the items of a literal one, else those its type allows
+     *
+     * @return list<Name>
+     */
+    private static function getItemNames(StatementsAnalyzer $statements_analyzer, Expr $list): array
+    {
+        if ($list instanceof Array_) {
             $names = [];
-            foreach ($key_expr->items as $item) {
+            foreach ($list->items as $item) {
                 if ($item->unpack) {
                     return [[false, '']];
                 }
@@ -664,22 +689,28 @@ final class TaintStore
             return $names;
         }
 
-        $type = $statements_analyzer->node_data->getType($key_expr);
-        $names = null;
+        $type = $statements_analyzer->node_data->getType($list);
+        $names = [];
         foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
-            if ($atomic instanceof TKeyedArray || $atomic instanceof TArray) {
-                $value_type = $atomic instanceof TKeyedArray
-                    ? $atomic->getGenericValueType()
-                    : $atomic->type_params[1];
-                $names = self::getExactNames($statements_analyzer->getCodebase(), $value_type);
+            if ($atomic instanceof TNull) {
+                continue;
             }
 
-            if ($names === null) {
+            // a parameter taking a list or a key may be given a key
+            $atomic_names = self::getExactNames($statements_analyzer->codebase, match (true) {
+                $atomic instanceof TKeyedArray => $atomic->getGenericValueType(),
+                $atomic instanceof TArray => $atomic->type_params[1],
+                default => new Union([$atomic]),
+            });
+            if ($atomic_names === null) {
+                $names = [];
                 break;
             }
+
+            $names = [...$names, ...$atomic_names];
         }
 
-        return $names ?? [[false, self::getKnownStart($statements_analyzer, $key_expr) ?? '']];
+        return $names === [] ? [[false, self::getKnownStart($statements_analyzer, $list) ?? '']] : $names;
     }
 
     /**
@@ -688,6 +719,34 @@ final class TaintStore
     private static function isSingleLiteral(StatementsAnalyzer $statements_analyzer, Expr $expr): bool
     {
         return $statements_analyzer->node_data->getType($expr)?->isSingleStringLiteral() ?? false;
+    }
+
+    /**
+     * What a string made of the parts (literals or expressions) one after another starts with: the parts up to the
+     * first the analysis doesn't know all of, then what it knows of that one
+     *
+     * @param list<string|Expr> $parts
+     */
+    private static function getStartOfParts(StatementsAnalyzer $statements_analyzer, array $parts): ?string
+    {
+        $start = null;
+        foreach ($parts as $part) {
+            if (is_string($part)) {
+                $start = ($start ?? '') . $part;
+                continue;
+            }
+
+            $part_start = self::getKnownStart($statements_analyzer, $part);
+            if ($part_start !== null) {
+                $start = ($start ?? '') . $part_start;
+            }
+
+            if (!self::isSingleLiteral($statements_analyzer, $part)) {
+                break;
+            }
+        }
+
+        return $start;
     }
 
     /**
@@ -745,7 +804,7 @@ final class TaintStore
                 $method_id = $method->getMethodId();
 
                 return StringStartScanner::getParameterStart(
-                    $statements_analyzer->getCodebase(),
+                    $statements_analyzer->codebase,
                     $method_id->fq_class_name,
                     $method_id->method_name,
                     $offset,
@@ -762,25 +821,19 @@ final class TaintStore
      */
     private static function getKnownStartOfMember(StatementsAnalyzer $statements_analyzer, Expr $expr): ?string
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $self = $statements_analyzer->getFQCLN();
         if ($self === null) {
             return null;
         }
 
-        if ($expr instanceof PropertyFetch
-            && $expr->var instanceof Variable
-            && $expr->var->name === 'this'
-            && $expr->name instanceof Identifier
-        ) {
-            $declaring_class = $codebase->properties->getDeclaringClassForProperty(
-                $self . '::$' . $expr->name->name,
-                true,
-            );
+        $property = StringStartScanner::getOwnPropertyName($expr);
+        if ($property !== null) {
+            $declaring_class = $codebase->properties->getDeclaringClassForProperty($self . '::$' . $property, true);
 
             return $declaring_class === null
                 ? null
-                : StringStartScanner::getPropertyStart($codebase, $declaring_class, $expr->name->name);
+                : StringStartScanner::getPropertyStart($codebase, $declaring_class, $property);
         }
 
         $class = null;
@@ -827,7 +880,7 @@ final class TaintStore
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return self::hasFunctionStorage($statements_analyzer, $function_id)
             ? StringStartScanner::getFunctionStart(
@@ -850,7 +903,7 @@ final class TaintStore
         }
 
         $function_id = strtolower(
-            $statements_analyzer->getCodebase()->functions->getFullyQualifiedFunctionNameFromString(
+            $statements_analyzer->codebase->functions->getFullyQualifiedFunctionNameFromString(
                 $name->toString(),
                 $statements_analyzer,
             ),
@@ -866,7 +919,7 @@ final class TaintStore
      */
     private static function hasFunctionStorage(StatementsAnalyzer $statements_analyzer, string $function_id): bool
     {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return isset($codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
                 ->declaring_function_ids[$function_id])
@@ -886,31 +939,22 @@ final class TaintStore
         }
 
         $format = (string) self::getKnownStart($statements_analyzer, $args[0]->value);
-        $start = '';
-        for ($argument = 1;; $argument++) {
-            $conversion = strpos($format, '%');
-            if ($conversion === false) {
-                return $start . $format;
-            }
-
-            $start .= substr($format, 0, $conversion);
+        $parts = [];
+        for ($argument = 1; ($conversion = strpos($format, '%')) !== false; $argument++) {
+            $parts[] = substr($format, 0, $conversion);
             if (substr($format, $conversion, 2) !== '%s' || !isset($args[$argument])) {
-                return $start;
+                return self::getStartOfParts($statements_analyzer, $parts);
             }
 
-            $argument_start = self::getKnownStart($statements_analyzer, $args[$argument]->value);
-            if ($argument_start === null || !self::isSingleLiteral($statements_analyzer, $args[$argument]->value)) {
-                return $start . ($argument_start ?? '');
-            }
-
-            $start .= $argument_start;
+            $parts[] = $args[$argument]->value;
             $format = substr($format, $conversion + 2);
         }
+
+        return self::getStartOfParts($statements_analyzer, [...$parts, $format]);
     }
 
     /**
-     * The pieces of a list given as it is, joined by a literal separator, up to the first the analysis doesn't know all
-     * of, then what it knows of that one
+     * The pieces of a list given as it is, joined by a literal separator
      *
      * @param array<array-key, Arg> $args
      */
@@ -925,22 +969,21 @@ final class TaintStore
         }
 
         $separator = (string) self::getKnownStart($statements_analyzer, $args[0]->value);
-        $start = '';
+        $parts = [];
         foreach ($args[1]->value->items as $index => $item) {
+            // an unpacked array may be empty, and then has no separator before it
             if ($item->unpack || $item->key !== null) {
-                return $index === 0 ? null : $start;
+                break;
             }
 
-            $item_start = self::getKnownStart($statements_analyzer, $item->value);
-            if ($item_start === null || !self::isSingleLiteral($statements_analyzer, $item->value)) {
-                return $index === 0 && $item_start === null ? null : $start . ($item_start ?? '');
+            if ($index !== 0) {
+                $parts[] = $separator;
             }
 
-            $start .= $item_start . $separator;
+            $parts[] = $item->value;
         }
 
-        // no separator after the last piece
-        return $start === '' ? '' : substr($start, 0, -strlen($separator) ?: null);
+        return self::getStartOfParts($statements_analyzer, $parts);
     }
 
     /**
@@ -991,10 +1034,8 @@ final class TaintStore
             return $names;
         }
 
-        foreach (ClassLikeStorageProvider::getAll() as $descendant) {
-            if (isset($descendant->parent_classes[strtolower($storage->name)])) {
-                $names[] = $descendant->name;
-            }
+        foreach (ReceiverPropertyTaints::getSubclasses($codebase, $storage) as $subclass) {
+            $names[] = $subclass->name;
         }
 
         return $names;

@@ -12,6 +12,7 @@ use Psalm\Type\Union;
 use function array_intersect_key;
 use function max;
 use function str_contains;
+use function str_ends_with;
 
 /**
  * @internal
@@ -45,6 +46,13 @@ final class LoopScope
     public ?int $body_start = null;
 
     /**
+     * The variables a foreach assigns before each iteration
+     *
+     * @var array<string, true>
+     */
+    public array $iteration_var_ids = [];
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>
@@ -73,6 +81,13 @@ final class LoopScope
     public array $condition_always_written_var_ids = [];
 
     /**
+     * The variables evaluating the condition changes or forgets
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_condition = [];
+
+    /**
      * The variables the loop (and the loops around it) may assign, written to, or pass to a call, as the root of
      * what is changed: `$a` for `$a['x']++` and `$a->p = 1`
      *
@@ -81,17 +96,20 @@ final class LoopScope
     public array $assigned_root_var_ids = [];
 
     /**
+     * The variables the loop (and the loops around it) assigns or defines a value to, not counting unset() or calls it
+     * gives them to
+     *
+     * @var array<string, true>
+     */
+    public array $written_root_var_ids = [];
+
+    /**
      * The variables assigned, in the pass being analysed, a value that the loop doesn't change, with the type they
      * were given: a variable still holding it has the value of that assignment, not one of an earlier iteration
      *
      * @var array<string, Union>
      */
     public array $pass_assigned_types = [];
-
-    /**
-     * @var array<string, Union>
-     */
-    public array $redefined_loop_vars = [];
 
     /**
      * @var array<string, Union>
@@ -111,11 +129,19 @@ final class LoopScope
     public array $possibly_redefined_loop_parent_vars = [];
 
     /**
-     * The references where a break leaves the loop: one that a break rebound is not bound as before after the loop
+     * The references where a break or the end of a pass over the body leaves the loop: one rebound there is not bound
+     * as before after the loop
      *
      * @var list<array<string, string>>
      */
-    public array $references_in_scope_at_breaks = [];
+    public array $references_in_scope_at_exits = [];
+
+    /**
+     * The references at every `continue` and end of a pass over the body, which the next iteration starts with
+     *
+     * @var list<array<string, string>>
+     */
+    public array $references_in_scope_at_iteration_ends = [];
 
     /**
      * @var array<string, Union>
@@ -136,6 +162,14 @@ final class LoopScope
      * @var array<string, Union>|null
      */
     public ?array $vars_at_breaks = null;
+
+    /**
+     * What the variables hold where a `break 2`, a `continue 2` or more passes through the loop to one around it. It
+     * says nothing of the code after this loop, but a foreach by reference has written it to the item
+     *
+     * @var array<string, Union>|null
+     */
+    public ?array $vars_at_passing_jumps = null;
 
     /**
      * The properties and offsets known before the loop that a break out of it no longer knows (their object or array
@@ -166,7 +200,7 @@ final class LoopScope
     /**
      * The number of break statements seen in the first iteration
      */
-    public int $break_count = 0;
+    private int $break_count = 0;
 
     /**
      * @var array<string, bool>
@@ -191,6 +225,13 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
+     * The references released at every `break`, `continue` and end of the body so far, null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
      * node) defines held where its last pass started, and the ones only possibly defined there
      *
@@ -199,20 +240,58 @@ final class LoopScope
     public array $inner_loop_start_vars = [];
 
     /**
+     * Whether a break or continue ran where an `extract()` or an include may have defined variables, which the code
+     * after the loop may read
+     */
+    public bool $jumps_skip_variable_checks = false;
+
+    /**
      * @psalm-external-mutation-free
      */
-    public function addJump(Context $context): void
+    private function addJump(Context $context): void
     {
+        $this->jumps_skip_variable_checks = $this->jumps_skip_variable_checks || !$context->check_variables;
+        $this->vars_possibly_in_scope += $context->vars_possibly_in_scope;
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);
+        $this->keepReleasedReferences(
+            // the finally may bind them back
+            $context->finally_scope === $this->loop_parent_context->finally_scope ? $context->released_references : [],
+        );
     }
 
     /**
      * @psalm-external-mutation-free
      */
+    public function addReferencesAtPassEnd(Context $context): void
+    {
+        $this->keepReleasedReferences($context->released_references);
+        $this->references_in_scope_at_exits[] = $context->references_in_scope;
+        $this->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @psalm-external-mutation-free
+     */
+    private function keepReleasedReferences(array $released_references): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
+    }
+
+    /**
+     * A `break` that lands after this loop: one that only passes through it (`break 2`) is not recorded here
+     *
+     * @psalm-external-mutation-free
+     */
     public function addBreak(Context $context): void
     {
+        $this->addJump($context);
+        $this->references_in_scope_at_exits[] = $context->references_in_scope;
+
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->breaks_through_finally = true;
         }
@@ -227,6 +306,95 @@ final class LoopScope
                 $this->forgotten_at_breaks[$var_id] = true;
             }
         }
+
+        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+            $this->possibly_redefined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
+                $type,
+                $this->possibly_redefined_loop_parent_vars[$var_id] ?? null,
+            );
+        }
+
+        if ($this->iteration_count === 0) {
+            $this->addVarsDefinedAtBreak($context);
+            ++$this->break_count;
+        }
+    }
+
+    /**
+     * @param int $loops_left how many loops the jump leaves before the one it targets, from this one outwards
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addPassingJump(Context $context, int $loops_left): void
+    {
+        for ($scope = $this; $scope && $loops_left > 0; --$loops_left) {
+            $scope->vars_at_passing_jumps = self::addVarsAtJump($scope->vars_at_passing_jumps, $context->vars_in_scope);
+            $scope = $scope->loop_parent_context->loop_scope;
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function addVarsDefinedAtBreak(Context $context): void
+    {
+        // a variable a break out of the loop leaves undefined is only possibly defined after the loop
+        foreach ($this->possibly_defined_loop_parent_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id])) {
+                $this->possibly_defined_loop_parent_vars[$var_id] = $type->setPossiblyUndefined(true);
+
+                if (str_ends_with($var_id, ']')) {
+                    $this->unknown_offsets[$var_id] = true;
+                }
+            }
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            // an enclosing loop's variable is possibly undefined where its next iteration starts, but
+            // defined after this loop if every way out of it defines it (see LoopAnalyzer::setLoopVars)
+            if (!$this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                continue;
+            }
+
+            $previous_type = $this->possibly_defined_loop_parent_vars[$var_id] ?? null;
+            $is_missing_at_earlier_breaks = $previous_type === null && $this->break_count > 0;
+
+            if (str_ends_with($var_id, ']')
+                && ($is_missing_at_earlier_breaks
+                    || ($previous_type && $previous_type->possibly_undefined !== $type->possibly_undefined))
+            ) {
+                $this->unknown_offsets[$var_id] = true;
+            }
+
+            $this->possibly_defined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
+                $is_missing_at_earlier_breaks ? $type->setPossiblyUndefined(true) : $type,
+                $previous_type,
+            );
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isPossiblyUndefinedBeforeLoop(string $var_id): bool
+    {
+        $type = $this->loop_parent_context->vars_in_scope[$var_id] ?? null;
+
+        return $type === null || $type->possibly_undefined;
+    }
+
+    /**
+     * What a variable holds where the loop is left by a break, when every break leaves it defined and none runs
+     * a finally on its way out
+     *
+     * @psalm-mutation-free
+     */
+    public function getTypeAtBreaks(string $var_id): ?Union
+    {
+        $type = $this->vars_at_breaks[$var_id] ?? null;
+
+        return $type === null || $this->breaks_through_finally || $type->isNever() || $type->possibly_undefined
+            ? null
+            : $type;
     }
 
     /**
@@ -234,12 +402,63 @@ final class LoopScope
      */
     public function addContinue(Context $context): void
     {
+        $this->addJump($context);
+        $this->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
+
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->continues_through_finally = true;
         }
 
         $this->addParentRemoveVarsAtJump($context);
         $this->vars_at_continues = self::addVarsAtJump($this->vars_at_continues, $context->vars_in_scope);
+
+        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+            $this->possibly_redefined_loop_vars[$var_id] = Type::combineUnionTypes(
+                $type,
+                $this->possibly_redefined_loop_vars[$var_id] ?? null,
+            );
+        }
+
+        // what the next iteration may start with in the variables the loop defines (see LoopAnalyzer)
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                $this->possibly_defined_loop_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $this->possibly_defined_loop_vars[$var_id] ?? null,
+                );
+            }
+        }
+    }
+
+    /**
+     * The continues that lead to the next iteration, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsToNextIteration(): array
+    {
+        return $this->vars_at_continues === null
+            ? []
+            : [[$this->parent_remove_vars_at_jumps, $this->vars_at_continues]];
+    }
+
+    /**
+     * The jumps and the end of the body that lead out of the loop, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsOut(Context $continue_context): array
+    {
+        $paths = $this->getPathsToNextIteration();
+        $paths[] = [$continue_context->parent_remove_vars, $continue_context->vars_in_scope];
+
+        if ($this->vars_at_breaks !== null) {
+            $paths[] = [$this->parent_remove_vars_at_jumps, $this->vars_at_breaks];
+        }
+
+        return $paths;
     }
 
     /**
@@ -256,12 +475,14 @@ final class LoopScope
     }
 
     /**
-     * @param array<string, Union>|null $vars_at_jumps
+     * What the variables hold at one of the jumps: one missing at a jump is possibly undefined
+     *
+     * @param array<string, Union>|null $vars_at_jumps null before the first jump
      * @param array<string, Union> $vars_in_scope
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    private static function addVarsAtJump(?array $vars_at_jumps, array $vars_in_scope): array
+    public static function addVarsAtJump(?array $vars_at_jumps, array $vars_in_scope): array
     {
         if ($vars_at_jumps === null) {
             return $vars_in_scope;

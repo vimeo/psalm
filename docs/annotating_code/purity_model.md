@@ -682,11 +682,16 @@ and so does writing a property of what the chain returns. `@return static` is no
 method may return another instance of the class.
 
 `@return $this` is a promise, checked like a return type: the method and every override of it may
-only return `$this`, a call on it of another method returning its receiver, or a call giving back
-its `$this` argument (the callee returns a template of its own that only arguments that are `$this`
-bind); any other return is an [InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md).
-Psalm trusts the callee's template signature here: a templated function returning a clone of its
-argument is not caught.
+only return `$this`, a call on it of another method returning its receiver, a call on it whose
+arguments select the `$this` branch of the method's conditional return type, or a call giving back
+its `$this` argument or what its callback returning `$this` returns (the callee returns a template
+of its own that only these arguments bind); any other return is an
+[InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md). A `$this` branch is
+only trusted when no other branch accepts an instance of the class, and the method and its
+overrides may then only return their receiver for an object no other branch accepts.
+Psalm trusts the callee's signatures here: a conditional return type is not checked branch by
+branch, a templated function returning a clone of its argument is not caught, and neither is a
+callee that rebinds the callback to another object with `Closure::bind()`.
 
 ```php
 <?php
@@ -746,6 +751,40 @@ final class Config {
 }
 ```
 
+```php
+<?php
+final class Route {
+    /** @return ($seconds is null ? int : $this) */
+    public function lock(?int $seconds = null): int|static {
+        return $seconds === null ? 0 : $this;
+    }
+
+    /** @return $this */
+    public function withoutLock(): static {
+        return $this->lock(0); // no issue
+    }
+
+    /** @return $this */
+    public function inCallback(): static {
+        return self::run(fn() => $this->withoutLock()); // no issue
+    }
+
+    /** @return $this */
+    public function copy(): static {
+        return self::run(fn() => clone $this); // InvalidReturnStatement
+    }
+
+    /**
+     * @template R
+     * @param callable(): R $callback
+     * @return R
+     */
+    private static function run(callable $callback): mixed {
+        return $callback();
+    }
+}
+```
+
 ### By-reference arguments
 
 A call to a function-like with `write-refs` does not cost `write-refs` itself. Each argument
@@ -781,11 +820,16 @@ function update(int &$ref): void {
 ### Implicit calls
 
 Everything a function-like does is checked, including what happens implicitly: `clone` calls
-`__clone`, string interpolation and casts call `__toString`, `$object()` calls `__invoke`, array
-access on objects calls the `ArrayAccess` methods, `throw new` and `new $className` call the
-constructor (an unknown class may do anything), and `foreach` over an object calls its iteration
-methods (see [Iterators and generators](#iterators-and-generators)). A callable string or array
-whose target is not known may do anything, so a pure function may not call one.
+`__clone`; converting an object to a string calls `__toString`, which costs what
+`$object->__toString()` costs (casts, `strval()`, interpolation, concatenation, `echo`, `print`,
+`string` arguments, loose comparisons with a value that may be a string (`==`, `!=`, `<`, `<=`,
+`>`, `>=`, `<=>`, `switch` cases) and builtins that convert or compare values as strings, such as
+`implode()`, `sprintf()`, `str_replace()`, `in_array()` without `$strict`, `sort()`, `max()` and
+`array_multisort()`); `$object()` calls `__invoke`; array access on objects calls the
+`ArrayAccess` methods; `throw new` and `new $className` call the constructor (an unknown class may
+do anything); and `foreach` over an object calls its iteration methods (see
+[Iterators and generators](#iterators-and-generators)). A callable string or array whose target is
+not known may do anything, so a pure function may not call one.
 
 ### Destructors
 
@@ -1332,6 +1376,11 @@ final class LoggedUnit implements Shape {
 [ImmutableDependency](../running_psalm/issues/ImmutableDependency.md) is a level 1 issue, so it is
 reported as info at the default level 2.
 
+An override without a purity annotation and without by-reference parameters may override a method
+that needs every capability but `write-refs`, such as `Psr\Log\LoggerInterface::log()`. Converting a
+`Stringable` runs an unknown `__toString()`, so it is impure: a logger that converts its message
+should stay unannotated.
+
 A subclass may bind a class purity template of its parent to one of its own
 (`@psalm-purity-template P` with `@extends Filter[P]`), which each `new` then binds, possibly to
 `pure`. So an override of a method with `@psalm-purity-from-template` may use the template only as
@@ -1351,7 +1400,8 @@ it forgets refinements after a call, but only those the call could invalidate:
 | `write-globals`                   | static properties and superglobals                |
 | none of these                     | nothing                                           |
 
-This applies to function calls, method calls, static calls and `new`. With
+This applies to function calls, method calls, static calls and `new`. After `Fiber::suspend()`, `yield` and
+`yield from`, Psalm forgets all of these: the rest of the program runs before the function resumes. With
 `rememberPropertyAssignmentsAfterCall="false"`, this code reports one issue:
 
 ```php

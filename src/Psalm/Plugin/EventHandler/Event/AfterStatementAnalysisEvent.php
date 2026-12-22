@@ -17,8 +17,6 @@ use Psalm\StatementsSource;
 final class AfterStatementAnalysisEvent
 {
     /**
-     * Called after a statement has been checked
-     *
      * @param FileManipulation[]   $file_replacements
      * @internal
      * @psalm-mutation-free

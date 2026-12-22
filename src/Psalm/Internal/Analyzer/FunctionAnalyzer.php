@@ -94,7 +94,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->register_stub_files
             && !$codebase->register_autoload_files
@@ -114,7 +114,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
 
             $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
 
-            if ($function_analyzer && $function_analyzer->getFunctionNode() === $stmt) {
+            if ($function_analyzer && $function_analyzer->getFunctionLikeNode() === $stmt) {
                 $function_analyzer->analyze(
                     $function_context,
                     $statements_analyzer->node_data,

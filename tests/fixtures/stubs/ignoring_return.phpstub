@@ -1,0 +1,11 @@
+<?php
+namespace Foo;
+
+class Storage
+{
+    /** @psalm-ignore-falsable-return */
+    public function read() {}
+
+    /** @psalm-ignore-nullable-return */
+    public function find() {}
+}

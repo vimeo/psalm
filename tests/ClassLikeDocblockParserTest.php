@@ -296,7 +296,7 @@ final class ClassLikeDocblockParserTest extends TestCase
                 'returnType' => 'static',
                 'is_static' => false,
                 'params' => [
-                    'value' => ['type' => 'string'],
+                    'value' => ['type' => "'default'|'exclusive'|'none'|'shared'"],
                 ],
             ],
             // Multiple parenthesized union parameters

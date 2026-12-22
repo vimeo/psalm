@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Psalm\CodeLocation\DocblockTypeLocation;
+use Psalm\FileSource;
 use Psalm\Type\Union;
 
 /**
@@ -61,4 +63,16 @@ final class VarDocblockComment
     public array $suppressed_issues = [];
 
     public ?string $description = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function getTypeLocation(FileSource $file_source): ?DocblockTypeLocation
+    {
+        if ($this->type_start === null || $this->type_end === null || $this->line_number === null) {
+            return null;
+        }
+
+        return new DocblockTypeLocation($file_source, $this->type_start, $this->type_end, $this->line_number);
+    }
 }

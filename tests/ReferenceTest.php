@@ -29,6 +29,238 @@ final class ReferenceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'referenceToAPossiblyMissingOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null}',
+                ],
+            ],
+            'referenceToAPossiblyMissingIntOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null}',
+                ],
+            ],
+            'referenceToAnOffsetOfAnEmptyArrayCreatesItInTheShape' => [
+                'code' => '<?php
+                    $arr = [];
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: null}',
+                ],
+            ],
+            'referenceToAnOffsetOfANullableArrayCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int}|null */
+                    function getArr(): ?array {
+                        return null;
+                    }
+
+                    /** @return list{int}|null */
+                    function getList(): ?array {
+                        return null;
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];
+
+                    $list = getList();
+                    $c = &$list[0];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null}',
+                    '$list===' => 'list{int|null}',
+                ],
+            ],
+            'referenceToAnOffsetThreeLevelsDeepOfAnEmptyArrayCreatesTheArraysAboveIt' => [
+                'code' => '<?php
+                    $index = [];
+                    $entry = &$index["a"]["b"]["c"];
+                    $entry = "x";
+                    unset($entry);',
+                'assertions' => [
+                    '$index===' => 'array{a: array{b: array{c: \'x\'}}}',
+                ],
+            ],
+            'referenceToAnOffsetUnderANullItemTurnsItIntoAnArray' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: array{z: int}}|null} $index */
+                    function f(array $index): void {
+                        $entry = &$index["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $index = array{a: array{b: array{c: null, z?: int}}} */
+                    }',
+            ],
+            'referenceToAnOffsetUnderANullItemOfAMagicPropertyLeavesTheItem' => [
+                'code' => '<?php
+                    /** @property array{a: array{b: array{z: int}}|null} $magic */
+                    final class Magic {
+                        public function __get(string $n): mixed {
+                            return null;
+                        }
+
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    function f(Magic $m): void {
+                        $e = &$m->magic["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $t = array{b: array{z: int}}|null */
+                        $t = $m->magic["a"];
+                        echo $t === null ? "n" : "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+                'php_version' => '8.0',
+            ],
+            'referenceToAnOffsetUnderANullItemOfAReadonlyPropertyLeavesTheItem' => [
+                'code' => '<?php
+                    final class Config {
+                        /** @param array{a: array{b: array{z: int}}|null} $p */
+                        public function __construct(public readonly array $p) {}
+                    }
+
+                    function f(Config $c): void {
+                        $e = &$c->p["a"]["b"]["c"];
+                        /** @psalm-check-type-exact $t = array{b: array{z: int}}|null */
+                        $t = $c->p["a"];
+                        echo $t === null ? "n" : "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+                'php_version' => '8.1',
+            ],
+            'referenceToAnOffsetMissingInOneShapeOfAUnionCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int}|array{y: string} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, y?: string}',
+                ],
+            ],
+            'referenceToAnOffsetAnUnsealedShapeDoesNotNameKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int, ...<string, int>} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["y"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int, ...<string, int>}',
+                ],
+            ],
+            'referenceToAnOptionalKeyAnUnsealedShapeNamesCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int, ...<string, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, ...<string, int>}',
+                ],
+            ],
+            'referenceToAnOptionalIntKeyOfAnUnsealedShapeCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int, ...<int, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null, ...<int, int>}',
+                ],
+            ],
+            'referenceToTheFirstItemOfAListKeepsItsType' => [
+                'code' => '<?php
+                    /** @return list{0?: int, ...<int>} */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    $arr = getList();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'list<int>',
+                ],
+            ],
+            'referenceToAnOffsetWithASideEffectEvaluatesItOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $arr = ["a" => 1];
+                    $r = &$arr[$i++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$arr===' => 'array{a: 1}',
+                ],
+            ],
+            'referenceToANestedOffsetWithASideEffectEvaluatesItOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $arr = ["a" => ["b" => 1]];
+                    $r = &$arr["a"][$i++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$arr===' => 'array{a: array{b: 1}}',
+                ],
+            ],
+            'referenceToAMissingOffsetNamedByAVariableCreatesItInTheShape' => [
+                'code' => '<?php
+                    $key = "x";
+                    $arr = ["a" => 1];
+                    $r = &$arr[$key];',
+                'assertions' => [
+                    '$arr===' => 'array{a: 1, x: null}',
+                ],
+            ],
+            'referenceToADefinedOffsetKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int}',
+                ],
+            ],
+            'referenceToAnOffsetOfAGenericArrayKeepsItsType' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array<string, int>',
+                ],
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
@@ -38,6 +270,107 @@ final class ReferenceTest extends TestCase
                         }
                         return $out["m"][1] ?? "";
                     }',
+            ],
+            'arrayHoldingAReferenceToAVariableMayWriteItWhenPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $context["errors"] = &$errors;
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'arrayPossiblyHoldingAReferenceToAVariableMayWriteItWhenPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    if (rand(0, 1)) {
+                        $context["errors"] = &$errors;
+                    }
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'variableBoundIntoAnArrayKeepsItsTypeWhenAnotherArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $other = [];
+                    $context["errors"] = &$errors;
+                    sink($other);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<never, never>',
+                ],
+            ],
+            'variableBoundIntoAnArrayKeepsItsTypeWhenTheArrayIsPassedToABuiltin' => [
+                'code' => '<?php
+                    $context = [];
+                    $errors = [];
+                    $context["errors"] = &$errors;
+                    $count = count($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<never, never>',
+                ],
+            ],
+            'variableBoundToAnItemOfAnArrayMayBeWrittenWhenTheArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = ["errors" => []];
+                    $errors = &$context["errors"];
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'variableBoundToANestedItemOfAnArrayMayBeWrittenWhenTheArrayIsPassedToACall' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $context */
+                    function sink(array $context): void {}
+
+                    $context = [];
+                    $errors = [];
+                    $context["a"]["b"] = &$errors;
+                    sink($context);
+                    $after = $errors;',
+                'assertions' => [
+                    '$after===' => 'array<array-key, mixed>',
+                ],
+            ],
+            'itemBoundToAVariableIsNotWidenedWhenTheArrayIsPassedByReference' => [
+                'code' => '<?php
+                    /** @param array<int, array<string, int>> $byHash */
+                    function fill(array &$byHash): void {}
+
+                    /** @param array<int, array<string, int>> $byHash */
+                    function writeBackPossibly(bool $c, array &$byHash): void
+                    {
+                        $out = ["a" => 1];
+                        if ($c) {
+                            $out = &$byHash[1];
+                        }
+                        fill($byHash);
+                        $out["b"] = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'arrayItemPassedByReferenceHoldsWhatTheCallLeavesInIt' => [
                 'code' => '<?php
@@ -362,26 +695,6 @@ final class ReferenceTest extends TestCase
                         preg_match("/x/", "x", $o[0]);
                     }',
             ],
-            'itemOfATemplatedMixinArrayObjectPassedByReference' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @mixin ArrayObject<int, T>
-                     */
-                    abstract class Wrapper {
-                        public function __call(string $name, array $args): mixed {
-                            return [];
-                        }
-                    }
-
-                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
-                    function sortWrapped(Wrapper $w): void {
-                        sort($w[0]);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'itemOfAnArrayObjectPushedTo' => [
                 'code' => '<?php
                     /** @param ArrayObject<int, list<int>> $o */
@@ -478,6 +791,116 @@ final class ReferenceTest extends TestCase
                 'assertions' => [
                     '$arr===' => 'list{decimal-int-string, ...<int>}',
                 ],
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                /** @psalm-check-type-exact $ref = array{attributes: string} */;
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemOfANonEmptyArrayBoundByReferenceIsNarrowedByIssetInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param int|string $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $rows["r"]["z"] = null;
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!is_int($ref["attributes"])) {
+                                /** @psalm-check-type-exact $ref = array{attributes: string} */;
+                                $ref["attributes"] = 2;
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemOfNestedItemBoundByReferenceIsNarrowedByInstanceofInAnElseif' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $cols
+                     * @param object $value
+                     */
+                    function f(array $cols, $value): void {
+                        $rows = [];
+                        foreach ($cols as $col) {
+                            $ref = &$rows["r"][$col];
+                            if (!isset($ref["attributes"])) {
+                                $ref["attributes"] = $value;
+                            } elseif (!($ref["attributes"] instanceof ArrayObject)) {
+                                /** @psalm-check-type-exact $ref = array{attributes: object} */;
+                                $ref["attributes"] = new ArrayObject();
+                            }
+                        }
+                    }
+                ',
+            ],
+            'itemBoundByReferenceTakesACountableValue' => [
+                'code' => '<?php
+                    /** @param mixed $v */
+                    function f(string $k, $v): string {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array<string, Countable|array<array-key, mixed>> */;
+                            if ($a) {
+                                return "filled";
+                            }
+                        }
+                        return "empty";
+                    }
+                ',
+            ],
+            'itemBoundByReferenceTakesAnArrayOrAnObject' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param mixed $v */
+                    function f(string $k, $v): string {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_array($v) || $v instanceof Foo) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array<string, Foo|array<array-key, mixed>> */;
+                            if ($a) {
+                                return "filled";
+                            }
+                        }
+                        return "empty";
+                    }
+                ',
+            ],
+            'nestedItemBoundByReferenceTakesACountableValue' => [
+                'code' => '<?php
+                    /** @param mixed $v */
+                    function f(string $k, $v): void {
+                        $a = [];
+                        $r = &$a["r"][$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                            /** @psalm-check-type-exact $a = array{r: array<string, Countable|array<array-key, mixed>>} */;
+                        }
+                    }
+                ',
             ],
             'writeThroughReferenceToOffsetChangesArrayType' => [ // #13965
                 'code' => '<?php
@@ -754,6 +1177,50 @@ final class ReferenceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'globalInANestedBlockIsTheVariableOfTheFileScope' => [
+                'code' => '<?php
+                    $conf = 5;
+
+                    function f(int $i): void {
+                        if ($i > 0) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        foreach ([$i] as $_) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        switch ($i) {
+                            case 1:
+                                global $conf;
+                                /** @psalm-check-type-exact $conf = 5 */;
+                        }
+
+                        try {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        } finally {
+                        }
+                    }
+
+                    final class C {
+                        public function m(int $i): void {
+                            if ($i > 0) {
+                                global $conf;
+                                /** @psalm-check-type-exact $conf = 5 */;
+                            }
+                        }
+                    }
+
+                    $g = function (int $i): void {
+                        if ($i > 0) {
+                            global $conf;
+                            /** @psalm-check-type-exact $conf = 5 */;
+                        }
+                    };',
+            ],
             'globalDetachesVariableFromTheReferencesBoundToIt' => [
                 'code' => '<?php
                     function assignReferencedAfterGlobal(int|string $v): int|string {
@@ -998,6 +1465,58 @@ final class ReferenceTest extends TestCase
                     }
                 ',
             ],
+            'writeThroughAReferenceBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    /** @return list{string, int} */
+                    function f(bool $b): array {
+                        $v = 1;
+                        $r = 0;
+                        if ($b) {
+                            echo "b";
+                        } elseif (($r = &$v) > rand(0, 5)) {
+                            return ["", $r];
+                        }
+                        /** @psalm-suppress ReferenceReusedFromConfusingScope */
+                        $r = "a";
+                        /** @psalm-check-type-exact $v = "a"|1 */
+                        return [$r, 1];
+                    }',
+            ],
+            'referenceBoundInABranchThatEndsIsNotReused' => [
+                'code' => '<?php
+                    function boundInIf(bool $b, int $v): int {
+                        if ($b) {
+                            $r = &$v;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElseif(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } elseif ($v > 1) {
+                            $r = &$v;
+                            $r++;
+                            throw new Exception((string) $r);
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElse(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } else {
+                            $r = &$v;
+                            $r++;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }',
+            ],
             'referenceToProperty' => [
                 'code' => '<?php
                     class Foo
@@ -1216,6 +1735,1056 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'referenceWalkingDownATreeInALoopThatAlwaysRunsDoesNotWriteToTheRoot' => [ // #17187
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $flat
+                     * @return array<array-key, mixed>
+                     */
+                    function unflatten(array $flat): array {
+                        $tree = [];
+                        foreach ($flat as $path => $value) {
+                            $node = &$tree;
+                            foreach (explode(".", $path) as $key) {
+                                $node = &$node[$key];
+                            }
+                            $node = $value;
+                            unset($node);
+                        }
+
+                        return $tree;
+                    }',
+            ],
+            'referenceReboundInEveryBranchDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                    } elseif (rand(0, 1)) {
+                        unset($r);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInTheOnlyBranchThatGoesOnDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        exit;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInEveryNestedBranchDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            $r = &$b;
+                        } else {
+                            $r = &$b;
+                        }
+                    } else {
+                        foreach ([1, 2] as $_) {
+                            $r = &$b;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInEveryBranchAfterAnIfThatReboundItDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                    }
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInEveryCaseDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    switch (rand(0, 3)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                $r = &$b;
+                                break;
+                            }
+                            $r = &$b;
+                            break;
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInBothSidesOfATernaryDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    rand(0, 1) ? ($r = &$b) : ($r = &$b);
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundOnEveryPathOfAForeachThatAlwaysRunsDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $r = &$b;
+                            continue;
+                        }
+                        if (rand(0, 1)) {
+                            $r = &$b;
+                            break;
+                        }
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInAForThatAlwaysRunsDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    for ($i = 0; $i < 3; $i++) {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInAWhileTrueDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    while (true) {
+                        $r = &$b;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundInADoWhileDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    do {
+                        $r = &$b;
+                    } while (rand(0, 1));
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+            ],
+            'referenceReboundAndBoundBackInABranchWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $r = &$a;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundAndBoundBackThroughAnotherReferenceInABranchWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $r = &$q;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundAndPossiblyBoundBackByAnAndWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) && ($r = &$a);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundAndPossiblyBoundBackByAnOrWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) || ($r = &$a);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundInEveryBranchThenPossiblyBoundBackWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                    } else {
+                        $r = &$b;
+                    }
+                    if (rand(0, 1)) {
+                        $r = &$a;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referencePossiblyNotReboundInATryWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        try {
+                            echo random_int(0, 1);
+                            $r = &$b;
+                        } catch (Exception $_) {
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundInATryAndBoundBackInItsFinallyWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        try {
+                            $r = &$b;
+                        } finally {
+                            $r = &$a;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundInEveryCaseOfASwitchWithoutDefaultWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    switch (rand(0, 3)) {
+                        case 1:
+                            $r = &$b;
+                            break;
+                        case 2:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceNotReboundBeforeABreakOfACaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    switch (rand(0, 3)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $r = &$b;
+                            break;
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceNotReboundBeforeAContinueWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceNotReboundBeforeABreakWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundInTheOnlySideOfATernaryThatGoesOnDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    rand(0, 1) ? throw new Exception() : ($r = &$b);
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceBoundBackBeforeABreakWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeAContinueWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            continue;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInAnElseThatBreaksWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInAnElseifThatBreaksWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } elseif (rand(0, 1)) {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeTheBreakOfACaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    switch (rand(0, 3)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                $r = &$a;
+                                break;
+                            }
+                            break;
+                        default:
+                            echo 1;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInACaseThatContinuesALoopWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        switch (rand(0, 3)) {
+                            case 1:
+                                $r = &$a;
+                                continue 2;
+                            default:
+                                echo 1;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeACaughtThrowWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    try {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            throw new Exception();
+                        }
+                    } catch (Exception $_) {
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackForAWhileInATryWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        try {
+                            $r = &$a;
+                            echo random_int(0, 1);
+                            $r = &$b;
+                        } catch (Exception $_) {
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheFinallyABreakGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    foreach ([1, 2] as $_) {
+                        try {
+                            $r = &$b;
+                            break;
+                        } finally {
+                            $r = &$a;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheFinallyTheBreakOfACaseGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            try {
+                                $r = &$b;
+                                break;
+                            } finally {
+                                $r = &$a;
+                            }
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheConditionOfAnIfWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1) && ($r = &$a)) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheLeftOperandOfAnAndWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) && ($r = &$a) && rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheLeftOperandOfAnOrWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) || ($r = &$a) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfAnIfWithAnOrWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1) || ($r = &$a)) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackThroughAPossibleReferenceWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1)) {
+                            $q = &$a;
+                        } else {
+                            $q = &$b;
+                        }
+                        $r = &$q;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundFromTheSecondIterationWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $n = &$a;
+                    do {
+                        $r = &$n;
+                        $n = &$b;
+                    } while (rand(0, 1));
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheLoopExpressionOfAForWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        for ($i = 0; $i < 2; $i++, $r = &$a) {
+                            $r = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundToTheReturnOfACallWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    function &same(int &$i): int {
+                        return $i;
+                    }
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &same($a);
+                    } else {
+                        $r = &same($a);
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int"],
+            ],
+            'referenceReboundInTheLeftOperandOfAnAndDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = ($r = &$b) && rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "int<0, 1>"],
+            ],
+            'referenceReboundInTheFirstOperandOfALongOrDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = rand(0, $r = &$b) || rand(0, 1) || rand(0, 1) || rand(0, 1) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfADoWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        do {
+                            $r = &$b;
+                        } while (rand(0, 1) && ($r = &$a));
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfAWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        while (($r = &$a) && rand(0, 1)) {
+                            $r = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheFinallyTheBreakOfACaseThatEndsGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                try {
+                                    $r = &$b;
+                                    break;
+                                } finally {
+                                    $r = &$a;
+                                }
+                            }
+                            exit;
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheFinallyOfATryThatIsTheWholeCaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $b = "b";
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        default:
+                            try {
+                                $r = &$b;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } finally {
+                                $r = &$a;
+                            }
+                            exit;
+                    }
+                    $r = 5;
+                    echo $b;',
+                'assertions' => ['$a===' => "'a'|5"],
+            ],
+            'referenceSwappedTwiceInALoopWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    while (rand(0, 1)) {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$t;
+                        unset($t);
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referenceBoundToAnotherOneThatTheLoopRebindsWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    foreach ([1, 2] as $_) {
+                        $r = &$q;
+                        $q = &$a;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referenceBoundToAnotherOneThatTheLoopRebindsWritesToTheVariableOfTheSameTypeItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 1;
+                    $r = &$a;
+                    $q = &$b;
+                    foreach ([1, 2] as $_) {
+                        $r = &$q;
+                        $q = &$a;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceSwappedInADoWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    do {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$t;
+                        unset($t);
+                    } while (rand(0, 1));
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referencesRotatedInALoopWriteToTheVariableTheyWereBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $c = 3;
+                    $r = &$a;
+                    $q = &$b;
+                    $s = &$c;
+                    foreach ([1, 2, 3] as $_) {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$s;
+                        $s = &$t;
+                        unset($t);
+                    }
+                    $r = "x";
+                    echo $b . $c;',
+                'assertions' => ['$a===' => "'x'|1|2|3"],
+            ],
+            'referenceBoundToAnotherOneThatAContinueRebindsWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$b;
+                        while (rand(0, 1)) {
+                            $r = &$q;
+                            if (rand(0, 1)) {
+                                $q = &$a;
+                                continue;
+                            }
+                            $q = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasUnsetWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        unset($q);
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasReboundWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        $q = &$b;
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasBoundToACallWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    function &same(int &$i): int {
+                        return $i;
+                    }
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        $q = &same($b);
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundToTheItemsOfAForeachWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $l = [1];
+                        $l[0] = &$a;
+                        foreach ($l as &$r) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'foreachByReferenceDoesNotWriteToTheVariableItsValueWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $r = &$a;
+                    foreach ([1, 2] as &$r) {
+                        $r = 3;
+                        $in_the_loop = $a;
+                    }
+
+                    $b = "b";
+                    $s = &$b;
+                    /** @var list<int> $list */
+                    $list = [];
+                    foreach ($list as &$s) {
+                        $s = 3;
+                    }
+                    unset($s);
+
+                    $t = "t";
+                    $c = &$t;
+                    foreach ([1, 2] as &$t) {
+                        $t = 3;
+                    }',
+                'assertions' => [
+                    '$a===' => "'a'",
+                    '$in_the_loop===' => "'a'",
+                    '$b===' => "'b'",
+                    '$c===' => "'t'",
+                ],
+            ],
+            'referenceBoundToADestructuredItemWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $l = [1];
+                        $l[0] = &$a;
+                        [&$r] = $l;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'variableReboundInEveryBranchIsNotWrittenToThroughTheReferencesToIt' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $a = &$b;
+                    } else {
+                        $a = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "2"],
+            ],
+            'referenceReboundInTheLeftOperandOfAnOrDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = rand(0, $r = &$b) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "1"],
+            ],
+            'referenceReboundInALoopThatMayNotRunWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    while (rand(0, 1)) {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
             ],
             'referenceReboundToAnItemInATryDoesNotWriteToTheArrayItWasBoundTo' => [
                 'code' => '<?php
@@ -1761,7 +3330,7 @@ final class ReferenceTest extends TestCase
                     $a = null;
                     $r = &$a["k"];',
                 'assertions' => [
-                    '$a===' => 'non-empty-array<array-key, mixed>',
+                    '$a===' => 'array{k: null, ...<array-key, mixed>}',
                 ],
             ],
             'referenceToOffsetOfPossiblyNullArrayWrittenThrough' => [
@@ -2016,6 +3585,71 @@ final class ReferenceTest extends TestCase
                         return $x = &$a[$k];
                     }',
             ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    /** @param array<string, int> $cache */
+                    function local(array $cache, string $k): int {
+                        $x = &$cache[$k];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }
+
+                    /** @param array<string, array<string, int>> $cache */
+                    function nested(array $cache, string $k, string $j): int {
+                        $x = &$cache[$k][$j];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }',
+            ],
+            'referenceBoundInAStatementToAPropertyItemOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        private array $cache = [];
+
+                        public function get(string $k): int {
+                            $x = &$this->cache[$k];
+                            if (null === $x) {
+                                $x = 5;
+                            }
+                            return $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
+            ],
+            'referenceBoundToAnArrayAccessOffsetTakesWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class C implements ArrayAccess {
+                        private int $v = 1;
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function &offsetGet(mixed $offset): int {
+                            return $this->v;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(C $c): int {
+                        $r = &$c["x"];
+                        /** @psalm-check-type-exact $r = int */
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
             'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsTakenAsSet' => [
                 'code' => '<?php
                     /** @param array<string, int> $arr */
@@ -2025,6 +3659,39 @@ final class ReferenceTest extends TestCase
                             $r += 1;
                         }
                         return $arr;
+                    }',
+            ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsNotARiskyTruthyOperand' => [
+                'code' => '<?php
+                    /** @param array<string, string> $arr */
+                    function f(array $arr): int {
+                        $n = 0;
+                        foreach ($arr as $k => $_) {
+                            $r = &$arr[$k];
+                            if ($r) {
+                                $n++;
+                            }
+                        }
+                        return $n;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function g(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return !$r;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function h(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return empty($r);
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function i(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        $s = &$r;
+                        return !$s;
                     }',
             ],
             'referenceBoundInConditionIsNarrowedByNotIdenticalNull' => [
@@ -2516,6 +4183,26 @@ final class ReferenceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemOfATemplatedMixinArrayObjectNextToArrayAccessIsTheItemOfTheArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @mixin ArrayObject<int, T>
+                     */
+                    abstract class Wrapper {
+                        public function __call(string $name, array $args): mixed {
+                            return [];
+                        }
+                    }
+
+                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
+                    function sortWrapped(Wrapper $w): void {
+                        sort($w[0]);
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:30 - Argument 1 of sort cannot be mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfAMixinArrayObjectPassedByReference' => [
                 'code' => '<?php
                     /** @mixin ArrayObject<int, list<int>> */
@@ -2969,6 +4656,69 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
+            'referenceReuseOfAVariableOnlyBoundInIf' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        if ($b) {
+                            $var = &$v;
+                        }
+
+                        $var = 2;
+
+                        return $v + $var;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseOnTheNextIterationAfterAContinue' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $v): int {
+                        foreach ($l as $i) {
+                            if ($i > 1) {
+                                $r = &$v;
+                                continue;
+                            }
+                            $r = 2;
+                            echo $r;
+                        }
+                        return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        $r = 0;
+                        if ($b) {
+                            echo $v;
+                        } elseif (($r = &$v) > 5) {
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseInTheFinallyOfATryThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        try {
+                            if ($b) {
+                                $r = &$v;
+                                return $r;
+                            }
+                        } finally {
+                            $r = 2;
+                            echo $r, $v;
+                        }
+                        return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
             'referenceNotReboundBeforeABreakStillWritesToTheParameter' => [
                 'code' => '<?php
                     /**
@@ -3103,12 +4853,28 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'emptyArrayWhoseItemABoundReferenceTakesACountableValueIsNoLongerEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $v
+                     * @return array<never, never>
+                     */
+                    function f(string $k, $v): array {
+                        $a = [];
+                        $r = &$a[$k];
+                        if (is_countable($v)) {
+                            $r = $v;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'unsupportedReferenceUsageWithReferenceToArrayOffsetOfCall' => [
                 'code' => '<?php
                     /** @var array<string, string> */
                     $arr = [];
 
-                    $bar = &$arr[strrev("foo")];
+                    $bar = &$arr[strrev((string) getenv("A"))];
                 ',
                 'error_message' => 'UnsupportedReferenceUsage',
             ],
@@ -3118,7 +4884,7 @@ final class ReferenceTest extends TestCase
                     $arr = [];
 
                     /** @psalm-suppress UnsupportedReferenceUsage */
-                    $bar = &$arr[strrev("foo")];
+                    $bar = &$arr[strrev((string) getenv("A"))];
 
                     /** @psalm-trace $bar */;
                 ',

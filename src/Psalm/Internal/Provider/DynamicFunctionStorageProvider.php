@@ -33,6 +33,12 @@ final class DynamicFunctionStorageProvider
     /** @var array<lowercase-string, ?FunctionStorage> */
     private static array $dynamic_storages = [];
 
+    public function __construct()
+    {
+        self::$handlers = [];
+        self::$dynamic_storages = [];
+    }
+
     /**
      * @param class-string<DynamicFunctionStorageProviderInterface> $class
      */
@@ -50,9 +56,7 @@ final class DynamicFunctionStorageProvider
      */
     public function registerClosure(string $fq_function_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_function_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'DynamicFunctionStorage')
-            : $c;
+        self::$handlers[strtolower($fq_function_name)][] = Perf\Collector::wrap($c, 'DynamicFunctionStorage');
     }
 
     /**
@@ -70,7 +74,9 @@ final class DynamicFunctionStorageProvider
         Context $context,
         CodeLocation $code_location,
     ): ?FunctionStorage {
-        if ($stmt->isFirstClassCallable()) {
+        $function_id_lc = strtolower($function_id);
+
+        if ($stmt->isFirstClassCallable() || !isset(self::$handlers[$function_id_lc])) {
             return null;
         }
 
@@ -78,16 +84,16 @@ final class DynamicFunctionStorageProvider
             . ':' . $stmt->getLine()
             . ':' . (int)$stmt->getAttribute('startFilePos')
             . ':dynamic-storage'
-            . ':-:' . strtolower($function_id);
+            . ':-:' . $function_id_lc;
 
         if (isset(self::$dynamic_storages[$dynamic_storage_id])) {
             return self::$dynamic_storages[$dynamic_storage_id];
         }
 
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $class_handler) {
+        foreach (self::$handlers[$function_id_lc] as $class_handler) {
             $event = new DynamicFunctionStorageProviderEvent(
                 new ArgTypeInferer($context, $statements_analyzer),
-                new DynamicTemplateProvider('fn-' . strtolower($function_id)),
+                new DynamicTemplateProvider('fn-' . $function_id_lc),
                 $statements_analyzer,
                 $function_id,
                 $stmt,
@@ -97,9 +103,9 @@ final class DynamicFunctionStorageProvider
 
             $result = $class_handler($event);
 
-            return self::$dynamic_storages[$dynamic_storage_id] = $result
-                ? $result->toFunctionStorage($function_id)
-                : null;
+            if ($result !== null) {
+                return self::$dynamic_storages[$dynamic_storage_id] = $result->toFunctionStorage($function_id);
+            }
         }
 
         return null;

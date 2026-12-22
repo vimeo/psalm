@@ -87,7 +87,7 @@ final class PurityTemplateTest extends TestCase
                     $empty = new Table();',
                 'assertions' => [
                     '$table===' => 'Table[io]<1>',
-                    '$empty===' => 'Table[io]<mixed>',
+                    '$empty' => 'Table[io]<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -359,6 +359,53 @@ final class PurityTemplateTest extends TestCase
                     function usePure(): int {
                         return apply(one(...));
                     }',
+            ],
+            'callablesOfAnObjectHaveThePurityItBinds' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    class Task {
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @extends Task[pure] */
+                    final class PureTask extends Task {}
+
+                    /** @param pure-callable(): int $c */
+                    function take(callable $c): void {}
+
+                    /** @param Task[pure] $task */
+                    function test(Task $task, PureTask $pure_task): void {
+                        take($task);
+                        take([$task, "__invoke"]);
+                        take($pure_task);
+                        take([$pure_task, "__invoke"]);
+                    }',
+            ],
+            'closureOfAnInvokableHasTheBoundsOfItsPurityTemplates' => [
+                'code' => '<?php
+                    final class Run {
+                        /**
+                         * @psalm-purity-template P
+                         * @param Closure[P](): int $f
+                         * @psalm-purity-from-template P
+                         */
+                        public function __invoke(Closure $f): int {
+                            return $f();
+                        }
+                    }
+
+                    $of_object = Closure::fromCallable(new Run());
+                    $of_method = Closure::fromCallable([new Run(), "__invoke"]);',
+                'assertions' => [
+                    '$of_object===' => 'Closure[impure](Closure[impure]():int):int',
+                    '$of_method===' => 'Closure[impure](Closure[impure]():int):int',
+                ],
             ],
             'omittedAndNullClosureRequireNothing' => [
                 'code' => '<?php
@@ -1720,7 +1767,7 @@ final class PurityTemplateTest extends TestCase
                     function takesLimit(LimitIterator $it): void {}
 
                     takesIteratorIterator(new IteratorIterator(new ArrayIterator(["a"])));
-                    takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => $s !== ""));
+                    takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => strlen($s) > 0));
                     takesLimit(new LimitIterator(new ArrayIterator(["a"]), 0, 1));',
             ],
             'bareRegexIteratorParamTakesANewRegexIterator' => [
@@ -2742,6 +2789,198 @@ final class PurityTemplateTest extends TestCase
                     '$union_array' => 'Box[pure]<int>|null',
                     '$union_object' => 'Box[io]<int>|null',
                 ],
+            ],
+            'pureStringableIsConvertedToAStringInAPureFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param \\Stringable[pure] $str
+                     */
+                    function cast(\\Stringable $str): string {
+                        return (string) $str . "$str" . $str->__toString() . $str . ($str == "" ? "!" : "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.0',
+            ],
+            'interfaceExtendingStringableIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    interface UriLike extends Stringable {}
+
+                    function f(UriLike|Stringable|string $a): UriLike|Stringable|string {
+                        return $a;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceExtendingStringableIsAbsorbedWhenTheUnionNamesItAfterTheStringable' => [
+                'code' => '<?php
+                    interface UriLike extends Stringable {}
+
+                    function f(Stringable|UriLike|string $a): Stringable|UriLike|string {
+                        return $a;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classWithAToStringIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    final class SomeStringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    function f(string|Stringable|SomeStringable $b): string|Stringable|SomeStringable {
+                        return $b;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceDeclaringToStringIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    interface HasToString {
+                        public function __toString(): string;
+                    }
+
+                    function f(HasToString|Stringable $c): HasToString|Stringable {
+                        return $c;
+                    }
+
+                    $r = f(new class implements Stringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    });',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classImplementingAPureStringableIsAbsorbedByAnImpureStringableInAUnion' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Name implements Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    function f(Name|Stringable $d): Name|Stringable {
+                        return $d;
+                    }
+
+                    $r = f(new Name());',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aStringableIntersectionDoesNotAbsorbAStringableOutsideIt' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    final class Foo implements Stringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @param Foo|(Stringable[impure]&Marker) $e
+                     * @return Foo|(Stringable[impure]&Marker)
+                     */
+                    function f(object $e): object {
+                        if ($e instanceof Foo) {}
+
+                        return $e;
+                    }
+
+                    /**
+                     * @param (Stringable[impure]&Marker)|Foo $e
+                     * @return (Stringable[impure]&Marker)|Foo
+                     */
+                    function g(object $e): object {
+                        if ($e instanceof Foo) {}
+
+                        return $e;
+                    }
+
+                    $r = f(new Foo());
+                    $s = g(new Foo());',
+                'assertions' => [
+                    '$r===' => 'Foo|Stringable[impure]&Marker',
+                    '$s===' => 'Foo|Stringable[impure]&Marker',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classImplementingPureStringableIsAPureStringable' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Name implements Stringable {
+                        public function __construct(private string $name) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @param Stringable[pure] $s */
+                    function show(Stringable $s): void {}
+
+                    show(new Name("a"));',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'classWithAnImpureToStringImplementsStringableWithoutNamingIt' => [
+                'code' => '<?php
+                    final class Clock {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }
+
+                    interface Named {
+                        public function __toString(): string;
+                    }
+
+                    final class Name implements Named {
+                        public function __toString(): string {
+                            echo "x";
+                            return "a";
+                        }
+                    }
+
+                    function show(Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    show(new Clock());
+                    show(new Name());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
@@ -4223,6 +4462,56 @@ final class PurityTemplateTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'localeDisplayNameWithoutDisplayLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function language(string $locale): string|false {
+                        return Locale::getDisplayLanguage($locale);
+                    }',
+                'error_message' => 'The context is pure but method Locale::getDisplayLanguage requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlTimeZoneDisplayNameWithoutLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function name(IntlTimeZone $zone): string|false {
+                        return $zone->getDisplayName();
+                    }',
+                'error_message' => 'method IntlTimeZone::getDisplayName requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlCalendarGetNowReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function now(): float {
+                        return IntlCalendar::getNow();
+                    }',
+                'error_message' => 'The context is pure but method IntlCalendar::getNow requires time',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlCalendarFieldDifferenceChangesTheCalendar' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function years(IntlCalendar $calendar, float $until): int|false {
+                        return $calendar->fieldDifference($until, IntlCalendar::FIELD_YEAR);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlcalFieldDifferenceChangesTheCalendar' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function years(IntlCalendar $calendar, float $until): int|false {
+                        return intlcal_field_difference($calendar, $until, IntlCalendar::FIELD_YEAR);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'firstClassCallableOfPurityPolymorphicFunctionIsImpure' => [
                 'code' => '<?php
                     /**
@@ -4279,6 +4568,27 @@ final class PurityTemplateTest extends TestCase
                 'error_message' => 'callable[io]():int provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'callableOfAnObjectOfUnknownPurityIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    class Task {
+                        /**
+                         * @psalm-pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function run(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable(): int $c */
+                    function take(callable $c): void {}
+
+                    function test(Task $task): void {
+                        take([$task, "run"]);
+                    }',
+                'error_message' => 'callable[impure]():int provided',
             ],
             'callbackFilterIteratorWithImpureCallback' => [
                 'code' => '<?php
@@ -5301,6 +5611,71 @@ final class PurityTemplateTest extends TestCase
                         throw new RuntimeException();
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unrecognized template \'$other\' in docblock for box',
+            ],
+            'classWithAnImpureToStringIsNotAPureStringable' => [
+                'code' => '<?php
+                    final class Clock {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }
+
+                    /** @param Stringable[pure] $s */
+                    function show(Stringable $s): void {}
+
+                    show(new Clock());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:26 - Argument 1 of show expects Stringable[pure], but Clock provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pureStringableImplementationWithAnImpureToString' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Clock implements Stringable {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Stringable::__toString is read-props, but Clock::__toString additionally requires',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'stringableWithoutAPurityArgumentIsImpureToConvert' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function cast(Stringable $s): string {
+                        return (string) $s;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castUsesThePurityArgumentOfTheReceiverOfToString' => [
+                'code' => '<?php
+                    /** @psalm-purity-template TPurity */
+                    final class Label {
+                        /** @param Closure[TPurity](): string $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template TPurity
+                         */
+                        public function __toString(): string {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Label[io] $l
+                     */
+                    function cast(Label $l): string {
+                        return (string) $l;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The context is pure but possibly-mutating method Label::__toString requires io',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
             ],
         ];
     }

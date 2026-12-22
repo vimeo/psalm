@@ -5,13 +5,81 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
+
+use const DIRECTORY_SEPARATOR;
 
 final class SuperGlobalsTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testWritingGlobalsAsAWholeIsACompileError(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $i): void {
+                    $GLOBALS = [];
+                    $GLOBALS += [];
+                    $GLOBALS ??= [];
+                    $GLOBALS++;
+                    unset($GLOBALS);
+                    [$GLOBALS] = [[]];
+                    ["k" => $GLOBALS] = ["k" => []];
+                    foreach ([[]] as $GLOBALS) {}
+                    $GLOBALS = &$i;
+                    $a = [&$GLOBALS];
+                    $r = &$GLOBALS;
+                    $GLOBALS[] = 1;
+                    array_push($GLOBALS[], 1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'ParseError',
+            )),
+        );
+
+        $modified = '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax';
+
+        self::assertSame(
+            [
+                '3:21 ' . $modified,
+                '4:21 ' . $modified,
+                '5:21 ' . $modified,
+                '6:21 ' . $modified,
+                '7:27 ' . $modified,
+                '8:22 ' . $modified,
+                '9:29 ' . $modified,
+                '10:38 ' . $modified,
+                '11:21 ' . $modified,
+                '12:28 ' . $modified,
+                '13:27 Cannot acquire reference to $GLOBALS',
+                '14:21 Cannot append to $GLOBALS',
+                '15:32 Cannot append to $GLOBALS',
+            ],
+            $issues,
+        );
+    }
 
     /**
      * @psalm-pure
@@ -56,8 +124,127 @@ final class SuperGlobalsTest extends TestCase
                 $cookies = $_COOKIE;
             ',
             'assertions' => [
-                '$cookies===' => 'array<int|non-empty-string, string>',
+                '$cookies===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>',
             ],
+        ];
+
+        yield 'nestedRequestArrayMayBeEmpty' => [
+            'code' => '<?php
+                // ?a[__Host-b]=c gives ["a" => []]
+                $value = $_GET["a"] ?? "";
+                echo is_array($value) && $value === [] ? 1 : 0;
+
+                $nested = $_POST["a"]["b"] ?? "";
+                echo is_array($nested) && $nested === [] ? 1 : 0;
+
+                $size = $_FILES["a"]["size"] ?? 0;
+                echo is_array($size) && $size === [] ? 1 : 0;
+            ',
+        ];
+
+        yield 'requestValuesAreTypedAtAnyDepth' => [
+            'code' => '<?php
+                $deep = $_GET["a"]["b"]["c"]["d"] ?? null;
+                $post = $_POST["a"]["b"]["c"]["d"] ?? null;
+                $request = $_REQUEST["a"]["b"]["c"]["d"] ?? null;
+
+                $value = $_COOKIE;
+                while (is_array($value)) {
+                    $value = reset($value);
+                }
+
+                function show(): void {
+                    foreach ($_GET as $values) {
+                        if (is_array($values)) {
+                            foreach ($values as $items) {
+                                foreach (is_array($items) ? $items : [] as $item) {
+                                    echo is_string($item) ? $item : count($item);
+                                }
+                            }
+                        }
+                    }
+                }
+            ',
+            'assertions' => [
+                '$deep===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$post===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$request===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                '$value===' => 'false|string',
+            ],
+        ];
+
+        yield 'requestInputCanBeImported' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function first(array|string $value): string {
+                        if (is_string($value)) {
+                            return $value;
+                        }
+
+                        $first = reset($value);
+
+                        return $first === false ? "" : self::first($first);
+                    }
+                }
+
+                echo Input::first($_GET["x"] ?? "");
+                echo Input::first(["a" => ["b" => ["c"]]]);
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'uploadedFilesOfAFieldNestingArrays' => [
+            'code' => '<?php
+                function save(): void {
+                    $file = $_FILES["one"];
+                    if ($file["error"] === UPLOAD_ERR_OK && is_string($file["tmp_name"])) {
+                        move_uploaded_file($file["tmp_name"], "one");
+                    }
+
+                    $names = $_FILES["many"]["name"];
+                    foreach (is_array($names) ? $names : [$names] as $name) {
+                        echo is_string($name) ? $name : count($name);
+                    }
+
+                    // <input type="file" name="7">
+                    echo is_int(array_key_first($_FILES)) ? 1 : 0;
+                }
+
+                $size = $_FILES["many"]["size"][0] ?? null;
+                $error = $_FILES["many"]["error"]["a"]["b"] ?? null;
+            ',
+            'assertions' => [
+                '$size===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::UploadedSizes>|int<0, max>|null',
+                '$error===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::UploadedErrors>|int<0, 8>|null',
+            ],
+        ];
+
+        yield 'uploadedFilesHaveAFullPathSincePhp81' => [
+            'code' => '<?php
+                $path = $_FILES["many"]["full_path"][0] ?? null;
+            ',
+            'assertions' => [
+                '$path===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'requestParseBodyGivesThePostAndTheFiles' => [
+            'code' => '<?php
+                [$post, $files] = request_parse_body();
+                $name = $files["a"]["name"]["b"] ?? null;
+            ',
+            'assertions' => [
+                '$post===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>',
+                '$name===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
         ];
 
         yield 'ENV has scalar entries only' => [
@@ -321,6 +508,49 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
         ];
+        yield 'globalsWrittenAsAWholeBeforePhp81' => [
+            'code' => '<?php
+                function f(): void {
+                    unset($GLOBALS);
+                    $GLOBALS = [];
+                    $r = &$GLOBALS;
+                    $GLOBALS[] = 1;
+                    sort($GLOBALS);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'itemsOfGlobalsAreWritable' => [
+            'code' => '<?php
+                function f(int $i): void {
+                    $GLOBALS["a"] = 1;
+                    $GLOBALS["b"]["c"] = 1;
+                    $GLOBALS["d"][] = 1;
+                    unset($GLOBALS["a"]);
+                    [$GLOBALS["e"]] = [1];
+                    $GLOBALS["f"] = &$i;
+                    $copy = $GLOBALS;
+                    foreach ($GLOBALS as $name => $_) {
+                        echo $name;
+                    }
+                    extract($GLOBALS);
+                }
+
+                function g(): void {
+                    Extract($GLOBALS);
+                }
+
+                function h(): void {
+                    Array_Multisort($GLOBALS);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedArrayAssignment', 'WrongCaseFunction'],
+            'php_version' => '8.1',
+        ];
     }
 
     /**
@@ -349,6 +579,123 @@ final class SuperGlobalsTest extends TestCase
             ',
             'error_message' => 'PossiblyUndefinedVariable',
             'error_levels' => ['DeprecatedSyntax'],
+        ];
+
+        yield 'nestedRequestValueMayBeAnArray' => [
+            'code' => '<?php
+                echo trim($_GET["a"]["b"]["c"] ?? "");
+            ',
+            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - Argument 1 of trim expects string, but possibly different type array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string provided',
+        ];
+
+        yield 'requestValueTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                $value = $_GET["a"] ?? "";
+                if (is_int($value)) {
+                    echo $value;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'nestedRequestValueTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                $value = $_GET["a"]["b"]["c"] ?? "";
+                if (is_int($value)) {
+                    echo $value;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'combinedRequestArrayIsNotFromADocblock' => [
+            'code' => '<?php
+                $values = $_GET["a"] ?? "";
+                if (!is_array($values)) {
+                    $values = [];
+                }
+                foreach ($values as $value) {
+                    if (is_float($value)) {
+                        echo $value;
+                    }
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'uploadedFileErrorTypeIsNotFromADocblock' => [
+            'code' => '<?php
+                if (is_string($_FILES["f"]["error"])) {
+                    echo 1;
+                }
+            ',
+            'error_message' => 'TypeDoesNotContainType',
+        ];
+
+        yield 'importedRequestInputIsFromADocblock' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function show($value): void {
+                        if (is_int($value)) {
+                            echo $value;
+                        }
+                    }
+                }
+
+                Input::show($_GET["a"] ?? "");
+            ',
+            'error_message' => 'DocblockTypeContradiction',
+        ];
+
+        yield 'recursiveTypesCannotBeImplemented' => [
+            'code' => '<?php
+                final class Input implements Psalm\RecursiveTypes {}
+            ',
+            'error_message' => 'UndefinedInterface',
+        ];
+
+        yield 'importedRequestInputIsFromADocblockAtAnyDepth' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param array{a: RequestInput} $values */
+                    public static function show(array $values): void {
+                        $value = $values["a"]["b"]["c"] ?? "";
+                        if (is_int($value)) {
+                            echo $value;
+                        }
+                    }
+                }
+
+                echo is_string($_GET["a"]["b"]["c"] ?? "") ? 1 : 0;
+            ',
+            'error_message' => 'DocblockTypeContradiction',
+        ];
+
+        yield 'requestInputHoldsNoInt' => [
+            'code' => '<?php
+                /** @psalm-import-type RequestInput from Psalm\RecursiveTypes */
+                final class Input {
+                    /** @param RequestInput $value */
+                    public static function show(array|string $value): void {
+                        var_dump($value);
+                    }
+                }
+
+                Input::show(["a" => ["b" => ["c" => 1]]]);
+            ',
+            'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Argument 1 of Input::show expects array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string, but array{a: array{b: array{c: 1}}} provided',
+            'error_levels' => ['ForbiddenCode'],
+            'php_version' => '8.0',
+        ];
+
+        yield 'uploadedFileMayBeAnArrayOfFiles' => [
+            'code' => '<?php
+                move_uploaded_file($_FILES["f"]["tmp_name"], "f");
+            ',
+            'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:36 - Argument 1 of move_uploaded_file expects string, but possibly different type Psalm\RecursiveTypes::RequestInput provided',
         ];
 
         yield 'superGlobalPassedByReferenceKeepsItsType' => [
@@ -396,6 +743,40 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'error_message' => 'PossiblyUndefinedArrayOffset',
+        ];
+
+        yield 'assigningGlobalsAsAWholeIsACompileError' => [
+            'code' => '<?php
+                function reset_globals(): void {
+                    $GLOBALS = [];
+                }
+            ',
+            'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - $GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'bindingGlobalsByReferenceIsACompileError' => [
+            'code' => '<?php
+                function globals(): array {
+                    $globals = &$GLOBALS;
+                    return $globals;
+                }
+            ',
+            'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot acquire reference to $GLOBALS',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'passingGlobalsByReferenceThrows' => [
+            'code' => '<?php
+                function sorted_globals(): void {
+                    ksort($GLOBALS);
+                }
+            ',
+            'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Parameter 1 of ksort is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
+            'error_levels' => [],
+            'php_version' => '8.1',
         ];
     }
 }

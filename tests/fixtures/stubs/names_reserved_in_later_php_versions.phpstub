@@ -1,0 +1,10 @@
+<?php
+
+namespace Lib;
+
+class Match
+{
+    public static function create(): self {}
+}
+
+function anything(mixed $m): mixed {}

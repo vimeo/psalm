@@ -17,6 +17,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 
 /**
@@ -115,7 +116,7 @@ final class OverloadSelector
         $trial_context->inside_call = true;
 
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         $types = [];
 
@@ -125,8 +126,7 @@ final class OverloadSelector
                 $types[] = $statements_analyzer->node_data->getType($arg->value);
             }
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
 
@@ -173,8 +173,9 @@ final class OverloadSelector
 
     /**
      * Whether the arguments, placed on the parameters by position and by name, fit the overload: each parameter
-     * gets at most one argument of an accepted type, and every required one gets one. The arguments from an
-     * unpacked one on can't be placed, so they are left out.
+     * gets at most one argument of an accepted type, and every required one gets one. An unpacked list of known
+     * length gives as many arguments, and the arguments from another unpacked one on can't be placed, so they are
+     * left out.
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param list<?Union> $arg_types
@@ -194,35 +195,38 @@ final class OverloadSelector
 
         $bound = [];
         $has_unpack = false;
+        $position = 0;
 
         foreach ($args as $offset => $arg) {
             if ($arg->unpack) {
-                $has_unpack = true;
-                break;
-            }
+                $values = $arg_types[$offset] !== null
+                    ? ArgumentsAnalyzer::getUnpackedValues($codebase, $arg_types[$offset])
+                    : null;
 
-            if ($arg->name) {
-                $param_offset = null;
-
-                foreach ($params as $candidate_offset => $candidate) {
-                    if ($candidate->name === $arg->name->name && !$candidate->is_variadic) {
-                        $param_offset = $candidate_offset;
-                        break;
-                    }
+                if ($values === null
+                    || array_any($values, static fn(Union $value): bool => $value->possibly_undefined)
+                ) {
+                    $has_unpack = true;
+                    break;
                 }
 
-                if ($param_offset === null) {
-                    if (!$variadic) {
+                foreach ($values as $value) {
+                    if (isset($params[$position])) {
+                        $param_offset = $position;
+                    } elseif ($variadic) {
+                        $param_offset = $last_offset;
+                    } else {
                         return false;
                     }
 
-                    // a name that no parameter has is collected by the variadic one, which types it
-                    $param_type = $params[$last_offset]->type;
+                    ++$position;
+                    $bound[$param_offset] = true;
+                    $param_type = $params[$param_offset]->type;
 
-                    if ($param_type && $arg_types[$offset]
+                    if ($param_type
                         && !self::isAccepted(
                             $codebase,
-                            $arg_types[$offset],
+                            $value,
                             $param_type,
                             $relax_static,
                             $static_class_type,
@@ -231,18 +235,20 @@ final class OverloadSelector
                     ) {
                         return false;
                     }
-
-                    continue;
                 }
 
-                if (isset($bound[$param_offset])) {
-                    return false;
-                }
-            } elseif (isset($params[$offset])) {
-                $param_offset = $offset;
-            } elseif ($variadic) {
-                $param_offset = $last_offset;
-            } else {
+                continue;
+            }
+
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $position);
+
+            if ($param_offset === null) {
+                return false;
+            }
+
+            if (!$arg->name) {
+                ++$position;
+            } elseif (isset($bound[$param_offset]) && !$params[$param_offset]->is_variadic) {
                 return false;
             }
 

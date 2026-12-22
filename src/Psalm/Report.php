@@ -211,6 +211,16 @@ abstract class Report
     abstract public function create(): string;
 
     /**
+     * The report in parts that make up create() when put together, for a report too long to build as one string
+     *
+     * @return iterable<string>
+     */
+    public function createParts(): iterable
+    {
+        yield $this->create();
+    }
+
+    /**
      * @return array<string, self::TYPE_*>
      * @psalm-pure
      */
@@ -225,12 +235,12 @@ abstract class Report
             '.xml' => self::TYPE_XML,
             '.sarif.json' => self::TYPE_SARIF,
             '.json' => self::TYPE_JSON,
+            'count.txt' => self::TYPE_COUNT,
             '.txt' => self::TYPE_TEXT,
             '.emacs' => self::TYPE_EMACS,
             '.pylint' => self::TYPE_PYLINT,
             '.console' => self::TYPE_CONSOLE,
             '.sarif' => self::TYPE_SARIF,
-            'count.txt' => self::TYPE_COUNT,
         ];
     }
 }

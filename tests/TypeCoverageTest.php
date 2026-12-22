@@ -41,6 +41,24 @@ final class TypeCoverageTest extends TestCase
         );
     }
 
+    public function testIncludedFileIsNotCounted(): void
+    {
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
+        $included_file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'included.php';
+
+        $this->addFile($file_path, '<?php
+            require __DIR__ . "/included.php";
+            echo strlen("a");');
+        $this->addFile($included_file_path, '<?php
+            function included(string $s): int { return strlen($s); }
+            echo included("a");');
+        $this->analyzeFile($file_path, new Context());
+
+        $analyzer = $this->project_analyzer->getCodebase()->analyzer;
+        $this->assertNotSame([0, 0], $analyzer->getMixedCountsForFile($file_path));
+        $this->assertSame([0, 0], $analyzer->getMixedCountsForFile($included_file_path));
+    }
+
     /**
      * @return array<string, array{string, string}>
      * @psalm-pure
@@ -48,6 +66,34 @@ final class TypeCoverageTest extends TestCase
     public static function providerSameCounts(): array
     {
         return [
+            'interpolationOfSeveralPartsAsOfOne' => [
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a y $b z $c";
+                    }',
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a";
+                    }',
+            ],
+            'interpolationWithAMixedPartAsOfTheMixedPartOnly' => [
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $a y $m z $b";
+                    }',
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $m";
+                    }',
+            ],
             'foreachOverIteratorAsOverList' => [
                 '<?php
                     /**
@@ -68,6 +114,174 @@ final class TypeCoverageTest extends TestCase
                         /** @psalm-suppress MixedAssignment */
                         $_x = $m;
                         foreach ($a as $_v) {}
+                    }',
+            ],
+            // a constructor that has to initialise a property is analysed a second time, without the default value
+            'closureStoredByAMethodTheConstructorCallsAsWithADefaultValue' => [
+                '<?php
+                    final class A {
+                        /** @var array<int, Closure(int): int> */
+                        private array $callbacks;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->callbacks = [
+                                1 => function (int $i): int { return $this->next($i) + $i; },
+                                2 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+
+                        private function next(int $i): int { return $i + count($this->callbacks); }
+                    }',
+                '<?php
+                    final class A {
+                        /** @var array<int, Closure(int): int> */
+                        private array $callbacks = [];
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->callbacks = [
+                                1 => function (int $i): int { return $this->next($i) + $i; },
+                                2 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+
+                        private function next(int $i): int { return $i + count($this->callbacks); }
+                    }',
+            ],
+            'closureStoredByAMethodTheParentConstructorCallsAsWithADefaultValue' => [
+                '<?php
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    abstract class Base {
+                        /** @var array<int, Closure(int): int> */
+                        protected array $callbacks;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        abstract protected function init(): void;
+                    }
+
+                    final class A extends Base {
+                        protected function init(): void {
+                            $this->callbacks = [
+                                1 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+                    }',
+                '<?php
+                    /** @psalm-suppress PropertyNotSetInConstructor */
+                    abstract class Base {
+                        /** @var array<int, Closure(int): int> */
+                        protected array $callbacks = [];
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        abstract protected function init(): void;
+                    }
+
+                    final class A extends Base {
+                        protected function init(): void {
+                            $this->callbacks = [
+                                1 => static function (int $i): int { return abs($i) + $i; },
+                            ];
+                        }
+                    }',
+            ],
+            'traitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        public function f(string $s): int { return strlen($s); }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'closureInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(string): int */
+                        public function f(): Closure {
+                            return function (string $s): int { return strlen($s); };
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'arrowFunctionInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(string): int */
+                        public function f(): Closure {
+                            return fn(string $s): int => strlen($s);
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'closureInAClosureInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(): Closure(string): int */
+                        public function f(): Closure {
+                            return function (): Closure {
+                                return function (string $s): int { return strlen($s); };
+                            };
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'methodInitializingPropertiesAsMethodAnalysedOnce' => [
+                '<?php
+                    final class A {
+                        private int $length;
+                        public function __construct(string $s) { $this->init($s); }
+                        private function init(string $s): void { $this->length = strlen($s); }
+                        public function length(): int { return $this->length; }
+                    }',
+                '<?php
+                    final class A {
+                        private int $length = 0;
+                        public function __construct(string $s) { $this->init($s); }
+                        private function init(string $s): void { $this->length = strlen($s); }
+                        public function length(): int { return $this->length; }
                     }',
             ],
             'invokedObjectAsItsInvokeMethod' => [

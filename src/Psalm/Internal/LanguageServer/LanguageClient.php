@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\LanguageServer;
 
 use LanguageServerProtocol\LogMessage;
-use LanguageServerProtocol\LogTrace;
+use Psalm\Internal\LanguageServer\Client\Progress\AbstractProgress;
 use Psalm\Internal\LanguageServer\Client\Progress\LegacyProgress;
 use Psalm\Internal\LanguageServer\Client\Progress\Progress;
-use Psalm\Internal\LanguageServer\Client\Progress\ProgressInterface;
 use Psalm\Internal\LanguageServer\Client\TextDocument as ClientTextDocument;
 use Psalm\Internal\LanguageServer\Client\Workspace as ClientWorkspace;
 use Revolt\EventLoop;
@@ -16,7 +15,6 @@ use Throwable;
 
 use function filter_var;
 use function is_array;
-use function is_null;
 use function is_numeric;
 use function is_object;
 use function is_scalar;
@@ -89,30 +87,6 @@ final class LanguageClient
     }
 
     /**
-     * A notification to log the trace of the server’s execution.
-     * The amount and content of these notifications depends on the current trace configuration.
-     *
-     * @psalm-suppress PossiblyUnusedMethod
-     */
-    public function logTrace(LogTrace $logTrace): void
-    {
-        //If trace is 'off', the server should not send any logTrace notification.
-        if (is_null($this->server->trace) || $this->server->trace === 'off') {
-            return;
-        }
-
-        //If trace is 'messages', the server should not add the 'verbose' field in the LogTraceParams.
-        if ($this->server->trace === 'messages') {
-            $logTrace->verbose = null;
-        }
-
-        $this->handler->notify(
-            '$/logTrace',
-            $logTrace,
-        );
-    }
-
-    /**
      * Send a log message to the client.
      */
     public function logMessage(LogMessage $logMessage): void
@@ -145,7 +119,7 @@ final class LanguageClient
     /**
      * @psalm-mutation-free
      */
-    public function makeProgress(string $token): ProgressInterface
+    public function makeProgress(string $token): AbstractProgress
     {
         if ($this->server->clientCapabilities->window->workDoneProgress ?? false) {
             return new Progress($this->handler, $token);

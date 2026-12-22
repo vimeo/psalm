@@ -8,10 +8,17 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use PhpParser\Node\Stmt\Nop;
+use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
+use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\IntMask;
+use Psalm\Plugin\EventHandler\ClassFilePathProviderInterface;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\StatementsSource;
+use Psalm\Tests\Config\Plugin\EventHandler\TaintedCall\TaintedCallPlugin;
+use Psalm\Type\TaintKind;
 
 use function array_column;
 use function array_map;
@@ -128,13 +135,12 @@ final class CollectorTest extends TestCase
         $source->method('getFileName')->willReturn('src/N.php');
 
         // as StatementsAnalyzer does: the outer statement starts, and its child is analysed inside it
-        $outer_start = Collector::nowNs();
-        Collector::$child_ns = 0;
-        $inner_start = Collector::nowNs();
+        $outer_start = Collector::statementStart();
+        $inner_start = Collector::statementStart();
         $this->advance(5_000);
-        Collector::statementEnd($source, new Nop(['startLine' => 11]), $inner_start, 0);
+        Collector::statementEnd($source, new Nop(['startLine' => 11]), $inner_start);
         $this->advance(5_000);
-        Collector::statementEnd($source, new Nop(['startLine' => 10]), $outer_start, 0);
+        Collector::statementEnd($source, new Nop(['startLine' => 10]), $outer_start);
 
         $result = Collector::finish(0, 0);
 
@@ -147,6 +153,31 @@ final class CollectorTest extends TestCase
         $this->assertSame(5_000, $self[10]);
         $this->assertSame(5_000, $wall[11]);
         $this->assertSame(5_000, $self[11]);
+    }
+
+    public function testAStatementTakesTheTimeOfAllItsChildren(): void
+    {
+        Collector::start(null, []);
+        $source = $this->createStub(StatementsSource::class);
+        $source->method('getFilePath')->willReturn('/p/src/N.php');
+        $source->method('getFileName')->willReturn('src/N.php');
+
+        $outer = Collector::statementStart();
+        foreach ([11, 12] as $line) {
+            $inner = Collector::statementStart();
+            $this->advance(5_000);
+            Collector::statementEnd($source, new Nop(['startLine' => $line]), $inner);
+        }
+        $this->advance(2_000);
+        Collector::statementEnd($source, new Nop(['startLine' => 10]), $outer);
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [11 => 5_000, 12 => 5_000, 10 => 2_000],
+            array_column($result['hot']['statements'], 'self_us', 'line'),
+        );
     }
 
     public function testFunctionLikePassesAreRankedByTheirOwnTime(): void
@@ -176,6 +207,135 @@ final class CollectorTest extends TestCase
         );
     }
 
+    public function testAFileRecordHoldsThePathItStartedWithAndTheStorageOfItsOwnScan(): void
+    {
+        Collector::start(null, []);
+
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+        $scan = Collector::fileStart('/proj/src/Lazy.php', 'src/Lazy.php');
+        Collector::setScan('reused', 120);
+        Collector::scanEnd($scan, true);
+        // a file that is not scanned at all
+        Collector::scanEnd(Collector::fileStart('/proj/src/Skipped.php', 'src/Skipped.php'), false);
+        Collector::analysisEnd($analysis, 3);
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [
+                ['src/A.php', 'analysis', null, null, 3],
+                ['src/Lazy.php', 'scan', 'reused', 120, null],
+                ['src/Skipped.php', 'scan', 'cold', 0, null],
+            ],
+            array_map(
+                static fn(array $r): array => [
+                    $r['path'], $r['op'], $r['storage'] ?? null, $r['size_bytes'] ?? null, $r['issues'] ?? null,
+                ],
+                $result['files'],
+            ),
+        );
+    }
+
+    public function testAPoolHoldsTheSizeOfTheResultsOfItsOwnWorkers(): void
+    {
+        Collector::start(null, []);
+        Collector::poolStart('scan', 1);
+        Collector::poolEnd();
+        // outside of a pool
+        Collector::payload(1_000);
+        Collector::poolStart('analysis', 2);
+        Collector::payload(30);
+        Collector::payload(50);
+        Collector::payload(20);
+        Collector::poolEnd();
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [[null, null], [100, 50]],
+            array_map(
+                static fn(array $pool): array => [$pool['payload_bytes'] ?? null, $pool['payload_max_bytes'] ?? null],
+                $result['pools'],
+            ),
+        );
+    }
+
+    public function testHandlersOfCallTaintsAreTimed(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $dispatcher->registerClass(TaintedCallPlugin::class);
+        $event = new AddRemoveCallTaintsEvent(
+            $this->createStub(Codebase::class),
+            'dirty',
+            null,
+            null,
+            $this->createStub(CodeLocation::class),
+        );
+        Collector::start(null, []);
+
+        $this->assertSame([TaintKind::INPUT_HTML, 0], $dispatcher->dispatchAddRemoveCallTaints($event));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [
+                [TaintedCallPlugin::class, 'AddCallTaints', 'plugin', 1],
+                [TaintedCallPlugin::class, 'RemoveCallTaints', 'plugin', 1],
+            ],
+            array_map(
+                static fn(array $hook): array => [$hook['handler'], $hook['hook'], $hook['origin'], $hook['calls']],
+                $result['hooks'],
+            ),
+        );
+    }
+
+    public function testHandlersOfClassFilePathsAreTimed(): void
+    {
+        $provider = new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return $class === self::class ? __FILE__ : null;
+            }
+        };
+        $dispatcher = new EventDispatcher();
+        $dispatcher->registerClass($provider::class);
+        Collector::start(null, []);
+
+        $this->assertSame(__FILE__, $dispatcher->dispatchClassFilePath($provider::class));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [['ClassFilePathProvider', 1]],
+            array_map(
+                static fn(array $hook): array => [$hook['hook'], $hook['calls']],
+                $result['hooks'],
+            ),
+        );
+    }
+
+    public function testAClosureIsWrappedOnlyWhileCollecting(): void
+    {
+        $handler = static fn(Nop $stmt): int => $stmt->getStartLine();
+        $this->assertSame($handler, Collector::wrap($handler, 'MethodParams'));
+
+        Collector::start(null, []);
+        $wrapped = Collector::wrap($handler, 'MethodParams');
+        $this->assertNotSame($handler, $wrapped);
+        $this->assertSame(7, $wrapped(new Nop(['startLine' => 7])));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(['MethodParams' => 1], array_column($result['hooks'], 'calls', 'hook'));
+    }
+
     public function testCapsAreCountedByTheFileTheyAreHitInAndMergedFromTheWorkers(): void
     {
         Collector::cap('algebra.simplify_cnf.too_many_clauses');
@@ -186,10 +346,10 @@ final class CollectorTest extends TestCase
         Collector::cap('algebra.simplify_cnf.too_many_clauses');
         $scan = Collector::fileStart('/proj/src/Lazy.php', 'src/Lazy.php');
         Collector::cap('algebra.simplify_cnf.too_many_clauses');
-        Collector::scanEnd('/proj/src/Lazy.php', 'src/Lazy.php', $scan, false);
+        Collector::scanEnd($scan, false);
         // back in the analysis of the file that the scan happened in
         Collector::cap('algebra.simplify_cnf.too_many_clauses');
-        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+        Collector::analysisEnd($analysis, 0);
         Collector::cap('taint.filters');
 
         $worker_places = ['src/B.php' => 5, 'src/C.php' => 3, 'src/D.php' => 1, 'src/E.php' => 1, 'src/F.php' => 1];
@@ -230,7 +390,7 @@ final class CollectorTest extends TestCase
 
         $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
         Collector::cap('if.too_many_clauses');
-        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+        Collector::analysisEnd($analysis, 0);
 
         $this->assertSame(['if.too_many_clauses' => ['src/A.php' => 1]], Collector::workerData()['caps'] ?? null);
     }
@@ -240,7 +400,7 @@ final class CollectorTest extends TestCase
         Collector::start(null, []);
 
         $this->assertNotSame('int', IntMask::getType(0b1_1111_1111)->getId());
-        $this->assertSame('int', IntMask::getType(0b11_1111_1111)->getId());
+        $this->assertSame('int<0, 1023>', IntMask::getType(0b11_1111_1111)->getId());
         $this->assertSame(['ac', 'ad', 'bc', 'bd'], ConcatAnalyzer::concatLiterals(['a', 'b'], ['c', 'd']));
         $this->assertNull(
             ConcatAnalyzer::concatLiterals(array_map(strval(...), range(1, 9)), array_map(strval(...), range(1, 8))),
@@ -253,6 +413,44 @@ final class CollectorTest extends TestCase
             ['concat.literal_combinations' => 1, 'int_mask.literal_bits' => 1],
             array_column($result['caps'], 'count', 'name'),
         );
+    }
+
+    public function testWorkIsCountedAndMergedFromTheWorkers(): void
+    {
+        Collector::work('expressions');
+        Collector::start(null, []);
+        Collector::work('expressions');
+        Collector::work('expressions');
+        Collector::work('context.clones');
+        Collector::statementEnd($this->createStub(StatementsSource::class), new Nop(), Collector::statementStart());
+        Collector::functionEnd('/proj/src/A.php', 'src/A.php', 3, 'f', false, Collector::functionStart());
+
+        Collector::addWorkerData(self::workerPerf(101, [], work: ['expressions' => 3, 'loop.body_passes' => 1]));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        // by name, and nothing of what was done before the collection started
+        $this->assertSame(
+            [
+                'context.clones' => 1,
+                'expressions' => 5,
+                'function_like.passes' => 1,
+                'loop.body_passes' => 1,
+                'statements' => 1,
+            ],
+            $result['work'],
+        );
+    }
+
+    public function testAWorkerReportsOnlyTheWorkItDid(): void
+    {
+        Collector::start(null, []);
+        Collector::work('context.clones');
+        Collector::workerStart('analysis');
+        Collector::work('expressions');
+
+        $this->assertSame(['expressions' => 1], Collector::workerData()['work'] ?? null);
     }
 
     public function testDisabledCollectorRecordsNothing(): void
@@ -347,6 +545,7 @@ final class CollectorTest extends TestCase
      * @param list<StatementRecord> $statements
      * @param list<FunctionRecord> $functions
      * @param array<string, array<string, int>> $caps
+     * @param array<string, int> $work
      * @return WorkerPerf
      * @psalm-pure
      */
@@ -356,12 +555,14 @@ final class CollectorTest extends TestCase
         array $statements = [],
         array $functions = [],
         array $caps = [],
+        array $work = [],
     ): array {
         return [
             'pid' => $pid, 'role' => 'analysis', 'start_us' => 10, 'end_us' => 10_000, 'cpu_us' => 5_000,
             'cpu_sys_us' => 100, 'php_start_bytes' => 1_000, 'peak_growth_bytes' => 2_000, 'max_rss_bytes' => 3_000,
             'files' => $files, 'statements' => $statements, 'functions' => $functions, 'hooks' => [],
             'parser' => ['parses' => 2, 'cache_hits' => 3], 'caps' => $caps,
+            'work' => $work,
         ];
     }
 }

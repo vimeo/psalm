@@ -318,7 +318,7 @@ final class UnshippedCode
             } elseif ($char === '[' && ($end = strpos($pattern, ']', $i + 2)) !== false) {
                 $class = substr($pattern, $i + 1, $end - $i - 1);
                 $class = str_replace('#', '\\#', $class);
-                $regex .= '[' . ($class[0] === '!' ? '^' . substr($class, 1) : $class) . ']';
+                $regex .= '[' . (str_starts_with($class, '!') ? '^' . substr($class, 1) : $class) . ']';
                 $i = $end;
             } elseif ($char === '\\' && $i + 1 < $length) {
                 $regex .= preg_quote($pattern[++$i], '#');

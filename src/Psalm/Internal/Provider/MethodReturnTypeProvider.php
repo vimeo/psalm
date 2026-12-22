@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ReturnTypeProvider\ClosureReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\DateTimeFormatReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DateTimeModifyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DomNodeAppendChild;
 use Psalm\Internal\Provider\ReturnTypeProvider\GeneratorGetReturnReturnTypeProvider;
@@ -45,6 +46,7 @@ final class MethodReturnTypeProvider
         $this->registerClass(ImagickPixelColorReturnTypeProvider::class);
         $this->registerClass(PdoStatementReturnTypeProvider::class);
         $this->registerClass(ClosureReturnTypeProvider::class);
+        $this->registerClass(DateTimeFormatReturnTypeProvider::class);
         $this->registerClass(DateTimeModifyReturnTypeProvider::class);
         $this->registerClass(ReflectionReferenceReturnTypeProvider::class);
         $this->registerClass(GeneratorGetReturnReturnTypeProvider::class);
@@ -69,9 +71,7 @@ final class MethodReturnTypeProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'MethodReturnType')
-            : $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'MethodReturnType');
     }
 
     /**

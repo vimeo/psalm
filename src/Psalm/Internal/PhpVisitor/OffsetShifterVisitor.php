@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Closure;
 use Override;
 use PhpParser;
 
@@ -32,25 +33,11 @@ final class OffsetShifterVisitor extends PhpParser\NodeVisitorAbstract
         $attrs = $node->getAttributes();
 
         if ($cs = $node->getComments()) {
-            $new_comments = [];
-
-            foreach ($cs as $c) {
-                if ($c instanceof PhpParser\Comment\Doc) {
-                    $new_comments[] = new PhpParser\Comment\Doc(
-                        $c->getText(),
-                        $c->getStartLine() + $this->line_offset,
-                        $c->getStartFilePos() + $this->file_offset + ($this->extra_offsets[$c->getStartFilePos()] ?? 0),
-                    );
-                } else {
-                    $new_comments[] = new PhpParser\Comment(
-                        $c->getText(),
-                        $c->getStartLine() + $this->line_offset,
-                        $c->getStartFilePos() + $this->file_offset + ($this->extra_offsets[$c->getStartFilePos()] ?? 0),
-                    );
-                }
-            }
-
-            $node->setAttribute('comments', $new_comments);
+            $node->setAttribute('comments', self::shiftComments(
+                $cs,
+                $this->line_offset,
+                fn(int $pos): int => $pos + $this->file_offset + ($this->extra_offsets[$pos] ?? 0),
+            ));
         }
 
         $node->setAttribute(
@@ -64,5 +51,32 @@ final class OffsetShifterVisitor extends PhpParser\NodeVisitorAbstract
         $node->setAttribute('startLine', $attrs['startLine'] + $this->line_offset);
 
         return null;
+    }
+
+    /**
+     * @param array<PhpParser\Comment> $comments
+     * @param Closure[_](int):int $shift_pos
+     * @return list<PhpParser\Comment>
+     * @psalm-pure
+     */
+    public static function shiftComments(array $comments, int $line_offset, Closure $shift_pos): array
+    {
+        $new_comments = [];
+
+        foreach ($comments as $c) {
+            $new_comments[] = $c instanceof PhpParser\Comment\Doc
+                ? new PhpParser\Comment\Doc(
+                    $c->getText(),
+                    $c->getStartLine() + $line_offset,
+                    $shift_pos($c->getStartFilePos()),
+                )
+                : new PhpParser\Comment(
+                    $c->getText(),
+                    $c->getStartLine() + $line_offset,
+                    $shift_pos($c->getStartFilePos()),
+                );
+        }
+
+        return $new_comments;
     }
 }

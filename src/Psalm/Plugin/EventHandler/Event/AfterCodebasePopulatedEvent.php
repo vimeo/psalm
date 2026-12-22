@@ -13,8 +13,6 @@ use Psalm\Codebase;
 final class AfterCodebasePopulatedEvent
 {
     /**
-     * Called after codebase has been populated
-     *
      * @internal
      * @psalm-mutation-free
      */

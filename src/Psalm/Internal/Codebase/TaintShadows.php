@@ -20,6 +20,9 @@ use function preg_replace;
  * Every other removal of a taint, an escape, removes its shadow too. Where text is put before the value, or a builtin
  * cuts, transforms or reorders it, the flow gets back the taints it has the shadows of (`restored_taints` of a path).
  *
+ * So does base64url, which holds no character of a path or of the syntax of a URL: the flow gets `file` and
+ * `url_component` back where a builtin may replace its characters, or decodes it (see Base64Characters).
+ *
  * A shadow is never a sink: what follows a URL start can't choose its server, as long as the start stays.
  *
  * @internal
@@ -27,19 +30,19 @@ use function preg_replace;
  */
 final class TaintShadows
 {
-    /** the taints a place in a string can remove: `ssrf`, `file`, `url_path`, `redirect` and `url_scheme` */
-    public const SHADOWED = TaintKind::INPUT_SSRF
-        | TaintKind::INPUT_FILE
-        | TaintKind::INPUT_URL_PATH
-        | TaintKind::INPUT_REDIRECT
-        | TaintKind::INPUT_URL_SCHEME;
-
     public const ALL = TaintKind::SHADOW_SSRF
         | TaintKind::SHADOW_FILE
         | TaintKind::SHADOW_URL_PATH
         | TaintKind::SHADOW_REDIRECT
         | TaintKind::SHADOW_REDIRECT_HOST
-        | TaintKind::SHADOW_URL_SCHEME;
+        | TaintKind::SHADOW_URL_SCHEME
+        | self::ENCODED;
+
+    /**
+     * What only a builtin that may replace the characters of a value gives back, not one cutting or reordering them,
+     * nor text put before it. A flow has SHADOW_FILE, the other shadow of `file`, only with SHADOW_ENCODED_FILE.
+     */
+    public const ENCODED = TaintKind::SHADOW_URL_COMPONENT | TaintKind::SHADOW_ENCODED_FILE;
 
     /** What no sink reports, nor any annotation or plugin names */
     public const INTERNAL = self::ALL | TaintKind::ENCODED_INPUT;
@@ -64,6 +67,13 @@ final class TaintShadows
 
     /** INPUT_REDIRECT is bit 20, SHADOW_REDIRECT_HOST 31 */
     private const HOST_SHIFT = 11;
+
+    /** INPUT_URL_COMPONENT is bit 18, its shadow 35 */
+    private const COMPONENT_SHIFT = 17;
+
+    /** INPUT_FILE is bit 10, SHADOW_FILE 28, SHADOW_ENCODED_FILE 36 */
+    private const ENCODED_FILE_SHIFT = 26;
+    private const FILE_SHADOWS_SHIFT = 8;
 
     /**
      * What text starting with any of $starts gives back put before a value, where $complete tells whether these are all
@@ -115,7 +125,7 @@ final class TaintShadows
     }
 
     /**
-     * The shadows of the taints of $taints, and the one SHADOW_REDIRECT_HOST comes with
+     * The shadows of the taints of $taints, and those SHADOW_REDIRECT_HOST and SHADOW_FILE come with
      *
      * @psalm-pure
      */
@@ -125,11 +135,15 @@ final class TaintShadows
             | (($taints & (TaintKind::INPUT_URL_PATH | TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_SCHEME))
                 << self::PATH_SHIFT)
             | (($taints & TaintKind::INPUT_REDIRECT) << self::HOST_SHIFT)
-            | (($taints & TaintKind::SHADOW_REDIRECT_HOST) >> 1);
+            | (($taints & TaintKind::SHADOW_REDIRECT_HOST) >> 1)
+            | (($taints & TaintKind::INPUT_URL_COMPONENT) << self::COMPONENT_SHIFT)
+            | (($taints & TaintKind::INPUT_FILE) << self::ENCODED_FILE_SHIFT)
+            | (($taints & TaintKind::SHADOW_FILE) << self::FILE_SHADOWS_SHIFT);
     }
 
     /**
-     * The taints of the shadows of $taints, with SHADOW_REDIRECT_HOST if SHADOW_REDIRECT gives `redirect` back
+     * The taints of the shadows of $taints, with SHADOW_REDIRECT_HOST if SHADOW_REDIRECT gives `redirect` back, and
+     * SHADOW_FILE if SHADOW_ENCODED_FILE gives `file` back
      *
      * @psalm-pure
      */
@@ -139,6 +153,9 @@ final class TaintShadows
             | (($taints & (TaintKind::SHADOW_URL_PATH | TaintKind::SHADOW_REDIRECT | TaintKind::SHADOW_URL_SCHEME))
                 >> self::PATH_SHIFT)
             | (($taints & TaintKind::SHADOW_REDIRECT_HOST) >> self::HOST_SHIFT)
-            | (($taints & TaintKind::SHADOW_REDIRECT) << 1);
+            | (($taints & TaintKind::SHADOW_REDIRECT) << 1)
+            | (($taints & TaintKind::SHADOW_URL_COMPONENT) >> self::COMPONENT_SHIFT)
+            | (($taints & TaintKind::SHADOW_ENCODED_FILE) >> self::ENCODED_FILE_SHIFT)
+            | (($taints & TaintKind::SHADOW_ENCODED_FILE) >> self::FILE_SHADOWS_SHIFT);
     }
 }

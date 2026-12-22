@@ -10,10 +10,13 @@ use Psalm\Type\TaintKind;
 
 use function abs;
 use function array_keys;
+use function array_map;
 use function array_sum;
 use function count;
 use function ctype_digit;
+use function explode;
 use function ltrim;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -22,6 +25,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-inheritors CombinedFlowGraph|TaintFlowGraph|VariableUseGraph
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 abstract class DataFlowGraph
@@ -110,6 +114,24 @@ abstract class DataFlowGraph
      */
     public const INTEGER_KEY = '#';
 
+    private const INT_KEY_FROM_PREFIX = '#>=';
+
+    /**
+     * The start of the type of an edge replacing the value under a literal key of an array, followed by that key: it
+     * leaves out what was assigned under it
+     */
+    public const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
+
+    /**
+     * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function getIntKeyFrom(int $min): string
+    {
+        return self::INT_KEY_FROM_PREFIX . $min;
+    }
+
     /** @var array<string, array<string, Path>> */
     protected array $forward_edges = [];
 
@@ -120,6 +142,16 @@ abstract class DataFlowGraph
      * @var array<string, Path>
      */
     private array $paths = [];
+
+    /** The taints the paths made (see getPath()) add, with those of the graphs merged into this one (see addPathsOf()) */
+    private int $added_taints = 0;
+
+    /**
+     * The sets of taints the paths made that add none remove, as $added_taints
+     *
+     * @var array<int, true>
+     */
+    private array $removals = [];
 
     abstract public function addNode(DataFlowNode $node): void;
 
@@ -177,9 +209,53 @@ abstract class DataFlowGraph
         int $removed_taints = 0,
         int $restored_taints = 0,
     ): Path {
-        $key = $type . "\0" . $length . "\0" . $added_taints . "\0" . $removed_taints . "\0" . $restored_taints;
+        $key = "$type\0$length\0$added_taints\0$removed_taints\0$restored_taints";
 
-        return $this->paths[$key] ??= new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+        $path = $this->paths[$key] ?? null;
+
+        if ($path === null) {
+            $path = $this->paths[$key] = new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+            $this->added_taints |= $added_taints;
+
+            if ($added_taints === 0) {
+                $this->removals[$removed_taints] = true;
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * The taints a path of this graph may add: none adds others, since an edge has a path made by getPath()
+     *
+     * @psalm-mutation-free
+     */
+    protected function getAddedTaints(): int
+    {
+        return $this->added_taints;
+    }
+
+    /**
+     * The sets of taints a path of this graph adding none may remove, as getAddedTaints()
+     *
+     * @return array<int, true>
+     * @psalm-mutation-free
+     */
+    protected function getRemovals(): array
+    {
+        return $this->removals;
+    }
+
+    /**
+     * Adds the taints the paths of the graph $other add and remove (see getAddedTaints()), as its edges are merged
+     * into this one
+     *
+     * @psalm-external-mutation-free
+     */
+    protected function addPathsOf(self $other): void
+    {
+        $this->added_taints |= $other->added_taints;
+        $this->removals += $other->removals;
     }
 
     /**
@@ -263,6 +339,14 @@ abstract class DataFlowGraph
             );
         }
 
+        // only assigned in a command literal, whose sinks fetch a literal integer key or any value
+        if (str_starts_with($assigned_key, self::INT_KEY_FROM_PREFIX)) {
+            $min = (int) substr($assigned_key, strlen(self::INT_KEY_FROM_PREFIX));
+
+            return $fetched_key !== ''
+                && (!str_starts_with($fetched_key, "'") || (int) self::getKeyValue($fetched_key) >= $min);
+        }
+
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {
             $other = $assigned_key === self::INTEGER_KEY ? $fetched_key : $assigned_key;
             $prefix = self::getKeyPrefix($other);
@@ -290,13 +374,53 @@ abstract class DataFlowGraph
     }
 
     /**
+     * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
+     * by '|' (see ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    public static function getFetchedKeys(string $fetched_key): array
+    {
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return [$fetched_key];
+        }
+
+        // without the first and the last quotes, as '|' is also the key |
+        return array_map(
+            static fn(string $key): string => "'" . $key . "'",
+            explode("'|'", substr($fetched_key, 1, -1)),
+        );
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key (see getFetchedKeys()) may take what was assigned under $assigned_key
+     * (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
+    {
+        foreach (self::getFetchedKeys($fetched_key) as $key) {
+            if (self::keysMayBeEqual($assigned_key, $key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether the key of a path type is equal to that key only (see keysMayBeEqual())
      *
      * @psalm-pure
      */
     public static function isKnownExactly(string $key): bool
     {
-        return $key !== self::INTEGER_KEY && self::getKeyPrefix($key) === null && self::getCaselessKey($key) === null;
+        return $key !== self::INTEGER_KEY
+            && !str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            && self::getKeyPrefix($key) === null
+            && self::getCaselessKey($key) === null;
     }
 
     /**

@@ -47,18 +47,18 @@ final class PropertyBagTaints
         if ($graph === null
             || $context === null
             || $name === null
-            || !self::isPropertyBagOfThis($statements_analyzer->getCodebase(), $var, $context)
+            || !self::isPropertyBagOfThis($statements_analyzer->codebase, $var, $context)
         ) {
             return;
         }
 
         $fetch_node = DataFlowNode::getForAssignment(
             '$this->' . $name . ' in property bag',
-            new CodeLocation($statements_analyzer->getSource(), $var),
+            new CodeLocation($statements_analyzer, $var),
         );
 
         ReceiverPropertyTaints::addReadOfThis(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $graph,
             (string) $context->self,
             $name,
@@ -95,12 +95,12 @@ final class PropertyBagTaints
         $name_type = $property_fetch->dim ? $statements_analyzer->node_data->getType($property_fetch->dim) : null;
         if (!$name_type
             || !$name_type->isSingleStringLiteral()
-            || !self::isPropertyBagOfThis($statements_analyzer->getCodebase(), $property_fetch->var, $context)
+            || !self::isPropertyBagOfThis($statements_analyzer->codebase, $property_fetch->var, $context)
         ) {
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $name = $name_type->getSingleStringLiteral()->value;
 
         $value_nodes = $value_type->parent_nodes;
@@ -136,7 +136,7 @@ final class PropertyBagTaints
         }
 
         ReceiverPropertyTaints::addWriteOfThis(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $graph,
             (string) $context->self,
             $name,

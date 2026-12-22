@@ -56,8 +56,26 @@ trait UnserializeMemoryUsageSuppressionTrait
         $special_keys = SerializedProperties::$special_keys[static::class]
             ??= SerializedProperties::findSpecialKeys(static::class, self::class);
 
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $shared_string_keys = SerializedProperties::$shared_string_keys[self::class]
+            ??= SerializedProperties::findSharedStringKeys(self::class);
+
+        if ($shared_string_keys !== []) {
+            $properties = SerializedProperties::shareStrings($properties, $shared_string_keys);
+        }
+
+        if (isset($properties[SerializedProperties::UNSET_KEY])) {
+            /** @var list<string> $unset_names */
+            $unset_names = $properties[SerializedProperties::UNSET_KEY];
+            unset($properties[SerializedProperties::UNSET_KEY]);
+
+            foreach ($unset_names as $name) {
+                unset($this->$name);
+            }
+        }
+
         if ($special_keys === []) {
-            /** @psalm-suppress MixedAssignment */
+            /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
             foreach ($properties as $key => $value) {
                 $this->$key = $value;
             }
@@ -65,7 +83,7 @@ trait UnserializeMemoryUsageSuppressionTrait
             return;
         }
 
-        /** @psalm-suppress MixedAssignment */
+        /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($properties as $key => $value) {
             $special_key = $special_keys[$key] ?? $key;
 

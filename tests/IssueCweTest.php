@@ -62,9 +62,7 @@ final class IssueCweTest extends TestCase
             $documented = $matches[1];
             sort($documented);
 
-            /** @var list<positive-int> $cwe_ids */
-            $cwe_ids = $class::CWE_IDS;
-            $declared = array_map(strval(...), $cwe_ids);
+            $declared = array_map(strval(...), $class::CWE_IDS);
             sort($declared);
 
             $this->assertSame($documented, $declared, $type);

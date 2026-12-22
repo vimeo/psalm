@@ -7,13 +7,16 @@ namespace Psalm\Tests\Storage;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PhpParser\Node\Expr\BinaryOp\Plus;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\DataFlowNodeData;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\TaintedHtml;
@@ -42,6 +45,7 @@ use function is_object;
 use function memory_get_usage;
 use function range;
 use function serialize;
+use function str_repeat;
 use function unserialize;
 
 final class SerializationTest extends TestCase
@@ -65,6 +69,18 @@ final class SerializationTest extends TestCase
             $storage->setParams([new FunctionLikeParameter('a', true)]);
             return $storage;
         }];
+        yield 'FunctionLikeParameter without default values' => [static fn(): object => new FunctionLikeParameter(
+            'a',
+            true,
+            new Union([new TString()]),
+            new Union([new TString()]),
+            is_optional: false,
+            is_nullable: true,
+            is_variadic: true,
+            default_type: new Union([new TInt()]),
+            out_type: new Union([new TInt()]),
+            closure_this_type: new Union([new TNamedObject('Foo')]),
+        )];
         yield 'ClassLikeStorage' => [static function (): object {
             $storage = new ClassLikeStorage('Foo');
             $storage->parent_class = 'bar';
@@ -79,15 +95,18 @@ final class SerializationTest extends TestCase
             return $storage;
         }];
         yield 'CodeLocation' => [self::location(...)];
-        yield 'unresolved constant' => [static fn(): object => new UnresolvedAdditionOp(
+        yield 'unresolved constant' => [static fn(): object => new UnresolvedBinaryOp(
             new ScalarValue(1),
             new ClassConstant('Foo', 'BAR'),
+            Plus::class,
         )];
         yield 'type alias' => [static fn(): object => new LinkableTypeAlias('Foo', 'Bar', 1, 2, 3)];
         yield 'docblock issue' => [static fn(): object => new InvalidDocblock('message', self::location())];
         yield 'issue with a readonly property' => [
             static fn(): object => new TaintedHtml('message', self::location(), [], 'journey'),
         ];
+        yield 'issue data' => [self::issueData(...)];
+        yield 'taint trace node' => [self::traceNode(...)];
         yield 'atomic' => [static fn(): object => new TNamedObject('Foo', true)];
         yield 'atomic with default values' => [static fn(): object => new TString()];
         yield 'assertion' => [static fn(): object => new IsType(new TLiteralString('a'))];
@@ -102,6 +121,50 @@ final class SerializationTest extends TestCase
         yield 'Union with default values' => [static fn(): object => new Union([new TString()])];
         yield 'array shape' => [static fn(): object => Type::parseString('array{a: int, b?: list<string>}')];
         yield 'assertion with a readonly property' => [static fn(): object => new HasArrayKey('a')];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function issueData(): IssueData
+    {
+        $issue = new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            4,
+            'TaintedHtml',
+            'message',
+            'a.php',
+            '/a.php',
+            'snippet',
+            'selected',
+            10,
+            20,
+            5,
+            30,
+            2,
+            12,
+            205,
+            1,
+            [self::traceNode()],
+            null,
+            'dupe',
+            null,
+            true,
+            null,
+            [79],
+        );
+        $issue->headline = 'headline';
+
+        return $issue;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function traceNode(): DataFlowNodeData
+    {
+        return new DataFlowNodeData('$a', 3, 3, 'a.php', '/a.php', 'snippet', 10, 12, 5, 2, 4);
     }
 
     /**
@@ -170,6 +233,7 @@ final class SerializationTest extends TestCase
     {
         $this->assertSame(["\0" . Union::class . "\0types"], array_keys((new Union([new TString()]))->__serialize()));
         $this->assertSame(['name'], array_keys((new ClassLikeStorage('Foo'))->__serialize()));
+        $this->assertSame(['name'], array_keys((new FunctionLikeParameter('foo', false))->__serialize()));
 
         $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
         $this->assertContains("\0*\0protected", $fixture_keys);
@@ -195,6 +259,86 @@ final class SerializationTest extends TestCase
         unset($serialized);
 
         $this->assertLessThan(64, (memory_get_usage() - $before) / 1_000);
+    }
+
+    /**
+     * Each worker sends the issues it finds to the main process, which keeps them for the whole run, and a warm
+     * cache gives back those of the last run: unserialized, they take no more memory than the ones the analysis makes
+     *
+     * @param Closure(): object $factory
+     */
+    #[DataProvider('providerReportedObjects')]
+    public function testUnserializeLeavesNoPropertyTable(Closure $factory): void
+    {
+        $serialized = serialize($factory());
+
+        $before = memory_get_usage();
+        $made = array_map(static fn(int $_i): object => $factory(), range(1, 1_000));
+        $made_size = memory_get_usage() - $before;
+
+        $before = memory_get_usage();
+        $unserialized = array_map(static fn(int $_i): mixed => unserialize($serialized), range(1, 1_000));
+        $unserialized_size = memory_get_usage() - $before;
+
+        $this->assertCount(1_000, $made);
+        $this->assertCount(1_000, $unserialized);
+        // the strings unserialize() makes are not shared like the literals of the factory; a property table triples it
+        $this->assertLessThan($made_size * 3, $unserialized_size);
+    }
+
+    /**
+     * The main process unserializes the locations and issues each worker sends: they share the path of their file
+     * instead of each holding a copy
+     *
+     * @param Closure(string): object $factory
+     */
+    #[DataProvider('providerFileObjects')]
+    public function testUnserializedObjectsShareTheirFilePath(Closure $factory): void
+    {
+        $serialized = serialize($factory(str_repeat('a', 10_000) . '.php'));
+
+        $before = memory_get_usage();
+        $unserialized = array_map(static fn(int $_i): mixed => unserialize($serialized), range(1, 100));
+        $size = memory_get_usage() - $before;
+
+        $this->assertCount(100, $unserialized);
+        $this->assertLessThan(100 * 10_000, $size);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(string): object}>
+     * @psalm-pure
+     */
+    public static function providerFileObjects(): iterable
+    {
+        yield 'location' => [static fn(string $file_path): object => new Raw('text', $file_path, 'a.php', 0, 4)];
+        yield 'issue data' => [static fn(string $file_path): object => new IssueData(
+            IssueData::SEVERITY_ERROR,
+            1,
+            1,
+            'TaintedHtml',
+            'message',
+            'a.php',
+            $file_path,
+            'snippet',
+            'selected',
+            0,
+            4,
+            0,
+            4,
+            1,
+            5,
+        )];
+    }
+
+    /**
+     * @return iterable<string, array{Closure(): object}>
+     * @psalm-pure
+     */
+    public static function providerReportedObjects(): iterable
+    {
+        yield 'issue data' => [self::issueData(...)];
+        yield 'taint trace node' => [self::traceNode(...)];
     }
 
     /**

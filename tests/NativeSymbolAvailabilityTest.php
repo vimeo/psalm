@@ -269,6 +269,114 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'typesOfAClosureUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(): ?Closure {
+                    if (PHP_VERSION_ID >= 80000) {
+                        return function (WeakMap $m): WeakMap {
+                            return $m;
+                        };
+                    }
+
+                    return null;
+                }
+
+                function b(): ?Closure {
+                    return class_exists(WeakMap::class) ? fn(WeakMap $m): WeakMap => $m : null;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'varDocblockUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): void {
+                    if (PHP_VERSION_ID >= 80000) {
+                        /** @var WeakMap<object, int> $m */
+                        $m = $o;
+                        echo count($m);
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'varDocblockOfAGlobalUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(): void {
+                    if (PHP_VERSION_ID >= 80000) {
+                        /** @var WeakMap<object, int> $m */
+                        global $m;
+                        echo count($m);
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'foreachUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): void {
+                    if (PHP_VERSION_ID >= 80000 && $o instanceof WeakMap) {
+                        foreach ($o as $_) {
+                            echo "a";
+                        }
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedAssignment'],
+            'php_version' => '7.4',
+        ];
+
+        yield 'comparedClassOfAnObjectUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): int {
+                    if (PHP_VERSION_ID >= 80000 && get_class($o) === WeakMap::class) {
+                        return count($o);
+                    }
+
+                    return 0;
+                }
+
+                function b(object $o): int {
+                    if (PHP_VERSION_ID >= 80000) {
+                        switch (get_class($o)) {
+                            case WeakMap::class:
+                                return count($o);
+                        }
+                    }
+
+                    return 0;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'returnedClassNameUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                /** @return class-string|null */
+                function a(): ?string {
+                    if (PHP_VERSION_ID >= 80000) {
+                        return "WeakMap";
+                    }
+
+                    return null;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['LessSpecificReturnStatement', 'MoreSpecificReturnType'],
+            'php_version' => '7.4',
+        ];
+
         yield 'guardedByClassExists' => [
             'code' => '<?php
                 function a(): ?object {
@@ -1172,6 +1280,17 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'windowsOnlyConstantBelowItsVersion' => [
+            'code' => '<?php
+                $event = PHP_WINDOWS_EVENT_CTRL_C;
+            ',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Constant'
+                . ' PHP_WINDOWS_EVENT_CTRL_C is not defined for the analysed PHP version 7.3 (it was introduced in PHP'
+                . ' 7.4',
+            'error_levels' => [],
+            'php_version' => '7.3',
+        ];
+
         yield 'namespacedConstantBelowItsVersion' => [
             'code' => '<?php
                 $ns = Dom\HTML_NO_DEFAULT_NS;
@@ -1189,6 +1308,21 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 function f($m): void {}
             ',
             'error_message' => 'UndefinedDocblockClass',
+            'error_levels' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'closureTypeUnderAGuardForAnOlderVersion' => [
+            'code' => '<?php
+                function a(): ?Closure {
+                    if (PHP_VERSION_ID >= 70400) {
+                        return function (WeakMap $m): void {};
+                    }
+
+                    return null;
+                }
+            ',
+            'error_message' => 'UndefinedClass',
             'error_levels' => [],
             'php_version' => '7.4',
         ];

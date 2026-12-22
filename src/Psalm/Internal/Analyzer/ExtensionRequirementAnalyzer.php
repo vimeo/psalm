@@ -10,7 +10,11 @@ use Psalm\Context;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Issue\MissingExtensionRequirement;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsClassEqual;
+use Psalm\Type\Atomic\TNamedObject;
 
+use function array_intersect;
 use function str_replace;
 
 /**
@@ -78,16 +82,18 @@ final class ExtensionRequirementAnalyzer
         ?Context $context,
         array $suppressed_issues,
     ): void {
-        $composer_name = self::getUndeclaredExtension(
+        $extension = self::getUndeclaredExtensions(
             $codebase,
             $function_or_class,
             $is_class,
             $code_location->file_path,
             $context,
-        );
-        if ($composer_name === null) {
+        )[0] ?? null;
+        if ($extension === null) {
             return;
         }
+
+        $composer_name = str_replace(' ', '-', $extension);
 
         IssueBuffer::maybeAdd(
             new MissingExtensionRequirement(
@@ -100,24 +106,59 @@ final class ExtensionRequirementAnalyzer
     }
 
     /**
-     * The Composer name of an extension of the symbol in a PHP version the code runs on, unless it is part of the core
-     * in that version, declared or checked
+     * The undeclared extensions that are loaded where one of the assertions holds: an object is an instance of a
+     * builtin class only where the class exists. They aren't part of the assertions of the condition, whose negation
+     * would then no longer say that the object isn't an instance of the class.
+     *
+     * @param array<Assertion> $assertions alternatives
+     * @return array<string>
      */
-    private static function getUndeclaredExtension(
+    public static function getAssertedExtensions(Codebase $codebase, array $assertions, string $file_path): array
+    {
+        $extensions_by_alternative = [];
+        foreach ($assertions as $assertion) {
+            $type = $assertion->isNegation() ? null : $assertion->getAtomicType();
+            $class = match (true) {
+                $assertion instanceof IsClassEqual => $assertion->type,
+                $type instanceof TNamedObject => $type->value,
+                default => null,
+            };
+
+            if ($class === null
+                || !$codebase->classlike_storage_provider->has($class)
+                || $codebase->classlike_storage_provider->get($class)->user_defined
+            ) {
+                return [];
+            }
+
+            $extensions_by_alternative[] = self::getUndeclaredExtensions($codebase, $class, true, $file_path, null);
+        }
+
+        return $extensions_by_alternative === [] ? [] : array_intersect(...$extensions_by_alternative);
+    }
+
+    /**
+     * The extensions of the symbol in the PHP versions the code runs on, except those that are part of the core in
+     * that version, declared or checked
+     *
+     * @return list<string>
+     */
+    private static function getUndeclaredExtensions(
         Codebase $codebase,
         string $function_or_class,
         bool $is_class,
         string $file_path,
         ?Context $context,
-    ): ?string {
+    ): array {
         $declared_extensions = $codebase->config->getDeclaredExtensionsOf($file_path);
         if ($declared_extensions === null) {
-            return null;
+            return [];
         }
 
         // the code also runs on the older PHP versions composer.json allows, which may have been built without it
         $lowest_php_version_id = $codebase->config->getLowestComposerPhpVersionIdOf($file_path);
         $extensions = InternalCallMapHandler::getExtensions($function_or_class, $is_class, $lowest_php_version_id);
+        $undeclared_extensions = [];
         foreach ($extensions as $extension => $since) {
             $core_since = self::CORE_EXTENSIONS[$extension] ?? null;
             if ($core_since !== null && $core_since <= $since) {
@@ -137,10 +178,10 @@ final class ExtensionRequirementAnalyzer
                 }
             }
 
-            return str_replace(' ', '-', $extension);
+            $undeclared_extensions[] = $extension;
         }
 
-        return null;
+        return $undeclared_extensions;
     }
 
     /**

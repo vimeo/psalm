@@ -7,8 +7,10 @@ namespace Psalm\Report;
 use Override;
 use Psalm\Report;
 
-use function array_key_exists;
-use function uksort;
+use function array_column;
+use function array_count_values;
+use function asort;
+use function ksort;
 
 /**
  * @psalm-external-mutation-free
@@ -22,22 +24,10 @@ final class CountReport extends Report
     #[Override]
     public function create(): string
     {
-        $issue_type_counts = [];
-        foreach ($this->issues_data as $issue_data) {
-            if (array_key_exists($issue_data->type, $issue_type_counts)) {
-                $issue_type_counts[$issue_data->type]++;
-            } else {
-                $issue_type_counts[$issue_data->type] = 1;
-            }
-        }
-        uksort($issue_type_counts, static function (string $a, string $b) use ($issue_type_counts): int {
-            $cmp_result = $issue_type_counts[$a] <=> $issue_type_counts[$b];
-            if ($cmp_result === 0) {
-                return $a <=> $b;
-            }
-
-            return $cmp_result;
-        });
+        $issue_type_counts = array_count_values(array_column($this->issues_data, 'type'));
+        // by count, then by type: asort() is stable
+        ksort($issue_type_counts);
+        asort($issue_type_counts);
 
         $output = '';
         foreach ($issue_type_counts as $issue_type => $count) {
