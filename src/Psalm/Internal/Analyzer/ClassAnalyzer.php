@@ -730,8 +730,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // the type arguments of a trait used by another trait are written in that one
             if ($using_traits === []) {
                 $this->checkTemplateParams(
-                    $codebase,
-                    $storage,
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
@@ -3972,8 +3970,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $interface_storage,
                 $code_location,
                 $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
@@ -4358,8 +4354,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $parent_class_storage,
                 $code_location,
                 $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,
