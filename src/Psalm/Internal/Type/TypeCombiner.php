@@ -169,7 +169,7 @@ final class TypeCombiner
      * @psalm-external-mutation-free
      * @param non-empty-list<Atomic> $types
      */
-    public static function combineKeepingNeverBoundVariables(array $types, ?Codebase $codebase = null): Union
+    public static function combineDeclared(array $types, ?Codebase $codebase = null): Union
     {
         $combined = self::combine($types, $codebase);
 

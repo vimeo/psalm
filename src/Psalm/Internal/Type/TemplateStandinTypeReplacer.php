@@ -661,7 +661,7 @@ final class TemplateStandinTypeReplacer
         ];
 
         if (count($atomic_types) > 1) {
-            return TypeCombiner::combineKeepingNeverBoundVariables($atomic_types, $codebase)
+            return TypeCombiner::combineDeclared($atomic_types, $codebase)
                 ->setProperties($properties);
         }
 

@@ -584,6 +584,32 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testParamDefaultAllowedInConfigLeavesTheTemplateOfAClassStringBound(): void
+    {
+        Config::getInstance()->add_param_default_to_docblock_type = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A {}
+
+                /**
+                 * @template T of object
+                 * @param class-string<T>|scalar $_x
+                 * @return T|null
+                 */
+                function make($_x = []) {
+                    return null;
+                }
+
+                $_a = make(A::class);
+                /** @psalm-check-type-exact $_a = A|null */;
+                make([]);',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testInvalidTypehintParamDefaultButAllowedInConfig(): void
     {
         $this->expectException(CodeException::class);

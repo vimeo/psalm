@@ -260,7 +260,7 @@ final class TypeExpander
                 ];
             }
 
-            $unfolded = TypeCombiner::combineKeepingNeverBoundVariables($types, $codebase);
+            $unfolded = TypeCombiner::combineDeclared($types, $codebase);
         } finally {
             // the types of a union that read one being unfolded around it are not the same when they are read first
             $depends_on_outer = self::$read_again < $position;
@@ -489,7 +489,7 @@ final class TypeExpander
             $combined = self::$combined ??= new WeakMap();
 
             if (!isset($combined[$return_type])) {
-                $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
+                $fleshed_out_type = TypeCombiner::combineDeclared($new_return_type_parts, $codebase);
                 $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
 
                 if (!$changed) {
@@ -532,7 +532,7 @@ final class TypeExpander
             ]);
         }
 
-        $fleshed_out_type ??= TypeCombiner::combineKeepingNeverBoundVariables(
+        $fleshed_out_type ??= TypeCombiner::combineDeclared(
             $new_return_type_parts,
             $codebase,
         );
