@@ -100,14 +100,22 @@ echo '{"whole_project": true, "overlays": [{"path": "src/A.php", "replacement": 
 
 `unused_code` includes `ClassMustBeFinal`. The third pass is `purity_suggestions`, for a config with `suggestPurityAnnotations="true"`.
 
-`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration, a route file or a template can miss or misjudge what the plugin reports:
+`not_modelled` names the enabled plugins that did not [declare every file they read](plugins/authoring_plugins.md#declaring-the-files-your-plugin-reads), for `whole_project` requests too. An overlay of a file that such a plugin reads and did not name, for example a migration, a route file or a template, can miss or misjudge what the plugin reports:
 
 ```bash
 # the overlay changes $table->string('title') to $table->integer('title') in a migration,
-# and src/Titles.php returns $post->title from a method declared string
+# which the plugin did not name, and src/Titles.php returns $post->title from a method declared string
 vendor/bin/psalm \
   --overlay=database/migrations/2026_01_01_000000_create_posts_table.php=/tmp/create_posts_table.php --output-format=json
 # exit 0, "not_modelled":["psalm/laravel"]    a normal run reports InvalidReturnStatement in src/Titles.php
+```
+
+An overlay of a file that a plugin named is refused, whether the plugin named every file or not. After a change on disk to such a file, run `--record-references` again (`references_not_recorded`):
+
+```bash
+vendor/bin/psalm --overlay=phpunit.xml=/tmp/phpunit.xml --output-format=json
+# exit 255
+# {"protocol":1,"error":{"kind":"unsupported","message":"/app/phpunit.xml is an input of the plugin psalm/phpunit: its overlay is not supported yet"}}
 ```
 
 The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileextensions) are not listed.
