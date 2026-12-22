@@ -200,7 +200,7 @@ final class ParamPropertyMutationResolver
 
     /**
      * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
-     * anything, as `class_exists()` through the autoloader, isn't known to change them.
+     * anything, as `call_user_func()` through its callable, isn't known to change them.
      *
      * @psalm-external-mutation-free
      */
