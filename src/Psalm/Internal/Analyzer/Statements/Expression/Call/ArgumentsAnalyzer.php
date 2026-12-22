@@ -2574,6 +2574,7 @@ final class ArgumentsAnalyzer
      * all the arguments left
      *
      * @param list<FunctionLikeParameter> $params
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypePassedToParam(
         Codebase $codebase,

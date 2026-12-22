@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
+use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -237,7 +238,7 @@ final class ReturnAnalyzer
         $expr_type = $statements_analyzer->node_data->getType($expr);
 
         if ($var_comment_type) {
-            return $expr_type?->parent_nodes
+            return $expr_type !== null && $expr_type->parent_nodes !== []
                 ? $var_comment_type->setParentNodes($expr_type->parent_nodes)
                 : $var_comment_type;
         }
@@ -265,6 +266,9 @@ final class ReturnAnalyzer
         return $type->isVoid() ? Type::getNull() : $type;
     }
 
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
     private static function analyzeReturnInFunctionLike(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeAnalyzer $source,
@@ -312,6 +316,9 @@ final class ReturnAnalyzer
         }
     }
 
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
     private static function checkReturnedValue(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeAnalyzer $source,
@@ -443,6 +450,9 @@ final class ReturnAnalyzer
         );
     }
 
+    /**
+     * @param FunctionLikeAnalyzer<*> $source
+     */
     private static function getDeclaredReturnType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeAnalyzer $source,
@@ -483,6 +493,8 @@ final class ReturnAnalyzer
 
     /**
      * Whether `static` can only be the class the code is in
+     *
+     * @psalm-capabilities read-props
      */
     private static function isStaticTheClass(
         Codebase $codebase,
@@ -500,6 +512,8 @@ final class ReturnAnalyzer
 
     /**
      * The declared return type in the terms of the class the method is analysed in
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getLocalReturnType(
         Codebase $codebase,
@@ -865,6 +879,8 @@ final class ReturnAnalyzer
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
      * without Generator.
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function analyzeReturnInTraitMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -946,6 +962,8 @@ final class ReturnAnalyzer
     /**
      * What the value returned by a function containing `yield` is checked against: the TReturn of the declared
      * Generator, or null when there is nothing to check
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getGeneratorReturnTypeToCheck(
         StatementsAnalyzer $statements_analyzer,
@@ -1461,10 +1479,44 @@ final class ReturnAnalyzer
             $statements_analyzer->codebase,
             $closure_storage->return_type,
             // what a callable declared to return void gives is ignored: it may be anything
-            $callables[0]->return_type?->isVoid()
+            $callables[0]->return_type?->isVoid() && self::returnsAValue($expr)
                 ? Type::getMixed()->setFromDocblock(true)
                 : $callables[0]->return_type,
         );
+    }
+
+    private static function returnsAValue(PhpParser\Node\FunctionLike $closure): bool
+    {
+        if ($closure instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return true;
+        }
+
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
+            public bool $returns_a_value = false;
+
+            /**
+             * @psalm-external-mutation-free
+             */
+            #[Override]
+            public function enterNode(PhpParser\Node $node): ?int
+            {
+                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
+                    return self::DONT_TRAVERSE_CHILDREN;
+                }
+
+                if ($node instanceof PhpParser\Node\Stmt\Return_ && $node->expr !== null) {
+                    $this->returns_a_value = true;
+
+                    return self::STOP_TRAVERSAL;
+                }
+
+                return null;
+            }
+        };
+
+        (new PhpParser\NodeTraverser($visitor))->traverse($closure->getStmts() ?? []);
+
+        return $visitor->returns_a_value;
     }
 
     /**

@@ -2248,6 +2248,33 @@ final class ReturnTypeTest extends TestCase
                                 $this->log($s);
                             };
                         }
+
+                        /** @return Closure(string): void */
+                        public function noReturnStatement(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    $f = function (): int {
+                                        return 1;
+                                    };
+                                    $this->log($s . $f());
+                                }
+                            };
+                        }
+
+                        /** @return callable(string): void */
+                        public function emptyBody(): callable {
+                            return function (string $_s) {
+                            };
+                        }
+
+                        /** @return Closure(string): void */
+                        public function valueOnSomePaths(): Closure {
+                            return function (string $s) {
+                                if ($s !== "") {
+                                    return $this->log($s);
+                                }
+                            };
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
