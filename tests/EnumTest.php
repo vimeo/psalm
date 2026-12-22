@@ -2967,6 +2967,23 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'enumDeclaredAfterAReturn' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        return;
+
+                        enum E {
+                            case A;
+
+                            public function f(): int {
+                                return "a";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 }

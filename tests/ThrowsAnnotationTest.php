@@ -294,6 +294,40 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testIgnoredExceptionInterfaceAndItsDescendants(): void
+    {
+        $config = Config::getInstance();
+        $config->ignored_exceptions_and_descendants['Ignored'] = true;
+
+        $this->assertSame(
+            ['MissingThrowsDocblock 22: Other is thrown but not caught - please either catch'
+                . ' or add a @throws annotation'],
+            $this->analyzeThrows('<?php
+                interface Ignored extends Throwable {}
+                interface ChildOfIgnored extends Ignored {}
+                class Implementing extends Exception implements Ignored {}
+                class ImplementingAChild extends Exception implements ChildOfIgnored {}
+                class Descendant extends Implementing {}
+                class Other extends Exception {}
+
+                function f(int $i, ChildOfIgnored $e): void {
+                    if ($i === 1) {
+                        throw new Implementing();
+                    }
+                    if ($i === 2) {
+                        throw new ImplementingAChild();
+                    }
+                    if ($i === 3) {
+                        throw new Descendant();
+                    }
+                    if ($i === 4) {
+                        throw $e;
+                    }
+                    throw new Other();
+                }'),
+        );
+    }
+
     public function testIntersectionWithSelfInATraitAsThrows(): void
     {
         $this->assertSame(
