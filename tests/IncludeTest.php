@@ -2182,6 +2182,42 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The body of a polyfill is checked against its own signature, and the file that includes it calls the native
+     * function, whether or not another file used the native function before
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerFileOrders')]
+    public function testPolyfillOfANativeFunctionInAnIncludedFile(array $file_names): void
+    {
+        $this->project_analyzer->getCodebase()->config->setCustomErrorLevel(
+            'DuplicateFunction',
+            Config::REPORT_SUPPRESS,
+        );
+        $polyfill_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'polyfill.php';
+        $this->addFile($polyfill_file, '<?php
+            if (!is_callable("ctype_alpha")) {
+                /**
+                 * @param string $s
+                 * @return string|bool
+                 */
+                function ctype_alpha($s) { return $s; }
+            }
+        ');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'first_caller.php', '<?php
+            require_once __DIR__ . "/polyfill.php";
+
+            function isAlpha(string $s): bool { return (ctype_alpha(...))($s); }
+        ');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'second_caller.php', '<?php
+            $b = ctype_alpha("a");
+        ');
+
+        $this->assertSame([], $this->analyzeFilesInOrder($file_names));
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($polyfill_file));
+    }
+
+    /**
      * @return iterable<string, array{list<string>}>
      * @psalm-pure
      */
