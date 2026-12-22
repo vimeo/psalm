@@ -182,7 +182,7 @@ final class ConstantTest extends TestCase
             if (defined($const_name)) {
                 $this->assertSame(
                     $type,
-                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name)?->getId(),
                     $const_name,
                 );
             }
@@ -205,7 +205,7 @@ final class ConstantTest extends TestCase
             if (defined($const_name)) {
                 $this->assertSame(
                     $type,
-                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name)?->getId(),
                     $const_name,
                 );
             }
@@ -3225,6 +3225,120 @@ final class ConstantTest extends TestCase
                     $size = \\PHP_INT_SIZE;
                     /** @psalm-check-type-exact $size_via_function = 4|8 */
                     $size_via_function = constant("PHP_INT_SIZE");',
+            ],
+            'constantOfTheNameOfAnImportedClass' => [
+                'code' => '<?php
+                    namespace Foo {
+                        class Debug {}
+                        class Level {}
+                        class Php_Eol {}
+                    }
+
+                    namespace App {
+                        use Foo\Debug;
+                        use Foo\Level;
+                        use Foo\Php_Eol;
+
+                        const DEBUG = 1;
+                        define("LEVEL", "high");
+
+                        class A {
+                            const B = \App\DEBUG;
+                        }
+
+                        function f(): string {
+                            new Debug();
+                            new Level();
+                            new Php_Eol();
+
+                            return LEVEL . PHP_EOL;
+                        }
+
+                        /** @psalm-check-type-exact $debug = 1 */
+                        $debug = DEBUG;
+                        /** @psalm-check-type-exact $level = "high" */
+                        $level = LEVEL;
+                        /** @psalm-check-type-exact $b = 1 */
+                        $b = A::B;
+                    }',
+            ],
+            'constantOfTheNameOfAnImportedClassOutsideANamespace' => [
+                'code' => '<?php
+                    use Foo\Debug;
+
+                    define("DEBUG", 1);
+
+                    /** @psalm-check-type-exact $debug = 1 */
+                    $debug = DEBUG;',
+            ],
+            'importedNamespaceOfAConstant' => [
+                'code' => '<?php
+                    namespace Foo\Sub {
+                        const A = 1;
+                    }
+
+                    namespace App {
+                        use Foo\Sub;
+
+                        /** @psalm-check-type-exact $a = 1 */
+                        $a = Sub\A;
+                    }',
+            ],
+            'namespacedConstantNamedAsTheStandardInput' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const STDIN = "abc";
+
+                    /** @psalm-check-type-exact $own = "abc" */
+                    $own = STDIN;
+                    /** @psalm-check-type-exact $global = resource */
+                    $global = \STDIN;',
+            ],
+            'polyfillOfTheStandardStreams' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!defined("STDIN")) {
+                        define("STDIN", fopen("php://stdin", "r"));
+                    }
+                    defined("STDERR") or define("STDERR", fopen("php://stderr", "w"));
+
+                    /** @psalm-check-type-exact $in = resource */
+                    $in = STDIN;
+                    /** @psalm-check-type-exact $err = resource */
+                    $err = \STDERR;
+
+                    function f(): string {
+                        return (string) fgets(STDIN);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'trueOfTheGlobalNamespaceWrittenAsARelativeName' => [
+                'code' => '<?php
+                    /** @psalm-check-type-exact $true = true */
+                    $true = namespace\true;',
+            ],
+            'constantCheckedByDefinedWithALeadingBackslash' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!defined("\EXTERNAL")) {
+                        exit;
+                    }
+
+                    echo gettype(EXTERNAL);',
+            ],
+            'constantFunctionWithALeadingBackslash' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const FOO = 1;
+
+                    /** @psalm-check-type-exact $foo = 1 */
+                    $foo = constant("\App\FOO");',
             ],
             'constantDefinedInRootNamespace' => [
                 'code' => '<?php
@@ -6493,6 +6607,20 @@ final class ConstantTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'standardInputInLowercaseIsNotDefined' => [
+                'code' => '<?php
+                    $input = stdin;',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'definedWithALeadingBackslashKeepsTheOtherConstantsChecked' => [
+                'code' => '<?php
+                    const FOO = 1;
+
+                    if (defined("\FOO")) {
+                        echo BAR;
+                    }',
+                'error_message' => 'UndefinedConstant',
             ],
             'moduloOfAnOverflowingOperationInClassConstantIsNotAFloat' => [
                 'code' => '<?php
