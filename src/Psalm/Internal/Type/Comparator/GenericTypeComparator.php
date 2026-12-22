@@ -288,8 +288,8 @@ final class GenericTypeComparator
                 }
             } elseif (!$input_type_part instanceof TIterable
                 && !$container_type_part instanceof TIterable
-                && !$container_param->hasTemplate()
-                && !$input_param->hasTemplate()
+                // the own template of an input without type arguments is an unknown type, not one that has to match
+                && !(isset($input_unbound_offsets[$i]) && $input_param->hasTemplate())
             ) {
                 if ($input_param->containsAnyLiteral()
                     || self::areCasesOfEnumsOf($input_param, $container_param)
@@ -347,6 +347,8 @@ final class GenericTypeComparator
 
                         if (!$reverse_contained
                             || $param_comparison_result->type_coerced
+                            // mixed is accepted where a template without a bound is expected, but is not that template
+                            || ($container_param->isVanillaMixed() && $input_param->hasTemplate())
                             || !self::fitsLimitsOfCall($codebase, $container_param, $input_param)
                         ) {
                             if ($container_param->hasStaticObject()
