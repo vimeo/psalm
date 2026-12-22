@@ -11,3 +11,5 @@ trait StubRunsCommands
     /** @psalm-taint-sink shell $command */
     public function exec(string $command): void {}
 }
+
+class_alias(StubRunner::class, 'AliasOfStubRunner');
