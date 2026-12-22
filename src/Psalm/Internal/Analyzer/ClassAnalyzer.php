@@ -117,6 +117,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1690,7 +1691,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $property_name,
         string $property_class_name,
         string $fq_class_name,
-        ?string $parent_fq_class_name,
         Union $property_type,
         Union $fleshed_out_type,
         bool $appears_in_class,
@@ -1769,13 +1769,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$property_storage->inherited_type) {
             $union_comparison_result = new TypeComparisonResult();
 
-            // `self` of a property of a trait is the class that uses it, as in the type compared with
-            $signature_type = TypeExpander::expandUnion(
+            $signature_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $property_storage->signature_type,
+                $property_class_storage,
+                $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $fq_class_name,
-                $parent_fq_class_name,
+                $storage->final,
             );
 
             if (!UnionTypeComparator::isContainedBy(
@@ -1913,17 +1913,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fleshed_out_type = !$property_type->isMixed()
-                ? TypeExpander::expandUnion(
+                ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                     $codebase,
                     $property_type,
-                    $fq_class_name,
+                    $property_class_storage,
+                    $appearing_property_id,
                     // `static` has the templates of `$this`
                     $property_storage->is_static
                         ? $fq_class_name
                         : self::getThisObjectType($storage, $fq_class_name, true),
-                    $parent_fq_class_name,
-                    true,
-                    false,
                     $storage->final,
                 )
                 : $property_type;
@@ -1972,7 +1970,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_name,
                     $property_class_name,
                     $fq_class_name,
-                    $parent_fq_class_name,
                     $property_type,
                     $fleshed_out_type,
                     $appears_in_class,
@@ -2911,7 +2908,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             foreach ($trait_storage->implementation_requirements as $declared_requirement) {
                 $implementation_requirement = $codebase->classlikes->getUnAliasedName($declared_requirement);
-                $implementationRequirementMet = in_array($implementation_requirement, $storage->class_implements, true)
+                $implementationRequirementMet
+                    = $codebase->classlikes->classImplements($storage->name, $implementation_requirement)
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -3591,6 +3589,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return new TNamedObject($original_fq_classlike_name, $is_static);
+    }
+
+    /**
+     * Whether the type arguments of an object are the templates of its class, as those of `$this`
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasOwnTemplates(ClassLikeStorage $class_storage, TGenericObject $type): bool
+    {
+        $template_names = array_keys($class_storage->template_types ?? []);
+
+        return array_all(
+            $type->type_params,
+            static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
+                && $param->getSingleAtomic() instanceof TTemplateParam
+                && $param->getSingleAtomic()->defining_class === $type->value
+                && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
+        );
     }
 
     /**

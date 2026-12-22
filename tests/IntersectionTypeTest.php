@@ -638,6 +638,195 @@ final class IntersectionTypeTest extends TestCase
                         /** @psalm-check-type-exact $c = object{a: int} */;
                     }',
             ],
+            'staticIntersectedWithATypeThatIsNotAClassKeepsTheMethodsOfTheClass' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    /** @template T of Marker */
+                    abstract class Base {
+                        /** @return T&static */
+                        abstract public function template();
+
+                        /** @return static&T */
+                        abstract public function templateLast();
+
+                        /** @return object{x: int}&static */
+                        abstract public function shape();
+
+                        /** @return callable-object&static */
+                        abstract public function callableObject();
+
+                        public function own(): int {
+                            return $this->template()->own() + $this->template()->mark();
+                        }
+                    }
+
+                    /** @extends Base<Marker> */
+                    abstract class Child extends Base {
+                        abstract public function childOnly(): int;
+                    }
+
+                    /** @param Base<Marker> $base */
+                    function base(Base $base): int {
+                        return $base->template()->own()
+                            + $base->template()->mark()
+                            + $base->templateLast()->own()
+                            + $base->shape()->own()
+                            + $base->shape()->x
+                            + $base->callableObject()->own();
+                    }
+
+                    function child(Child $child): int {
+                        return $child->template()->childOnly()
+                            + $child->template()->mark()
+                            + $child->shape()->childOnly();
+                    }',
+            ],
+            'staticIntersectedWithAnObjectShapeIsReturnedByAClassWithItsProperties' => [
+                'code' => '<?php
+                    class Point {
+                        public int $x = 0;
+                        public int $y = 0;
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+
+                        /** @return static&object{y: int} */
+                        public function withY() {
+                            return clone $this;
+                        }
+
+                        /** @return Point&object{x: int} */
+                        public function point() {
+                            return $this;
+                        }
+                    }
+
+                    final class FinalPoint {
+                        public int $x = 0;
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+                    }',
+            ],
+            'staticIntersectedWithAnObjectShapeKeepsTheShapeOfTheReceiver' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @return object{x: int}&static */
+                        abstract public function withX();
+
+                        /** @return static&object{y: int} */
+                        abstract public function withY();
+                    }
+
+                    class Child extends Base {
+                        /** @return object{x: int}&static */
+                        public function withX() { throw new Exception(); }
+
+                        /** @return static&object{y: int} */
+                        public function withY() { throw new Exception(); }
+                    }
+
+                    function f(Base $base, Child $child): int {
+                        $xy = $base->withX()->withY();
+                        $yx = $child->withY()->withX();
+
+                        return $xy->x + $xy->y + $yx->x + $yx->y;
+                    }',
+            ],
+            'classWithToStringIsAStringableObjectOfItsClass' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { return ""; }
+                    }
+                    class NotStringable {}
+
+                    /** @param Name&stringable-object $name */
+                    function takesName(object $name): void {}
+
+                    /** @psalm-assert-if-true NotStringable&stringable-object $o */
+                    function isStringable(object $o): bool { return method_exists($o, "__toString"); }
+
+                    takesName(new Name());
+
+                    function f(NotStringable $o): void {
+                        if (isStringable($o)) {}
+                    }',
+            ],
+            'staticIntersectedWithATemplateBoundToTheCalledClassIsTheClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Box {
+                        /** @return T&static */
+                        abstract public function get();
+                    }
+
+                    /** @extends Box<Child> */
+                    abstract class Child extends Box {}
+
+                    /** @extends Box<FinalChild> */
+                    final class FinalChild extends Box {
+                        /** @return FinalChild */
+                        public function get() {
+                            return $this;
+                        }
+                    }
+
+                    function f(Child $child): void {
+                        $got = $child->get();
+                        /** @psalm-check-type-exact $got = Child */;
+                    }',
+            ],
+            'intersectionOfListsIsAList' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function takesList(array $list): void {}
+
+                    /** @param non-empty-list<int> $list */
+                    function takesNonEmptyList(array $list): void {}
+
+                    /**
+                     * @param non-empty-list<int>&list<int> $lists
+                     * @param list<int>&non-empty-array<int> $listAndArray
+                     * @param list{int, int}&list{0: int, 1: int, 2?: int} $shapes
+                     */
+                    function f(array $lists, array $listAndArray, array $shapes): void {
+                        takesNonEmptyList($lists);
+                        takesNonEmptyList($listAndArray);
+                        takesList($shapes);
+                    }',
+            ],
+            'intersectionOfShapesKeepsTheOtherKeysAndTheClassStringKeys' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<string, int|string> $values */
+                    function takesStrings(array $values): void {}
+
+                    /**
+                     * @param array{a: int, ...<string, string>}&array{b: int} $open
+                     * @param array{Foo::class: int}&array{b: int} $classes
+                     */
+                    function f(array $open, array $classes): void {
+                        takesStrings($open);
+                        foreach ($classes as $key => $_) {
+                            /** @psalm-check-type-exact $key = "b"|Foo::class */;
+                        }
+                    }',
+            ],
+            'intersectionOfObjects' => [
+                'code' => '<?php
+                    /** @param object&object $o */
+                    function f(object $o): void {
+                        /** @psalm-check-type-exact $o = object */;
+                    }',
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}
@@ -1198,6 +1387,38 @@ final class IntersectionTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'staticIsTheClassOfTheObjectInWhatAShapeIsIntersectedWith' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    class P {
+                        /** @return object{x: int}&Box<static> */
+                        public function shape() {
+                            throw new Exception();
+                        }
+
+                        /** @return iterable<int, int>&Box<static> */
+                        public function iterable() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class C extends P {}
+
+                    $shape = (new C())->shape();
+                    $x = $shape->x;
+                    $c = $shape->get();
+                    $iterable = (new C())->iterable();',
+                'assertions' => [
+                    '$x===' => 'int',
+                    '$c===' => 'C',
+                    '$iterable===' => 'iterable<int, int>&Box<C>',
+                ],
+            ],
             'propertyOfAnArrayWithFewerKeysThanAListKeepsItsType' => [
                 'code' => '<?php
                     final class C {
@@ -1593,6 +1814,38 @@ final class IntersectionTypeTest extends TestCase
                         return strlen($x);
                     }',
                 'error_message' => 'but object{a:int}&(T:fn-f as object) provided',
+            ],
+            'classWithoutToStringIsNotAStringableObjectOfItsClass' => [
+                'code' => '<?php
+                    class NotStringable { public ?int $n = 0; }
+
+                    /** @param NotStringable&stringable-object $o */
+                    function takesStringable(object $o): void {}
+
+                    takesStringable(new NotStringable());',
+                'error_message' => 'InvalidArgument',
+            ],
+            'classWithAWiderPropertyThanTheIntersectedShapeIsCoerced' => [
+                'code' => '<?php
+                    class Row { public ?int $n = 0; }
+
+                    /** @param Row&object{n: int} $o */
+                    function takesRow(object $o): void {}
+
+                    takesRow(new Row());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'staticIntersectedWithAnObjectShapeIsNotReturnedByAClassWithoutItsProperties' => [
+                'code' => '<?php
+                    class Point {
+                        public string $x = "";
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'missingPropertyOfAnIntersectionWithAnInterface' => [
                 'code' => '<?php

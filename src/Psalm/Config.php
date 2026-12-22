@@ -82,6 +82,7 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
@@ -964,6 +965,13 @@ final class Config
      * @var array<string, string>
      */
     private array $extension_stub_paths = [];
+
+    /**
+     * The stubs the config and the plugins add, by the path the scanner gives them
+     *
+     * @var array<string, true>
+     */
+    private array $user_stub_paths = [];
 
     /**
      * @internal
@@ -3531,6 +3539,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
 
         $progress->debug('Finished registering preloaded stub files' . "\n");
@@ -3714,6 +3723,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
     }
 
@@ -3850,6 +3860,17 @@ final class Config
         }
 
         return $classlikes;
+    }
+
+    /**
+     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
+     * doesn't visit
+     *
+     * @internal
+     */
+    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    {
+        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
     }
 
     /**

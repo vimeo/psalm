@@ -7895,6 +7895,232 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'newObjectOfThisIsBothAssignedAndReturnedInAGenericClass' => [
+                'code' => '<?php
+                    interface P {}
+
+                    /** @template T of object */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public object $p) {}
+                    }
+
+                    /** @template TParent of P|null */
+                    class Def implements P {
+                        /** @var V<$this>|null */
+                        protected ?V $v = null;
+
+                        /** @return V<$this> */
+                        public function assign(): V {
+                            return $this->v = new V($this);
+                        }
+
+                        /** @return V<static> */
+                        public function coalesce(): V {
+                            return $this->v ??= new V($this);
+                        }
+
+                        /** @return V<$this> */
+                        public function returnedFirst(bool $b): V {
+                            $v = new V($this);
+                            if ($b) {
+                                return $v;
+                            }
+                            $this->v = $v;
+                            return new V($this);
+                        }
+                    }
+
+                    /**
+                     * @template TChild of P|null
+                     * @extends Def<TChild>
+                     */
+                    final class FinalDef extends Def {
+                        /** @return V<$this> */
+                        #[Override]
+                        public function assign(): V {
+                            return $this->v = new V($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newObjectOfThisIsBothAssignedAndReturnedByAClosureOfAGenericClass' => [
+                'code' => '<?php
+                    interface P {}
+
+                    /** @template T of object */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public object $p) {}
+                    }
+
+                    /** @template TParent of P|null */
+                    class Def implements P {
+                        /** @var V<$this>|null */
+                        protected ?V $v = null;
+
+                        /** @return Closure(): V<$this> */
+                        public function assign(): Closure {
+                            return
+                                /** @return V<$this> */
+                                fn(): V => $this->v = new V($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newObjectOfThisIsBothAssignedAndReturnedWithAnInheritedReturnType' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public object $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    interface Collection {
+                        /** @return V<$this> */
+                        public function view(): V;
+                    }
+
+                    /**
+                     * @template TItem of object
+                     * @implements Collection<TItem>
+                     */
+                    class ListCollection implements Collection {
+                        /** @var V<static>|null */
+                        public ?V $v = null;
+
+                        #[Override]
+                        public function view(): V {
+                            return $this->v ??= new V($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newObjectOfThisIsBothAssignedAndReturnedByAMethodOfAGenericTrait' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public object $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    trait HasView {
+                        /** @var V<$this>|null */
+                        public ?V $v = null;
+
+                        /** @return V<$this> */
+                        public function view(): V {
+                            return $this->v ??= new V($this);
+                        }
+                    }
+
+                    /** @template TOther of object */
+                    class Generic {
+                        /** @use HasView<TOther> */
+                        use HasView;
+                    }
+
+                    class NotGeneric {
+                        /** @use HasView<stdClass> */
+                        use HasView;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newObjectHoldingThisInAnotherTypeIsBothAssignedAndReturned' => [
+                'code' => '<?php
+                    /** @template T */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public mixed $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    class Def {
+                        /** @var V<list<$this>>|null */
+                        protected ?V $list = null;
+
+                        /** @var V<V<$this>>|null */
+                        protected ?V $nested = null;
+
+                        /** @var V<$this|null>|null */
+                        protected ?V $nullable = null;
+
+                        /** @var V<array{$this|null, Def<stdClass>|null}>|null */
+                        protected ?V $pair = null;
+
+                        /** @return V<array{$this|null, Def<stdClass>|null}> */
+                        public function pair(): V {
+                            return $this->pair = new V([$this, null]);
+                        }
+
+                        /** @return V<list<$this>> */
+                        public function list(): V {
+                            return $this->list = new V([$this]);
+                        }
+
+                        /** @return V<V<$this>> */
+                        public function nested(): V {
+                            return $this->nested = new V(new V($this));
+                        }
+
+                        /** @return V<$this|null> */
+                        public function nullable(): V {
+                            return $this->nullable = new V($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newStaticOfAClassWhoseConstructorDoesNotTakeItsTemplateIsStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public mixed $p) {}
+                    }
+
+                    /**
+                     * @template TItem of object
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class Box {
+                        public function __construct() {}
+
+                        public function fresh(): static {
+                            return new static();
+                        }
+
+                        /** @return V<static> */
+                        public function view(): V {
+                            return new V(new static());
+                        }
+
+                        /** @return list<static> */
+                        public function many(): array {
+                            return [new static()];
+                        }
+
+                        /** @return Closure(): static */
+                        public function factory(): Closure {
+                            return fn(): static => new static();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'templateNestedInAnInvariantGenericParamOfAConstructorIsInferred' => [
                 'code' => '<?php
                     /**
@@ -9098,6 +9324,28 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
                 'error_levels' => ['InvalidReturnType'],
+            ],
+            'thisInAGenericFinalClassIsNotAnInstanceWithOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public mixed $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    final class Def {
+                        /** @var V<Def<Exception>|null>|null */
+                        public ?V $v = null;
+
+                        /** @return V<$this|null> */
+                        public function assign(): V {
+                            return $this->v = new V(null);
+                        }
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'typeDoesNotFitAnInvariantParamHoldingAUnionWithATemplate' => [
                 'code' => '<?php

@@ -13,7 +13,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -114,7 +114,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * How many literals the key of an array assignment can be, at most, to be assigned under each of them
      */
-    private const MAX_KEY_VALUES = 8;
+    public const MAX_KEY_VALUES = 8;
 
     /**
      * @param bool $by_reference whether the item is passed by reference, and $assignment_value_type is what the call
@@ -1270,7 +1270,7 @@ final class ArrayAssignmentAnalyzer
             return;
         }
 
-        $is_this = MethodCallPurityAnalyzer::isReceiverThis($property_fetch->var);
+        $is_this = ReturnsThisAnalyzer::isReceiverThis($property_fetch->var);
         $mutations = $is_this ? Capabilities::WRITE_THIS_PROPS : Capabilities::WRITE_PROPS;
 
         $statements_analyzer->signalMutation(
@@ -1710,7 +1710,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($changed && $types !== []) {
-            $child_stmt_type = $child_stmt_type->getBuilder()->setTypes($types)->freeze();
+            $child_stmt_type = $child_stmt_type->setTypes($types);
         }
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
@@ -3081,7 +3081,6 @@ final class ArrayAssignmentAnalyzer
         foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
             $statements_analyzer,
             $context,
-            $root_var,
             $root_var_id,
         ) as $alias_id => $_) {
             $types_before_write = $context->vars_in_scope;

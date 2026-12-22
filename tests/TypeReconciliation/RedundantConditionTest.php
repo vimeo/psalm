@@ -3785,6 +3785,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'assigningThePropertyOfAnotherObjectByItsNameForgetsWhatIsKnownOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+                        public ?string $q = null;
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function clause(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->{"p"} = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+
+                        public function type(C $other): void {
+                            if ($this->q !== null) {
+                                $name = "q";
+                                $other->$name = null;
+
+                                if ($this->q === null) {
+                                    echo 1;
+                                }
+                            }
+                        }
+
+                        public function item(C $other): void {
+                            $this->items["k"] = 1;
+                            $other->{"items"}["k"] = 2;
+
+                            if ($this->items["k"] === 2) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
                 'code' => '<?php
                     final class C {

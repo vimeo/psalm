@@ -2032,9 +2032,7 @@ final class Codebase
      */
     public function getParentInterfaces(string $fq_interface_name): array
     {
-        return $this->classlikes->getParentInterfaces(
-            $this->classlikes->getUnAliasedName($fq_interface_name),
-        );
+        return $this->classlikes->getParentInterfaces($fq_interface_name);
     }
 
     /**
@@ -3417,10 +3415,7 @@ final class Codebase
      */
     public function getKeyValueParamsForTraversableObject(Atomic $type): array
     {
-        $key_type = null;
-        $value_type = null;
-
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this, $key_type, $value_type);
+        [$key_type, $value_type] = ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this);
 
         return [
             $key_type ?? Type::getMixed(),
