@@ -69,7 +69,6 @@ use function is_string;
 use function max;
 use function min;
 use function preg_match;
-use function preg_quote;
 use function serialize;
 use function str_contains;
 use function str_ends_with;
@@ -3017,11 +3016,9 @@ final class Context
         $this->removeVarFromConflictingClauses($property_id);
         $this->forgetPropertiesAliasedBy($property_id);
 
-        // `$a[$this->p]` too
-        $descendent_pattern = '/' . preg_quote($property_id, '/') . '[\]\[\-]/';
-
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if (str_contains($var_id, $property_id) && preg_match($descendent_pattern, $var_id) === 1) {
+            // `$a[$this->p]` too
+            if (ExpressionIdentifier::dependsOnVar($var_id, $property_id)) {
                 $this->forgetWrittenVar($var_id);
             }
         }
