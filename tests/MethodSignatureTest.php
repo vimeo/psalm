@@ -1082,6 +1082,33 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'overrideRepeatsTheConditionalGivenToATemplateOfTheOverriddenClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Future {
+                        /** @return T|Future<T> */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template T
+                     * @template TCallable as (callable(): T)|null
+                     * @extends Future<TCallable is null ? T|false : T>
+                     */
+                    final class CacheFuture extends Future {
+                        /** @param (TCallable is null ? T|false : T) $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return (TCallable is null ? T|false : T) */
+                        #[Override]
+                        public function get() {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'overrideWithAConditionalReturnOnAParameterOfATemplateTypeOfTheOverriddenClass' => [
                 'code' => '<?php
                     /** @template C */
@@ -3425,6 +3452,27 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => "Method N\\B::make has no return type, but inherited method N\\A::make declares 'static",
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'overrideReturnsMoreThanTheConditionalGivenToATemplateOfTheOverriddenClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Future {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template TCallable as (callable(): string)|null
+                     * @extends Future<TCallable is null ? string|false : string>
+                     */
+                    final class CacheFuture extends Future {
+                        /** @return string|false|null */
+                        #[Override]
+                        public function get() {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
             ],
             'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
                 'code' => '<?php

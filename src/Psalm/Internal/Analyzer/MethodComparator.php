@@ -2284,6 +2284,18 @@ final class MethodComparator
             $implementer_classlike_storage->final,
         );
 
+        // the types given to the templates of the guide's class may be conditional too
+        $guide_method_storage_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $guide_method_storage_return_type,
+            $self_class,
+            $implementer_called_class_name,
+            $implementer_classlike_storage->parent_class,
+            true,
+            true,
+            $implementer_classlike_storage->final,
+        );
+
         if ($implementer_method_storage->defining_fqcln !== null) {
             self::transformTemplates(
                 $codebase,
