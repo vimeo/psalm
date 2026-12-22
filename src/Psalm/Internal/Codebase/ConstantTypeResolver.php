@@ -349,6 +349,8 @@ final class ConstantTypeResolver
 
     /**
      * An offset of a union type gives the value each of its types reads, of each array
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function resolveArrayOffset(Union $array_type, Union $offset_type): Union
     {

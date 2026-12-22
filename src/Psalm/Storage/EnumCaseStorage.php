@@ -95,13 +95,9 @@ final class EnumCaseStorage implements HasAttributesInterface
 
         $type = ConstantTypeResolver::resolveUnion($classlikes, $this->value);
 
-        if ($type->isSingleAtomic()) {
-            $atomic = $type->getSingleAtomic();
-
-            return $atomic instanceof TInt || $atomic instanceof TString ? $atomic : null;
-        }
-
         return match (true) {
+            $type->isSingleIntLiteral() => $type->getSingleIntLiteral(),
+            $type->isSingleStringLiteral() => $type->getSingleStringLiteral(),
             $type->isInt() => new TInt(),
             $type->isString() => new TString(),
             default => null,
