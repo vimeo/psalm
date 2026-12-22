@@ -7211,6 +7211,74 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureCallableOrIterableAloneBesideTheBareTemplateOfAMethod' => [
+                'code' => '<?php
+                    final class Record {}
+
+                    /** @template TValue */
+                    final class Coll
+                    {
+                        /**
+                         * @param (callable(TValue): bool)|TValue $key
+                         * @return TValue
+                         */
+                        public function find(mixed $key): mixed {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @param iterable<TValue>|TValue $items
+                         * @return static<TValue>
+                         */
+                        public function with(mixed $items): static {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T
+                         * @param T|(Closure(): T) $v
+                         * @return T
+                         */
+                        public function value(mixed $v): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Plain
+                    {
+                        /**
+                         * @template T
+                         * @param (Closure(): T)|T $v
+                         * @return T
+                         */
+                        public function value(mixed $v): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param Coll<Record> $records
+                     * @param Closure(Record): bool $closure
+                     * @param callable(Record): bool $callable
+                     * @param list<Record> $list
+                     * @param Closure(): int $lazy
+                     */
+                    function run(Coll $records, Closure $closure, callable $callable, array $list, Closure $lazy, Plain $plain): void {
+                        $_byClosure = $records->find($closure);
+                        /** @psalm-check-type-exact $_byClosure = Record */
+                        $_byCallable = $records->find($callable);
+                        /** @psalm-check-type-exact $_byCallable = Record */
+                        $_withList = $records->with($list);
+                        /** @psalm-check-type-exact $_withList = Coll<Record> */
+                        $_generic = $records->value($lazy);
+                        /** @psalm-check-type-exact $_generic = int */
+                        $_plain = $plain->value($lazy);
+                        /** @psalm-check-type-exact $_plain = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrGenericObjectOrAnotherContainerOfItBindsWhatEachHolds' => [
                 'code' => '<?php
                     /** @template-covariant T */
