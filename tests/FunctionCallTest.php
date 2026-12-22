@@ -263,6 +263,15 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertInAnotherCase' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        Assert($s !== null);
+                        return strlen($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
                 'code' => '<?php
                     function f(string $state): string {
@@ -577,7 +586,7 @@ final class FunctionCallTest extends TestCase
                     $array = filter_input(INPUT_COOKIE, "x", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);',
                 'assertions' => [
                     '$scalar===' => 'false|int|null',
-                    '$array===' => 'false|non-empty-array<int|non-empty-string, array<int|non-empty-string, array<array-key, mixed>|false|int>|false|int>|null',
+                    '$array===' => 'array<int|non-empty-string, array<int|non-empty-string, array<int|non-empty-string, mixed>|false|int>|false|int>|false|null',
                 ],
             ],
             'filterVarPossiblyUndefinedBoundWithLiteralInput' => [
@@ -3197,6 +3206,16 @@ final class FunctionCallTest extends TestCase
                         return compact(["val"]);
                     }',
             ],
+            'compactOfNestedNames' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $names
+                     * @return array<string, mixed>
+                     */
+                    function test(array $names): array {
+                        return compact("a", ["b", ["c", ["d"]]], [$names, "e"]);
+                    }',
+            ],
             'objectLikeKeyChecksAgainstGeneric' => [
                 'code' => '<?php
                     /**
@@ -5224,14 +5243,51 @@ final class FunctionCallTest extends TestCase
                     $optional = filter_input_array(INPUT_POST, ["id" => FILTER_VALIDATE_INT], false);
                     $server = filter_input_array(INPUT_SERVER, ["REQUEST_TIME" => FILTER_VALIDATE_INT]);
                     $any = filter_input_array($type, ["id" => FILTER_VALIDATE_INT]);
-                    $all = filter_input_array(INPUT_GET);',
+                    $all = filter_input_array(INPUT_GET);
+                    $default = filter_input_array(INPUT_POST, FILTER_DEFAULT);
+                    $ints = filter_input_array(INPUT_GET, FILTER_VALIDATE_INT);
+                    $allOfServer = filter_input_array(INPUT_SERVER);
+                    $allOfAny = filter_input_array($type);',
                 'assertions' => [
                     '$get===' => 'array{id: false|int|null, name: false|null|string}|null',
                     '$optional===' => 'array{id?: false|int}|null',
                     '$server===' => 'array{REQUEST_TIME: int<1, max>|null}|null',
                     '$any===' => 'array{id: false|int|null}|null',
-                    '$all===' => 'array<array-key, mixed>|false|null',
+                    '$all===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null',
+                    '$default===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null',
+                    '$ints===' => 'array<array-key, mixed>|false|null',
+                    '$allOfServer===' => 'array<array-key, mixed>|false|null',
+                    '$allOfAny===' => 'array<array-key, mixed>|false|null',
                 ],
+            ],
+            'parseStrGivesStringsAtAnyDepth' => [
+                'code' => '<?php
+                    parse_str("a[b][]=1", $query);
+                    mb_parse_str("a[b][]=1", $mb_query);
+                    $deep = $query["a"]["b"][0] ?? null;',
+                'assertions' => [
+                    '$query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$mb_query===' => 'array<array-key, array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|string>',
+                    '$deep===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+            ],
+            'parseStrWithNamedArguments' => [
+                'code' => '<?php
+                    parse_str(string: "a=1", result: $query);
+                    $a = $query["a"] ?? null;',
+                'assertions' => [
+                    '$a===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parseStrWithoutAResultBeforePhp80' => [
+                'code' => '<?php
+                    parse_str("a=1");
+                    mb_parse_str("a=1");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
             ],
             'callVariableVar' => [
                 'code' => '<?php
@@ -6094,6 +6150,18 @@ final class FunctionCallTest extends TestCase
                     '$matches===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
                 ],
             ],
+            'pregMatchWithMatchesAndNamedArguments' => [
+                'code' => '<?php
+                    preg_match("{foo}", "foo", $offset, offset: 1);
+                    preg_match("{foo}", "foo", $flags, offset: 0, flags: PREG_OFFSET_CAPTURE);
+                    preg_match_all("{foo}", "foo", $all, offset: 1);',
+                'assertions' => [
+                    '$offset===' => 'array<array-key, string>',
+                    '$flags===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchWithFlagUnmatchedAsNull' => [
                 'code' => '<?php
                     $r = preg_match("{foo}", "foo", $matches, PREG_UNMATCHED_AS_NULL);',
@@ -6202,6 +6270,18 @@ final class FunctionCallTest extends TestCase
                     '$spacedPossessive===' => 'list{non-empty-string, string}',
                 ],
             ],
+            'pregMatchCreatesTheOffsetOfItsMatchesNamedFirst' => [
+                'code' => '<?php
+                    /** @param array{x?: string} $a */
+                    function f(array $a, string $s): array {
+                        preg_match(matches: $a["m"], pattern: "/a/", subject: $s);
+
+                        return $a["m"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pregMatchOptionalGroupThatCanBeSkipped' => [
                 'code' => '<?php
                     $s = (string) getenv("S");
@@ -6290,6 +6370,38 @@ final class FunctionCallTest extends TestCase
                     '$comparedToZero===' => 'array<array-key, string>',
                     '$mayNotMatch===' => 'array<array-key, string>',
                 ],
+            ],
+            'importedPregMatchComparedToOne' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function preg_match as matches;
+
+                    function f(string $s): void {
+                        if (matches("/^(a)(b)$/", $s, $m) === 1) {
+                            /** @psalm-check-type-exact $m = list{non-empty-string, non-empty-string, non-empty-string} */
+                        }
+                    }',
+            ],
+            'pregMatchOfTheNamespaceComparedToOneIsNotTheBuiltinOne' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param-out list<int> $m */
+                    function preg_match(string $pattern, string $s, mixed &$m): int {
+                        $m = [strlen($pattern . $s)];
+
+                        return 1;
+                    }
+
+                    function f(string $s): void {
+                        if (preg_match("/^(a)(b)$/", $s, $m) === 1) {
+                            /** @psalm-check-type-exact $m = list<int> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pregMatchGroupsInAnAndWhoseVariableWasAssignedBefore' => [
                 'code' => '<?php
@@ -7891,7 +8003,7 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = get_headers("https://psalm.dev", true);',
                 'assertions' => [
-                    '$a' => 'array<string, list<string>|string>|false',
+                    '$a===' => 'array{0: string, ...<int|string, list<string>|string>}|false',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -7900,10 +8012,65 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = get_headers("https://psalm.dev", 0);',
                 'assertions' => [
-                    '$a' => 'false|list<string>',
+                    '$a===' => 'false|non-empty-list<string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.0',
+            ],
+            'getHeadersAssociativeStatusLine' => [
+                'code' => '<?php
+                    function isFound(string $url): bool
+                    {
+                        $headers = get_headers($url, true);
+                        if ($headers === false) {
+                            return false;
+                        }
+
+                        return strpos($headers[0], "200") !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getHeadersAssociativeStatusLineIn7x' => [
+                'code' => '<?php
+                    function isFound(string $url): bool
+                    {
+                        $headers = get_headers($url, 1);
+                        if ($headers === false) {
+                            return false;
+                        }
+
+                        return strpos($headers[0], "200") !== false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'getHeadersAssociativeRedirectStatusLineAndHeader' => [
+                'code' => '<?php
+                    $headers = get_headers("https://psalm.dev", true);
+                    assert($headers !== false);
+                    $redirected = $headers[1] ?? null;
+                    $location = $headers["Location"] ?? null;',
+                'assertions' => [
+                    '$redirected===' => 'list<string>|null|string',
+                    '$location===' => 'list<string>|null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getHeadersStatusLineWithUnknownAssociative' => [
+                'code' => '<?php
+                    function statusLine(string $url, bool $associative): string
+                    {
+                        $headers = get_headers($url, $associative);
+
+                        return $headers === false ? "" : $headers[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'hashCanReturnFalseIn7x' => [
                 'code' => '<?php
@@ -8347,6 +8514,16 @@ final class FunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'builtinAssertingItsArgumentIsNotRememberedInAnotherCase' => [
+                'code' => '<?php
+                    function check(string $text): void {
+                        if (StrLen($text) === 3) {
+                            /** @psalm-check-type-exact $text = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
             ],
             'rememberedCallKeepsWhatAConditionToldAboutItsArguments' => [
                 'code' => '<?php
@@ -11216,6 +11393,33 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Too many arguments for callable(int, string) - expecting 2 but saw 3',
             ],
+            'parseStrWithoutAResultSincePhp80' => [
+                'code' => '<?php
+                    parse_str("a=1");',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'parseStrMayGiveIntKeys' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $query */
+                    function show(array $query): void {
+                        echo count($query);
+                    }
+
+                    parse_str("a=1", $query);
+                    show($query);',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'compactOfNestedNamesHoldingAnInt' => [
+                'code' => '<?php
+                    /** @return array<string, mixed> */
+                    function test(): array {
+                        return compact("a", ["b", ["c", [1]]]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45 - Argument 2 of compact',
+                'error_levels' => ['UndefinedVariable'],
+            ],
             'compactUndefinedVariable' => [
                 'code' => '<?php
                     /**
@@ -12211,6 +12415,15 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'redundantAssertInAnotherCaseIsReportedForTheAssertionOnly' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        Assert(is_int($i));
+                        return $i;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'streamGetMetaDataUnknownKey' => [
                 'code' => <<<'PHP'

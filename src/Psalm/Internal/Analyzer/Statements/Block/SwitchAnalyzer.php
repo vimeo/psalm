@@ -301,10 +301,6 @@ final class SwitchAnalyzer
             }
         }
 
-        if ($switch_scope->new_assigned_var_ids) {
-            $context->assigned_var_ids += $switch_scope->new_assigned_var_ids;
-        }
-
         // each way out of the switch may leave a mixed variable with the value of another assignment
         foreach ($switch_scope->mixed_assignment_offsets as $var_id => $offsets) {
             unset($context->branch_assigned_var_offsets[$var_id]);
