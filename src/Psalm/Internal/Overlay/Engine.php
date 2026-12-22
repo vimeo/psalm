@@ -120,7 +120,10 @@ final class Engine
         $paths = array_keys($request->overlays);
         $codebase = $this->project_analyzer->getCodebase();
         $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
-        $signatures = Pass::applyOverlays($this->project_analyzer, $request->overlays);
+        $signatures = CalledFunctions::withoutUndeclared(
+            Pass::applyOverlays($this->project_analyzer, $request->overlays),
+            $this->index->functions,
+        );
         $removed = RuntimeDeclarations::getRemoved(
             $declarations,
             RuntimeDeclarations::getDeclarations($codebase, $paths),

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Overlay;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Overlay\CalledFunctions;
 use Psalm\Internal\Overlay\Pass;
 use Psalm\Internal\Overlay\Strategy;
 use Psalm\Tests\TestCase;
@@ -108,6 +109,56 @@ final class StorageFingerprintTest extends TestCase
             str_replace('public const X = 1;', 'public const X = 2;', self::ORIGINAL),
             Strategy::FRESH,
         ];
+    }
+
+    /**
+     * @param array<string, string> $stubs
+     */
+    #[DataProvider('provideCalls')]
+    public function testCallAddedToABody(
+        string $call,
+        string $strategy,
+        string $other_file = '<?php',
+        array $stubs = [],
+    ): void {
+        $file_path = self::$src_dir_path . 'A.php';
+        $original = '<?php namespace App; class A {
+            public function f(int $i, \DateTime $d, \DateInterval $v): int { return abs($i); }
+        }';
+        $this->addFile($file_path, $original);
+        $this->addFile(self::$src_dir_path . 'functions.php', $other_file);
+        foreach ($stubs as $stub => $contents) {
+            $this->addStubFile(self::$src_dir_path . $stub, $contents);
+        }
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanFilesWithoutPopulating();
+
+        $signatures = Pass::applyOverlays(
+            $this->project_analyzer,
+            [$file_path => str_replace('return abs', $call . '; return abs', $original)],
+        );
+        $codebase->config->visitStubFiles($codebase);
+        $signatures = CalledFunctions::withoutUndeclared($signatures, CalledFunctions::getDeclared($codebase));
+
+        $this->assertSame([$strategy, []], Pass::classify($signatures, []));
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2?: string, 3?: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideCalls(): iterable
+    {
+        $function = '<?php namespace App; function max(int $a, int $b): int { return $a + $b; }';
+
+        yield 'a builtin called in a namespace' => ['max($i, 1)', Strategy::BODY];
+        yield 'a function of the namespace named like a builtin' => ['max($i, 1)', Strategy::SIGNATURE, $function];
+        yield 'a function a stub declares' => ['max($i, 1)', Strategy::SIGNATURE, '<?php', ['a.phpstub' => $function]];
+        yield 'a function of this process' => ['\Amp\delay($i)', Strategy::SIGNATURE];
+        yield 'a method called in a body' => ['$this->f($i, $d, $v)', Strategy::SIGNATURE];
+        yield 'a builtin that writes its argument' => ['date_add($d, $v)', Strategy::SIGNATURE];
     }
 
     public function testFunctionOfAFileTheScanRegisteredGloballyNeedsAFreshProcess(): void

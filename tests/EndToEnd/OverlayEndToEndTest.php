@@ -226,6 +226,20 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
 
+    public function testABuiltinCalledInANamespaceReachesNoDependent(): void
+    {
+        $a = '<?php namespace App; class A {
+            public function foo(int $i): int { $j = abs($i); return max($j, 1); }
+        }';
+        $this->writeFiles(['A.php' => $a, 'B.php' => str_replace('foo()', 'foo(1)', self::B)]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('max($j, 1)', '$j', $a)]);
+
+        $this->assertSame(0, $code);
+        $this->assertSame(['src/A.php'], $envelope['analyzed_files']);
+    }
+
     public function testVisibilityChangeAnalysesTheReferencesOfTheMember(): void
     {
         $a = '<?php namespace App; class A { public function foo(): int { return 1; } public function bar(): void {} }';
@@ -1082,6 +1096,72 @@ final class OverlayEndToEndTest extends TestCase
                         abstract protected function configure(): void;
                     }'],
             [['PropertyNotSetInConstructor', 'src/Ch.php', 'error']],
+        ];
+
+        // the condition stays true once nothing the call reaches writes the property
+        $e = '<?php namespace App;
+            final class E {
+                public ?int $p = 1;
+                public function reset(): void { $this->p = null; }
+                public function bump(): void { $this->reset(); }
+            }';
+        $f = '<?php namespace App;
+            final class F {
+                public function f(E $e): void {
+                    if ($e->p !== null) {
+                        $e->bump();
+                        if ($e->p !== null) { echo "x"; }
+                    }
+                }
+            }';
+
+        yield 'call of a method removed' => [
+            ['E.php' => $e, 'F.php' => $f],
+            ['src/E.php' => str_replace('$this->reset();', '', $e)],
+            [['RedundantCondition', 'src/F.php', 'error']],
+        ];
+
+        $e = str_replace('$this->reset();', 'abs(1); ucfirst($this);', $e);
+
+        yield 'call removed to a function of the project named like a builtin' => [
+            [
+                'functions.php' => '<?php namespace App; function ucfirst(E $e): void { $e->p = null; }',
+                'E.php' => $e,
+                'F.php' => $f,
+            ],
+            ['src/E.php' => str_replace('ucfirst($this);', '', $e)],
+            [['RedundantCondition', 'src/F.php', 'error']],
+        ];
+
+        // the condition reads the default of value(), which B does not name
+        $a = '<?php namespace App;
+            /** @psalm-immutable */
+            final class A {
+                public function __construct(private bool $state) {}
+                /**
+                 * @template T
+                 * @param T $x
+                 * @return T
+                 */
+                public function value(mixed $x = null): mixed { return $x; }
+                /** @psalm-assert-if-true !null $this->value() */
+                public function present(): bool { return $this->state; }
+                /** @psalm-assert-if-true null $this->value() */
+                public function missing(): bool { return $this->state; }
+            }';
+
+        yield 'parameter default of a method an assertion names' => [
+            [
+                'A.php' => $a,
+                'B.php' => '<?php namespace App;
+                    function test(A $a): int {
+                        if ($a->present()) { return 1; }
+                        if ($a->missing()) { return 2; }
+                        return 3;
+                    }',
+            ],
+            ['src/A.php' => str_replace('$x = null', '$x = 1', $a)],
+            [['RedundantCondition', 'src/B.php', 'error']],
         ];
 
         yield 'variable of a file included through another' => [
