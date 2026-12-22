@@ -26605,6 +26605,16 @@ final class TaintTest extends TestCase
                     callIt($value);',
                 'error_message' => 'TaintedCallable',
             ],
+            'taintAVariableWithAVarAboveAStatic' => [
+                'code' => '<?php // --taint-analysis
+                    function f(): void {
+                        $b = (string) $_GET["b"];
+                        /** @var non-empty-string $b */
+                        static $a = 1;
+                        echo $a, $b;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
