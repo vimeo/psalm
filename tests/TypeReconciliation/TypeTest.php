@@ -459,6 +459,96 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'negatedChecksKeepTheOtherPartsOfANumeric' => [
+                'code' => '<?php
+                    /** @param numeric $value */
+                    function notInt($value): void {
+                        if (!is_int($value)) {
+                            /** @psalm-check-type-exact $value = float|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notFloat($value): void {
+                        if (!is_float($value)) {
+                            /** @psalm-check-type-exact $value = int|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notString($value): void {
+                        if (!is_string($value)) {
+                            /** @psalm-check-type-exact $value = float|int */;
+                        }
+                    }
+
+                    /**
+                     * @param numeric $value
+                     * @param numeric-string $other
+                     */
+                    function notTheSameString($value, string $other): void {
+                        if ($value !== $other) {
+                            /** @psalm-check-type-exact $value = numeric */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsArrayOfAnIterableKeepsItsIntersection' => [
+                'code' => '<?php
+                    interface HasName { public function name(): string; }
+
+                    /** @param iterable<int, string>&HasName $value */
+                    function check(iterable $value): string {
+                        if (is_array($value)) {
+                            return "";
+                        }
+
+                        foreach ($value as $item) {
+                            echo $item;
+                        }
+
+                        return $value->name();
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsObjectOfAnIterableWithoutArrayKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_object($value)) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsStringOfACallableKeepsItsSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $callable */
+                    function check(callable $callable): void {
+                        if (!is_string($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object(int): string */;
+                        }
+                    }
+
+                    /** @param pure-callable $callable */
+                    function checkPure(callable $callable): void {
+                        if (!is_scalar($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object[pure] */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsCallableNarrowsATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable|int
+                     * @param T $value
+                     */
+                    function check($value): int {
+                        return is_callable($value) ? 0 : $value;
+                    }',
+                'assertions' => [],
+            ],
             'arrayKeyExistsOfAClassNameKeepsTheShape' => [
                 'code' => '<?php
                     class Foo {}

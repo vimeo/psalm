@@ -253,14 +253,18 @@ final class NegatedAssertionReconciler extends Reconciler
             /** @var TIterable */
             $iterable = $existing_var_atomic_types['iterable'];
             $existing_var_type->removeType('iterable');
-            $existing_var_type->addType(new TArray(
-                [
-                    $iterable->type_params[0]->hasMixed()
-                        ? Type::getArrayKey()
-                        : $iterable->type_params[0],
-                    $iterable->type_params[1],
-                ],
-            ));
+
+            // an iterable intersected with another type is an object
+            if (!$iterable->extra_types) {
+                $existing_var_type->addType(new TArray(
+                    [
+                        $iterable->type_params[0]->hasMixed()
+                            ? Type::getArrayKey()
+                            : $iterable->type_params[0],
+                        $iterable->type_params[1],
+                    ],
+                ));
+            }
         } elseif ($assertion_type !== null && $assertion_type::class === TInt::class
             && isset($existing_var_type->getAtomicTypes()['array-key'])
             && !$is_equality

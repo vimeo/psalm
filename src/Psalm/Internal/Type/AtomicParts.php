@@ -13,6 +13,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEmptyNumeric;
 use Psalm\Type\Atomic\TEmptyScalar;
@@ -22,14 +23,17 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyScalar;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -331,10 +335,17 @@ final class AtomicParts
 
         return [
             new TCallableString($from_docblock),
-            Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
+            TKeyedArray::makeCallable([
+                new Union([new TClassString(from_docblock: $from_docblock), new TObject($from_docblock)]),
+                new Union([new TNonEmptyString($from_docblock)]),
+            ], from_docblock: $from_docblock),
             new TCallableObject(
                 $from_docblock,
-                $type->params !== null || $type->return_type !== null ? $type : null,
+                $type->params !== null
+                    || $type->return_type !== null
+                    || $type->purity->getId() !== Type::getImpure()->getId()
+                    ? $type
+                    : null,
             ),
         ];
     }
