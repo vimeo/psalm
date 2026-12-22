@@ -359,7 +359,7 @@ final class AtomicStaticCallAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $method_name_lc = strtolower($stmt_name->name);
-        $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
+        $method_id = $codebase->methods->getCalledMethodId($fq_class_name, $method_name_lc, $context->self, true);
 
         if ($codebase->store_node_types
             && !$stmt->isFirstClassCallable()
@@ -381,9 +381,11 @@ final class AtomicStaticCallAnalyzer
                     continue;
                 }
 
-                $intersection_method_id = new MethodIdentifier(
+                $intersection_method_id = $codebase->methods->getCalledMethodId(
                     $intersection_type->value,
                     $method_name_lc,
+                    $context->self,
+                    true,
                 );
 
                 if ($codebase->methodExists($intersection_method_id)) {
@@ -597,7 +599,7 @@ final class AtomicStaticCallAnalyzer
                         $moved_call = true;
                     }
 
-                    self::checkStatic($statements_analyzer, $stmt, $context, $method_id);
+                    self::checkStatic($statements_analyzer, $stmt, $context, $method_id, $fq_class_name);
 
                     ClassLikeAnalyzer::checkClassReferenceProhibitions(
                         $statements_analyzer,
@@ -797,7 +799,7 @@ final class AtomicStaticCallAnalyzer
 
         if (!$forwarded_to_callstatic
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
-            && self::checkStatic($statements_analyzer, $stmt, $context, $method_id)
+            && self::checkStatic($statements_analyzer, $stmt, $context, $method_id, $fq_class_name)
         ) {
             ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                 $statements_analyzer,
@@ -1173,6 +1175,7 @@ final class AtomicStaticCallAnalyzer
         PhpParser\Node\Expr\StaticCall $stmt,
         Context $context,
         MethodIdentifier $method_id,
+        string $fq_class_name,
     ): bool {
         $codebase = $statements_analyzer->codebase;
         $is_static = $statements_analyzer->isStatic();
@@ -1189,7 +1192,7 @@ final class AtomicStaticCallAnalyzer
             $method_id,
             ($stmt->class instanceof PhpParser\Node\Name
                 && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true))
-            || $context->self === $method_id->fq_class_name,
+            || $context->self === $fq_class_name,
             !$is_static,
             $codebase,
             new CodeLocation($statements_analyzer, $stmt),
