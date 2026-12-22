@@ -703,8 +703,14 @@ Plugins can add flows that annotations can't express with these `Codebase` metho
   `$value_type` flow into it. To make an expression carry what reaches the node, use
   `$type->addParentNodes([$node])`.
 + `getTaintPropertyNode('Class::$name')`: the node holding a property's value. The property doesn't need to be declared.
-+ `addTaintSink($taint_id, $location, $taints)`: adds a sink and returns it. Sinks with one id for the same expression
-  combine their taints.
++ `addTaintSink($taint_id, $location, $taints, $message)`: adds a sink and returns it. Sinks with one id for the same
+  expression combine their taints. With a `$message`, the issues for the flows of `$taints` into the sink have that
+  message instead of the usual one of their type. Their CWE ids stay those of the issue type:
+
+  ```php
+  $codebase->addTaintSink('my-plugin:raw', $location, TaintKind::INPUT_HTML, 'Template::raw() prints its value unescaped: use Template::text()');
+  // TaintedHtml: Template::raw() prints its value unescaped: use Template::text() (CWE-79)
+  ```
 + `addTaintPath($source, $from, $to, $path_type = '=', $added_taints = 0, $removed_taints = 0)`: connects two nodes.
 + `addTaintPropertyAssignment($source, $value, 'Class::$name')`: assigns the node `$value` to an instance property
   of an object of the class, as `$object->name = ` does: what the parent classes sharing the property and the

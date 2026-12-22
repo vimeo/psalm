@@ -634,6 +634,68 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The messages the workers' plugins gave a sink are kept for the taints each was given for, and the first in sort
+     * order is used for a taint several were given for, whichever graph is merged first
+     */
+    #[DataProvider('providerReversed')]
+    public function testMessagesOfTheSinksOfWorkersAreMerged(bool $reversed): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $graph = new TaintFlowGraph();
+
+        $sinks_of_the_workers = [
+            [TaintKind::INPUT_HTML, 'Shown in the page'],
+            [TaintKind::INPUT_SQL, 'Run as a query'],
+            [TaintKind::INPUT_HTML, 'Also shown in the page'],
+        ];
+
+        foreach ($reversed ? array_reverse($sinks_of_the_workers) : $sinks_of_the_workers as [$taints, $message]) {
+            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+            $worker->addSource($source);
+            $sink = $codebase->addTaintSink('sink', $location, $taints, $message);
+            self::assertNotNull($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ': ' . $issue->message;
+        }
+        sort($issues);
+
+        $this->assertSame(['TaintedHtml: Also shown in the page', 'TaintedSql: Run as a query'], $issues);
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerReversed(): array
+    {
+        return ['in order' => [false], 'reversed' => [true]];
+    }
+
+    /**
      * Two workers' sources with the same id keep the taints of both, whichever graph is merged first
      *
      * @param list<int> $taints_of_the_workers
