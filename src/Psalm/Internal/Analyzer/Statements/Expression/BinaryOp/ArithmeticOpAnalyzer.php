@@ -106,22 +106,11 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Union &$result_type = null,
         ?Context $context = null,
+        ?Codebase $codebase = null,
     ): void {
-        $codebase = $statements_source ? $statements_source->getCodebase() : null;
+        $codebase ??= $statements_source?->getCodebase();
 
-        $left_type = $nodes->getType($left);
-        $right_type = $nodes->getType($right);
-
-        if ($codebase) {
-            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
-            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
-        }
-
-        if ($left_type && $left_type->isNever()) {
-            $left_type = $right_type;
-        } elseif ($right_type && $right_type->isNever()) {
-            $right_type = $left_type;
-        }
+        [$left_type, $right_type] = self::getOperandTypes($codebase, $nodes->getType($left), $nodes->getType($right));
 
         if ($left_type && $right_type) {
             if (self::reportNullOperand($statements_source, $left, $left_type, 'Left')
@@ -217,15 +206,43 @@ final class ArithmeticOpAnalyzer
             self::reportInvalidOperand($statements_source, $left, $invalid_left_message, $has_valid_left_operand);
             self::reportInvalidOperand($statements_source, $right, $invalid_right_message, $has_valid_right_operand);
 
-            if ($string_increment_message !== null && $statements_source) {
-                IssueBuffer::maybeAdd(
-                    new StringIncrement(
-                        $string_increment_message,
-                        new CodeLocation($statements_source, $left),
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            }
+            self::reportStringIncrement($statements_source, $left, $string_increment_message);
+        }
+    }
+
+    /**
+     * The types the operation is computed with: an operand that is never takes the type of the other one
+     *
+     * @return array{?Union, ?Union}
+     */
+    private static function getOperandTypes(?Codebase $codebase, ?Union $left_type, ?Union $right_type): array
+    {
+        if ($codebase) {
+            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
+            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
+        }
+
+        if ($left_type && $left_type->isNever()) {
+            return [$right_type, $right_type];
+        }
+
+        if ($right_type && $right_type->isNever()) {
+            return [$left_type, $left_type];
+        }
+
+        return [$left_type, $right_type];
+    }
+
+    private static function reportStringIncrement(
+        ?StatementsSource $statements_source,
+        PhpParser\Node\Expr $operand,
+        ?string $message,
+    ): void {
+        if ($message !== null && $statements_source) {
+            IssueBuffer::maybeAdd(
+                new StringIncrement($message, new CodeLocation($statements_source, $operand)),
+                $statements_source->getSuppressedIssues(),
+            );
         }
     }
 
