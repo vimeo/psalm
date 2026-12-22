@@ -185,6 +185,8 @@ final class OverlayEndToEndTest extends TestCase
     {
         yield 'another number' => ['foo(): int', '"1"', '"2"'];
         yield 'another path' => ['foo(bool $b): string', '$b ? "/admin" : null', '$b ? "/administration" : null'];
+        yield 'array key with an apostrophe' => ['foo(): int', '["a" => 1]["can\'t" . " stop"]', '["a" => 1][" stop"]'];
+        yield 'array key with a backslash' => ['foo(): int', '["a" => 1]["App\\\\" . "B"]', '["a" => 1]["App\\\\"]'];
     }
 
     public function testNoForkPathGivesTheSameAnswer(): void
