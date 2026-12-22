@@ -422,28 +422,7 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if ($method_storage) {
-            if ($method_storage->abstract
-                && $stmt->class instanceof PhpParser\Node\Name
-                && (!$context->self
-                    || !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $context->vars_in_scope['$this']
-                            ?? new Union([
-                                new TNamedObject($context->self),
-                            ]),
-                        new Union([
-                            new TNamedObject($method_id->fq_class_name),
-                        ]),
-                    ))
-            ) {
-                IssueBuffer::maybeAdd(
-                    new AbstractMethodCall(
-                        'Cannot call an abstract static method ' . $method_id . ' directly',
-                        $code_location,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            self::checkAbstractCall($statements_analyzer, $stmt, $context, $method_id, $code_location);
 
             ReturnsThisAnalyzer::markCallReturningThis(
                 $codebase,
@@ -842,6 +821,37 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         return $return_type_candidate;
+    }
+
+    /**
+     * Reports a call, or a first-class callable, that names a class whose method is abstract
+     */
+    public static function checkAbstractCall(
+        StatementsAnalyzer $statements_analyzer,
+        StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($codebase->methods->getUserMethodStorage($method_id)?->abstract
+            && $stmt->class instanceof PhpParser\Node\Name
+            && (!$context->self
+                || !UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $context->vars_in_scope['$this'] ?? new Union([new TNamedObject($context->self)]),
+                    new Union([new TNamedObject($method_id->fq_class_name)]),
+                ))
+        ) {
+            IssueBuffer::maybeAdd(
+                new AbstractMethodCall(
+                    'Cannot call an abstract static method ' . $method_id . ' directly',
+                    $code_location,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
