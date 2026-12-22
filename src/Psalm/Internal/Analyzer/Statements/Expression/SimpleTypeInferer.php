@@ -746,8 +746,6 @@ final class SimpleTypeInferer
 
     /**
      * The type of a magic constant whatever the class or function it is in
-     *
-     * @psalm-mutation-free
      */
     public static function getMagicConstType(PhpParser\Node\Scalar\MagicConst $stmt, Aliases $aliases): Union
     {
