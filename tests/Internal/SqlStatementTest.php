@@ -111,6 +111,22 @@ final class SqlStatementTest extends TestCase
             'SELECT users_%0%.name FROM users_%1% WHERE 1',
             'R [name,0] <- h[0] p[] c[?.name]',
         ];
+        yield 'all columns of a table whose name starts with a hole' => [
+            'SELECT %0%users.* FROM %1%users WHERE 1',
+            'R [all] <- h[0] p[] c[users.*]',
+        ];
+        yield 'a column whose name starts with a hole, of one of the tables' => [
+            'SELECT u.%0%name AS n FROM users u JOIN orders o ON o.id = u.id',
+            'R [n,0] <- h[0] p[] c[users.*]',
+        ];
+        yield 'a column of a table with a hole inside its name' => [
+            'SELECT users_%0%_old.name FROM users_%1%_old WHERE 1',
+            'R [name,0] <- h[0] p[] c[?.name]',
+        ];
+        yield 'all columns of a table with a hole inside its name' => [
+            'SELECT users_%0%_old.* FROM users_%1%_old WHERE 1',
+            'R [all] <- h[0] p[] c[?.*]',
+        ];
         yield 'a modifier the analysis doesn\'t know the text of' => [
             'SELECT %0% name FROM users',
             'R [0,any] <- h[0] p[] c[users.name]',
@@ -221,6 +237,10 @@ final class SqlStatementTest extends TestCase
             'INSERT INTO t (a) VALUES %0% AS new ON DUPLICATE KEY UPDATE b = new.a',
             'W t.a <- h[0] p[] c[]; W t.b <- h[] p[] c[t.a]',
         ];
+        yield 'ON DUPLICATE KEY UPDATE with names for the columns of the inserted row' => [
+            'INSERT INTO t (a, b) VALUES %0% AS new(m, n) ON DUPLICATE KEY UPDATE a = new.m',
+            'W t.a <- h[0] p[] c[]; W t.b <- h[0] p[] c[]; W t.a <- h[] p[] c[t.m]',
+        ];
         yield 'the rows in a part the analysis doesn\'t know the text of ending the statement, which can go on with it' => [
             'INSERT INTO t (a, b) VALUES %0%',
             'null',
@@ -248,6 +268,10 @@ final class SqlStatementTest extends TestCase
         yield 'UPDATE with a join on columns named as clauses' => [
             'UPDATE a JOIN b ON b.format = a.offset AND b.settings = ? SET a.x = ?',
             'W a.x <- h[] p[1] c[]',
+        ];
+        yield 'UPDATE of a column of a table whose name starts with a hole' => [
+            'UPDATE %0%users SET %1%users.name = ? WHERE 1',
+            'W ?.name <- h[] p[0] c[]',
         ];
         yield 'UPDATE of tables named or aliased as clauses' => [
             'UPDATE user_settings AS settings JOIN %0%group format ON 1 SET settings.value = ?',
