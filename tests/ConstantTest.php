@@ -3295,6 +3295,42 @@ final class ConstantTest extends TestCase
                     /** @psalm-check-type-exact $global = resource */
                     $global = \STDIN;',
             ],
+            'polyfillOfTheStandardStreams' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!defined("STDIN")) {
+                        define("STDIN", fopen("php://stdin", "r"));
+                    }
+                    defined("STDERR") or define("STDERR", fopen("php://stderr", "w"));
+
+                    /** @psalm-check-type-exact $in = resource */
+                    $in = STDIN;
+                    /** @psalm-check-type-exact $err = resource */
+                    $err = \STDERR;
+
+                    function f(): string {
+                        return (string) fgets(STDIN);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'trueOfTheGlobalNamespaceWrittenAsARelativeName' => [
+                'code' => '<?php
+                    /** @psalm-check-type-exact $true = true */
+                    $true = namespace\true;',
+            ],
+            'constantCheckedByDefinedWithALeadingBackslash' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!defined("\EXTERNAL")) {
+                        exit;
+                    }
+
+                    echo gettype(EXTERNAL);',
+            ],
             'constantFunctionWithALeadingBackslash' => [
                 'code' => '<?php
                     namespace App;
