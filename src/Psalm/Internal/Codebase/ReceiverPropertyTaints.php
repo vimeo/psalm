@@ -189,7 +189,7 @@ final class ReceiverPropertyTaints
      * The offsets of the parameters whose values the flow sets
      *
      * @return list<int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getSourceParams(MethodStorage $storage, TaintFlowAnnotation $flow): array
     {
