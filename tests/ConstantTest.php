@@ -557,6 +557,7 @@ final class ConstantTest extends TestCase
 
     /**
      * @return array<string, array{member: string, error_message: string}>
+     * @psalm-pure
      */
     public static function providerMemberOfATraitIsCheckedForEachClass(): array
     {
@@ -4155,6 +4156,33 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classConstantWildcardOfStaticMatchingTheConstantsOfSubclasses' => [
+                'code' => '<?php
+                    interface HasKind {
+                        /** @return static::KIND_* */
+                        public function kind();
+                    }
+
+                    trait MakesLevel {
+                        /** @param static::LEVEL_* $level */
+                        public static function level($level): void {}
+                    }
+
+                    abstract class Named {
+                        use MakesLevel;
+
+                        /** @param static::TYPE_* $type */
+                        public static function make($type): void {}
+                    }
+
+                    final class User extends Named {
+                        public const TYPE_A = "a";
+                        public const LEVEL_A = "a";
+                    }
+
+                    User::make("a");
+                    User::level("a");',
+            ],
             'constantOfAMissingClassGuardedOrSuppressed' => [
                 'code' => '<?php
                     if (class_exists(\Missing::class)) {
@@ -6999,6 +7027,14 @@ final class ConstantTest extends TestCase
                     /** @param Flags::FLGA_* $flag */
                     function f($flag): void {}',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - No constant matches App\\Flags::FLGA_',
+            ],
+            'classConstantWildcardOfStaticWithoutConstantsInAFinalClass' => [
+                'code' => '<?php
+                    final class Flags {
+                        /** @param static::FLGA_* $flag */
+                        public static function f($flag): void {}
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - No constant matches Flags::FLGA_',
             ],
             'undefinedClassConstantAsShapeKey' => [
                 'code' => '<?php

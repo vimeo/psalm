@@ -774,9 +774,20 @@ final class TypeChecker extends TypeVisitor
         }
 
         $classlikes = $this->source->getCodebase()->classlikes;
+        $class_storage = $classlikes->getStorageFor($fq_classlike_name);
 
         // a missing class that an existence check vouches for, or whose issue is suppressed
-        if ($classlikes->getStorageFor($fq_classlike_name) === null) {
+        if ($class_storage === null) {
+            return;
+        }
+
+        $is_wildcard = str_contains($atomic->const_name, '*');
+
+        // the constants of `static::TYPE_*` may be those of the subclasses
+        if ($is_wildcard
+            && ($atomic->from_static || $atomic->fq_classlike_name === 'static')
+            && !$class_storage->final
+        ) {
             return;
         }
 
@@ -794,7 +805,7 @@ final class TypeChecker extends TypeVisitor
         if ($class_constant_type === null) {
             IssueBuffer::maybeAdd(
                 new UndefinedConstant(
-                    str_contains($atomic->const_name, '*')
+                    $is_wildcard
                         ? 'No constant matches ' . $fq_classlike_name . '::' . $atomic->const_name
                         : 'Constant ' . $fq_classlike_name . '::' . $atomic->const_name . ' is not defined',
                     $this->code_location,
@@ -871,8 +882,6 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkShapeConstantKeys(TShapeWithConstantKeys $atomic): void
     {
-        $this->context_free = false;
-
         $self_class = $this->context->self ?? $this->source->getFQCLN();
         $seen_keys = [];
 
