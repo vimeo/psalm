@@ -11284,6 +11284,15 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43 - Cannot check offset',
             ],
+            'arrayKeyExistsInAnotherCaseWithStringKeyOnList' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): bool {
+                        return Array_Key_Exists("a", $a);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49 - Cannot check offset',
+                'error_levels' => ['WrongCaseFunction'],
+            ],
             'arrayKeyExistsWithStringKeyOnListInAForeach' => [
                 'code' => '<?php
                     /** @param list<int> $a */
