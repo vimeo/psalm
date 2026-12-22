@@ -46555,6 +46555,26 @@ final class TaintTest extends TestCase
                             $this->commands["run18"] = $run;
                             $this->commands["run19"] = $run;
                             $this->commands["run20"] = $run;
+                            $this->commands["run21"] = $run;
+                            $this->commands["run22"] = $run;
+                            $this->commands["run23"] = $run;
+                            $this->commands["run24"] = $run;
+                            $this->commands["run25"] = $run;
+                            $this->commands["run26"] = $run;
+                            $this->commands["run27"] = $run;
+                            $this->commands["run28"] = $run;
+                            $this->commands["run29"] = $run;
+                            $this->commands["run30"] = $run;
+                            $this->commands["run31"] = $run;
+                            $this->commands["run32"] = $run;
+                            $this->commands["run33"] = $run;
+                            $this->commands["run34"] = $run;
+                            $this->commands["run35"] = $run;
+                            $this->commands["run36"] = $run;
+                            $this->commands["run37"] = $run;
+                            $this->commands["run38"] = $run;
+                            $this->commands["run39"] = $run;
+                            $this->commands["run40"] = $run;
                         }
 
                         public function run(string $data, string $name): void {
@@ -46565,6 +46585,44 @@ final class TaintTest extends TestCase
                     $commands = new Commands();
                     $commands->register();
                     $commands->run((string) $_GET["x"], "run");',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToTheClosureReturnedByAClosureKeptUnderThreeKeys' => [
+                'code' => '<?php
+                    final class Commands {
+                        /** @var array<string, array<string, array<string, Closure(): Closure(string): void>>> */
+                        private array $commands = [];
+
+                        public function register(): void {
+                            $this->commands["a"]["b"]["c"] = fn(): Closure => function (string $data): void {
+                                exec($data);
+                            };
+                        }
+
+                        public function run(string $data): void {
+                            ($this->commands["a"]["b"]["c"])()($data);
+                        }
+                    }
+
+                    $commands = new Commands();
+                    $commands->register();
+                    $commands->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureARecursiveFunctionReturnsToTheSameCall' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Closure(string): void $run
+                     * @return Closure(string): void
+                     */
+                    function same(Closure $run, int $times): Closure {
+                        return $times === 0 ? $run : same($run, $times - 1);
+                    }
+
+                    same(function (string $data): void {
+                        exec($data);
+                    }, 5)((string) $_GET["x"]);',
                 'error_message' => 'TaintedShell',
             ],
             'taintPassedToAClosureThatMayBeKeptInAPropertyOrADefault' => [

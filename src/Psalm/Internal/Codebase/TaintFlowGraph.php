@@ -1731,7 +1731,8 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * Links the arguments of the calls that don't know which closure they call to the parameters of the closures they
      * may call: which closures reach a call is only known once the whole graph is built (see ClosureCallSearch). An
-     * argument of a call in the body of a specialized call goes only to the closures given to that call.
+     * argument of a call in the body of a specialized call goes only to the closures given to that call: if that call
+     * is in the body of another specialized call, to those given to it by any call of that body.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
