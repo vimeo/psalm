@@ -977,6 +977,7 @@ The `name` of a `<directory>` or `<file>` can contain `*`, which matches any par
     <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
     <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
     <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+    <directory name="src/[[]id]/*" />     <!-- src/[id]/Foo: beside a wildcard, write [ as [[] -->
   </ignoreFiles>
 </projectFiles>
 ```
