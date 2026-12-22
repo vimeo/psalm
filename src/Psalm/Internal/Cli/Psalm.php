@@ -496,51 +496,6 @@ final class Psalm
         $start_time = microtime(true);
 
         if ($overlay_mode) {
-            $rebootstrap = static function () use (
-                $path_to_config,
-                $current_dir,
-                $output_format,
-                $autoloaders,
-                $run_taint_analysis,
-                $options,
-                $include_collector,
-                $stdout_report_options,
-                $file_report_options,
-                $threads,
-                $scanThreads,
-                $progress,
-                $plugins,
-            ): ProjectAnalyzer {
-                $config = ProjectBootstrap::loadConfig(
-                    $path_to_config,
-                    $current_dir,
-                    $output_format,
-                    $autoloaders,
-                    $run_taint_analysis,
-                    $options,
-                );
-                $config->setIncludeCollector($include_collector);
-
-                // before the caches, which are keyed on the plugins
-                /** @var string $plugin_path */
-                foreach ($plugins as $plugin_path) {
-                    $config->addPluginPath($plugin_path);
-                }
-
-                return ProjectBootstrap::createProjectAnalyzer(
-                    $options,
-                    $config,
-                    ProjectBootstrap::initProviders($options, $config, $current_dir, CacheMode::ReadOnly),
-                    $stdout_report_options,
-                    $file_report_options,
-                    $threads,
-                    $scanThreads,
-                    $progress,
-                    null,
-                    $run_taint_analysis,
-                );
-            };
-
             InternalCallMapHandler::getCallMap();
 
             if (isset($options['overlay-server'])) {
@@ -548,7 +503,6 @@ final class Psalm
                     $argv,
                     $overlay_cwd,
                     $project_analyzer,
-                    $rebootstrap,
                     $include_collector,
                     static fn(): array => ProjectBootstrap::readBaseline($options, $config),
                     $threads,
@@ -566,7 +520,6 @@ final class Psalm
                 $argv,
                 $overlay_cwd,
                 $project_analyzer,
-                $rebootstrap,
                 $include_collector,
                 $baseline,
             );

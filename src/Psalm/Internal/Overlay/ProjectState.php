@@ -43,4 +43,16 @@ final class ProjectState
 
         return new self(hash('xxh128', serialize([$config->computeHash(), $stamps, array_keys($project_files)])));
     }
+
+    /**
+     * @psalm-pure
+     */
+    public static function getFailure(string $change): OverlayFailure
+    {
+        return new OverlayFailure(
+            OverlayFailure::PROJECT_CHANGED,
+            'The project is not the one Psalm scanned (' . $change . '): run `psalm --record-references` again, then'
+                . ' send "projectChanged" or start again',
+        );
+    }
 }

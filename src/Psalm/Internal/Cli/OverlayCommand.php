@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CliUtils;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -19,8 +20,8 @@ use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Overlay\Protocol;
 use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
-use Psalm\Internal\Overlay\RuntimeDeclarations;
 use Psalm\Internal\Overlay\SnapshotServer;
+use Psalm\Internal\Overlay\Worker;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
@@ -30,19 +31,18 @@ use function array_slice;
 use function ceil;
 use function defined;
 use function extension_loaded;
-use function fclose;
 use function file_get_contents;
 use function fmod;
 use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
-use function is_resource;
+use function ini_get;
 use function is_string;
 use function json_decode;
 use function max;
 use function microtime;
-use function proc_open;
+use function serialize;
 use function sort;
 use function str_replace;
 use function str_starts_with;
@@ -50,12 +50,11 @@ use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
-use function usleep;
+use function unserialize;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
-use const STDERR;
 use const STDIN;
 use const STDOUT;
 
@@ -63,19 +62,15 @@ use const STDOUT;
  * `psalm --overlay=ORIGINAL=REPLACEMENT` and `psalm --overlays-from=FILE`: the issues the overlays introduce
  *
  * @psalm-import-type IssueArray from IssueDiff
- * @psalm-import-type Removed from RuntimeDeclarations
+ * @psalm-import-type SpawnedPass from Job
  * @internal
  */
 final class OverlayCommand
 {
-    /** Set for the process that answers a request with fresh runs of the overlays, see Strategy::FRESH */
-    public const FRESH_ENV = OverlayExitGuard::FRESH_ENV;
-
     /**
      * @param array<string, mixed> $options
      * @param array<int, string> $argv the arguments of this process
      * @param string $cwd where this process started: relative overlay paths are relative to it
-     * @param Closure(): ProjectAnalyzer $rebootstrap
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      */
     public static function run(
@@ -83,11 +78,14 @@ final class OverlayCommand
         array $argv,
         string $cwd,
         ProjectAnalyzer $project_analyzer,
-        Closure $rebootstrap,
         IncludeCollector $include_collector,
         array $baseline,
     ): never {
         try {
+            if (getenv(OverlayExitGuard::PASS_ENV) === '1') {
+                self::runPass($project_analyzer, $include_collector, $baseline);
+            }
+
             $request = self::readRequest($options, $cwd);
 
             // from the start of the process, as the caller counts
@@ -98,22 +96,16 @@ final class OverlayCommand
                 OverlayExitGuard::setDeadline($deadline);
             }
 
-            $engine = self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline, $request);
+            $engine = self::createEngine($project_analyzer, $include_collector, $baseline);
             $engine->validate($request);
 
             OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
 
-            if (getenv(self::FRESH_ENV) === '1' || !self::canFork()) {
-                [$strategy, $files, $base_issues, $overlay_issues]
-                    = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
-                $envelope = $engine->buildEnvelope($request, $strategy, $files, $base_issues, $overlay_issues);
-            } else {
-                $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
-                $envelope = $job->envelope;
+            $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
+            $envelope = $job->envelope;
 
-                if ($envelope === null) {
-                    throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
-                }
+            if ($envelope === null) {
+                throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
             }
         } catch (OverlayFailure $failure) {
             OverlayExitGuard::fail($failure->kind, $failure->getMessage());
@@ -142,11 +134,38 @@ final class OverlayCommand
     }
 
     /**
+     * One pass of a request that another process answers, see Worker::spawn(): the snapshot has the overlays from the
+     * start
+     *
+     * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @throws OverlayFailure
+     */
+    private static function runPass(
+        ProjectAnalyzer $project_analyzer,
+        IncludeCollector $include_collector,
+        array $baseline,
+    ): never {
+        // serialized, as contents and paths need not be UTF-8
+        $input = CliUtils::chosenByOperator((string) stream_get_contents(STDIN));
+        /** @var SpawnedPass $pass */
+        $pass = unserialize($input, ['allowed_classes' => false]);
+        $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $pass);
+
+        OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+        $issues = $engine->analyze($pass['files'] ?? $engine->getProjectFileList(), $pass['whole_project']);
+
+        OverlayExitGuard::disarm();
+        Worker::send(STDOUT, ['issues' => $issues]);
+        OverlayExitGuard::answered();
+
+        exit(0);
+    }
+
+    /**
      * The snapshot process of `psalm --overlay-server`, see OverlayServer
      *
      * @param array<int, string> $argv
      * @param string $cwd where the server started: relative overlay paths are relative to it
-     * @param Closure(): ProjectAnalyzer $rebootstrap
      * @param Closure(): array<string, array<string, array{o: int, s: array<int, string>}>> $read_baseline
      * @param positive-int $threads
      */
@@ -154,7 +173,6 @@ final class OverlayCommand
         array $argv,
         string $cwd,
         ProjectAnalyzer $project_analyzer,
-        Closure $rebootstrap,
         IncludeCollector $include_collector,
         Closure $read_baseline,
         int $threads,
@@ -163,7 +181,7 @@ final class OverlayCommand
         $failure = null;
 
         try {
-            $engine = self::createEngine($project_analyzer, $rebootstrap, $include_collector, $read_baseline());
+            $engine = self::createEngine($project_analyzer, $include_collector, $read_baseline());
         } catch (ProjectBootstrapException $e) {
             $failure = new OverlayFailure(OverlayFailure::CONFIG, $e->getMessage());
         } catch (OverlayFailure $e) {
@@ -177,8 +195,7 @@ final class OverlayCommand
             $failure,
             $cwd,
             $threads,
-            static fn(Request $request, ?float $deadline, array $removed): array
-                => self::startFreshProcess($request, $argv, $cwd, $deadline, $removed),
+            self::getSpawner($argv, $cwd),
         ))->run();
 
         OverlayExitGuard::answered();
@@ -246,15 +263,15 @@ final class OverlayCommand
     }
 
     /**
-     * @param Closure(): ProjectAnalyzer $rebootstrap
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @param SpawnedPass|null $pass what this process runs for the process that started it
+     * @throws OverlayFailure
      */
     public static function createEngine(
         ProjectAnalyzer $project_analyzer,
-        Closure $rebootstrap,
         IncludeCollector $include_collector,
         array $baseline,
-        ?Request $fresh_request = null,
+        ?array $pass = null,
     ): Engine {
         $codebase = $project_analyzer->getCodebase();
         $config = $project_analyzer->getConfig();
@@ -281,6 +298,10 @@ final class OverlayCommand
         $project_files = $project_analyzer->initProjectFiles();
         $stale = $index->getStaleReason($project_files);
         if ($stale !== null) {
+            if ($pass !== null) {
+                throw ProjectState::getFailure($stale);
+            }
+
             throw new OverlayFailure(
                 OverlayFailure::REFERENCES_STALE,
                 'The reference index is out of date (' . $stale . '): run `psalm --record-references` again',
@@ -288,10 +309,12 @@ final class OverlayCommand
         }
 
         $state = ProjectState::take($config, $index, $project_files);
+        if ($pass !== null && $pass['identity'] !== $state->identity) {
+            throw ProjectState::getFailure('another file, config or version of Psalm');
+        }
 
-        $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
-        [$project_files, $taint] = $fresh
-            ? Engine::scanSnapshot($project_analyzer, $fresh_request->overlays, RuntimeDeclarations::fromEnvironment())
+        [$project_files, $taint] = $pass !== null
+            ? Engine::scanSnapshot($project_analyzer, $pass['overlays'], $pass['removed'])
             : Engine::scanSnapshot($project_analyzer);
 
         $codebase = $project_analyzer->getCodebase();
@@ -324,13 +347,12 @@ final class OverlayCommand
             $not_checked,
             $not_modelled,
             $taint,
-            $rebootstrap,
         );
     }
 
     /**
      * @param array<int, string> $argv
-     * @param string $cwd see startFreshProcess()
+     * @param string $cwd see getSpawner()
      */
     private static function runJob(Engine $engine, Request $request, ?float $deadline, array $argv, string $cwd): Job
     {
@@ -338,11 +360,11 @@ final class OverlayCommand
             $engine,
             $request,
             $deadline,
+            self::canFork(),
             static fn(): ?array => null,
             static function (): void {
             },
-            static fn(Request $request, ?float $deadline, array $removed): array
-                => self::startFreshProcess($request, $argv, $cwd, $deadline, $removed),
+            self::getSpawner($argv, $cwd),
         );
 
         // the deadline of the process stops what the job started
@@ -352,19 +374,17 @@ final class OverlayCommand
 
         $job->start();
 
-        while (!$job->isDone()) {
+        for ($job->poll(); !$job->isDone(); $job->poll()) {
+            if (DIRECTORY_SEPARATOR !== '/') {
+                // stream_select() does not work on pipes there: poll() waits for them
+                continue;
+            }
+
             $read = $job->getStreams();
             $write = null;
             $except = null;
-
-            if ($read) {
-                $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
-                @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
-            } else {
-                usleep(10_000);
-            }
-
-            $job->poll();
+            $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
+            @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
         }
 
         OverlayExitGuard::setTeardown(null);
@@ -373,69 +393,56 @@ final class OverlayCommand
     }
 
     /**
-     * Psalm in a new process, answering the request with fresh runs of the overlays. It leads a process group.
+     * What starts Psalm in a new process that runs one pass, see runPass()
      *
      * @param array<int, string> $argv
      * @param string $cwd where this process started, which the paths in $argv are relative to
-     * @param float|null $deadline when the request times out, a microtime(true)
-     * @param Removed $removed see RuntimeDeclarations
-     * @return array{resource, resource}
+     * @return Closure(SpawnedPass, ?float): Worker given when the request times out, a microtime(true)
      */
-    public static function startFreshProcess(
-        Request $request,
-        array $argv,
-        string $cwd,
-        ?float $deadline,
-        array $removed,
-    ): array {
-        $env = getenv();
-        $env[self::FRESH_ENV] = '1';
-        // killed on the deadline: a process the restarter would leave behind is not
-        $env['PSALM_ALLOW_XDEBUG'] = '1';
-        unset($env[OverlayServer::ROLE_ENV], $env[OverlayExitGuard::DEADLINE_ENV], $env[OverlayExitGuard::GROUP_ENV]);
-        if ($deadline !== null) {
-            // from its start, as long as it takes to start
-            $env[OverlayExitGuard::DEADLINE_ENV] = (string) $deadline;
-        }
-        // stopped at once with what it starts, by this process or, once this process is gone, by its watchdog
-        $env[OverlayExitGuard::GROUP_ENV] = '1';
-        $env[OverlayExitGuard::OWNER_ENV] = (string) getmypid();
-        // it scans the overlays only: what they no longer declare comes from the overlay pass
-        $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
+    private static function getSpawner(array $argv, string $cwd): Closure
+    {
+        return static function (array $pass, ?float $deadline) use ($argv, $cwd): Worker {
+            $env = getenv();
+            $env[OverlayExitGuard::PASS_ENV] = '1';
+            // killed on the deadline: a process the restarter would leave behind is not
+            $env['PSALM_ALLOW_XDEBUG'] = '1';
+            unset(
+                $env[OverlayServer::ROLE_ENV],
+                $env[OverlayExitGuard::DEADLINE_ENV],
+                $env[OverlayExitGuard::GROUP_ENV],
+            );
+            if ($deadline !== null) {
+                // from its start, as long as it takes to start
+                $env[OverlayExitGuard::DEADLINE_ENV] = (string) $deadline;
+            }
+            if (function_exists('posix_setpgid')) {
+                // stopped at once with what it starts, by this process or, once this one is gone, by its watchdog
+                $env[OverlayExitGuard::GROUP_ENV] = '1';
+            }
+            $env[OverlayExitGuard::OWNER_ENV] = (string) getmypid();
 
-        $process = proc_open(
-            self::getFreshCommand($argv, $cwd),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
-            $pipes,
-            $cwd,
-            $env,
-        );
-        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
-            throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not start a fresh Psalm process');
-        }
-
-        fwrite($pipes[0], Protocol::encode($request->toParams()));
-        fclose($pipes[0]);
-
-        return [$process, $pipes[1]];
+            return Worker::spawn(self::getPassCommand($argv, $cwd), $cwd, $env, serialize($pass));
+        };
     }
 
     /**
-     * This command, answering a request from STDIN. The arguments are the operator's, and proc_open() passes them as
-     * arguments, not to a shell.
+     * This command, to run a pass. The arguments are the operator's, and proc_open() passes them as arguments, not to
+     * a shell.
      *
      * @param array<int, string> $argv
      * @return list<string>
      * @psalm-taint-escape shell
      */
-    private static function getFreshCommand(array $argv, string $cwd): array
+    private static function getPassCommand(array $argv, string $cwd): array
     {
         return [
             PHP_BINARY,
+            // the caches are keyed on it
+            '-d',
+            'disable_functions=' . (string) ini_get('disable_functions'),
             Path::makeAbsolute($argv[0] ?? '', $cwd),
             ...self::getAnalysisArguments($argv),
             '--overlays-from=-',
-            '--output-format=json',
         ];
     }
 

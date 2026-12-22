@@ -20,25 +20,4 @@ final class Request
         public readonly ?int $timeout_ms = null,
     ) {
     }
-
-    /**
-     * The request as the `analyze` method of the protocol takes it
-     *
-     * @return array{overlays: list<array{path: string, contents: string}>, whole_project: bool, timeout_ms?: int}
-     */
-    public function toParams(): array
-    {
-        $overlays = [];
-        foreach ($this->overlays as $path => $contents) {
-            $overlays[] = ['path' => $path, 'contents' => $contents];
-        }
-
-        $params = ['overlays' => $overlays, 'whole_project' => $this->whole_project];
-
-        if ($this->timeout_ms !== null) {
-            $params['timeout_ms'] = $this->timeout_ms;
-        }
-
-        return $params;
-    }
 }

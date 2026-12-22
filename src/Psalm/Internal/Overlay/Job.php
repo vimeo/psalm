@@ -6,32 +6,28 @@ namespace Psalm\Internal\Overlay;
 
 use Closure;
 
-use function array_filter;
-use function array_values;
-use function explode;
-use function fclose;
-use function feof;
-use function fread;
 use function in_array;
-use function is_array;
-use function is_resource;
 use function is_string;
-use function json_decode;
 use function microtime;
-use function posix_kill;
-use function proc_close;
-use function proc_get_status;
-use function stream_set_blocking;
-
-use const SIGKILL;
 
 /**
- * One request answered by passes in processes forked from the snapshot. The overlay pass decides which files both
- * passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs.
+ * One request answered by two passes, each in a process of its own: a plugin keeps what it likes in static properties,
+ * which nothing resets. The overlay pass decides which files both passes analyse and says so first, so the pass without
+ * the overlays starts while the overlay pass runs.
+ *
+ * What a new process gets: the overlays (none for the pass without them), what they no longer declare, the files to
+ * analyse (null for every project file) and the identity of the project, see ProjectState.
  *
  * @psalm-import-type Envelope from Protocol
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
+ * @psalm-type SpawnedPass = array{
+ *     overlays: array<string, string>,
+ *     removed: Removed,
+ *     files: list<string>|null,
+ *     whole_project: bool,
+ *     identity: string,
+ * }
  * @internal
  */
 final class Job
@@ -57,27 +53,21 @@ final class Job
     /** @var list<IssueArray>|null */
     private ?array $base_issues = null;
 
-    /** @var resource|null */
-    private mixed $fresh_process = null;
-
-    /** @var resource|null */
-    private mixed $fresh_stdout = null;
-
-    private string $fresh_output = '';
-
     /**
+     * @param bool $can_fork whether the passes run in processes forked from the snapshot. Otherwise this process runs
+     *      the overlay pass itself, once, while a new process runs the other one.
      * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get
      * @param Closure(list<string>, bool, list<IssueArray>): void $memo_set
-     * @param Closure(Request, ?float, Removed): array{resource, resource} $start_fresh a fresh process and its
-     *      STDOUT, given the deadline and what the overlays no longer declare
+     * @param Closure(SpawnedPass, ?float): Worker $spawn a new process that runs one pass, given the deadline
      */
     public function __construct(
         private readonly Engine $engine,
         public readonly Request $request,
         public readonly ?float $deadline,
+        private readonly bool $can_fork,
         private readonly Closure $memo_get,
         private readonly Closure $memo_set,
-        private readonly Closure $start_fresh,
+        private readonly Closure $spawn,
     ) {
     }
 
@@ -86,14 +76,20 @@ final class Job
         $engine = $this->engine;
         $request = $this->request;
 
-        $this->overlay_worker = Worker::fork(static function (Closure $send) use ($engine, $request): void {
+        $pass = static function (Closure $send) use ($engine, $request): void {
             [$strategy, $files, $removed] = $engine->chooseFiles($request);
             $send(['strategy' => $strategy, 'files' => $files, 'removed' => $removed]);
 
             if ($strategy !== Strategy::FRESH && $files) {
-                $send(['issues' => $engine->analyze($engine->project_analyzer, $files, $request->whole_project)]);
+                $send(['issues' => $engine->analyze($files, $request->whole_project)]);
             }
-        });
+        };
+
+        if ($this->can_fork) {
+            $this->overlay_worker = Worker::fork($pass);
+        } else {
+            $pass($this->onOverlayPassFrame(...));
+        }
     }
 
     /**
@@ -104,13 +100,9 @@ final class Job
     {
         $streams = [];
         foreach ([$this->overlay_worker, $this->base_worker] as $worker) {
-            if ($worker !== null && !$worker->closed) {
-                $streams[] = $worker->socket;
+            if ($worker !== null) {
+                $streams[] = $worker->stream;
             }
-        }
-
-        if ($this->fresh_stdout !== null) {
-            $streams[] = $this->fresh_stdout;
         }
 
         return $streams;
@@ -139,16 +131,15 @@ final class Job
             return;
         }
 
-        if ($this->overlay_worker !== null) {
-            $this->readOverlayWorker($this->overlay_worker);
+        while (($frame = $this->receive($this->overlay_worker)) !== null) {
+            $this->onOverlayPassFrame($frame);
         }
 
-        if ($this->base_worker !== null && $this->failure === null) {
-            $this->base_issues ??= $this->readIssues($this->base_worker);
-        }
-
-        if ($this->fresh_stdout !== null && $this->failure === null) {
-            $this->readFreshProcess();
+        if (($frame = $this->receive($this->base_worker)) !== null) {
+            /** @var array{issues: list<IssueArray>} $frame */
+            $this->base_issues = $frame['issues'];
+            $this->base_worker?->kill();
+            $this->base_worker = null;
         }
 
         if ($this->failure === null && $this->files !== null && $this->strategy !== null
@@ -175,46 +166,68 @@ final class Job
         $this->stop();
     }
 
-    private function readOverlayWorker(Worker $worker): void
+    /**
+     * The next frame of a worker, null if there is none yet, or if the request failed
+     *
+     * @return array<string, mixed>|null
+     */
+    private function receive(?Worker $worker): ?array
     {
-        $worker->read();
-
-        while ($worker->frames) {
-            $frame = $worker->frames[0];
-
-            if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
-
-                return;
-            }
-
-            if (!isset($frame['strategy'])) {
-                break;
-            }
-
-            /** @var array{strategy: Strategy::*, files: list<string>, removed: Removed} $frame */
-            unset($worker->frames[0]);
-            $worker->frames = array_values($worker->frames);
-            $this->strategy = $frame['strategy'];
-            $this->onFilesChosen($frame['files'], $frame['removed']);
-
-            if ($this->isDone()) {
-                return;
-            }
+        if ($worker === null || $this->isDone()) {
+            return null;
         }
 
-        if ($this->strategy === null && $worker->closed) {
+        $frame = $worker->receive();
+
+        if ($frame === null && $worker->closed) {
             $this->fail(new OverlayFailure(
                 OverlayFailure::WORKER_FAILED,
-                'A worker stopped without an answer (crash or out of memory, see STDERR)',
+                'A worker stopped without an answer: it crashed or ran out of memory (see STDERR), or code of the'
+                    . ' project printed something',
             ));
+        }
+
+        if (isset($frame['error'])) {
+            $this->fail(self::getFailure($frame['kind'] ?? null, $frame['error']));
+
+            return null;
+        }
+
+        return $frame;
+    }
+
+    /**
+     * The failure another process sent
+     *
+     * @psalm-pure
+     */
+    private static function getFailure(mixed $kind, mixed $message): OverlayFailure
+    {
+        return new OverlayFailure(
+            in_array($kind, OverlayFailure::KINDS, true) ? $kind : OverlayFailure::WORKER_FAILED,
+            is_string($message) ? $message : 'A process failed without a message',
+        );
+    }
+
+    /**
+     * What the overlay pass sends: the files it chose, then the issues
+     *
+     * @param array<string, mixed> $frame
+     */
+    private function onOverlayPassFrame(array $frame): void
+    {
+        if (isset($frame['issues'])) {
+            /** @var array{issues: list<IssueArray>} $frame */
+            $this->overlay_issues = $frame['issues'];
+            $this->overlay_worker?->kill();
+            $this->overlay_worker = null;
 
             return;
         }
 
-        if ($this->files !== null && $this->strategy !== Strategy::FRESH) {
-            $this->overlay_issues ??= $this->readIssues($worker);
-        }
+        /** @var array{strategy: Strategy::*, files: list<string>, removed: Removed} $frame */
+        $this->strategy = $frame['strategy'];
+        $this->onFilesChosen($frame['files'], $frame['removed']);
     }
 
     /**
@@ -223,16 +236,6 @@ final class Job
      */
     private function onFilesChosen(array $files, array $removed): void
     {
-        if ($this->strategy === Strategy::FRESH) {
-            $this->overlay_worker?->kill();
-            $this->overlay_worker = null;
-            [$this->fresh_process, $this->fresh_stdout]
-                = ($this->start_fresh)($this->request, $this->deadline, $removed);
-            stream_set_blocking($this->fresh_stdout, false);
-
-            return;
-        }
-
         $this->files = $files;
 
         foreach ($files as $file) {
@@ -253,126 +256,46 @@ final class Job
             return;
         }
 
+        if ($this->strategy === Strategy::FRESH) {
+            // the process that chose the files scanned the project as it is first
+            $this->overlay_worker?->kill();
+            $this->overlay_worker = $this->spawn($files, $this->request->overlays, $removed);
+        }
+
         $this->base_issues = ($this->memo_get)($files, $this->request->whole_project);
 
         if ($this->base_issues === null) {
             $engine = $this->engine;
             $whole_project = $this->request->whole_project;
-            $this->base_worker = Worker::fork(
-                static function (Closure $send) use ($engine, $files, $whole_project): void {
-                    $send(['issues' => $engine->analyze($engine->project_analyzer, $files, $whole_project)]);
-                },
-            );
+            $this->base_worker = $this->can_fork
+                ? Worker::fork(static function (Closure $send) use ($engine, $files, $whole_project): void {
+                    $send(['issues' => $engine->analyze($files, $whole_project)]);
+                })
+                : $this->spawn($files, [], ['functions' => [], 'constants' => []]);
         }
     }
 
     /**
-     * @return list<IssueArray>|null
+     * @param list<string> $files
+     * @param array<string, string> $overlays
+     * @param Removed $removed
      */
-    private function readIssues(Worker $worker): ?array
+    private function spawn(array $files, array $overlays, array $removed): Worker
     {
-        $worker->read();
-
-        foreach ($worker->frames as $frame) {
-            if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
-
-                return null;
-            }
-
-            if (isset($frame['issues']) && is_array($frame['issues'])) {
-                /** @var list<IssueArray> */
-                return $frame['issues'];
-            }
-        }
-
-        if ($worker->closed) {
-            $this->fail(new OverlayFailure(
-                OverlayFailure::WORKER_FAILED,
-                'A worker stopped without an answer (crash or out of memory, see STDERR)',
-            ));
-        }
-
-        return null;
-    }
-
-    private function readFreshProcess(): void
-    {
-        $stdout = $this->fresh_stdout;
-        if ($stdout === null) {
-            return;
-        }
-
-        while (($chunk = fread($stdout, 65_536)) !== false && $chunk !== '') {
-            $this->fresh_output .= $chunk;
-        }
-
-        if (!feof($stdout)) {
-            return;
-        }
-
-        $lines = array_values(array_filter(explode("\n", $this->fresh_output)));
-        $answer = $lines ? json_decode($lines[0], true) : null;
-
-        if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
-            $this->fail(new OverlayFailure(
-                isset($answer['error']['kind']) && in_array($answer['error']['kind'], OverlayFailure::KINDS, true)
-                    ? $answer['error']['kind']
-                    : OverlayFailure::WORKER_FAILED,
-                isset($answer['error']['message']) && is_string($answer['error']['message'])
-                    ? $answer['error']['message']
-                    : 'The fresh run failed',
-            ));
-
-            return;
-        }
-
-        if (!is_array($answer) || !isset(
-            $answer['new_issues'],
-            $answer['analyzed_files'],
-            $answer['not_checked'],
-            $answer['not_modelled'],
-            $answer['strategy'],
-        )) {
-            $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, 'The fresh run gave no answer'));
-
-            return;
-        }
-
-        /** @var Envelope $answer */
-        $this->envelope = $answer;
-        $this->stop();
+        return ($this->spawn)([
+            'overlays' => $overlays,
+            'removed' => $removed,
+            'files' => $files === $this->engine->getProjectFileList() ? null : $files,
+            'whole_project' => $this->request->whole_project,
+            'identity' => $this->engine->state->identity,
+        ], $this->deadline);
     }
 
     private function stop(): void
     {
-        foreach ([$this->overlay_worker, $this->base_worker] as $worker) {
-            if ($worker !== null && !$worker->closed) {
-                $worker->kill();
-            } elseif ($worker !== null) {
-                $worker->reap();
-            }
-        }
-
+        $this->overlay_worker?->kill();
+        $this->base_worker?->kill();
         $this->overlay_worker = null;
         $this->base_worker = null;
-
-        if ($this->fresh_stdout !== null) {
-            $stdout = $this->fresh_stdout;
-            $this->fresh_stdout = null;
-            fclose($stdout);
-        }
-
-        if (is_resource($this->fresh_process)) {
-            $status = proc_get_status($this->fresh_process);
-            if ($status['running']) {
-                // with the process it restarted into and its workers: it leads a process group
-                posix_kill(-$status['pid'], SIGKILL);
-                posix_kill($status['pid'], SIGKILL);
-            }
-            proc_close($this->fresh_process);
-        }
-
-        $this->fresh_process = null;
     }
 }

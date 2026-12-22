@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
-use JsonException;
 use Psalm\Codebase;
 use Psalm\Config;
 
@@ -17,16 +16,9 @@ use function array_values;
 use function get_defined_constants;
 use function get_defined_functions;
 use function get_included_files;
-use function getenv;
-use function is_array;
-use function is_string;
-use function json_decode;
-use function json_encode;
 use function strrpos;
 use function strtolower;
 use function substr;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * The functions and constants of an overlaid file that the process defines already: Composer loaded the file as it is
@@ -39,9 +31,6 @@ use const JSON_THROW_ON_ERROR;
  */
 final class RuntimeDeclarations
 {
-    /** What a fresh process forgets: the declarations the overlay pass found removed, as JSON */
-    public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
-
     /**
      * What the scans of the files this process loaded declare: lowercase function ids and constant names
      *
@@ -106,46 +95,6 @@ final class RuntimeDeclarations
                     || array_key_exists(self::getRuntimeName($constant), $user_constants),
             )),
         );
-    }
-
-    /**
-     * @param Removed $removed
-     * @psalm-pure
-     */
-    public static function encode(array $removed): string
-    {
-        return json_encode($removed, JSON_THROW_ON_ERROR);
-    }
-
-    /**
-     * What the process that started this one passed on
-     *
-     * @return Removed
-     */
-    public static function fromEnvironment(): array
-    {
-        $json = getenv(self::REMOVED_ENV);
-        $removed = ['functions' => [], 'constants' => []];
-        if (!is_string($json)) {
-            return $removed;
-        }
-
-        try {
-            /** @var mixed $data */
-            $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return $removed;
-        }
-
-        foreach (['functions', 'constants'] as $kind) {
-            /** @var mixed $names */
-            $names = is_array($data) ? $data[$kind] ?? [] : [];
-            if (is_array($names)) {
-                $removed[$kind] = array_values(array_filter($names, is_string(...)));
-            }
-        }
-
-        return $removed;
     }
 
     /**

@@ -29,8 +29,7 @@ use function is_numeric;
 use function is_string;
 
 /**
- * The config, the providers and a configured ProjectAnalyzer, as `psalm` builds them from its options. Overlay
- * analysis builds them again in the same process where it cannot fork.
+ * The config, the providers and a configured ProjectAnalyzer, as `psalm` builds them from its options
  *
  * @internal
  */

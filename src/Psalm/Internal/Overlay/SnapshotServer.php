@@ -37,10 +37,10 @@ use const STDOUT;
 
 /**
  * The snapshot process of `psalm --overlay-server`: answers the requests the supervisor forwards, up to $threads
- * at once, each in workers forked from the snapshot
+ * at once, see Job
  *
  * @psalm-import-type IssueArray from IssueDiff
- * @psalm-import-type Removed from RuntimeDeclarations
+ * @psalm-import-type SpawnedPass from Job
  * @internal
  */
 final class SnapshotServer
@@ -66,14 +66,14 @@ final class SnapshotServer
 
     /**
      * @param positive-int $threads
-     * @param Closure(Request, ?float, Removed): array{resource, resource} $start_fresh
+     * @param Closure(SpawnedPass, ?float): Worker $spawn see Job
      */
     public function __construct(
         private readonly ?Engine $engine,
         private readonly ?OverlayFailure $failure,
         private readonly string $root,
         private readonly int $threads,
-        private readonly Closure $start_fresh,
+        private readonly Closure $spawn,
     ) {
     }
 
@@ -275,9 +275,10 @@ final class SnapshotServer
                 $this->engine,
                 $request,
                 $deadline,
+                true,
                 $this->getMemo(...),
                 $this->setMemo(...),
-                $this->start_fresh,
+                $this->spawn,
             );
 
             try {

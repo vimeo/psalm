@@ -305,7 +305,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
         $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
-        $expected = $this->overlay($overlay);
+        $expected = [$this->overlay($overlay), $this->overlay($overlay, [], true)];
 
         [$server, $input] = $this->startServer([PHP_BINARY, ...self::FORKLESS, $this->psalm, '--overlay-server']);
         $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
@@ -314,7 +314,81 @@ final class OverlayEndToEndTest extends TestCase
 
         // the caches are keyed on the functions PHP has
         $this->recordReferences([], self::FORKLESS);
-        $this->assertSame($expected, $this->overlay($overlay, [], false, [], self::FORKLESS));
+        $this->assertSame($expected, [
+            $this->overlay($overlay, [], false, [], self::FORKLESS),
+            $this->overlay($overlay, [], true, [], self::FORKLESS),
+        ]);
+    }
+
+    /**
+     * A plugin that keeps something for the rest of its process, here that it reported its issue, finds the same in
+     * the pass with the overlays and in the one without them
+     *
+     * @param list<string> $php_options
+     */
+    #[DataProvider('provideProcessesOfPasses')]
+    public function testNoProcessRunsThePluginsForTwoPasses(array $php_options, string $path, string $contents): void
+    {
+        $this->writeSlowProject();
+        file_put_contents($this->project . '/OncePlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+            final class OncePlugin implements \Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface {
+                private static bool $reported = false;
+                public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void {
+                    if (self::$reported) {
+                        return;
+                    }
+                    self::$reported = true;
+                    $path = $event->getCodebase()->config->base_dir . DIRECTORY_SEPARATOR . "src"
+                        . DIRECTORY_SEPARATOR . "UseFn.php";
+                    $location = new \Psalm\CodeLocation\Raw((string) file_get_contents($path), $path, "src/UseFn.php", 0, 5);
+                    \Psalm\IssueBuffer::maybeAdd(new OnceIssue("once per process", $location));
+                }
+            }
+            final class OnceIssue extends \Psalm\Issue\PluginIssue {}');
+        $options = ['--plugin=OncePlugin.php'];
+        $this->recordReferences($options, $php_options);
+
+        [$code, $envelope] = $this->overlay([$path => $contents], [], false, $options, $php_options);
+
+        $this->assertSame([[], 0], [self::summarize($envelope), $code]);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideProcessesOfPasses(): iterable
+    {
+        $body = ['src/UseFn.php', str_replace('helper(1)', 'helper(2)', self::USE_FN)];
+        $fresh = ['src/functions.php', str_replace('int $i', 'int $i, int $j = 0', self::slowFunctions('int'))];
+
+        yield 'without fork' => [self::FORKLESS, ...$body];
+        yield 'fresh' => [[], ...$fresh];
+        yield 'fresh without fork' => [self::FORKLESS, ...$fresh];
+    }
+
+    public function testAnOverlayThatIsNotUtf8ReachesTheFreshProcess(): void
+    {
+        $this->writeSlowProject();
+        // the name of a function in ISO-8859-1
+        $functions = str_replace('helper', "caf\xE9", self::slowFunctions('int'));
+        $this->writeFiles([
+            'functions.php' => $functions,
+            'UseFn.php' => str_replace('helper', "caf\xE9", self::USE_FN),
+        ]);
+        $this->recordReferences();
+        file_put_contents($this->project . '/replacement.php', str_replace('int $i', 'int $i, int $j = 0', $functions));
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/functions.php=replacement.php', '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
     }
 
     public function testSignatureChangeAnalysesTheDependentsTheIndexNames(): void
@@ -889,19 +963,24 @@ final class OverlayEndToEndTest extends TestCase
         return implode("\n", $lines);
     }
 
-    public function testDeadlineStopsTheFreshProcess(): void
+    /**
+     * @param list<string> $php_options
+     */
+    #[TestWith([[]])]
+    #[TestWith([self::FORKLESS])]
+    public function testDeadlineStopsTheFreshProcess(array $php_options): void
     {
         if (!self::hasWatchdog()) {
-            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+            $this->markTestSkipped('The time limit of PHP does not count the time a process sleeps');
         }
 
         $this->writeSlowProject();
-        $this->recordReferences();
+        $this->recordReferences([], $php_options);
 
         // the configuration given by its absolute path, so that the processes of this run can be found
         $config = $this->project . '/psalm.xml';
         $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '-c', $config, '--overlays-from=-', '--output-format=json',
+            [PHP_BINARY, ...$php_options, $this->psalm, '-c', $config, '--overlays-from=-', '--output-format=json',
                 '--overlay-timeout=1.5', '--no-progress', '--threads=1'],
             $this->project,
             [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh'],
@@ -923,10 +1002,13 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringNotContainsString($config, $ps->getOutput());
     }
 
-    public function testTheFreshProcessFailureKeepsItsKind(): void
+    #[TestWith(['fresh-fails', 'config'])]
+    #[TestWith(['fresh-prints', 'worker_failed'])]
+    #[TestWith(['fresh-dies', 'worker_failed'])]
+    public function testTheFreshProcessFailureKeepsItsKind(string $slow, string $kind): void
     {
-        if (!self::hasWatchdog()) {
-            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        if ($slow === 'fresh-dies' && !function_exists('posix_kill')) {
+            $this->markTestSkipped('Needs posix to send a signal');
         }
 
         $this->writeSlowProject();
@@ -935,7 +1017,7 @@ final class OverlayEndToEndTest extends TestCase
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
             $this->project,
-            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-fails'],
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => $slow],
             json_encode(['overlays' => [[
                 'path' => 'src/functions.php',
                 'contents' => self::slowFunctions('string'),
@@ -944,8 +1026,8 @@ final class OverlayEndToEndTest extends TestCase
         $process->run();
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
-        // what the fresh process was doing when it failed, as it answered, not the kind of every worker failure
-        $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
+        // what the fresh process was doing when it failed, if it could say so
+        $this->assertSame($kind, self::decodeError($process->getOutput()), $process->getOutput());
     }
 
     #[DataProvider('provideSignals')]
@@ -1051,8 +1133,15 @@ final class OverlayEndToEndTest extends TestCase
     {
         return '<?php namespace App;
             $slow = getenv("PSALM_TEST_SLOW");
-            if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
+            $fresh = getenv("PSALM_OVERLAY_PASS") === "1";
+            if ($slow === "fresh-fails" && $fresh) {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
+            }
+            if ($slow === "fresh-prints" && $fresh) {
+                echo "code of the project prints when it loads";
+            }
+            if ($slow === "fresh-dies" && $fresh) {
+                posix_kill(posix_getpid(), 9);
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
             if ($slow === "restarted-exits" && $restarted) {
@@ -1060,7 +1149,7 @@ final class OverlayEndToEndTest extends TestCase
             }
             if ($slow === "all"
                 || ($slow === "restarted" && $restarted)
-                || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")
+                || ($slow === "fresh" && $fresh)
             ) {
                 usleep(2_000_000);
             }

@@ -17,6 +17,7 @@ use function is_numeric;
 use function is_string;
 use function json_encode;
 use function microtime;
+use function pack;
 use function pcntl_async_signals;
 use function pcntl_fork;
 use function pcntl_signal;
@@ -27,6 +28,7 @@ use function posix_kill;
 use function posix_setpgid;
 use function putenv;
 use function register_shutdown_function;
+use function serialize;
 use function set_time_limit;
 use function str_contains;
 use function str_starts_with;
@@ -106,8 +108,8 @@ final class OverlayExitGuard
     ];
     private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-server', '--overlay-timeout'];
 
-    /** Set for the process that answers a request with fresh runs of the overlays, see Strategy::FRESH */
-    public const FRESH_ENV = 'PSALM_OVERLAY_FRESH';
+    /** Set for a process that runs one pass of a request for the process that started it, see Worker::spawn() */
+    public const PASS_ENV = 'PSALM_OVERLAY_PASS';
 
     /** The absolute deadline (a microtime(true)) of a run, for the processes it starts */
     public const DEADLINE_ENV = 'PSALM_OVERLAY_DEADLINE';
@@ -208,7 +210,7 @@ final class OverlayExitGuard
 
         $started = getenv(self::STARTED_ENV);
         self::$started = is_string($started) && is_numeric($started) ? (float) $started : microtime(true);
-        // the process Psalm restarts into, and a fresh process, keep the time this one started
+        // the process Psalm restarts into, and those that run a pass, keep the time this one started
         putenv(self::STARTED_ENV . '=' . (string) self::$started);
 
         // a process started for a run: it stops with the process that started it
@@ -218,7 +220,7 @@ final class OverlayExitGuard
             self::startWatchdog();
         }
 
-        // a fresh process gets the deadline of the run it answers for
+        // a process that runs a pass gets the deadline of the request
         $inherited = getenv(self::DEADLINE_ENV);
         if (is_string($inherited) && is_numeric($inherited)) {
             self::setDeadline((float) $inherited);
@@ -470,6 +472,14 @@ final class OverlayExitGuard
     private static function report(string $kind, string $message): void
     {
         @fwrite(STDERR, 'Overlay analysis failed (' . $kind . '): ' . $message . PHP_EOL);
+
+        if (getenv(self::PASS_ENV) === '1') {
+            // a frame, see Worker::send()
+            $frame = serialize(['error' => $message, 'kind' => $kind]);
+            @fwrite(STDOUT, pack('N', strlen($frame)) . $frame);
+
+            return;
+        }
 
         if (getenv(OverlayServer::ROLE_ENV) === OverlayServer::ROLE_SNAPSHOT) {
             // what the supervisor answers in its place

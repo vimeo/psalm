@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
-use Closure;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Composer;
-use Psalm\Internal\RuntimeCaches;
 use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
@@ -19,8 +17,8 @@ use function realpath;
 use function sort;
 
 /**
- * Answers requests against a project scanned once and never populated (the snapshot): every pass runs in a process
- * forked from it, or, where nothing can fork, in this process after the snapshot is built again.
+ * A project scanned once and never populated (the snapshot), and the parts of an answer that need it. Each pass runs in
+ * a process of its own, as it populates the snapshot: one forked from this one, or a new one, see Job.
  *
  * @psalm-import-type Envelope from Protocol
  * @psalm-import-type IssueArray from IssueDiff
@@ -36,7 +34,6 @@ final class Engine
      * @param list<string> $not_checked the passes over the whole project the configuration runs
      * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
      * @param bool $taint whether the configuration runs a taint analysis
-     * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
     public function __construct(
         public readonly ProjectAnalyzer $project_analyzer,
@@ -48,14 +45,13 @@ final class Engine
         private readonly array $not_checked,
         private readonly array $not_modelled,
         private readonly bool $taint,
-        private readonly Closure $rebootstrap,
     ) {
     }
 
     /**
      * Builds the snapshot: what check() scans, nothing populated, no taint analysis
      *
-     * @param array<string, string> $overlays registered before anything is scanned (a fresh run of the overlays)
+     * @param array<string, string> $overlays registered before anything is scanned (Strategy::FRESH)
      * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
      */
@@ -147,71 +143,14 @@ final class Engine
     }
 
     /**
+     * One pass, in a process that is not usable afterwards
+     *
      * @param list<string> $files
      * @return list<IssueArray>
      */
-    public function analyze(ProjectAnalyzer $project_analyzer, array $files, bool $whole_project): array
+    public function analyze(array $files, bool $whole_project): array
     {
-        return Pass::analyze($project_analyzer, $files, $whole_project, $this->taint);
-    }
-
-    /**
-     * Both passes in this process, one after the other, each on a snapshot of its own
-     *
-     * @return array{Strategy::*, list<string>, list<IssueArray>, list<IssueArray>} the
-     *      strategy, the files, the issues without and with the overlays
-     */
-    public function runWithoutFork(Request $request, bool $fresh): array
-    {
-        if ($fresh) {
-            $strategy = Strategy::FRESH;
-            $files = $this->getProjectFileList();
-            $overlay_issues = $this->analyze($this->project_analyzer, $files, $request->whole_project);
-        } else {
-            [$strategy, $files, $removed] = $this->chooseFiles($request);
-
-            if ($strategy === Strategy::FRESH) {
-                $project_analyzer = $this->rebuildSnapshot($request->overlays, $removed);
-
-                return [Strategy::FRESH, ...$this->runFreshPasses($project_analyzer, $request)];
-            }
-
-            $overlay_issues = $files ? $this->analyze($this->project_analyzer, $files, $request->whole_project) : [];
-        }
-
-        $base_issues = $files
-        ? $this->analyze($this->rebuildSnapshot([]), $files, $request->whole_project)
-        : [];
-
-        return [$strategy, $files, $base_issues, $overlay_issues];
-    }
-
-    /**
-     * @return array{list<string>, list<IssueArray>, list<IssueArray>}
-     */
-    private function runFreshPasses(ProjectAnalyzer $project_analyzer, Request $request): array
-    {
-        $files = $this->getProjectFileList();
-        $overlay_issues = $this->analyze($project_analyzer, $files, $request->whole_project);
-        $base_issues = $this->analyze($this->rebuildSnapshot([]), $files, $request->whole_project);
-
-        return [$files, $base_issues, $overlay_issues];
-    }
-
-    /**
-     * @param array<string, string> $overlays
-     * @param Removed $removed see RuntimeDeclarations
-     */
-    private function rebuildSnapshot(
-        array $overlays,
-        array $removed = ['functions' => [], 'constants' => []],
-    ): ProjectAnalyzer {
-        // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
-        RuntimeCaches::clearAll();
-        $project_analyzer = ($this->rebootstrap)();
-        self::scanSnapshot($project_analyzer, $overlays, $removed);
-
-        return $project_analyzer;
+        return Pass::analyze($this->project_analyzer, $files, $whole_project, $this->taint);
     }
 
     /**
