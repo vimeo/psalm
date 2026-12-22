@@ -309,6 +309,21 @@ final class TypeParseTest extends TestCase
         yield 'generic' => ['array<int, string,>', 'array<int, string>'];
         yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
         yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+        yield 'nullable callable' => ['?callable(int,): string', 'callable[impure](int):string|null'];
+        yield 'callable without a return type in a generic' => [
+            'array<int, callable(int,)>',
+            'array<int, callable[impure](int)>',
+        ];
+        yield 'callable in a shape' => ['array{a: callable(int,): string}', 'array{a: callable[impure](int):string}'];
+        yield 'callable in parentheses' => ['(callable(int,): string)|int', 'callable[impure](int):string|int'];
+        yield 'callable parameter of a callable' => [
+            'callable(callable(int,): string $x,): int',
+            'callable[impure](callable[impure](int):string):int',
+        ];
+        yield 'callable returned by a callable' => [
+            'callable(int,): callable(string,): int',
+            'callable[impure](int):callable[impure](string):int',
+        ];
     }
 
     /**
@@ -1411,6 +1426,18 @@ final class TypeParseTest extends TestCase
         yield 'union without a right side' => ['int|', 'Missing type after |'];
         yield 'intersection without a right side' => ['A&', 'Missing type after &'];
         yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
+        yield 'shape closed by the bracket of a generic' => ['list<array{a: int>', 'Cannot parse generic type'];
+        yield 'parenthesis closed by the bracket of a generic' => ['list<(int>', 'Cannot parse generic type'];
+        yield 'generic closed by the brace of a shape' => ['array{a: list<int}', 'Cannot parse array type'];
+        yield 'generic closed by the bracket of an offset' => ["array{a: int}[list<'a']", 'Unexpected token ]'];
+        yield 'comma in parentheses' => ['array<(int, string)>', 'Cannot parse comma in non-generic/array type'];
+        yield 'unterminated purity in a union' => ['int|Closure[pure', 'Unterminated bracket'];
+        yield 'variance without its argument' => ['Foo<int, covariant>', 'Cannot parse generic type'];
+        yield 'type after parentheses' => ['(int)string', 'Unexpected string after a type, an operator is missing'];
+        yield 'parentheses after parentheses' => ['(int)(string)', 'Unrecognised token ('];
+        yield 'array suffix after an operator' => ['int|[]', 'Unexpected token ['];
+        yield 'condition on a shape' => ['array<int, array{a: int} is string>', 'Unexpected token is'];
+        yield 'condition without its types' => ['T is int', 'Invalid conditional, expected ? after is'];
         yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
         yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
         yield 'offset after an operator' => ["int|['a']", 'Unexpected token ['];
@@ -2683,6 +2710,29 @@ final class TypeParseTest extends TestCase
             $this->fail('The type should not parse');
         } catch (TypeParseTreeException) {
         }
+
+        $this->assertSame(0, gc_collect_cycles());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function typeWithNodesOutsideOfTheChildrenProvider(): iterable
+    {
+        yield 'conditional' => ['(T is array<int, string> ? int : string)'];
+        yield 'conditional on a generic' => ['(value-of<T> is string ? int : string)'];
+        yield 'purity of a callable' => ['list<Closure[pure](int): string>'];
+        yield 'purity and templates of a callable' => ['list<Closure[pure]<T>(T): T>'];
+    }
+
+    #[DataProvider('typeWithNodesOutsideOfTheChildrenProvider')]
+    public function testParsedTypeLeavesNoReferenceCycles(string $type): void
+    {
+        $tokens = TypeTokenizer::tokenize($type);
+        gc_collect_cycles();
+
+        (new ParseTreeCreator($tokens))->create();
 
         $this->assertSame(0, gc_collect_cycles());
     }
