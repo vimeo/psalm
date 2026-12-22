@@ -6585,6 +6585,41 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $list = list<Foo|int> */
                     }',
             ],
+            'arrayPushUnpackedIntersectionWithATraversable' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    /**
+                     * @param Named&Traversable<int, string> $named
+                     * @return list<string>
+                     */
+                    function push(object $named): array {
+                        $list = [];
+                        array_push($list, ...$named);
+
+                        return $list;
+                    }',
+            ],
+            'arrayPushUnpackedIntersectionWithATemplateBoundToAUnion' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    /** @extends Traversable<int, string> */
+                    interface Strings extends Traversable {}
+
+                    /** @extends Traversable<int, float> */
+                    interface Floats extends Traversable {}
+
+                    /**
+                     * @template T of Strings|Floats
+                     * @param Traversable&T $values
+                     */
+                    function push(object $values): void {
+                        $list = [];
+                        array_push($list, ...$values);
+                        /** @psalm-check-type-exact $list = list<float|string> */
+                    }',
+            ],
             'arraySpliceOfTwoClassStringMapsKeepsOnlyTheirBounds' => [
                 'code' => '<?php
                     class Foo {}
