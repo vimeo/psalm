@@ -38735,6 +38735,90 @@ final class TaintTest extends TestCase
                     echo strval($tag);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheStringCastOfAnObjectShapeIntersectedWithAClassWhoseToStringReturnsATaint' => [
+                'code' => '<?php // --taint-analysis
+                    final class Name {
+                        public function __toString(): string {
+                            return (string) $_GET["name"];
+                        }
+                    }
+
+                    /** @param object{id: int}&Name $value */
+                    function show(object $value): void {
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheStringCastOfAnIntersectionWithATemplateWhoseToStringReturnsATaint' => [
+                'code' => '<?php // --taint-analysis
+                    class Name {
+                        public function __toString(): string {
+                            return (string) $_GET["name"];
+                        }
+                    }
+
+                    /**
+                     * @template T of Name
+                     * @param Countable&T $value
+                     */
+                    function show($value): void {
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheStringCastOfAnIntersectionWithATemplateWhoseSecondBoundReturnsATaint' => [
+                'code' => '<?php // --taint-analysis
+                    class Safe {
+                        public function __toString(): string {
+                            return "safe";
+                        }
+                    }
+
+                    class Name {
+                        public function __toString(): string {
+                            return (string) $_GET["name"];
+                        }
+                    }
+
+                    /**
+                     * @template T of Safe|Name
+                     * @param Countable&T $value
+                     */
+                    function show($value): void {
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheStringCastOfAnIntersectionWithATemplateOfWhichOneBoundEscapes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    class Escaped {
+                        public function __construct(public string $content) {}
+
+                        public function __toString(): string {
+                            return htmlspecialchars($this->content, ENT_QUOTES);
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    class Raw {
+                        public function __construct(public string $content) {}
+
+                        public function __toString(): string {
+                            return $this->content;
+                        }
+                    }
+
+                    /**
+                     * @template T of Escaped|Raw
+                     * @param object{content: string}&T $value
+                     */
+                    function show($value): void {
+                        $value->content = (string) $_GET["x"];
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheImplodeOfObjectsWhoseToStringReturnsATaintedProperty' => [
                 'code' => '<?php // --taint-analysis
                     final class Tag {
