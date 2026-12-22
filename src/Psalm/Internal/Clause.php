@@ -119,7 +119,9 @@ final class Clause implements Stringable
         if ($wedge) {
             $this->hash = 'w' . $creating_object_id;
         } else {
-            ksort($possibilities);
+            if (count($possibilities) > 1) {
+                ksort($possibilities);
+            }
 
             $possibility_strings = [];
 
