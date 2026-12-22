@@ -1088,6 +1088,88 @@ final class AssignmentInConditionalTest extends TestCase
                         return isset($a["l"][1]);
                     }',
             ],
+            'whatIsKnownOfAnArrayItemHoldsAfterACallWritesInAnotherOne' => [
+                'code' => '<?php
+                    /** @param array{e: ?string, l: list<int>} $x */
+                    function sorted(array $x, int $n): string {
+                        if ($n > 3 && $x["e"] === null) {
+                            return "";
+                        }
+
+                        sort($x["l"]);
+                        return $n > 3 ? $x["e"] : "";
+                    }
+
+                    /** @param array{e: ?string, l: list<int>} $x */
+                    function pushed(array $x, int $n): string {
+                        if ($n > 3 && $x["e"] === null) {
+                            return "";
+                        }
+
+                        array_push($x["l"], 1);
+                        return $n > 3 ? $x["e"] : "";
+                    }',
+            ],
+            'variableDefinedByTheRightOfAnOrOrByTheIfIsDefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function noElse(bool $t): int {
+                        if ($t || ($x = get()) === false) {
+                            $x = 1;
+                        }
+
+                        return $x;
+                    }
+
+                    function withElse(bool $t): int {
+                        if ($t || ($x = get()) === false) {
+                            $x = 1;
+                        } else {
+                            echo 1;
+                        }
+
+                        return $x;
+                    }
+
+                    function withElseIf(bool $t): int {
+                        if ($t || ($x = get()) === false) {
+                            $x = 1;
+                        } elseif (rand(0, 1)) {
+                            echo 1;
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'variableDefinedByTheRightOfANegatedAndOrByTheIfIsDefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function noElse(bool $t): int {
+                        if (!($t && ($x = get()) !== false)) {
+                            $x = 1;
+                        }
+
+                        return $x;
+                    }
+
+                    function withElse(bool $t): int {
+                        if (!($t && ($x = get()) !== false)) {
+                            $x = 1;
+                        } else {
+                            echo 1;
+                        }
+
+                        return $x;
+                    }',
+            ],
             'variableAnOperandOfAnOrCopiesIsNotNarrowedInTheBody' => [
                 'code' => '<?php
                     function get(): ?string {
@@ -2630,6 +2712,42 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedFunction',
+            ],
+            'variableDefinedByTheRightOfAnOrAndInPartOfTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function f(bool $t): void {
+                        if ($t || ($x = get()) === false) {
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableDefinedByTheRightOfAnOrAndUnsetInTheElseIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function f(bool $t): void {
+                        if ($t || ($x = get()) === false) {
+                            $x = 1;
+                        } elseif (rand(0, 1)) {
+                            unset($x);
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'functionMissingRightOfAnOrIsUndefinedInTheLoopBody' => [
                 'code' => '<?php
