@@ -13264,6 +13264,18 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
             ],
+            'missingTypeOfTheSecondPropertyOfAStatement' => [
+                'code' => '<?php
+                    class P {
+                        /** @var int */
+                        public $bar = 1;
+                    }
+                    class A extends P {
+                        public $bar = 2, $baz = "";
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Property A::$baz does not have a '
+                    . 'declared type - consider string',
+            ],
             'missingPropertyTypeWithConstructorInit' => [
                 'code' => '<?php
                     class A {

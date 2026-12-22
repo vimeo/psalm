@@ -82,12 +82,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // unlike static::, a class it names (parent::, self::, A::) has the call run that method, and no override
-        if ($stmt->class instanceof PhpParser\Node\Name
-            && $stmt->class->toLowerString() !== 'static'
-            && !$stmt->isFirstClassCallable()
-        ) {
+        if (!$stmt->isFirstClassCallable()) {
+            $names_class = $stmt->class instanceof PhpParser\Node\Name
+                && $stmt->class->toLowerString() !== 'static';
+
             foreach ($stmt->getArgs() as $arg) {
-                $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+                $arg->value->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, $names_class);
             }
         }
 
@@ -963,6 +963,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($dispatch_node) {
                 $return_type_candidate = $return_type_candidate->addParentNodes([$dispatch_node->id => $dispatch_node]);
             }
+        }
+
+        // the paths into the node of a call that isn't specialized are those of every call: what this one adds and
+        // removes is on the node of its own above
+        if ($specialization_location === null) {
+            $added_taints = 0;
+            $removed_taints = 0;
         }
 
         if ($method_storage) {
