@@ -29,6 +29,7 @@ use function count;
 use function in_array;
 use function max;
 use function min;
+use function strlen;
 
 use const PHP_INT_MAX;
 
@@ -83,6 +84,7 @@ final class LoopTypeWidener
      * @param array<string, Union> $vars_at_start
      * @param array<string, Union> $vars_at_end
      * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getWidenedStrings(array $vars_at_start, array $vars_at_end): array
     {
@@ -93,7 +95,7 @@ final class LoopTypeWidener
                 continue;
             }
 
-            $widened_type = self::widenGrowingStrings($vars_at_start[$var_id], $end_type);
+            $widened_type = self::widenGrowingStrings($vars_at_start[$var_id], $end_type, false);
 
             if ($widened_type !== $end_type) {
                 $widened_var_types[$var_id] = $widened_type;
@@ -103,14 +105,24 @@ final class LoopTypeWidener
         return $widened_var_types;
     }
 
-    private static function widenGrowingStrings(Union $start_type, Union $end_type): Union
+    /**
+     * @param bool $only_longer whether a literal must be longer than all those of the start to be a growing one, rather
+     *                          than one of a finite set (`$token["state"] = "end"`)
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function widenGrowingStrings(Union $start_type, Union $end_type, bool $only_longer): Union
     {
         // what is below a recursive alias is written in it: no pass makes it grow
         if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
             return $end_type;
         }
 
-        $end_type = self::widenArrayValues($start_type, $end_type, self::widenGrowingStrings(...));
+        $end_type = self::widenArrayValues(
+            $start_type,
+            $end_type,
+            static fn(Union $start_value, Union $end_value): Union
+                => self::widenGrowingStrings($start_value, $end_value, true),
+        );
 
         $start_values = [];
 
@@ -125,6 +137,7 @@ final class LoopTypeWidener
         }
 
         $grows = false;
+        $longest_start_length = max(array_map(strlen(...), $start_values));
         $non_empty = !in_array('', $start_values, true);
         $types = [];
 
@@ -137,7 +150,9 @@ final class LoopTypeWidener
 
             $non_empty = $non_empty && $atomic->value !== '';
 
-            $grows = $grows || !in_array($atomic->value, $start_values, true);
+            $grows = $grows || ($only_longer
+                ? strlen($atomic->value) > $longest_start_length
+                : !in_array($atomic->value, $start_values, true));
         }
 
         if (!$grows) {
@@ -647,8 +662,9 @@ final class LoopTypeWidener
     }
 
     /**
-     * @param Closure(Union, Union): Union $widen given what an array value started the pass with, and what it ended
-     *                                            with
+     * @param Closure[_](Union, Union): Union $widen given what an array value started the pass with, and what it ended
+     *                                               with
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function widenArrayValues(Union $start_type, Union $end_type, Closure $widen): Union
     {

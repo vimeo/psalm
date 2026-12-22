@@ -405,6 +405,23 @@ final class WhileTest extends TestCase
                     '$kept===' => "array{s: 'a'|'b'}",
                 ],
             ],
+            'whileStringOfAnArrayGoingThroughAFewLiteralsKeepsThem' => [
+                'code' => '<?php
+                    $s = ["state" => "a"];
+                    while (rand(0, 1)) {
+                        $s["state"] = match ($s["state"]) {
+                            "a" => "b",
+                            "b" => "c",
+                            "c" => "d",
+                            "d" => "a",
+                        };
+                    }',
+                'assertions' => [
+                    '$s===' => "array{state: 'a'|'b'|'c'|'d'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileStringBesideARecursiveAliasIsWidened' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2254,6 +2271,38 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'variableAssignedInBothOperandsOfAnOrInTheWhileConditionIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function next_string(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    $a = (bool) rand(0, 1);
+                    while (($a && ($n = next_string()) !== null) || ($n = next_string()) !== null) {
+                        $a = false;
+                    }',
+                'assertions' => [
+                    '$n===' => 'null',
+                ],
+            ],
+            'propertyAssignedInTheWhileConditionHasTheAssignedTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+                    }
+
+                    function next_string(): string {
+                        return rand(0, 1) ? "a" : "";
+                    }
+
+                    function f(C $c): string {
+                        while (($c->p = next_string()) !== "") {
+                            echo "again";
+                        }
+
+                        return $c->p;
+                    }',
+            ],
             'variableAssignedInTheWhileConditionHoldsWhatTheBodyAssignedBeforeABreak' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4007,6 +4056,31 @@ final class WhileTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyTheWhileConditionMayChangeAfterAssigningItIsPossiblyNull' => [
+                'code' => '<?php
+                    final class C {
+                        public ?string $p = null;
+
+                        public function reset(): bool {
+                            $this->p = null;
+
+                            return true;
+                        }
+                    }
+
+                    function next_string(): string {
+                        return rand(0, 1) ? "a" : "";
+                    }
+
+                    function f(C $c): string {
+                        while (($c->p = next_string()) !== "" && $c->reset()) {
+                            echo "again";
+                        }
+
+                        return $c->p;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'offsetOfAVariableOnlyDefinedInAWhileIsNotEmptyAfterTheLoop' => [
                 'code' => <<<'PHP'
