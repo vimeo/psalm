@@ -179,6 +179,19 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
+        // PHP evaluates the offsets before the write initializes the property they may read
+        if ($context->collect_initializations
+            && $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
+            && $root_array_expr->var instanceof Variable
+            && $root_array_expr->var->name === 'this'
+        ) {
+            foreach (array_reverse($child_stmts) as $child_stmt) {
+                if ($child_stmt->dim) {
+                    self::analyzeDim($statements_analyzer, $child_stmt->dim, $context);
+                }
+            }
+        }
+
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $root_array_expr,

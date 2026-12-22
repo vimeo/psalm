@@ -2447,6 +2447,20 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetWriteKeyedByThePropertyAfterItIsInitialized' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<int, string> */
+                        public array $values;
+
+                        public function __construct() {
+                            $i = 0;
+                            $this->values[$i++] = "x";
+                            $this->values[count($this->values)] = "y";
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'offsetWriteInitializesAnUninitializedIterableProperty' => [
                 'code' => '<?php
                     final class Bag
@@ -11595,6 +11609,32 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:49',
                 'error_levels' => [],
+            ],
+            'propertyReadInTheKeyOfAnOffsetWriteToIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<int, string> */
+                        public array $values;
+
+                        public function __construct() {
+                            $this->values[count($this->values)] = "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:49',
+                'error_levels' => ['PossiblyNullArgument'],
+            ],
+            'propertyReadInTheKeyOfANestedOffsetWriteToIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<string, array<int, string>> */
+                        public array $values;
+
+                        public function __construct() {
+                            $this->values["a"][count($this->values)] = "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:54',
+                'error_levels' => ['PossiblyNullArgument', 'PossiblyNullArrayAssignment'],
             ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php
