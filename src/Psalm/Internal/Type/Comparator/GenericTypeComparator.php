@@ -314,12 +314,7 @@ final class GenericTypeComparator
                             $settled_offsets[$input_offset] = true;
                         }
 
-                        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
-                            $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
-                        }
-
-                        // Make sure types are basically the same
-                        $reverse_contained = self::isContainerParamInInput(
+                        if (!self::areInvariantParamsTheSame(
                             $codebase,
                             $container_type_part,
                             $i,
@@ -328,14 +323,7 @@ final class GenericTypeComparator
                             $param_comparison_result,
                             $allow_interface_equality,
                             $allow_float_int_equality,
-                        );
-
-                        if (!$reverse_contained
-                            || $param_comparison_result->type_coerced
-                            // mixed is accepted where a template without a bound is expected, but is not that template
-                            || ($container_param->isVanillaMixed() && $input_param->hasTemplate())
-                            || !self::fitsLimitsOfCall($codebase, $container_param, $input_param)
-                        ) {
+                        )) {
                             if ($container_param->hasStaticObject()
                                 && $input_param->isStaticObject()
                             ) {
@@ -400,12 +388,12 @@ final class GenericTypeComparator
     }
 
     /**
-     * Whether an invariant param of the container fits the one of the input, which fits it
+     * Whether an invariant param of the input, which fits the one of the container, is basically the same type
      *
      * @param TGenericObject|TIterable $container_type_part
      * @param int<0, max> $offset
      */
-    private static function isContainerParamInInput(
+    private static function areInvariantParamsTheSame(
         Codebase $codebase,
         Atomic $container_type_part,
         int $offset,
@@ -415,6 +403,10 @@ final class GenericTypeComparator
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): bool {
+        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+            $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
+        }
+
         $forward_coerced = $param_comparison_result->type_coerced;
         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
@@ -454,7 +446,11 @@ final class GenericTypeComparator
             $param_comparison_result->type_variable_lower_bounds[$mirror_i][1]->from_invariant_argument_mirror = true;
         }
 
-        return $contained;
+        return $contained
+            && !$param_comparison_result->type_coerced
+            // mixed is accepted where a template without a bound is expected, but is not that template
+            && !($container_param->isVanillaMixed() && $input_param->hasTemplate())
+            && self::fitsLimitsOfCall($codebase, $container_param, $input_param);
     }
 
     /**
