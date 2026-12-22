@@ -2426,6 +2426,102 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableArrayOfAMagicMethodHasTheTemplatesOfItsObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method T get()
+                     * @method void set(T $value)
+                     */
+                    interface Box {}
+
+                    /** @param callable(): int $c */
+                    function takeGetter(callable $c): void {}
+
+                    /** @param callable(int): void $c */
+                    function takeSetter(callable $c): void {}
+
+                    /**
+                     * @template R
+                     * @param callable(): R $c
+                     * @return R
+                     */
+                    function apply(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @return array{int}
+                     */
+                    function test(Box $box): array {
+                        takeGetter([$box, "get"]);
+                        takeSetter([$box, "set"]);
+
+                        return [apply([$box, "get"])];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfAMagicMethodReturningStatic' => [
+                'code' => '<?php
+                    /** @method static with(int $x) */
+                    interface Fluent {}
+
+                    /** @param callable(int): Fluent $c */
+                    function take(callable $c): void {}
+
+                    function test(Fluent $fluent): void {
+                        take([$fluent, "with"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invokeOfATraitReturningSelfReturnsTheClassUsingIt' => [
+                'code' => '<?php
+                    trait ReturnsSelf {
+                        /** @return self */
+                        public function __invoke() {
+                            return $this;
+                        }
+                    }
+
+                    class A {
+                        use ReturnsSelf;
+                    }
+
+                    class B extends A {}
+
+                    /** @param callable(): A $c */
+                    function take(callable $c): void {}
+
+                    function test(A $a, B $b): void {
+                        take($a);
+                        take($b);
+                    }',
+            ],
+            'invokeOfAnObjectBoundToTheTemplateOfItsOwnClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __invoke(mixed $value): void {}
+
+                        /** @param callable(list<T>): void $c */
+                        private function take(callable $c): void {}
+
+                        /** @param Box<list<T>> $box */
+                        public function test(Box $box): void {
+                            $this->take($box);
+                            $this->take([$box, "__invoke"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayOfAMagicMethodGuardedByMethodExists' => [
                 'code' => '<?php
                     /**
@@ -9594,6 +9690,71 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callableArrayOfAMagicMethodHasTheTemplatesOfItsObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method T get()
+                     */
+                    interface Box {}
+
+                    /** @param callable(): int $c */
+                    function take(callable $c): void {}
+
+                    /** @param Box<string> $box */
+                    function test(Box $box): void {
+                        take([$box, "get"]);
+                    }',
+                'error_message' => 'expects callable[impure]():int, but callable[impure]():string provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'invokeOfATraitReturningSelfDoesNotReturnTheChildClass' => [
+                'code' => '<?php
+                    trait ReturnsSelf {
+                        /** @return self */
+                        public function __invoke() {
+                            return $this;
+                        }
+                    }
+
+                    class A {
+                        use ReturnsSelf;
+                    }
+
+                    class B extends A {}
+
+                    /** @param callable(): B $c */
+                    function take(callable $c): void {}
+
+                    function test(B $b): void {
+                        take($b);
+                    }',
+                'error_message' => 'expects callable[impure]():B, but parent type callable[impure]():A provided',
+            ],
+            'invokeOfATraitTakesTheParamTypesOfTheInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        /** @param list<int> $x */
+                        public function __invoke(array $x): void;
+                    }
+
+                    trait Handles {
+                        public function __invoke(array $x): void {}
+                    }
+
+                    final class C implements Handler {
+                        use Handles;
+                    }
+
+                    /** @param callable(array<string, int>): void $c */
+                    function take(callable $c): void {}
+
+                    function test(C $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'callable[impure](list<int>):void provided',
             ],
             'callableArrayOfAMethodThatIsNotDeclaredByAnAnnotation' => [
                 'code' => '<?php
