@@ -283,15 +283,41 @@ final class ConditionalTest extends TestCase
     public function testMixedVarCheckedInAnAndIsStillReportedWhereItIsAssigned(): void
     {
         self::assertSame(
-            [5, 12],
+            [6, 13, 22, 33, 38],
             $this->getMixedAssignmentLines('<?php
                 /** @return mixed */
                 function anything() { return 1; }
-                function withANegatedOr(bool $x, bool $y): mixed {
+                function ok(int $i): bool { return $i > 5; }
+                function inTheBodyWithANegatedOr(bool $x, bool $y): mixed {
                     $a = anything();
-                    if (is_int($a) && !($x || $y)) {
-                        return 1;
+                    if (is_int($a) && ok($b = $a) && !($x || $y)) {
+                        return $b;
                     }
+                    return $a;
+                }
+                function inElse(): mixed {
+                    $a = anything();
+                    if (!(is_int($a) && ok($b = $a))) {
+                        echo "no";
+                    } else {
+                        echo $b;
+                    }
+                    return $a;
+                }
+                function inElseOfAnElseif(bool $c): mixed {
+                    $a = anything();
+                    if ($c) {
+                        echo "c";
+                    } elseif (!(is_int($a) && ok($b = $a))) {
+                        echo "no";
+                    } else {
+                        echo $b;
+                    }
+                    return $a;
+                }
+                function inTernary(): mixed {
+                    $a = anything();
+                    echo !(is_int($a) && ok($b = $a)) ? 0 : $b;
                     return $a;
                 }
                 function inTheConditionThatAssignsIt(bool $c): bool {
