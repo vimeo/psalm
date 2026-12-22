@@ -247,6 +247,10 @@ final class FormulaGenerator
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\Instanceof_
                     || $compared_bool[0] instanceof PhpParser\Node\Expr\Empty_
@@ -748,6 +752,7 @@ final class FormulaGenerator
             return self::isFalsyLiteral($conditional->right)
                 && ($conditional->left instanceof PhpParser\Node\Expr\NullsafePropertyFetch
                     || $conditional->left instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                    || $conditional->left instanceof PhpParser\Node\Expr\PropertyFetch
                     || $conditional->left instanceof PhpParser\Node\Expr\MethodCall)
                 && AssertionFinder::getReceiversOfNullsafeLinks($conditional->left) !== []
                 ? [$conditional->left, true]
@@ -942,6 +947,8 @@ final class FormulaGenerator
 
     /**
      * Whether null can't be the operand compared with $other_operand where the comparison is $holds
+     *
+     * @psalm-capabilities read-props
      */
     private static function excludesNull(
         PhpParser\Node\Expr\BinaryOp $comparison,
