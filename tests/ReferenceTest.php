@@ -4957,6 +4957,65 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'unsetThroughAReferenceToAReferenceToAnArrayItemOfTheReturnedArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x: int, y: int}} $a
+                     * @return array{k: array{x: int, y: int}}
+                     */
+                    function f(array $a): array {
+                        $r = &$a["k"];
+                        $s = &$r;
+                        unset($s["x"]);
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughAPossibleReferenceForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{x?: int, y: int} $a */
+                    function f(array $a): int {
+                        $r = ["x" => 1, "y" => 2];
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                        }
+                        if (isset($a["x"])) {
+                            unset($r["x"]);
+                            return $a["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetThroughAPossibleReferenceToAnArrayItemForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{k: array{x?: int, y: int}} $a */
+                    function f(array $a): int {
+                        $r = ["x" => 1, "y" => 2];
+                        if (rand(0, 1)) {
+                            $r = &$a["k"];
+                        }
+                        if (isset($a["k"]["x"])) {
+                            unset($r["x"]);
+                            return $a["k"]["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetThroughAReferenceToAnArrayItemForgetsTheCheckedItem' => [
+                'code' => '<?php
+                    /** @param array{k: array{x?: int, y: int}} $a */
+                    function f(array $a): int {
+                        $r = &$a["k"];
+                        if (isset($a["k"]["x"])) {
+                            unset($r["x"]);
+                            return $a["k"]["x"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'emptyArrayWhoseItemABoundReferenceTakesACountableValueIsNoLongerEmpty' => [
                 'code' => '<?php
                     /**
