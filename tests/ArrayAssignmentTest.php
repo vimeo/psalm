@@ -5991,7 +5991,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$tenRows===' => "non-empty-array<int<10, max>, 'first'|'second'>",
                     '$afterAString===' => "non-empty-array<int|string, 'first'|'second'>",
                     '$labelled===' => 'array{stdClass::class: 1|string, ...<class-string, string>}',
-                    '$afterStringsOnly===' => "array{0: 'second', ...<'05'|'x'|0, 'first'>}",
+                    '$afterStringsOnly===' => "array{0: 'second', ...<'05'|'x', 'first'>}",
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -6070,6 +6070,20 @@ final class ArrayAssignmentTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidOperand'],
                 'php_version' => '8.1',
+            ],
+            'unpackOfOnlyStringKeysBeforePhp81IsEmpty' => [
+                'code' => '<?php
+                    $shape = [...["a" => 1]];
+                    /** @var non-empty-array<string, int> $array */
+                    $array = ["a" => 1];
+                    $generic = [...$array];
+                ',
+                'assertions' => [
+                    '$shape===' => 'array<never, never>',
+                    '$generic===' => 'array<never, never>',
+                ],
+                'ignored_issues' => ['DuplicateArrayKey'],
+                'php_version' => '8.0',
             ],
             'unpackOfStringKeysBeforePhp81KeepsOnlyItsIntegerKeys' => [
                 'code' => '<?php
@@ -6313,6 +6327,7 @@ final class ArrayAssignmentTest extends TestCase
                     final class Registry {
                         public const BASE = [A::class => 1];
                         public const ALL = [...self::BASE, "x" => 2];
+                        public const GENERIC = [...self::BASE, PHP_INT_SIZE => 2];
                     }
 
                     /** @param array<class-string, int> $_classes */
@@ -6326,10 +6341,12 @@ final class ArrayAssignmentTest extends TestCase
                     takes_classes([...[A::class => 1]]);
                     $literal = array_key_first([...[A::class => 1]]);
                     $constant = array_key_first(Registry::ALL);
+                    $generic = Registry::GENERIC;
                 ',
                 'assertions' => [
                     '$literal===' => 'A::class',
                     '$constant===' => "'x'|A::class",
+                    '$generic===' => 'non-empty-array<4|8|A::class, 1|2>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -11266,6 +11283,36 @@ final class ArrayAssignmentTest extends TestCase
                     $a = new class{public function __toString(){return "";}};
                     $_a = [$a => "a"];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'ArrayCreateOffsetOfAConstantThatDoesNotExist' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param self::MISSING $c */
+                        public function f($c): array { return [$c => 1]; }
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => ['UndefinedConstant'],
+            ],
+            'ArrayDimOffsetOfAConstantThatDoesNotExist' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param self::MISSING $c */
+                        public function f($c): void {
+                            $_a = [];
+                            $_a[$c] = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => ['UndefinedConstant'],
+            ],
+            'ArrayCreateOffsetMixedOrNull' => [
+                'code' => '<?php
+                    /** @param mixed|null $a */
+                    function foo($a): array {
+                        return [$a => "a"];
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset',
+                'error_levels' => ['MixedArrayOffset'],
             ],
             'ArrayCreateOffsetObjectWithToString' => [
                 'code' => '<?php

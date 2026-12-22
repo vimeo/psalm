@@ -213,11 +213,10 @@ final class ArrayAnalyzer
             return self::getKeyedArrayType($array_creation_info, $array_creation_info->property_types, null);
         }
 
-        if ($array_creation_info->item_value_atomic_types === []) {
-            // an item that can't be analysed is not in the types, but the array has it
-            return $array_creation_info->can_be_empty
-                ? Type::getEmptyArrayAtomic()
-                : new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]);
+        if ($array_creation_info->item_key_atomic_types === []
+            || $array_creation_info->item_value_atomic_types === []
+        ) {
+            return Type::getEmptyArrayAtomic();
         }
 
         self::reportInvalidKeys($statements_analyzer, $array_creation_info, $stmt, $codebase);
