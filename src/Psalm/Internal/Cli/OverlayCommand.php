@@ -147,15 +147,17 @@ final class OverlayCommand
             self::render($project_analyzer, $envelope['new_issues']);
         }
 
-        OverlayExitGuard::answered();
-
+        $exit_code = 0;
         foreach ($envelope['new_issues'] as $issue) {
             if ($issue['severity'] === IssueData::SEVERITY_ERROR) {
-                exit(2);
+                $exit_code = 2;
+                break;
             }
         }
 
-        exit(0);
+        OverlayExitGuard::answered($exit_code);
+
+        exit($exit_code);
     }
 
     /**

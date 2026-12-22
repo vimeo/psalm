@@ -433,7 +433,15 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
-        $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
+        if ($overlay_mode) {
+            try {
+                $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
+            } catch (ProjectBootstrapException $exception) {
+                OverlayExitGuard::fail('config', $exception->getMessage());
+            }
+        } else {
+            $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
+        }
 
         Perf\Collector::step('providers');
         $providers = ProjectBootstrap::initProviders(
@@ -534,12 +542,6 @@ final class Psalm
 
             InternalCallMapHandler::getCallMap();
 
-            try {
-                $baseline = ProjectBootstrap::readBaseline($options, $config);
-            } catch (ProjectBootstrapException $exception) {
-                OverlayExitGuard::fail('config', $exception->getMessage());
-            }
-
             OverlayCommand::run(
                 $options,
                 $argv,
@@ -547,7 +549,7 @@ final class Psalm
                 $project_analyzer,
                 $rebootstrap,
                 $include_collector,
-                $baseline,
+                $issue_baseline,
             );
         }
 

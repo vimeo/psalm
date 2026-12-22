@@ -30,6 +30,7 @@ final class IssueDiffTest extends TestCase
     #[DataProvider('provideCases')]
     #[DataProvider('provideLiteralCases')]
     #[DataProvider('provideMessageCases')]
+    #[DataProvider('provideOccurrenceCases')]
     #[DataProvider('provideValueCases')]
     public function testNewIssues(array $base, array $overlay, array $contents, array $baseline, array $expected): void
     {
@@ -159,45 +160,122 @@ final class IssueDiffTest extends TestCase
     public static function provideLiteralCases(): iterable
     {
         $old = str_repeat('x', 100);
-        $argument = static fn(string $literal): string
-            => "Argument 1 of App\\ti expects int, but '" . $literal . "' provided";
         foreach (['' => [], ', the old one in the baseline' => ["'old'"]] as $suffix => $snippets) {
             $baseline = $snippets
                 ? ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => $snippets]]]
                 : [];
 
             yield 'another literal before an old one inside the edit is the new one' . $suffix => [
-                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [self::issue('InvalidScalarArgument', self::argument('old'), 50, "'old'")],
                 [
-                    self::issue('InvalidScalarArgument', $argument('new'), 30, "'new'"),
-                    self::issue('InvalidScalarArgument', $argument('old'), 70, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('new'), 30, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 70, "'old'"),
                 ],
                 [$old, substr($old, 0, 20) . str_repeat('z', 60) . substr($old, 60)],
                 $baseline,
-                ['error InvalidScalarArgument ' . $argument('new') . ' @30'],
+                ['error InvalidScalarArgument ' . self::argument('new') . ' @30'],
             ];
 
             yield 'another literal where an old one was is the new one' . $suffix => [
-                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [self::issue('InvalidScalarArgument', self::argument('old'), 50, "'old'")],
                 [
-                    self::issue('InvalidScalarArgument', $argument('new'), 50, "'new'"),
-                    self::issue('InvalidScalarArgument', $argument('old'), 60, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('new'), 50, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 60, "'old'"),
                 ],
                 [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
                 $baseline,
-                ['error InvalidScalarArgument ' . $argument('new') . ' @50'],
+                ['error InvalidScalarArgument ' . self::argument('new') . ' @50'],
             ];
         }
 
-        yield 'an old issue with a rewritten literal stays where it is' => [
-            [self::issue('InvalidScalarArgument', $argument('a'), 10)],
+        // `h('old'); $x = 'old'; h($x);` to `h('old'); h('new'); $x = 'other'; h($x);`, with and without a comment
+        // before it
+        foreach (['' => [25, 10], ', without a comment' => [20, 30]] as $suffix => [$offset, $prefix]) {
+            yield 'an old issue inside the edit leaves the one after it its place' . $suffix => [
+                [
+                    self::issue('InvalidScalarArgument', self::argument('old'), 20, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('old'), 70, '$x'),
+                ],
+                [
+                    self::issue('InvalidScalarArgument', self::argument('old'), $offset, "'old'"),
+                    self::issue('InvalidScalarArgument', self::argument('new'), 40, "'new'"),
+                    self::issue('InvalidScalarArgument', self::argument('other'), 90, '$x'),
+                ],
+                [$old, substr($old, 0, $prefix) . str_repeat('z', 60) . substr($old, $prefix + 40)],
+                ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'new'"]]]],
+                ['info InvalidScalarArgument ' . self::argument('new') . ' @40'],
+            ];
+        }
+    }
+
+    /**
+     * Which one of the occurrences is the new one
+     *
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideOccurrenceCases(): iterable
+    {
+        $old = str_repeat('x', 100);
+
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x);`
+        yield 'a new issue with the message of an old one that kept its place is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
             [
-                self::issue('InvalidScalarArgument', $argument('b'), 10),
-                self::issue('InvalidScalarArgument', $argument('c'), 80),
+                self::issue('InvalidScalarArgument', self::argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', self::argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 20) . substr($old, 40)],
+            ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'old'"]]]],
+            ['info InvalidScalarArgument ' . self::argument('old') . ' @40'],
+        ];
+
+        // `h($x);` to `h($y); h($x);`
+        yield 'new code before old code with the same message is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 50, '$y'),
+                self::issue('InvalidScalarArgument', self::argument('old'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('old') . ' @50'],
+        ];
+
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x); // comment`
+        yield 'a new issue with the message of an old one inside the edit is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', self::argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 50) . substr($old, 60)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('old') . ' @40'],
+        ];
+
+        // the same code in a function after it, which ends like the old one
+        yield 'the same code with another literal after an old one is the new one' => [
+            [self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', self::argument('old'), 50, '$x'),
+                self::issue('InvalidScalarArgument', self::argument('new'), 80, '$x'),
+            ],
+            [$old, substr($old, 0, 40) . str_repeat('z', 30) . substr($old, 40)],
+            [],
+            ['error InvalidScalarArgument ' . self::argument('new') . ' @80'],
+        ];
+
+        yield 'an old issue with a rewritten literal stays where it is' => [
+            [self::issue('InvalidScalarArgument', self::argument('a'), 10)],
+            [
+                self::issue('InvalidScalarArgument', self::argument('b'), 10),
+                self::issue('InvalidScalarArgument', self::argument('c'), 80),
             ],
             [$old, substr($old, 0, 12) . str_repeat('z', 70) . substr($old, 82)],
             [],
-            ['error InvalidScalarArgument ' . $argument('c') . ' @80'],
+            ['error InvalidScalarArgument ' . self::argument('c') . ' @80'],
         ];
     }
 
@@ -622,6 +700,14 @@ final class IssueDiffTest extends TestCase
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: 1, 'b c': true} provided",
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: #, '#': bool} provided",
         ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function argument(string $literal): string
+    {
+        return "Argument 1 of App\\ti expects int, but '" . $literal . "' provided";
     }
 
     /**

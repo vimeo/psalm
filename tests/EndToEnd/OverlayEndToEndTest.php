@@ -187,6 +187,8 @@ final class OverlayEndToEndTest extends TestCase
     {
         yield 'another number' => ['foo(): int', '"1"', '"2"'];
         yield 'another path' => ['foo(bool $b): string', '$b ? "/admin" : null', '$b ? "/administration" : null'];
+        yield 'array key with an apostrophe' => ['foo(): int', '["a" => 1]["can\'t" . " stop"]', '["a" => 1][" stop"]'];
+        yield 'array key with a backslash' => ['foo(): int', '["a" => 1]["App\\\\" . "B"]', '["a" => 1]["App\\\\"]'];
     }
 
     public function testNoForkPathGivesTheSameAnswer(): void
@@ -708,6 +710,10 @@ final class OverlayEndToEndTest extends TestCase
      */
     public function testARestartedProcessThatEndsWithAnotherExitCodeIsNoAnswer(): void
     {
+        if (!function_exists('pcntl_exec')) {
+            $this->markTestSkipped('Needs pcntl to replace the restarted process');
+        }
+
         $this->writeSlowProject();
         $this->recordReferences();
 
@@ -723,6 +729,41 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         $this->assertStringContainsString('(worker_failed)', $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('provideAnswers')]
+    public function testAShutdownFunctionOfTheProjectDoesNotChangeTheExitCode(int $code, array $arguments): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+        $trace = $this->project . '/shutdown.txt';
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it: the function is in both processes
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, ...$arguments, '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'shutdown'],
+        );
+        $process->run();
+
+        $this->assertSame($code, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertJson($process->getOutput());
+        // it runs all the same: it may have something to clean up
+        $this->assertSame('xx', file_get_contents($trace));
+    }
+
+    /**
+     * @return iterable<string, array{int, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideAnswers(): iterable
+    {
+        yield 'no new error' => [0, ['--overlay=src/UseFn.php=src/UseFn.php']];
+        yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php']];
     }
 
     /**
@@ -750,7 +791,13 @@ final class OverlayEndToEndTest extends TestCase
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
             if ($slow === "restarted-exits" && $restarted) {
-                register_shutdown_function(static function (): never { exit(1); });
+                pcntl_exec("/bin/sh", ["-c", "exit 1"]);
+            }
+            if ($slow === "shutdown") {
+                register_shutdown_function(static function (): never {
+                    file_put_contents(dirname(__DIR__) . "/shutdown.txt", "x", FILE_APPEND);
+                    exit(2);
+                });
             }
             if ($slow === "all"
                 || ($slow === "restarted" && $restarted)
@@ -891,6 +938,7 @@ final class OverlayEndToEndTest extends TestCase
         yield 'file that does not exist' => ['unsupported', true, ['--overlay=src/New.php=src/A.php']];
         yield 'path argument' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', 'src']];
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
+        yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
         yield 'file Psalm does not scan' => ['invalid_overlay', true, ['--overlay=vendor/composer/LICENSE=src/A.php']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
