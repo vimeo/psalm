@@ -1691,7 +1691,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $property_name,
         string $property_class_name,
         string $fq_class_name,
-        ?string $parent_fq_class_name,
         Union $property_type,
         Union $fleshed_out_type,
         bool $appears_in_class,
@@ -1770,13 +1769,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$property_storage->inherited_type) {
             $union_comparison_result = new TypeComparisonResult();
 
-            // `self` of a property of a trait is the class that uses it, as in the type compared with
-            $signature_type = TypeExpander::expandUnion(
+            $signature_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $property_storage->signature_type,
+                $property_class_storage,
+                $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $fq_class_name,
-                $parent_fq_class_name,
+                $storage->final,
             );
 
             if (!UnionTypeComparator::isContainedBy(
@@ -1971,7 +1970,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_name,
                     $property_class_name,
                     $fq_class_name,
-                    $parent_fq_class_name,
                     $property_type,
                     $fleshed_out_type,
                     $appears_in_class,

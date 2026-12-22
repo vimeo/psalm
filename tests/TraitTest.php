@@ -910,6 +910,34 @@ final class TraitTest extends TestCase
                     $origin = &$child->origin;
                     $origin = new Origin();',
             ],
+            'docblockTypeWithSelfOfATraitPropertyFitsItsNativeTypeInAGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Linked {
+                        /** @var ?self<T> */
+                        public ?self $next = null;
+                    }
+                    /** @template T */
+                    class Node {
+                        /** @use Linked<T> */
+                        use Linked;
+                    }
+                    /**
+                     * @template U
+                     * @extends Node<list<U>>
+                     */
+                    class ListNode extends Node {}',
+            ],
+            'docblockTypeWithParentFitsItsNativeTypeInAChild' => [
+                'code' => '<?php
+                    interface Named {}
+                    class Origin {}
+                    class Node extends Origin {
+                        /** @var (parent&Named)|null */
+                        public ?parent $origin = null;
+                    }
+                    final class ChildNode extends Node {}',
+            ],
             'constantOfTheFirstTraitDeclaringItWins' => [
                 'code' => '<?php
                     trait HasLimit {
@@ -4195,6 +4223,17 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36',
+            ],
+            'docblockTypeOfATraitPropertyDoesNotFitTheUsingClass' => [
+                'code' => '<?php
+                    class Other {}
+                    trait Linked {
+                        /** @var Other|null */
+                        public ?self $next = null;
+                    }
+                    class Node { use Linked; }',
+                'error_message' => 'MismatchingDocblockPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34'
+                    . ' - Property Linked::$next has wrong type \'Other|null\', should be \'Node|null',
             ],
             'docblockPropertyTypeNotContainedBySignatureTypeSelf' => [
                 'code' => '<?php
