@@ -507,7 +507,6 @@
       <code><![CDATA[$operand_type]]></code>
       <code><![CDATA[$operand_type]]></code>
       <code><![CDATA[$operand_type]]></code>
-      <code><![CDATA[$operand_type]]></code>
     </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/OrAnalyzer.php">
