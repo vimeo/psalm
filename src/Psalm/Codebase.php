@@ -3424,12 +3424,15 @@ final class Codebase
      * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
+     * @param ?non-empty-string $message the message of the issues for the flows of $taints into the sink, in place of
+     *      the message of their issue type (`Detected tainted SQL`), e.g. to say why the sink is dangerous
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addTaintSink(
         string $taint_id,
         CodeLocation $code_location,
         ?int $taints = null,
+        ?string $message = null,
     ): ?DataFlowNode {
         if (!$this->taint_flow_graph) {
             return null;
@@ -3442,6 +3445,10 @@ final class Codebase
         );
 
         $this->taint_flow_graph->addSink($sink);
+
+        if ($message !== null) {
+            $this->taint_flow_graph->addSinkMessage($sink->id, $sink->taints, $message);
+        }
 
         return $sink;
     }
