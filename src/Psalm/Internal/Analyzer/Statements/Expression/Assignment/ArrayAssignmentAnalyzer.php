@@ -40,6 +40,7 @@ use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
+use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -189,6 +190,27 @@ final class ArrayAssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+
+        $append = self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
+
+        if ($append !== null) {
+            [$append_stmt, $next_key] = $append;
+            $append_stmt->dim = new VirtualInt($next_key, $append_stmt->getAttributes());
+
+            try {
+                return self::updateArrayType(
+                    $statements_analyzer,
+                    $stmt,
+                    $assign_value,
+                    $assignment_type,
+                    $context,
+                    $assigns_root_property,
+                    $by_reference,
+                );
+            } finally {
+                $append_stmt->dim = null;
+            }
+        }
 
         [$types_before_write, $keeps_types] = self::getTypesBeforeWrite($statements_analyzer, $context, $child_stmts);
 
@@ -477,6 +499,45 @@ final class ArrayAssignmentAnalyzer
                 $context,
             );
         }
+    }
+
+    /**
+     * The append that writes under a known key which isn't the one after the last item, as unset() removed items
+     * there, and that key: it is a write under it
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
+     *     arrays holding it
+     * @return array{PhpParser\Node\Expr\ArrayDimFetch, int}|null
+     */
+    private static function getAppendUnderAnotherKey(
+        StatementsAnalyzer $statements_analyzer,
+        Union $array_type,
+        array $child_stmts,
+    ): ?array {
+        foreach (array_reverse($child_stmts) as $child_stmt) {
+            $array = $array_type->isSingleAtomic() ? $array_type->getSingleAtomic() : null;
+
+            if (!$array instanceof TKeyedArray && !$array instanceof TArray) {
+                return null;
+            }
+
+            if ($child_stmt->dim === null) {
+                return $array->next_key !== null && $array->next_key !== false ? [$child_stmt, $array->next_key] : null;
+            }
+
+            $key_values = self::getDimKeyValues($statements_analyzer, $child_stmt->dim);
+
+            if (!$array instanceof TKeyedArray
+                || count($key_values) !== 1
+                || !isset($array->properties[$key_values[0]->value])
+            ) {
+                return null;
+            }
+
+            $array_type = $array->properties[$key_values[0]->value];
+        }
+
+        return null;
     }
 
     /**
