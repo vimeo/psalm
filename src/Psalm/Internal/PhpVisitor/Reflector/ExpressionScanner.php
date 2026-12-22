@@ -444,11 +444,13 @@ final class ExpressionScanner
         $storage->global_variables += $closure_storage->global_variables;
 
         foreach ($closure_storage->called_function_like_ids as $callee_id => $_) {
-            // a method may be one of `$this`, which a method calls before it returns: a closure may run later
-            if (!str_contains($callee_id, '::')) {
+            // in a method, the method called may be one of `$this`, whose writes of its properties would be taken for
+            // done when the method returns: the closure may run later
+            if (!$storage instanceof MethodStorage || !str_contains($callee_id, '::')) {
                 $storage->called_function_like_ids[$callee_id] = true;
             }
         }
+
         $shared_vars = [];
 
         foreach ($closure_storage->captured_vars as $name => $_) {
