@@ -67,6 +67,7 @@ use function implode;
 use function in_array;
 use function ini_get;
 use function ini_set;
+use function is_string;
 use function ksort;
 use function memory_get_peak_usage;
 use function memory_get_usage;
@@ -1402,6 +1403,44 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A value escaped for SQL quotes can only break out of them less than the value itself: a query taking both in a
+     * function is reported once
+     */
+    public function testQueryTakingAValueAndTheSameValueEscapedForSqlQuotesIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-specialize */
+            function run(mysqli $m, string $id): void {
+                $m->query("SELECT * FROM t WHERE id = " . $id);
+            }
+
+            function f(mysqli $m): void {
+                $id = (string) ($_GET["id"] ?? "");
+                run($m, $id);
+                run($m, $m->real_escape_string($id));
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertSame(
+            [[4, 'TaintedSql', 'Detected tainted SQL']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type, $issue->message],
+                $issues,
+            ),
+        );
+    }
+
+    /**
      * The flags only remove a taint when they are a constant expression escaping it: `|` with an unknown operand has
      * the bits of the other one, but a variable has none for sure whatever its type, nor `&` or a ternary with one.
      */
@@ -2728,6 +2767,164 @@ final class TaintTest extends TestCase
                 [24, 'TaintedTextWithQuotes'],
                 [25, 'TaintedHtml'],
                 [25, 'TaintedTextWithQuotes'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
+     * The calls of a function that isn't specialized share its nodes: what a plugin adds to or removes from the result
+     * of one of them, or a condition on its arguments removes, is only that call's.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTaintsRemovedFromACallThatIsNotSpecializedStayWithThatCall(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frame(string $value): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frameAgain(string $value): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             * @psalm-taint-escape ($escape is true ? "html" : null)
+             */
+            function frameUnlessEscaped(string $value, bool $escape): string { return ""; }
+
+            /**
+             * @psalm-impure
+             * @psalm-flow ($value) -> return
+             */
+            function frameSecret(string $value): string { return ""; }
+
+            class Frame {
+                /** @psalm-flow ($value) -> return */
+                public static function of(string $value): string { return ""; }
+
+                /** @psalm-flow ($value) -> return */
+                public function wrap(string $value): string { return ""; }
+            }
+
+            $input = (string) $_GET["input"];
+            $safe = (string) $_GET["safe"];
+            $secret = (string) $_GET["secret"];
+
+            $a = frame($input);
+            echo $a;
+            $b = frame($safe);
+            echo $b;
+
+            $c = frameAgain($safe);
+            echo $c;
+            $d = frameAgain($input);
+            echo $d;
+
+            $e = Frame::of($input);
+            echo $e;
+            $f = Frame::of($safe);
+            echo $f;
+
+            $frame = new Frame();
+            $g = $frame->wrap($input);
+            echo $g;
+            $h = $frame->wrap($safe);
+            echo $h;
+
+            $i = frameUnlessEscaped($input, false);
+            echo $i;
+            $j = frameUnlessEscaped($input, true);
+            echo $j;
+
+            $k = frameSecret($input);
+            echo $k;
+            $l = frameSecret($secret);
+            echo $l;
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements AddTaintsInterface, RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::getFirstArgumentName($event) === 'secret' ? TaintKind::USER_SECRET : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::getFirstArgumentName($event) === 'safe' ? TaintKind::INPUT_HTML : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            private static function getFirstArgumentName(AddRemoveTaintsEvent $event): ?string
+            {
+                $expr = $event->getExpr();
+
+                return ($expr instanceof FuncCall || $expr instanceof StaticCall || $expr instanceof MethodCall)
+                    && !$expr->isFirstClassCallable()
+                    && ($arg = $expr->getArgs()[0] ?? null) !== null
+                    && $arg->value instanceof Variable
+                    && is_string($arg->value->name)
+                    ? $arg->value->name
+                    : null;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [40, 'TaintedHtml'],
+                [40, 'TaintedTextWithQuotes'],
+                [42, 'TaintedTextWithQuotes'],
+                [45, 'TaintedTextWithQuotes'],
+                [47, 'TaintedHtml'],
+                [47, 'TaintedTextWithQuotes'],
+                [50, 'TaintedHtml'],
+                [50, 'TaintedTextWithQuotes'],
+                [52, 'TaintedTextWithQuotes'],
+                [56, 'TaintedHtml'],
+                [56, 'TaintedTextWithQuotes'],
+                [58, 'TaintedTextWithQuotes'],
+                [61, 'TaintedHtml'],
+                [61, 'TaintedTextWithQuotes'],
+                [63, 'TaintedTextWithQuotes'],
+                [66, 'TaintedHtml'],
+                [66, 'TaintedTextWithQuotes'],
+                [68, 'TaintedHtml'],
+                [68, 'TaintedTextWithQuotes'],
+                [68, 'TaintedUserSecret'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
@@ -5405,6 +5602,59 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The body of a trait is analyzed for each class using it, but each flow of its code is reported once
+     */
+    public function testTaintsOfATraitAreReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait Prints {
+                public function own(): void { shell_exec((string) $_GET["own"]); }
+                public function read(): string { return (string) $_GET["read"]; }
+                public function sign(string $v): string { return hash_hmac("sha256", $v, "written key"); }
+                /** @psalm-taint-specialize */
+                public function run(string $v): void { shell_exec($v); }
+            }
+
+            final class A { use Prints; }
+            final class B { use Prints; }
+
+            /** @psalm-taint-specialize */
+            function run(string $v): void { shell_exec($v); }
+            run((new A())->read());
+            run((new B())->read());
+
+            (new A())->run((string) $_GET["a"]);
+            (new B())->run((string) $_GET["b"]);
+            (new B())->run((string) $_GET["c"]);');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[] = $issue->type . ' on line ' . $issue->line_from;
+            }
+        }
+        sort($taint_issues);
+
+        self::assertSame([
+            'TaintedHardcodedSecret on line 5',
+            // the function run()
+            'TaintedShell on line 14',
+            // own()
+            'TaintedShell on line 3',
+            // the method run(), given $_GET["a"], $_GET["b"] and $_GET["c"]
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
+            'TaintedShell on line 7',
+        ], $taint_issues);
+    }
+
+    /**
      * The taint issues expected are those named by the comments ending the lines of the code
      */
     #[DataProvider('providerTimingComparisons')]
@@ -5472,6 +5722,22 @@ final class TaintTest extends TestCase
                 if (hash_hmac("sha256", "a", "key") === "literal") {}
                 if (strlen(hash_hmac("sha256", "a", "key")) === (int) $body) {}
                 echo hash_hmac("sha256", "a", "key");',
+            'comparisonInATraitOfASecretOnlyOneOfTheClassesUsingItComparesWithUserInput' => '
+                /** @psalm-taint-source system_secret */
+                function secret(): string { return stored(); }
+                trait Compares {
+                    private function same(#[\SensitiveParameter] string $known, string $given): bool {
+                        return $known === $given; // TaintedTimingComparison
+                    }
+                }
+                final class Ids {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), stored()); }
+                }
+                final class Tokens {
+                    use Compares;
+                    public function check(): bool { return $this->same(secret(), (string) $_GET["token"]); }
+                }',
             'macsThroughFunctions' => '
                 interface Signer { public function sign(string $d): string; }
                 final class HmacSigner implements Signer {
@@ -10183,6 +10449,87 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'taintEscapeOnTheImplementationsOfAnInterfaceAndSpecializeOnItsMethod' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-specialize */
+                        public function clean(string $s): string;
+                    }
+
+                    final class Good implements Esc {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function clean(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    function show(Good $g): void {
+                        echo $g->clean((string) $_GET["a"]);
+                    }',
+            ],
+            'taintEscapeOnAnInterfaceMethodWithAFlowEscapesACallThroughIt' => [
+                'code' => '<?php
+                    interface Esc {
+                        /**
+                         * @psalm-flow ($s) -> return
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function clean(string $s): string;
+                    }
+
+                    function show(Esc $e): void {
+                        echo $e->clean((string) $_GET["a"]);
+                    }',
+            ],
+            'taintEscapeOnAnInterfaceMethodWithASourceEscapesIt' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(string $name): string;
+                    }
+
+                    interface HtmlSafeInput extends Input {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }
+
+                    interface OwnSource {
+                        /**
+                         * @psalm-taint-source input
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function get(): string;
+                    }
+
+                    interface CondInput {
+                        /** @psalm-taint-source ($name is "a" ? "input" : null) */
+                        public function get(string $name): string;
+                    }
+
+                    interface HtmlSafeCondInput extends CondInput {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }
+
+                    function show(HtmlSafeInput $i, OwnSource $o, HtmlSafeCondInput $c): void {
+                        echo $i->get("a");
+                        echo $o->get();
+                        echo $c->get("a");
+                    }',
+            ],
             'valueEscapedForXpathByTheCodeInAStringLiteral' => [
                 'code' => '<?php
                     /**
@@ -10488,6 +10835,24 @@ final class TaintTest extends TestCase
                     function listen(Events $events): void {
                         $events->dispatch((string) $_GET["bad"], function (string $payload): void {});
                         $events->dispatch("safe", function (string $payload): void {
+                            echo $payload;
+                        });
+                    }',
+            ],
+            'noTaintPassedToTheSecondListenerOfAVariadicParameterOfAnotherSpecializedCall' => [
+                'code' => '<?php
+                    interface Events {
+                        /**
+                         * @param callable(string): void ...$listeners
+                         * @psalm-taint-specialize
+                         * @psalm-flow ($payload) -> $listeners()
+                         */
+                        public function dispatch(string $payload, callable ...$listeners): void;
+                    }
+
+                    function listen(Events $events): void {
+                        $events->dispatch((string) $_GET["bad"], function (string $payload): void {});
+                        $events->dispatch("safe", function (string $payload): void {}, function (string $payload): void {
                             echo $payload;
                         });
                     }',
@@ -13786,6 +14151,49 @@ final class TaintTest extends TestCase
                         echo (string) ($item["city"] ?? "");
                     }',
             ],
+            'dontTaintTheValueOfAKeyOverwrittenInANestedSpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwrite(array $a): array {
+                        $a["b"] = "safe";
+                        return $a;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $c = overwrite($a);
+                        echo (string) $c["b"];
+                    }
+
+                    show(["a" => "safe", "b" => (string) $_GET["b"]]);',
+            ],
+            'dontTaintTheValueOfAKeyReplacedByItselfPastAnotherOverwrittenInASpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function normalize(array $a): array {
+                        $a["c"] = "safe";
+                        $a["a"] = $a["a"] ?? "";
+                        return $a;
+                    }
+
+                    $z = normalize(["a" => "safe", "b" => (string) $_GET["q"]]);
+                    echo (string) $z["a"];',
+            ],
+            'dontTaintTheValueOfAKeyOverwrittenPastAnotherAlsoFetchedFromACopyInASpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function normalize(array $a): array {
+                        $t = $a;
+                        $t["d"] = "safe";
+                        echo htmlspecialchars((string) $t["c"], ENT_QUOTES);
+                        $a["c"] = "safe";
+                        $a["d"] = "safe";
+                        return $a;
+                    }
+
+                    $z = normalize(["c" => (string) $_GET["q"]]);
+                    echo (string) $z["c"];',
+            ],
             'dontTaintTheValueAWholeArrayHeldUnderAKeyUnsetSinceThen' => [
                 'code' => '<?php // --taint-analysis
                     $data = $_GET;
@@ -13947,6 +14355,65 @@ final class TaintTest extends TestCase
                     $container->offsetSet("b", "safe");
                     echo (string) $container->offsetGet("b");',
             ],
+            'dontTaintWhatAnOverrideIgnoringItsBuiltinParentReturns' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class SafeBag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return "safe"; }
+                    }
+
+                    $bag = new SafeBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+            ],
+            'dontTaintAContainerWhoseInheritedOverrideKeepsEscapedValues' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class Bag extends ArrayObject {
+                        /** @var array<string, string> */
+                        private array $escaped = [];
+
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            $this->escaped[(string) $key] = htmlspecialchars((string) $value, ENT_QUOTES);
+                        }
+                    }
+
+                    final class SubBag extends Bag {}
+
+                    $bag = new SubBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+            ],
+            'dontTaintAContainerWhoseOverrideOfATraitKeepsEscapedValues' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-suppress ImmutableDependency */
+                    trait KeepsEscaped {
+                        /** @var array<string, string> */
+                        private array $escaped = [];
+
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            $this->escaped[(string) $key] = htmlspecialchars((string) $value, ENT_QUOTES);
+                        }
+                    }
+
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        use KeepsEscaped;
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+            ],
             'dontTaintATaintSpecializedObjectAsTheReceiverOfCallUserFunc' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -14089,6 +14556,40 @@ final class TaintTest extends TestCase
                     function findAny(Mapper $mapper, string $id): void {
                         $mapper->find($id);
                     }',
+            ],
+            'dontTaintAMethodNamedAsAPrivateOneOfItsParentThroughACallOfThePrivateOne' => [
+                'code' => '<?php
+                    class A {
+                        private function m(string $x): void { strlen($x); }
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        private function m(string $x): void { echo $x; }
+                        public function go(): void { $this->m("safe"); }
+                    }
+
+                    (new A())->run();
+                    (new B())->go();',
+            ],
+            'dontTaintAMethodNamedAsATraitMethodMadePrivateInItsParent' => [
+                'code' => '<?php
+                    trait T {
+                        public function m(string $x): void { strlen($x); }
+                    }
+
+                    class A {
+                        use T { m as private; }
+
+                        public function run(): void { $this->m((string) $_GET["a"]); }
+                    }
+
+                    class B extends A {
+                        public function m(string $x): void { echo $x; }
+                    }
+
+                    (new A())->run();
+                    (new B())->m("safe");',
             ],
             'dontTaintAnInheritedMethodThroughAnInterfaceTheSubclassOverridingItImplements' => [
                 'code' => '<?php // --taint-analysis
@@ -14319,6 +14820,61 @@ final class TaintTest extends TestCase
 
                     $tainted = (string) $_GET["x"];
                     mySink(safe: $tainted, dangerous: "ok");',
+            ],
+            'dontTaintTheOtherItemsOfARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{name: string, label: string, child?: Tree} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function make(): array {
+                            return [
+                                'name' => (string) $_GET['name'],
+                                'label' => 'a',
+                                'child' => ['name' => (string) $_GET['child'], 'label' => 'b'],
+                            ];
+                        }
+                    }
+                    echo Trees::make()['child']['label'] ?? '';
+                    PHP,
+            ],
+            'untaintedValuesOfARecursiveTypeAliasPutInAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, int|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function add(array $input): void {
+                            /** @var Input $copy */
+                            $copy = ['a' => 1];
+                            $all = [...$input, ...$copy, 'b' => 2];
+                            echo (string) json_encode($all);
+                        }
+                    }
+                    Request::add(['a' => ['b' => 1]]);
+                    PHP,
+                'php_version' => '8.1',
+            ],
+            'recursiveTypeAliasOfCallablesPassedToAnUntypedArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Handlers = array<string, callable-string|Handlers> */
+                    final class Runner {
+                        /** @return Handlers */
+                        public static function get(): array {
+                            return ['a' => 'trim', 'b' => ['c' => 'strrev']];
+                        }
+
+                        public static function run(array $handlers, string $value): void {
+                            foreach ($handlers as $handler) {
+                                if (is_callable($handler)) {
+                                    $handler($value);
+                                }
+                            }
+                        }
+                    }
+                    Runner::run(Runner::get(), (string) $_GET['a']);
+                    PHP,
             ],
             'untaintedRecursiveFunction' => [
                 'code' => '<?php
@@ -17059,6 +17615,84 @@ final class TaintTest extends TestCase
                     echo call_user_func([$printer, "escape"], (string) $_GET["x"]);
                     call_user_func([$printer, "show"], "safe");',
             ],
+            'dontTaintTheVariableAMethodWritesAnEscapedValueToThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Escaper {
+                        public function escape(string $in, string &$out, string $other): void {
+                            $out = htmlspecialchars($in, ENT_QUOTES);
+                        }
+                    }
+
+                    $escaped = "";
+                    $other = "safe";
+                    call_user_func_array([new Escaper(), "escape"], [(string) $_GET["x"], &$escaped, $other]);
+                    echo $escaped;
+                    echo $other;',
+            ],
+            'dontTaintAVariableWithWhatAnotherCallableOfTheCallLeavesInItsArguments' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $load): void {
+                        $a = "";
+                        $b = "";
+                        call_user_func_array($load ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $b;
+                    }',
+            ],
+            'dontTaintAVariableWithWhatAnotherCallableOfTheCallLeavesInAReference' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $first): void {
+                        $a = "";
+                        $b = "";
+                        $same = &$a;
+                        call_user_func_array($first ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $b;
+                        echo strlen($same);
+                    }',
+            ],
+            'dontTaintAStaticPropertyWithWhatAnotherOfTheSameNameHolds' => [
+                'code' => '<?php
+                    class Page {
+                        public static string $title = "";
+                    }
+
+                    final class Post extends Page {
+                        public static string $title = "";
+                    }
+
+                    trait HasName {
+                        public static string $name = "";
+                    }
+
+                    class First {
+                        use HasName;
+                    }
+
+                    class Second {
+                        use HasName;
+                    }
+
+                    final class SubSecond extends Second {}
+
+                    Page::$title = (string) $_GET["title"];
+                    First::$name = (string) $_GET["name"];
+
+                    function show(): void {
+                        echo Post::$title;
+                        echo SubSecond::$name;
+                    }',
+            ],
             'assignmentOfAnElementOfAMagicPropertyLeavesTheDeclaredOnes' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
@@ -18798,6 +19432,102 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo sprintf($this->format, $v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show((string) $_GET["id"]);',
+            ],
+            'classUsingATraitThroughAnotherOneDoesNotGetTheTaintsOnlyAnotherClassLetsThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Formats {
+                        private function format(string $v): string { return sprintf($this->format, $v); }
+                    }
+
+                    trait Prints {
+                        use Formats;
+                        public function show(string $v): void { echo $this->format($v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show((string) $_GET["id"]);',
+            ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThroughInAPropertyHook' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        abstract private function input(): string;
+                        public string $shown {
+                            get {
+                                $input = $this->input();
+                                echo sprintf($this->format, $input);
+                                return "";
+                            }
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                        private function input(): string { return (string) $_GET["id"]; }
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                        private function input(): string { return "safe"; }
+                    }',
+                'php_version' => '8.4',
+            ],
+            'classUsingATraitDoesNotGetTheTaintsOnlyAnotherOneLetsThroughInAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        /** @param list<string> $values */
+                        public function show(array $values): void {
+                            echo implode("", array_map(fn(string $v): string => sprintf($this->format, $v), $values));
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Number())->show([(string) $_GET["id"]]);',
+            ],
             'closuresReturnedByClosuresOfDifferentCallsStayApart' => [
                 'code' => '<?php
                     function make(string $v): Closure {
@@ -19045,6 +19775,26 @@ final class TaintTest extends TestCase
                     static fn(int $i): string => ', "k' . $i . '" => "safe"',
                     range(1, 64),
                 )) . ']);',
+            ],
+            'conversionsOfAnUntypedValueDontExhaustTheFiltersOfASpecializedCall' => [
+                // more conversions than a specialized call has filters, and the last key is fetched past them
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function f($a0): void {
+                        $text0 = $a0;
+' . implode('', array_map(
+                    static fn(int $i): string => '/** @var mixed */ $text' . $i . ' = (string) $text' . ($i - 1) . ";\n",
+                    range(1, 80),
+                )) . '
+                        echo $text80;
+' . implode('', array_map(
+                    static fn(int $i): string => 'echo $a' . ($i - 1) . '["first"]; $a' . $i . ' = $a' . ($i - 1) . ";\n",
+                    range(1, 200),
+                )) . '
+                        echo $a200["last"];
+                    }
+
+                    f(["bad" => (string) $_GET["x"], "first" => "safe", "last" => "safe"]);',
             ],
             'specializedCallDoesntPassTheSafeKeyOfAnArrayWithATaintedOneThroughAnImpureHelperOfANestedSpecializedCall' => [
                 'code' => '<?php // --taint-analysis
@@ -20908,6 +21658,350 @@ final class TaintTest extends TestCase
                     call_user_func_array([$printer, "show"], [(string) $_GET["x"]]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheVariableAMethodWritesByReferenceThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public int $count = 0;
+
+                        public function load(string $in, string &$out): void {
+                            $this->count++;
+                            $out = $in;
+                        }
+                    }
+
+                    $loaded = "";
+                    call_user_func_array([new Loader(), "load"], [(string) $_GET["x"], &$loaded]);
+                    echo $loaded;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableAStaticMethodWritesByReferenceThroughACallableArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public static function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    function show(string $loaded): void {
+                        $load = [Loader::class, "load"];
+                        $load((string) $_GET["x"], $loaded);
+                        echo $loaded;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayWhoseItemAMethodWritesByReferenceThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Loader {
+                        public function load(string $in, string &$out): void {
+                            $out = $in;
+                        }
+                    }
+
+                    $loaded = ["a" => ""];
+                    call_user_func_array([new Loader(), "load"], [(string) $_GET["x"], &$loaded["a"]]);
+                    echo $loaded["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function load(string &$a, string &$b): void { $a = (string) $_GET["a"]; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $load): void {
+                        $a = "";
+                        $b = "";
+                        call_user_func_array($load ? "Ops::load" : "Ops::copy", [&$a, &$b]);
+                        echo $a;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAReferenceOneOfTheMethodsOfCallUserFuncArrayLeavesAsItWas' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function reset(string &$a, string &$b): void { $a = "safe"; }
+
+                        public static function copy(string &$a, string &$b): void { $b = $a; }
+                    }
+
+                    function show(bool $first): void {
+                        $a = (string) $_GET["a"];
+                        $b = "";
+                        $same = &$a;
+                        call_user_func_array($first ? "Ops::reset" : "Ops::copy", [&$a, &$b]);
+                        echo $a;
+                        echo strlen($same);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerWhoseOverrideCallsItsBuiltinParent' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetSet(mixed $key, mixed $value): void { parent::offsetSet($key, $value); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromItsBuiltinGrandparentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class Bag extends ArrayObject {}
+
+                    /** @psalm-suppress ImmutableDependency */
+                    final class SubBag extends Bag {
+                        public function offsetGet(mixed $key): mixed { return ArrayObject::offsetGet($key); }
+                    }
+
+                    $bag = new SubBag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromTheObjectItselfReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return $this->getArrayCopy()[$key]; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatTheOverrideOfASubclassReadsFromItsBuiltinParentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return "safe"; }
+                    }
+
+                    /** @psalm-suppress ImmutableDependency */
+                    final class SubBag extends Bag {
+                        public function offsetGet(mixed $key): mixed { return ArrayObject::offsetGet($key); }
+                    }
+
+                    function show(Bag $bag): void {
+                        $bag->offsetSet("a", (string) $_GET["a"]);
+                        echo (string) $bag->offsetGet("a");
+                    }
+
+                    show(new SubBag());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughANamedParentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    class RawBag extends ArrayObject {
+                        public function raw(mixed $key): mixed { return $this->getArrayCopy()[(string) $key]; }
+                    }
+
+                    /** @psalm-suppress ImmutableDependency */
+                    final class Bag extends RawBag {
+                        public function offsetGet(mixed $key): mixed { return RawBag::raw($key); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAContainerWhoseOverrideCallsItsBuiltinParentThroughACallable' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            call_user_func([parent::class, "offsetSet"], $key, $value);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughACallableNamingItsBuiltinParentReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return (string) call_user_func([ArrayObject::class, "offsetGet"], $key); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughAnImportedFunctionReturns' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ArrayObject;
+                    use function call_user_func as call;
+
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed {
+                            return (string) call([ArrayObject::class, "offsetGet"], $key);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsThroughAFunctionOfADynamicNameReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed {
+                            $call = "call_user_func";
+
+                            return (string) $call([parent::class, "offsetGet"], $key);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAFileIncludedByAnOverrideMayReadFromTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency, MissingFile
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return include __DIR__ . "/offset.php"; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatCodeEvaluatedByAnOverrideMayReadFromTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return eval("return parent::offsetGet(\$key);"); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromAPropertyOfADynamicNameReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return $this->{(string) $key}; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromAnXmlElementUnderTheNameOfADeclaredPropertyReturns' => [
+                'code' => '<?php
+                    /** @psalm-suppress ImmutableDependency */
+                    final class Page extends SimpleXMLElement {
+                        public string $title = "";
+
+                        public function getName(): string { return (string) $this->title; }
+                    }
+
+                    $page = new Page((string) $_GET["xml"]);
+                    echo $page->getName();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnOverrideReadsFromAnUndeclaredPropertyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency, UndefinedThisPropertyFetch
+                     */
+                    final class Bag extends ArrayObject {
+                        public function offsetGet(mixed $key): mixed { return $this->a; }
+                    }
+
+                    $bag = new Bag([], ArrayObject::ARRAY_AS_PROPS);
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatOverridesIgnoringTheirBuiltinParentKeepInAProperty' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<string, string>
+                     * @psalm-suppress ImmutableDependency
+                     */
+                    final class Bag extends ArrayObject {
+                        /** @var array<string, string> */
+                        private array $items = [];
+
+                        public function offsetSet(mixed $key, mixed $value): void {
+                            $this->items[(string) $key] = (string) $value;
+                        }
+
+                        public function offsetGet(mixed $key): mixed { return $this->items[(string) $key]; }
+                    }
+
+                    $bag = new Bag();
+                    $bag->offsetSet("a", (string) $_GET["a"]);
+                    echo (string) $bag->offsetGet("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheContainerABuiltinMethodFillsThroughCallUserFunc' => [
+                'code' => '<?php
+                    $queue = new SplQueue();
+                    call_user_func([$queue, "enqueue"], (string) $_GET["x"]);
+                    echo (string) $queue->dequeue();',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedVariableACallableMayLeaveAsItWasAfterCallUserFuncArrayPassesItByReference' => [
                 'code' => '<?php
                     function show(callable $cb): void {
@@ -21406,6 +22500,55 @@ final class TaintTest extends TestCase
                     function show(Shower $shower): void { $shower->show(...pair()); }
 
                     show(new EchoShower());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'parentCallTaintsADeclaredSinkOfAMethodWhoseBodyIsAnalyzedForTheSubclass' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-taint-sink html $x */
+                        public function m(string $x): void { $this->log($x); }
+                        protected function log(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        protected function log(string $x): void { strlen($x); }
+                        public function go(): void { parent::m((string) $_GET["a"]); }
+                    }
+
+                    (new B())->go();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'lateStaticCallOfAPrivateMethodTaintsTheMethodOfASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(): void { static::m((string) $_GET["a"]); }
+                        private static function m(string $x): void { strlen($x); }
+                    }
+
+                    class B extends A {
+                        public static function m(string $x): void { echo $x; }
+                    }
+
+                    B::run();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callOfAPrivateTraitMethodMadePublicTaintsAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        private function m(string $x): void { strlen($x); }
+                    }
+
+                    class A {
+                        use T { m as public; }
+                    }
+
+                    class B extends A {
+                        public function m(string $x): void { echo $x; }
+                    }
+
+                    function f(A $a): void { $a->m((string) $_GET["a"]); }
+
+                    f(new B());',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedElementIsASink' => [
@@ -23284,6 +24427,78 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedRecursiveTypeAliasReadByARecursiveMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Printer {
+                        /** @param Input $input */
+                        public static function show(array $input): void {
+                            foreach ($input as $value) {
+                                if (is_array($value)) {
+                                    self::show($value);
+                                } else {
+                                    echo $value;
+                                }
+                            }
+                        }
+                    }
+                    Printer::show(['a' => ['b' => (string) $_GET['b']]]);
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedItemDeepInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{name: string, label: string, child?: Tree} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function make(): array {
+                            return [
+                                'name' => 'a',
+                                'label' => 'a',
+                                'child' => ['name' => (string) $_GET['child'], 'label' => 'b'],
+                            ];
+                        }
+                    }
+                    echo Trees::make()['child']['name'] ?? '';
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedRecursiveTypeAliasSpreadInAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Request {
+                        /** @param Input $input */
+                        public static function show(array $input): void {
+                            $all = [...$input, 'b' => 'c'];
+                            $value = $all['a'] ?? '';
+                            echo is_string($value) ? $value : '';
+                        }
+                    }
+                    Request::show(['a' => (string) $_GET['a']]);
+                    PHP,
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintedRecursiveTypeAliasReadInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Node = array{value: string, next: Node|null} */
+                    final class Chain {
+                        /** @param Node|null $node */
+                        public static function show(?array $node): void {
+                            while ($node !== null) {
+                                echo $node['value'];
+                                $node = $node['next'];
+                            }
+                        }
+                    }
+                    Chain::show(['value' => 'a', 'next' => ['value' => (string) $_GET['b'], 'next' => null]]);
+                    PHP,
+                'error_message' => 'TaintedHtml',
+            ],
             'taintAnImmutableObjectBuiltFromInputGivenToAParameterThroughARecursiveCall' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-immutable */
@@ -24220,6 +25435,31 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'itemOfAnArrayOrArrayAccessObjectReadAfterIssetIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Request $data */
+                    function show(array|Request $data): void {
+                        if (isset($data["name"])) {
+                            echo $data["name"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'itemOfAnArrayAccessObjectUnderATaintedKeyIsWhatOffsetGetReturnsForIt' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -24670,6 +25910,77 @@ final class TaintTest extends TestCase
                         public const KEY = "";
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source of a constant expects a taint',
+            ],
+            'taintEscapeOnAnInterfaceMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-escape html */
+                        public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnAnInterfaceMethodOptingOutOfTheSourceItOverridesIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(string $name): string;
+                    }
+
+                    interface Plain extends Input {
+                        /**
+                         * @psalm-taint-source none
+                         * @psalm-taint-escape html
+                         */
+                        #[Override]
+                        public function get(string $name): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnAnAbstractMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @psalm-taint-escape html */
+                        abstract public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'conditionalTaintEscapeOnAnInterfaceMethodIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    interface Esc {
+                        /** @psalm-taint-escape ($s is "a" ? "html" : null) */
+                        public function clean(string $s): string;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+            ],
+            'taintEscapeOnlyOnAnInterfaceMethodDoesNotEscapeACallThroughIt' => [
+                'code' => '<?php
+                    interface Esc {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-suppress InvalidDocblock
+                         */
+                        public function clean(string $s): string;
+                    }
+
+                    final class Impl implements Esc {
+                        #[Override]
+                        public function clean(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    function show(Esc $e): void {
+                        echo $e->clean((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'conditionalTaintSourceOfAProperty' => [
                 'code' => '<?php
@@ -28835,6 +30146,21 @@ final class TaintTest extends TestCase
 
                     show();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintTopLevelVariableAssignedToItsOwnGlobalAsAString' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function find(mixed $filter): void {}
+
+                    function show(): void {
+                        global $value;
+                        find($value);
+                    }
+
+                    $value = $_GET["a"];
+                    /** @var string $value */
+                    $GLOBALS["value"] = $value;',
+                'error_message' => 'TaintedNosql',
             ],
             'taintListItemAssignedInABranch' => [
                 'code' => '<?php
@@ -35589,6 +36915,14 @@ final class TaintTest extends TestCase
                     echo $a["x"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheItemADestructuringByKeyAssignsToAVariableWithAVar' => [
+                'code' => '<?php // --taint-analysis
+                    $row = ["a" => (string) $_GET["a"]];
+                    /** @var non-empty-string $a */
+                    ["a" => $a] = $row;
+                    echo $a;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheItemAppendedByADestructuringByKey' => [
                 'code' => '<?php // --taint-analysis
                     $b = [];
@@ -36863,6 +38197,128 @@ final class TaintTest extends TestCase
                     echo (new Passer())->pass((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheClassUsingATraitThatLetsTheInputThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo sprintf($this->format, $v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Text())->show((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTraitMethodCallingOneAnotherClassReplacesByAnAlias' => [
+                'code' => '<?php
+                    trait Formats {
+                        public static function format(): string { return "%d"; }
+                    }
+
+                    trait Prints {
+                        public static function show(string $v): void { echo sprintf(self::format(), $v); }
+                        /** @return "%s" */
+                        public static function format(): string { return "%s"; }
+                        /** @return "%d" */
+                        public static function formatNumber(): string { return "%d"; }
+                    }
+
+                    final class Text { use Prints; }
+
+                    final class Number {
+                        use Prints, Formats {
+                            Prints::formatNumber as format;
+                            Formats::format insteadof Prints;
+                            Prints::format insteadof Formats;
+                        }
+                    }
+
+                    Text::show((string) $_GET["id"]);
+                    Number::show("1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTraitMethodCalledByAnotherTraitOfTheClass' => [
+                'code' => '<?php // --taint-analysis
+                    trait Formats {
+                        private function format(string $v): string { return sprintf($this->format, $v); }
+                    }
+
+                    trait Prints {
+                        use Formats;
+                        public function show(string $v): void { echo $this->format($v); }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                    }
+
+                    (new Text())->show((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertyHookOfATraitThatLetsTheInputThrough' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        abstract private function input(): string;
+                        public string $shown {
+                            get {
+                                $input = $this->input();
+                                echo sprintf($this->format, $input);
+                                return "";
+                            }
+                        }
+                    }
+
+                    final class Number {
+                        use Prints;
+                        /** @var "%d" */
+                        private string $format = "%d";
+                        private function input(): string { return "1"; }
+                    }
+
+                    final class Text {
+                        use Prints;
+                        /** @var "%s" */
+                        private string $format = "%s";
+                        private function input(): string { return (string) $_GET["id"]; }
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintAnonymousClassUsingATraitInAMethodOfATrait' => [
+                'code' => '<?php // --taint-analysis
+                    trait Prints {
+                        public function show(string $v): void { echo $v; }
+                    }
+
+                    trait Makes {
+                        public function make(string $v): void {
+                            (new class { use Prints; })->show($v);
+                        }
+                    }
+
+                    final class Number { use Makes; }
+                    final class Text { use Makes; }
+
+                    (new Text())->make((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintReturnOfATraitMethodCalledOnASubclassOfItsUser' => [
                 'code' => '<?php // --taint-analysis
                     trait Passes {
@@ -37649,6 +39105,73 @@ final class TaintTest extends TestCase
 
                     relay(["other" => (string) $_GET["other"]]);
                     relay(["name" => (string) $_GET["name"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyNotOverwrittenInANestedSpecializedCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwrite(array $a): array {
+                        $a["b"] = "safe";
+                        return $a;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $c = overwrite($a);
+                        echo (string) $c["a"];
+                    }
+
+                    show(["a" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyFetchedInANestedSpecializedCallThatOverwroteAnother' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        echo overwriteAndFetch($a);
+                    }
+
+                    show(["a" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueOfAKeyFetchedPastTwoOverwritesInNestedSpecializedCalls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        $a["c"] = "safe";
+                        echo (string) $a["d"];
+                        echo overwriteAndFetch($a);
+                    }
+
+                    show(["a" => (string) $_GET["a"], "d" => "safe"]);',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+            ],
+            'taintTheValueOfAKeyFetchedPastAnOverwriteInACallMadePastManyFetches' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function overwriteAndFetch(array $a): string {
+                        $a["b"] = "safe";
+                        return (string) $a["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function show(array $a): void {
+                        echo overwriteAndFetch($a["x"]["y"]["z"]);
+                    }
+
+                    show(["x" => ["y" => ["z" => ["a" => (string) $_GET["a"]]]]]);',
                 'error_message' => 'TaintedHtml',
             ],
             'specializedFetchOfOneKeyWhereManyKeyedArraysConvergeTakesItsValue' => [
@@ -39916,6 +41439,55 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedCustom',
             ],
+            'taintAStaticPropertyAParentClassSetsReadThroughASubclass' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $title = "";
+
+                        public function set(string $title): void { self::$title = $title; }
+                    }
+
+                    final class Sub extends Base {}
+
+                    (new Sub())->set((string) $_GET["title"]);
+                    echo Sub::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStaticPropertySetThroughASubclassReadThroughAnother' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $title = "";
+                    }
+
+                    final class First extends Base {}
+                    final class Second extends Base {}
+
+                    First::$title = (string) $_GET["title"];
+
+                    function show(): void {
+                        echo Second::$title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStaticPropertyOfATraitOfAParentClassReadThroughASubclass' => [
+                'code' => '<?php
+                    trait HasTitle {
+                        public static string $title = "";
+                    }
+
+                    class Base {
+                        use HasTitle;
+                    }
+
+                    final class Sub extends Base {}
+
+                    Base::$title = (string) $_GET["title"];
+
+                    function show(): void {
+                        echo Sub::$title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnAStaticPropertyReadUnderAVariableName' => [
                 'code' => '<?php
                     final class Page {
@@ -40218,6 +41790,17 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedSql',
+            ],
+            'taintedInputToParamOfAFunctionInTheGlobalNamespaceWithBraces' => [
+                'code' => '<?php
+                    namespace {
+                        function show(string $x): void {
+                            echo $x;
+                        }
+
+                        show((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintedInputToParamAfterAssignment' => [
                 'code' => '<?php
@@ -41281,6 +42864,42 @@ final class TaintTest extends TestCase
                         $events->dispatch((string) $_GET["bad"], function (string $payload): void {
                             echo $payload;
                         });
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheSecondListenerOfAVariadicParameterOfAFlowIntoACallable' => [
+                'code' => '<?php
+                    interface Events {
+                        /**
+                         * @param callable(string): void ...$listeners
+                         * @psalm-flow ($payload) -> $listeners()
+                         */
+                        public function dispatch(string $payload, callable ...$listeners): void;
+                    }
+
+                    function listen(Events $events): void {
+                        $events->dispatch(
+                            (string) $_GET["bad"],
+                            function (string $payload): void {},
+                            function (string $payload): void {
+                                echo $payload;
+                            },
+                        );
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheSecondCallableOfAVariadicParameterFlowingIntoTheReturn' => [
+                'code' => '<?php
+                    interface Lazy {
+                        /**
+                         * @param callable(): string ...$factories
+                         * @psalm-flow ($factories()) -> return
+                         */
+                        public function first(callable ...$factories): string;
+                    }
+
+                    function show(Lazy $lazy): void {
+                        echo $lazy->first(fn(): string => "safe", fn(): string => (string) $_GET["bad"]);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -42472,6 +44091,20 @@ final class TaintTest extends TestCase
             'taintUploadedFileName' => [
                 'code' => '<?php
                     echo $_FILES["upload"]["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNestedUploadedFileName' => [
+                'code' => '<?php
+                    $names = $_FILES["upload"]["name"];
+                    foreach (is_array($names) ? $names : [] as $name) {
+                        echo is_array($name) ? ($name["a"] ?? "") : "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNestedUploadedFileType' => [
+                'code' => '<?php
+                    $types = $_FILES["upload"]["type"];
+                    echo is_array($types) ? ($types[0] ?? "") : "";',
                 'error_message' => 'TaintedHtml',
             ],
             'taintUploadedFileNameThroughVariable' => [

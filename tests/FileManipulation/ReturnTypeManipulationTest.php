@@ -528,6 +528,33 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeHoldingARecursiveTypeAlias' => [
+                'input' => '<?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /** @param Input $input */
+                        public function get(array $input) {
+                            return $input;
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type Input = array<string, string|Input> */
+                    final class Query {
+                        /**
+                         * @param Input $input
+                         *
+                         * @return mixed[]
+                         *
+                         * @psalm-return array<string, mixed>
+                         */
+                        public function get(array $input): array {
+                            return $input;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'dontFixLessSpecificReturnTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     namespace A\B {
@@ -1341,6 +1368,477 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
                 'allow_backwards_incompatible_changes' => false,
+            ],
+            'dontAddTheReturnTypeOfAnOverriddenMethodItsBodyReturns' => [
+                'input' => '<?php
+                    class A {
+                        public function isNegation() {
+                            return false;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return bool */
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function isNegation() {
+                            return false;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return bool */
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'addTheReturnTypeOfAnOverriddenMethodContainingTheOneItsOverrideDeclares' => [
+                'input' => '<?php
+                    class A {
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return false */
+                        public function isNegation() {
+                            return false;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @return bool
+                         */
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return false */
+                        public function isNegation() {
+                            return false;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddTheReturnTypeOfAMethodItsBodyReturnsOverriddenByATraitOfTheChild' => [
+                'input' => '<?php
+                    trait T {
+                        /** @return bool */
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    class A {
+                        public function isNegation() {
+                            return false;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        /** @return bool */
+                        public function isNegation() {
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    class A {
+                        public function isNegation() {
+                            return false;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'addTheStaticReturnTypeOfAnOverriddenMethodWhoseOverrideDeclaresStatic' => [
+                'input' => '<?php
+                    class A {
+                        public function self() {
+                            return $this;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return static */
+                        public function self() {
+                            return $this;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @return static
+                         */
+                        public function self() {
+                            return $this;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return static */
+                        public function self() {
+                            return $this;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfAnOverriddenMethodToTheOneItsBodyReturns' => [
+                'input' => '<?php
+                    class A {
+                        public function name(): int {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A {
+                        public function name(): int {
+                            return 1;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function name(): int {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A {
+                        public function name(): int {
+                            return 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfAnOverriddenMethodToVoid' => [
+                'input' => '<?php
+                    class A {
+                        /** @return int */
+                        public function id() {
+                        }
+                    }
+
+                    class B extends A {
+                        public function id(): int {
+                            return 1;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /** @return int */
+                        public function id() {
+                        }
+                    }
+
+                    class B extends A {
+                        public function id(): int {
+                            return 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfAnOverriddenMethodToTheNullableOneItsBodyReturns' => [
+                'input' => '<?php
+                    class A {
+                        public function get(): object {
+                            return rand(0, 1) ? new ArrayObject() : null;
+                        }
+                    }
+
+                    class B extends A {
+                        public function get(): object {
+                            return new stdClass();
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function get(): object {
+                            return rand(0, 1) ? new ArrayObject() : null;
+                        }
+                    }
+
+                    class B extends A {
+                        public function get(): object {
+                            return new stdClass();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfAnOverriddenMethodToTheFalsableOneItsBodyReturns' => [
+                'input' => '<?php
+                    class A {
+                        public function get(): object {
+                            return rand(0, 1) ? new ArrayObject() : false;
+                        }
+                    }
+
+                    class B extends A {
+                        public function get(): object {
+                            return new stdClass();
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function get(): object {
+                            return rand(0, 1) ? new ArrayObject() : false;
+                        }
+                    }
+
+                    class B extends A {
+                        public function get(): object {
+                            return new stdClass();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddTheReturnTypeOfATraitMethodOfOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function self() {
+                            return $this;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function self() {
+                            return $this;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfATraitMethodToTheOneOfOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function self(): int {
+                            return $this;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function self(): int {
+                            return $this;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfATraitMethodToTheNullableOneOfOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function self(): object {
+                            return rand(0, 1) ? $this : null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function self(): object {
+                            return rand(0, 1) ? $this : null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeOfATraitMethodToTheFalsableOneOfOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function self(): object {
+                            return rand(0, 1) ? $this : false;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function self(): object {
+                            return rand(0, 1) ? $this : false;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddTheReturnTypeOfAClosureInATraitOfOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait T {
+                        public function run(): void {
+                            $f = function () {
+                                return $this;
+                            };
+                            $f();
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function run(): void {
+                            $f = function () {
+                                return $this;
+                            };
+                            $f();
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'fixTheReturnTypeOfATraitMethodWithoutAReturnToVoid' => [
+                'input' => '<?php
+                    trait T {
+                        /** @return int */
+                        public function run() {
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function run(): void {
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
             ],
             'narrowTheReturnTypeOfMethodsThatTheChildClassDoesNotOverride' => [
                 'input' => '<?php
