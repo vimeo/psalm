@@ -9460,9 +9460,6 @@ final class FunctionTemplateTest extends TestCase
                     interface Producer {}
 
                     /** @template T */
-                    interface Consumer {}
-
-                    /** @template T */
                     class Box {}
 
                     /**
@@ -9480,9 +9477,6 @@ final class FunctionTemplateTest extends TestCase
                 'code' => '<?php
                     /** @template T */
                     interface Producer {}
-
-                    /** @template T */
-                    interface Consumer {}
 
                     /** @template T */
                     class Box {}
@@ -11231,9 +11225,6 @@ final class FunctionTemplateTest extends TestCase
                     interface Producer {}
 
                     /** @template T */
-                    interface Consumer {}
-
-                    /** @template T */
                     final class Box {}
 
                     /**
@@ -11241,6 +11232,25 @@ final class FunctionTemplateTest extends TestCase
                      * @param Box<string> $second
                      */
                     function isSame(Producer $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'finalClassAndUnrelatedGenericInterfaceCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param Box<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(Box $first, Producer $second): bool {
                         return $first === $second;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
@@ -11270,9 +11280,6 @@ final class FunctionTemplateTest extends TestCase
                 'code' => '<?php
                     /** @template T */
                     interface Producer {}
-
-                    /** @template T */
-                    interface Consumer {}
 
                     /**
                      * @param Producer<int> $first
@@ -11326,6 +11333,28 @@ final class FunctionTemplateTest extends TestCase
                      * @param NamedProducer<string> $second
                      */
                     function isSame(Producer $first, NamedProducer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'childAndItsGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @template T
+                     * @extends Producer<T>
+                     */
+                    interface NamedProducer extends Producer {}
+
+                    /**
+                     * @param NamedProducer<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(NamedProducer $first, Producer $second): bool {
                         return $first === $second;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
