@@ -27,6 +27,7 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_map;
 use function array_slice;
+use function array_values;
 use function ceil;
 use function count;
 use function defined;
@@ -252,7 +253,11 @@ final class OverlayCommand
             );
         }
 
-        $stale = $index->getStaleReason($project_analyzer->initProjectFiles());
+        $stale = $index->getStaleReason($project_analyzer->initProjectFiles(), [
+            ...array_values($project_analyzer->initExtraFiles()),
+            ...array_values($config->getStubFiles()),
+            ...array_values($config->getPreloadedStubFiles()),
+        ]);
         if ($stale !== null) {
             throw new OverlayFailure(
                 OverlayFailure::REFERENCES_STALE,

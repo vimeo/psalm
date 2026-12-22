@@ -295,13 +295,15 @@ final class ProjectAnalyzer
     }
 
     private bool $extra_files_initialized = false;
+
     /**
      * @internal
+     * @return array<string, string>
      */
-    public function initExtraFiles(): void
+    public function initExtraFiles(): array
     {
         if ($this->extra_files_initialized) {
-            return;
+            return $this->extra_files;
         }
         $this->extra_files = [];
         $file_extensions = $this->config->getFileExtensions();
@@ -317,6 +319,8 @@ final class ProjectAnalyzer
             }
         }
         $this->extra_files_initialized = true;
+
+        return $this->extra_files;
     }
 
     private bool $project_files_initialized = false;

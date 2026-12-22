@@ -278,6 +278,16 @@ final class Engine
     {
         $config = $this->project_analyzer->getConfig();
 
+        // both passes have read the files by now
+        foreach ($files as $file) {
+            if (!ReferenceIndex::isUnchanged($file, $this->index->stamps[$file] ?? null)) {
+                throw new OverlayFailure(
+                    OverlayFailure::PROJECT_CHANGED,
+                    $file . ' changed since the analysis started',
+                );
+            }
+        }
+
         $contents = [];
         foreach ($request->overlays as $path => $overlay) {
             $contents[$path] = [(string) file_get_contents($path), $overlay];
