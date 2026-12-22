@@ -7,6 +7,8 @@
 //   --edits    a list of {"name": ..., "changes": {"<path>": "<contents>" | null}}, null deletes the file, or with
 //              "replace": {"<path>": ["<from>", "<to>"]}
 //   --generic  for each file: a blank line after the opening tag, and the file deleted
+//   --merged   the fresh runs merge a graph per file too, as with more than one thread: with one thread a file replaces the
+//              paths of taints that an earlier file added between the same nodes, and the traces differ
 //   --fresh    the checkout for the fresh runs, else the same
 // The project is copied to the work dir: nothing changes in it. One line of JSON per edit goes to <work dir>/results.jsonl.
 // exit code 1 if a report differs
@@ -54,12 +56,16 @@ $compare = static function (string $a, string $b): array {
     return [$code === 0, implode("\n", array_map(static fn(string $l): string => substr($l, 0, 500), $lines))];
 };
 
+$merged = isset($options['merged']) ? ['PSALM_UNIT_RECORDS' => '-'] : [];
 $records = "$work/base.rec";
 $run($engine, 'base', ['PSALM_UNIT_RECORDS' => $records, 'PSALM_UNIT_STATS' => "$work/base.stats"]);
 [$equal, $text] = $compare($run($fresh_engine, 'base-fresh', []), "$work/base.json");
 echo 'the records of all files, merged: ', $text, "\n";
 $failed = !$equal;
 $run($engine, 'same', ['PSALM_UNIT_BASE' => $records, 'PSALM_UNIT_STATS' => "$work/same.stats"]);
+if ($merged !== []) {
+    $run($fresh_engine, 'base-fresh', $merged);
+}
 [$equal, $text] = $compare("$work/base-fresh.json", "$work/same.json");
 $stats = json_decode(file_get_contents("$work/same.stats"), true);
 echo 'no edit, ', count($stats['again']), ' of ', $stats['units'], ' files analysed again: ', $text, "\n";
@@ -107,7 +113,7 @@ foreach ($edits as $edit) {
 
     try {
         $substituted = $run($engine, 'substituted', ['PSALM_UNIT_BASE' => $records, 'PSALM_UNIT_STATS' => "$work/edit.stats"]);
-        $fresh = $run($fresh_engine, 'fresh', []);
+        $fresh = $run($fresh_engine, 'fresh', $merged);
         [$equal, $text] = $compare($fresh, $substituted);
         $stats = json_decode(file_get_contents("$work/edit.stats"), true);
         $changed = $compare("$work/base-fresh.json", $fresh)[0] ? 'same report' : 'report changed';
