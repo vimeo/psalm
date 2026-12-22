@@ -4560,16 +4560,11 @@ final class AssertionFinder
                 $source instanceof StatementsAnalyzer ? $source->node_data : null,
             );
 
-            while ($operand instanceof PhpParser\Node\Expr\Assign
-                || $operand instanceof PhpParser\Node\Expr\AssignRef
-                || $operand instanceof PhpParser\Node\Expr\AssignOp
-                || $operand instanceof PhpParser\Node\Expr\PreInc
-                || $operand instanceof PhpParser\Node\Expr\PreDec
-            ) {
-                $operand = $operand->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getRootVarId($operand, $this_class_name, $source);
+            $root_var_id = ExpressionIdentifier::getRootVarId(
+                ExpressionIdentifier::getVariableHoldingValue($operand),
+                $this_class_name,
+                $source,
+            );
 
             if ($root_var_id === null ? $written_var_ids !== [] : isset($written_var_ids[$root_var_id])) {
                 return null;
