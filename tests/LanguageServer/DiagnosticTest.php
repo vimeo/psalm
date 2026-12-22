@@ -22,6 +22,7 @@ use LanguageServerProtocol\TextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -776,6 +777,27 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
     }
 
+    public function testAnOpenFileCreatedAgainReanalyzesTheOpenFiles(): void
+    {
+        $user = "\nclass B { public function f(): void { new A(); } }";
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass A {}"), $this->didOpen('b.php', 1, $user)],
+            6,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => "\nclass A {}", 'b.php' => $user],
+            after_published: [$this->didChangeWatchedFile('a.php', FileChangeType::DELETED)],
+            published_before: 2,
+            disk_deletes: ['a.php'],
+            disk_creates: ['a.php' => "<?php\necho 0;\nclass A {}"],
+            created_before: 4,
+        );
+
+        $this->assertSame(['a.php', 'b.php', 'a.php', 'b.php', 'a.php', 'b.php'], array_column($published, 0));
+        $this->assertSame([], $issue_types['b.php'] ?? null);
+    }
+
     /**
      * @return iterable<string, array{FileChangeType::*, list<string>, list<string>}>
      * @psalm-pure
@@ -959,19 +981,27 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
-     * @return iterable<string, array{bool}>
+     * @return iterable<string, array{0: bool, 1?: string}>
      * @psalm-pure
      */
     public static function providerAnalysisDuringAChangeOfComposerLock(): iterable
     {
         yield 'no analysis runs' => [false];
         yield 'an analysis runs' => [true];
+        yield 'the config is in a subdirectory' => [false, 'build'];
     }
 
     #[DataProvider('providerAnalysisDuringAChangeOfComposerLock')]
-    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(bool $during_analysis): void
-    {
+    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(
+        bool $during_analysis,
+        ?string $config_dir = null,
+    ): void {
         $lock_file = $this->createComposerLock();
+        if ($config_dir !== null) {
+            file_put_contents(dirname($lock_file) . DIRECTORY_SEPARATOR . 'composer.json', '{}');
+            $this->codebase->config->base_dir = dirname($lock_file) . DIRECTORY_SEPARATOR . $config_dir;
+            mkdir($this->codebase->config->base_dir);
+        }
         $installed = dirname($lock_file) . DIRECTORY_SEPARATOR . 'installed.php';
         $require = "require_once '" . str_replace('\\', '/', $installed) . "';";
 
@@ -999,9 +1029,7 @@ final class DiagnosticTest extends AsyncTestCase
                 disk_writes: [$installed => '<?php'],
             );
         } finally {
-            unlink($lock_file);
-            @unlink($installed);
-            rmdir(dirname($lock_file));
+            Config::removeCacheDirectory(dirname($lock_file));
         }
 
         $this->assertSame([], $issue_types['b.php'] ?? null);
@@ -2289,6 +2317,33 @@ final class DiagnosticTest extends AsyncTestCase
 
         $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
         $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    /**
+     * @param array<array-key, mixed> $arguments
+     */
+    #[DataProvider('providerArgumentsOfTheAnalyzeCommand')]
+    public function testTheAnalyzeCommandTakesAListOfArguments(array $arguments): void
+    {
+        $published = $this->publishedDiagnostics([
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => $arguments],
+            ],
+        ], 1, null, $times, issue_types: $issue_types, disk: ['b.php' => "\nundefined_function();"]);
+
+        $this->assertSame([['b.php', null]], $published);
+        $this->assertSame(['b.php' => ['UndefinedFunction']], $issue_types);
+    }
+
+    /**
+     * @return iterable<string, array{array<array-key, mixed>}>
+     */
+    public static function providerArgumentsOfTheAnalyzeCommand(): iterable
+    {
+        yield 'a list, as in LSP' => [[['uri' => self::fileUri('b.php')]]];
+        yield 'an object' => [['uri' => self::fileUri('b.php')]];
     }
 
     /**

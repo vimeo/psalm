@@ -355,7 +355,38 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
-     * The paths of the analysis of a trait for a class still replace each other, as those of what a call escapes.
+     * The code of a trait has the types of the class it is analyzed for, not those of the last class analyzed.
+     */
+    public function testSourcesOfTraitsDoNotDependOnTheOrderOfTheClasses(): void
+    {
+        $files = [
+            'Reads.php' => '<?php
+                trait Reads {
+                    public function show(): void { echo (string) filter_input(INPUT_GET, "id", $this->filter); }
+                }',
+            'Number.php' => '<?php
+                final class Number {
+                    use Reads;
+                    /** @var 519 */
+                    private int $filter = FILTER_SANITIZE_NUMBER_INT;
+                }',
+            'Text.php' => '<?php
+                final class Text {
+                    use Reads;
+                    /** @var 516 */
+                    private int $filter = FILTER_UNSAFE_RAW;
+                }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['Reads.php', 'Number.php', 'Text.php'], ['Reads.php', 'Text.php', 'Number.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'Reads.php:3',
+        );
+    }
+
+    /**
+     * The paths of the analysis of a trait for a class replace each other, as those of what a call escapes.
      */
     public function testTraitsKeepWhatACallEscapes(): void
     {
@@ -780,6 +811,36 @@ final class TaintFlowGraphTest extends TestCase
             $this->assertSame($edges[$a->id][$b->id], $edges[$b->id][$c->id]);
             $this->assertNotSame($edges[$a->id][$b->id], $edges[$a->id][$c->id]);
         }
+    }
+
+    /**
+     * A path `=` without taints doesn't have to be added again, unless another path has replaced it since
+     */
+    public function testPlainPathsAreMissingOnceAnotherPathReplacesOne(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+
+        $graph = new TaintFlowGraph();
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $global = DataFlowNode::getForGlobalVariable('a');
+        // the value read from a global holds its node, which has no path to itself
+        $nodes = [$a->id => $a, $b->id => $b, $global->id => $global];
+
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($a, $global, '=');
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($b, $global, '=');
+        $this->assertTrue($graph->hasPlainPaths($nodes, $global));
+
+        $graph->addPath($b, $global, '=', 0, TaintKind::INPUT_NOSQL);
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
+        $graph->addPath($b, $global, '=');
+        $this->assertTrue($graph->hasPlainPaths($nodes, $global));
+
+        $graph->addPath($b, $global, 'param-out');
+        $this->assertFalse($graph->hasPlainPaths($nodes, $global));
     }
 
     /**

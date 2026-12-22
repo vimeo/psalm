@@ -144,8 +144,11 @@ final class CliUtils
             // therefore that's not an issue here
             // unless there's a different composer.json path, but that means a different autoload_root iteration too
             // fix https://github.com/vimeo/psalm/issues/7381
-            $vendor_autoload_file =
-                $autoload_root . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'autoload.php';
+            // $vendor_dir is the one of the project: Psalm's own packages are not in it
+            $vendor_autoload_file = self::makeAbsolute(
+                $autoload_root === $current_dir ? $vendor_dir : 'vendor',
+                $autoload_root,
+            ) . DIRECTORY_SEPARATOR . 'autoload.php';
 
             // note: don't realpath $vendor_autoload_file, or phar version will fail
             if (file_exists($vendor_autoload_file)) {
@@ -182,7 +185,10 @@ final class CliUtils
 
         $autoloaders = [];
         foreach ($autoload_files as $file) {
-            $autoloader = self::requireComposerAutoloader($file);
+            $autoloader = ErrorHandler::runProjectCode(
+                'loading the autoloader ' . $file,
+                static fn(): ?ClassLoader => self::requireComposerAutoloader($file),
+            );
 
             if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
@@ -314,12 +320,21 @@ final class CliUtils
      */
     public static function getRootDirectoryNotFoundMessage(string $current_dir, string $root): string
     {
-        // runs before the autoloader is required, so symfony's Path isn't available
-        $is_absolute = str_starts_with($root, '/')
-            || str_starts_with($root, DIRECTORY_SEPARATOR)
-            || preg_match('/^[A-Za-z]:[\\\\\/]/', $root) === 1;
+        return 'Could not locate root directory ' . self::makeAbsolute($root, $current_dir);
+    }
 
-        return 'Could not locate root directory ' . ($is_absolute ? $root : $current_dir . DIRECTORY_SEPARATOR . $root);
+    /**
+     * Runs before the autoloader is required, so symfony's Path isn't available
+     *
+     * @psalm-pure
+     */
+    public static function makeAbsolute(string $path, string $base_dir): string
+    {
+        $is_absolute = str_starts_with($path, '/')
+            || str_starts_with($path, DIRECTORY_SEPARATOR)
+            || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1;
+
+        return $is_absolute ? $path : $base_dir . DIRECTORY_SEPARATOR . $path;
     }
 
     /**
@@ -434,14 +449,17 @@ final class CliUtils
     }
 
     /**
+     * The vendor directory of the project: an absolute path, or one relative to $current_dir
+     *
      * @psalm-suppress MixedAssignment
      */
     public static function getVendorDir(string $current_dir): string
     {
+        $vendor_dir = Composer::getVendorDirFromEnvironment();
         $composer_json_path = Composer::getJsonFilePath($current_dir);
 
         if (!file_exists($composer_json_path)) {
-            return 'vendor';
+            return $vendor_dir ?? 'vendor';
         }
         try {
             $composer_file_contents = file_get_contents($composer_json_path);
@@ -461,6 +479,10 @@ final class CliUtils
                 'Invalid composer.json at ' . $composer_json_path . "\n",
             );
             exit(1);
+        }
+
+        if ($vendor_dir !== null) {
+            return $vendor_dir;
         }
 
         if (isset($composer_json['config'])
@@ -971,7 +993,8 @@ final class CliUtils
                     );
                 }
             }
-        } catch (ConfigException | ConfigCreationException $e) {
+        } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
+            // Config throws an UnexpectedValueException if it can't read the composer.json of the project
             fwrite(
                 STDERR,
                 $e->getMessage() . PHP_EOL,

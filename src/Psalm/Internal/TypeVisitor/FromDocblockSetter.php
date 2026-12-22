@@ -9,6 +9,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\MutableTypeVisitor;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
@@ -36,6 +37,22 @@ final class FromDocblockSetter extends MutableTypeVisitor
         (new self(true, TResource::class))->traverse($type);
 
         return $type;
+    }
+
+    /**
+     * @template T as TypeNode
+     * @param T $node
+     * @param-out T $node
+     */
+    #[Override]
+    public function traverse(TypeNode &$node): bool
+    {
+        // enterNode() is not called for a recursive union
+        if ($node instanceof RecursiveUnion && $this->only_atomic_class === null) {
+            $node = $node->setFromDocblockWithAliases($this->from_docblock);
+        }
+
+        return parent::traverse($node);
     }
 
     /**
