@@ -6307,7 +6307,7 @@ final class FunctionCallTest extends TestCase
             ],
             'minSingleArg' => [
                 'code' => '<?php
-                    /** @psalm-suppress TooFewArguments */
+                    /** @psalm-suppress InvalidArgument */
                     min(0);',
             ],
             'allowIsCountableToInformType' => [
@@ -8074,6 +8074,12 @@ final class FunctionCallTest extends TestCase
                         }
                     }
 
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    function twoArguments(bool $b): void {
+                        $chars = count_chars($b ? "foo" : [], $b ? 1 : 3);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }
+
                     /** @param 3|4 $mode */
                     function oneSignature(int $mode): void {
                         $chars = count_chars("foo", $mode);
@@ -8105,12 +8111,39 @@ final class FunctionCallTest extends TestCase
                         setlocale(LC_ALL, $locales);
                     }
 
+                    /**
+                     * @param array<int>|ArrayObject<int, int> $values
+                     * @psalm-suppress DeprecatedFunction, RawObjectIteration
+                     */
+                    function walk(array|ArrayObject $values): void {
+                        array_walk($values, function (int $_value): void {});
+                    }
+
                     /** @param mysqli_result<array<string, string>> $result */
                     function rows(mysqli_result $result, bool $assoc): void {
                         $result->fetch_all($assoc ? MYSQLI_ASSOC : MYSQLI_NUM);
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InsecureCookie'],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    $max = max(...);
+                    $max(1, 2);
+
+                    $min = Closure::fromCallable("min");
+                    $min(1, 2);
+
+                    array_map(max(...), [1], [2]);
+
+                    /** @param resource $file */
+                    function scan($file): void {
+                        $scan = fscanf(...);
+                        $scan($file, "%d", $number);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
             'unpackedArgumentOfABuiltinWithSeveralSignatures' => [
