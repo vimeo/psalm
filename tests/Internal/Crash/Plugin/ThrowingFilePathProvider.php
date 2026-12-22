@@ -15,6 +15,7 @@ use Psalm\Plugin\EventHandler\ClassFilePathProviderInterface;
  */
 final class ThrowingFilePathProvider implements ClassFilePathProviderInterface
 {
+    /** @psalm-pure */
     #[Override]
     public static function getClassFilePath(string $class): ?string
     {

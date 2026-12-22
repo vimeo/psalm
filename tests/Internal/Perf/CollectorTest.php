@@ -295,6 +295,7 @@ final class CollectorTest extends TestCase
     public function testHandlersOfClassFilePathsAreTimed(): void
     {
         $provider = new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
             #[Override]
             public static function getClassFilePath(string $class): ?string
             {
