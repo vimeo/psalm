@@ -433,6 +433,130 @@ final class KeyOfTemplateTest extends TestCase
                         return array_keys($array);
                     }',
             ],
+            'offsetOfAKeyOfATemplateBoundedByAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: 1, b: 2}
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     * @return 1|2
+                     */
+                    function get(string $key): int {
+                        $mapping = ["a" => 1, "b" => 2];
+                        return $mapping[$key];
+                    }',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByAClassConstant' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of Services::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         * @return 1|2
+                         */
+                        public function get(string $key): int {
+                            $mapping = self::MAPPING;
+                            return $mapping[$key];
+                        }
+                    }',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsAKeyOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("c");
+                ',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstant' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TValue of value-of<TMapping>
+                         * @param TValue $value
+                         */
+                        public function has($value): void {}
+                    }
+
+                    (new Services())->get("a");
+                    (new Services())->has(2);',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByATypeAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Mapping = array{a: 1, b: 2}
+                     */
+                    final class Services {
+                        /**
+                         * @template TMapping of Mapping
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         * @return 1|2
+                         */
+                        public function get(string $key): int {
+                            $mapping = ["a" => 1, "b" => 2];
+                            return $mapping[$key];
+                        }
+                    }',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByPropertiesOf' => [
+                'code' => '<?php
+                    final class Point {
+                        public int $x = 0;
+                        public int $y = 0;
+                    }
+
+                    /**
+                     * @template TProperties of properties-of<Point>
+                     * @template TKey of key-of<TProperties>
+                     * @param TKey $key
+                     * @return 1|2
+                     */
+                    function get(string $key): int {
+                        $mapping = ["x" => 1, "y" => 2];
+                        return $mapping[$key];
+                    }',
+            ],
+            'valueOfATemplateIsAValueOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: int, b: string}
+                     * @template TValue of value-of<TMapping>
+                     * @param TValue $value
+                     */
+                    function get(int|string $value): int|string {
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'keyOfTemplateNarrowedByIdentity' => [
                 'code' => '<?php
                     /** @param "a" $s */
@@ -990,7 +1114,76 @@ final class KeyOfTemplateTest extends TestCase
                         return (string) $t[$k];
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+            ],
+            'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: 1, b: 2}
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     */
+                    function get(string $key): int {
+                        $mapping = ["a" => 1];
+                        return $mapping[$key];
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsOneOfTheKeysOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("a");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:39 - Argument 1 of More::get expects \'c\', but \'a\' provided',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstantIsOneOfItsKeys' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    (new Services())->get("z");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:43 - Argument 1 of Services::get expects \'a\'|\'b\', but \'z\' provided',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByAConstantThatIsNotDefinedIsChecked' => [
+                'code' => '<?php
+                    final class Services {}
+
+                    /**
+                     * @template TMapping of Services::MAPPING
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     */
+                    function get($key): int {
+                        $mapping = ["a" => 1];
+                        return $mapping[$key];
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
             ],
             'itemOfATemplateAtATemplateKeyOfItIsNoTypeOutsideTheValuesOfTheBound' => [
                 'code' => '<?php
