@@ -144,43 +144,33 @@ final class GenericTypeComparator
                 continue;
             }
 
-            if (isset($input_unbound_offsets[$i]) && self::fitsWithBoundsOfUnboundTemplates(
-                $codebase,
-                $input_type_part,
-                $input_param,
-                $container_param,
-                $container_is_covariant,
-                $container_is_contravariant,
-                $atomic_comparison_result,
-            )) {
-                continue;
-            }
-
             $contravariant = false;
 
             // a param of an input without type arguments (`Sink` or `Impl` for `Sink<T>`) is unknown, a coercion from
             // mixed as for the other variances, not the bound it stands for, which a contravariant param would fit
-            if ($container_is_contravariant && !isset($input_unbound_offsets[$i])) {
-                if (!$input_is_star) {
-                    // a contravariant param holds the params it fits, so the two are compared the other way round
-                    [$input_param, $container_param] = [$container_param, $input_param];
-                    $contravariant = true;
-                } elseif ($container_param->isNever()) {
-                    // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
-                    continue;
-                }
-            } elseif ($container_is_contravariant && !$input_is_star) {
+            if (isset($input_unbound_offsets[$i])) {
                 $fits_unbound_templates = self::fitsUnboundTemplates(
                     $codebase,
                     $input_type_part,
                     $input_param,
                     $container_param,
+                    $container_is_covariant,
+                    $container_is_contravariant && !$input_is_star,
                     $atomic_comparison_result,
                 );
 
                 if ($fits_unbound_templates !== null) {
                     $all_types_contain = $all_types_contain && $fits_unbound_templates;
 
+                    continue;
+                }
+            } elseif ($container_is_contravariant) {
+                if (!$input_is_star) {
+                    // a contravariant param holds the params it fits, so the two are compared the other way round
+                    [$input_param, $container_param] = [$container_param, $input_param];
+                    $contravariant = true;
+                } elseif ($container_param->isNever()) {
+                    // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
                     continue;
                 }
             }
@@ -428,16 +418,33 @@ final class GenericTypeComparator
     }
 
     /**
-     * Whether a param of an input without type arguments fits a contravariant param whatever the input's own templates
-     * are, or null if it doesn't fit for any type of them
+     * Whether a param of an input without type arguments fits, or null if its own templates don't tell: it is then
+     * compared as any other param
      */
     private static function fitsUnboundTemplates(
         Codebase $codebase,
         Atomic $input_type_part,
         Union $input_param,
         Union $container_param,
+        bool $container_is_covariant,
+        bool $container_is_contravariant,
         ?TypeComparisonResult $atomic_comparison_result,
     ): ?bool {
+        if (self::fitsWithBoundsOfUnboundTemplates(
+            $codebase,
+            $input_type_part,
+            $input_param,
+            $container_param,
+            $container_is_covariant,
+            $atomic_comparison_result,
+        )) {
+            return true;
+        }
+
+        if (!$container_is_contravariant) {
+            return null;
+        }
+
         if (self::fitsForEveryUnboundTemplate(
             $codebase,
             $input_type_part,
@@ -543,7 +550,6 @@ final class GenericTypeComparator
         Union $input_param,
         Union $container_param,
         bool $container_is_covariant,
-        bool $container_is_contravariant,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
         // a param that is one of the templates is compared as an unknown type
@@ -569,14 +575,15 @@ final class GenericTypeComparator
 
         $bounds_comparison_result = new TypeComparisonResult();
 
-        if ((!$container_is_contravariant && !UnionTypeComparator::isContainedBy(
+        // a contravariant param is compared both ways too: the templates may be narrower than their bounds
+        if (!UnionTypeComparator::isContainedBy(
             $codebase,
             $input_param,
             $container_param,
             false,
             false,
             $bounds_comparison_result,
-        )) || (!$container_is_covariant && !UnionTypeComparator::isContainedBy(
+        ) || (!$container_is_covariant && !UnionTypeComparator::isContainedBy(
             $codebase,
             $container_param,
             $input_param,
