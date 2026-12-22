@@ -747,7 +747,7 @@ final class TypeExpander
     ): ?ClassTypeAlias {
         $class_storage = self::getStorageOfAlias($codebase, $atomic, $self_class);
 
-        return $class_storage->type_aliases[$atomic->alias_name] ?? null;
+        return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
     }
 
     /**
@@ -2271,7 +2271,7 @@ final class TypeExpander
 
         return self::isExactClass($this->static_class_type, $this->final)
             || $storage?->final
-            || ($storage->constants[$constant->const_name]->final ?? false)
+            || ($storage?->constants[$constant->const_name]->final ?? false)
                 ? $constant->replaceClassLike('static', $static_class)
                 : $constant;
     }
@@ -2301,10 +2301,15 @@ final class TypeExpander
         $class_storage = $this->evaluate_class_constants
             ? self::getStorageOfAlias($this->codebase, $return_type, $this->self_class)
             : null;
+
+        if ($class_storage === null) {
+            return [$return_type];
+        }
+
         $type_alias_name = $return_type->alias_name;
         $replacement_atomic_types = $class_storage->type_aliases[$type_alias_name]->replacement_atomic_types ?? [];
 
-        if ($class_storage === null || $replacement_atomic_types === []) {
+        if ($replacement_atomic_types === []) {
             return [$return_type];
         }
 
@@ -2377,15 +2382,14 @@ final class TypeExpander
             $return_type = $return_type->replaceClassLike('static', $static_class);
         }
 
+        $class_type = $return_type->classlike_type;
         $class_storage = null;
-        if ($this->codebase->classExists($return_type->classlike_type->value)) {
-            $class_storage = $this->codebase->classlikes->getStorageFor($return_type->classlike_type->value);
-        } else {
-            foreach ($return_type->classlike_type->extra_types as $type) {
-                if ($type instanceof TNamedObject && $this->codebase->classExists($type->value)) {
-                    $class_storage = $this->codebase->classlikes->getStorageFor($type->value);
-                    break;
-                }
+
+        foreach ([$class_type, ...$class_type->extra_types] as $type) {
+            if ($type instanceof TNamedObject && $this->codebase->classExists($type->value)) {
+                $class_type = $type;
+                $class_storage = $this->codebase->classlikes->getStorageFor($type->value);
+                break;
             }
         }
 
@@ -2398,20 +2402,30 @@ final class TypeExpander
 
         // a property that holds the properties of its own class
         if (isset(self::$expanding_properties[$class_id])) {
-            return [$return_type];
+            return [new TArray([Type::getString(), Type::getMixed()])];
+        }
+
+        if ($class_type instanceof TGenericObject) {
+            $class_type = $class_type->setTypeParams(array_map($this->expand(...), $class_type->type_params));
         }
 
         self::$expanding_properties[$class_id] = true;
 
         try {
-            return [$this->getPropertiesOf($return_type, $class_storage)];
+            return [$this->getPropertiesOf($class_type, $return_type->visibility_filter, $class_storage)];
         } finally {
             unset(self::$expanding_properties[$class_id]);
         }
     }
 
-    private function getPropertiesOf(TPropertiesOf $return_type, ClassLikeStorage $class_storage): Atomic
-    {
+    /**
+     * @param TPropertiesOf::VISIBILITY_*|null $visibility_filter
+     */
+    private function getPropertiesOf(
+        TNamedObject $class_type,
+        ?int $visibility_filter,
+        ClassLikeStorage $class_storage,
+    ): Atomic {
         // only a subclass of this class could add properties
         $all_sealed = $class_storage->final;
         $properties = [];
@@ -2425,22 +2439,11 @@ final class TypeExpander
 
             // the properties a class declares come before those of the traits it uses
             $property_sources = ClassAnalyzer::getWithUsedTraits($this->codebase, $storage);
-            $source_properties = [];
-            foreach ($property_sources as $property_source) {
-                $source_properties += $property_source->properties;
-
-                // the properties of a missing trait are unknown too
-                if (array_diff_key($property_source->used_traits, $property_sources) !== []) {
-                    $all_sealed = false;
-                }
-            }
 
             $expander = new self(
                 $this->codebase,
                 $storage->name,
-                $return_type->classlike_type instanceof TGenericObject
-                    ? $return_type->classlike_type
-                    : $class_storage->name,
+                $class_type instanceof TGenericObject ? $class_type : $class_storage->name,
                 $storage->parent_class,
                 $this->evaluate_class_constants,
                 $this->evaluate_conditional_types,
@@ -2449,33 +2452,36 @@ final class TypeExpander
                 $this->expand_templates,
             );
 
-            foreach ($source_properties as $key => $property) {
-                if (isset($properties[$key])) {
-                    continue;
+            foreach ($property_sources as $property_source) {
+                // the properties of a missing trait are unknown too
+                if (array_diff_key($property_source->used_traits, $property_sources) !== []) {
+                    $all_sealed = false;
                 }
-                if ($return_type->visibility_filter !== null
-                    && $property->visibility !== $return_type->visibility_filter
-                ) {
-                    continue;
-                }
-                if ($property->is_static) {
-                    continue;
-                }
-                // an untyped property exists and holds anything
-                $property_type = $property->type ?? Type::getMixed();
-                $type = $return_type->classlike_type instanceof TGenericObject
-                    ? AtomicPropertyFetchAnalyzer::localizePropertyType(
-                        $this->codebase,
-                        $property_type,
-                        $return_type->classlike_type,
-                        $class_storage,
-                        $storage,
-                        false,
-                    )
-                    : $property_type
-                ;
 
-                $properties[$key] = $expander->expand($type);
+                foreach ($property_source->properties as $key => $property) {
+                    if (isset($properties[$key])
+                        || $property->is_static
+                        || ($visibility_filter !== null && $property->visibility !== $visibility_filter)
+                    ) {
+                        continue;
+                    }
+
+                    // an untyped property exists and holds anything
+                    $type = $property->type ?? Type::getMixed();
+
+                    if ($property_source->template_types) {
+                        $type = AtomicPropertyFetchAnalyzer::localizePropertyType(
+                            $this->codebase,
+                            $type,
+                            self::getWithOwnTemplates($class_type, $class_storage, $property_source),
+                            $class_storage,
+                            $property_source,
+                            false,
+                        );
+                    }
+
+                    $properties[$key] = $expander->expand($type);
+                }
             }
         }
 
@@ -2491,6 +2497,30 @@ final class TypeExpander
             null,
             $all_sealed ? null : [Type::getString(), Type::getMixed()],
         );
+    }
+
+    /**
+     * The class with its own templates for type arguments if it has none, to read what it passes to $declaring_storage
+     */
+    private static function getWithOwnTemplates(
+        TNamedObject $class_type,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $declaring_storage,
+    ): TGenericObject {
+        if ($class_type instanceof TGenericObject) {
+            return $class_type;
+        }
+
+        $type_params = [];
+
+        foreach ($class_storage->template_types ?? [] as $name => $bounds) {
+            foreach ($bounds as $defining_class => $bound) {
+                $type_params[] = new Union([new TTemplateParam($name, $bound, $defining_class)]);
+            }
+        }
+
+        // a class without templates passes no argument of its own: these are not read
+        return new TGenericObject($class_storage->name, $type_params ?: $declaring_storage->getClassTemplateTypes());
     }
 
     /**
