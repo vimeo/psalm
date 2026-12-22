@@ -903,7 +903,7 @@ final class ConstantTest extends TestCase
 
                     $a = C::A;',
                 'assertions' => ['$a===' => "'no'"],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
             ],
             'classConstantOfSelfAndStaticInAnIntersectionInATrait' => [
                 'code' => '<?php
@@ -3783,7 +3783,7 @@ final class ConstantTest extends TestCase
                     '$y===' => '2',
                     '$z===' => '3',
                 ],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
             ],
             'ternaryOnAFloatTakesTheBranchPhpTakes' => [
                 'code' => '<?php
@@ -3804,7 +3804,7 @@ final class ConstantTest extends TestCase
                     '$zero===' => '2',
                     '$negative_zero===' => '2',
                 ],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
             ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
@@ -5320,6 +5320,117 @@ final class ConstantTest extends TestCase
                     '$nested===' => 'list{array{name: \'smm_smm\'}}',
                     '$by_key===' => 'array{smm_key: 1}',
                 ],
+            ],
+            'operationsOnConstantsOfAnotherClass' => [
+                'code' => '<?php
+                    final class B {
+                        const MASK = A::ALL & ~A::TWO;
+                        const MOD = A::ALL % 4;
+                        const POW = A::TWO ** 3;
+                        const POW_OF_ZERO = A::ZERO ** -1;
+                        const NOT = !A::YES;
+                        const NOT_NOT = !!A::ALL;
+                        const NOT_UNKNOWN = [A::TWO => !A::DIR];
+                        const AND = [A::TWO => A::YES && A::ALL];
+                        const XOR = [A::TWO => A::YES xor A::ALL];
+                        const ORDER = [A::TWO => A::TWO <=> 3];
+                        const UNKNOWN_ORDER = [A::TWO => A::DIR <=> "a"];
+                        const NULL_OR = A::NOTHING ?? A::TWO;
+                        const TWO_OR = A::TWO ?? "unused";
+                    }
+                    final class A {
+                        const ALL = 7;
+                        const TWO = 2;
+                        const ZERO = 0;
+                        const YES = true;
+                        const NOTHING = null;
+                        const DIR = __DIR__ . "";
+                    }
+                    $mask = B::MASK;
+                    $mod = B::MOD;
+                    $pow = B::POW;
+                    $pow_of_zero = B::POW_OF_ZERO;
+                    $not = B::NOT;
+                    $not_not = B::NOT_NOT;
+                    $not_unknown = B::NOT_UNKNOWN;
+                    $and = B::AND;
+                    $xor = B::XOR;
+                    $order = B::ORDER;
+                    $unknown_order = B::UNKNOWN_ORDER;
+                    $null_or = B::NULL_OR;
+                    $two_or = B::TWO_OR;
+                ',
+                'assertions' => [
+                    '$mask===' => '5',
+                    '$mod===' => '3',
+                    '$pow===' => '8',
+                    '$pow_of_zero===' => 'float',
+                    '$not===' => 'false',
+                    '$not_not===' => 'true',
+                    '$not_unknown===' => 'array{2: bool}',
+                    '$and===' => 'array{2: bool}',
+                    '$xor===' => 'array{2: bool}',
+                    '$order===' => 'array{2: -1}',
+                    '$unknown_order===' => 'array{2: int<-1, 1>}',
+                    '$null_or===' => '2',
+                    '$two_or===' => '2',
+                ],
+                'ignored_issues' => [
+                    'DeprecatedSyntax',
+                    'RedundantCondition',
+                    'TypeDoesNotContainNull',
+                    'TypeDoesNotContainType',
+                ],
+            ],
+            'operationsOnConstantsOfAnotherClassInAnEnumCase' => [
+                'code' => '<?php
+                    enum E: int {
+                        case M = A::ALL & ~A::TWO;
+                    }
+                    final class B {
+                        const M = E::M->value;
+                        const NAME = E::M->name;
+                    }
+                    final class A {
+                        const ALL = 7;
+                        const TWO = 2;
+                    }
+                    /** @return 5 */
+                    function f(): int {
+                        return E::M->value;
+                    }
+                    $m = B::M;
+                    $name = B::NAME;
+                ',
+                'assertions' => [
+                    '$m===' => '5',
+                    '$name===' => "'M'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'magicConstantsNextToAConstantOfAnotherClass' => [
+                'code' => '<?php
+                    final class B {
+                        const FILES = [
+                            A::NAME => __DIR__ . "/a.php",
+                            "dir" => __DIR__,
+                            "file" => __FILE__,
+                            "line" => __LINE__,
+                            "class" => __CLASS__,
+                            "namespace" => __NAMESPACE__,
+                        ];
+                    }
+                    final class A {
+                        const NAME = "a";
+                    }
+                    $files = B::FILES;
+                ',
+                'assertions' => [
+                    '$files===' => "array{a: non-empty-string, class: string, dir: non-empty-string, "
+                        . "file: non-empty-string, line: int<1, max>, namespace: ''}",
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
             ],
             'itemAfterAKeyOfUnknownValueHasAnIntKey' => [
                 'code' => '<?php
@@ -7605,6 +7716,20 @@ final class ConstantTest extends TestCase
 
                     echo CONSTANT;',
                 'error_message' => 'UndefinedConstant',
+            ],
+            'classConstantModuloAZeroConstantOfAnotherClass' => [
+                'code' => '<?php
+                    final class B {
+                        const X = 1 % A::ZERO;
+                    }
+
+                    final class A {
+                        const ZERO = 0;
+                    }
+
+                    $x = B::X;
+                    echo $x;',
+                'error_message' => 'NoValue',
             ],
             'undefinedClassConstantInParamDefault' => [
                 'code' => '<?php
