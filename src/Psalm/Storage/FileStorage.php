@@ -53,7 +53,6 @@ final class FileStorage
      * case values, parameter defaults, `@psalm-import-type`): a change to one of them changes those declarations where
      * they are read, so the file depends on it as on a parent
      *
-     * @internal
      * @var array<lowercase-string, string>
      */
     public array $classlikes_used_in_declarations = [];

@@ -8,9 +8,10 @@ use Psalm\Config;
 use Psalm\Internal\BaselineMatcher;
 
 use function array_keys;
-use function array_slice;
+use function array_pop;
 use function array_unique;
 use function count;
+use function explode;
 use function min;
 use function preg_match;
 use function preg_quote;
@@ -61,10 +62,13 @@ final class IssueDiff
     /** What stands for the values in a compared message, by pattern, in the order they are applied */
     private const VALUES = [
         // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
-        // the message after a literal goes with it. 'App\\Foo'::class is a class. The quote after the words listed
-        // first is the message's own; a type a message quotes after other words is read as a string literal.
-        '~(?:(?:return|inferred|declared|expected|offset) type|The type|incorrect, got|the function returns'
-            . '|\' cannot be assigned type) \'(*SKIP)(*F)'
+        // the message after a literal goes with it. 'App\\Foo'::class is a class.
+        // The words listed first come before a type the message quotes itself: that quote and the one of a literal the
+        // type starts with would read as an empty literal. A type quoted after other words, which is a declared one or
+        // an object, is read as a string literal.
+        '~(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
+            . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
+            . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
             . '|(?<![\w$\\\\>}\])])'
             . '(?:\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
             . '\'?+(?!\w|::class)'
@@ -74,6 +78,12 @@ final class IssueDiff
         '~(?<![\w$\\\\])(?<!::|->)(?:true|false)(?!\w)~' => 'bool',
         '~(?<![\w\\\\])(\'#\'|float\(#\)|#|bool)(?:\|\1)++(?!\w)~' => '$1',
     ];
+
+    /**
+     * What an occurrence with the overlays has in common with one that was there before, [message, offset], the surest
+     * match first. The last ones are those the edit rewrote: they take the first occurrences that are left.
+     */
+    private const MATCHES = [[true, true], [true, false], [false, true], [false, false]];
 
     /**
      * The introduced issues, with the severity the baseline leaves them. The baseline is used up by the issues
@@ -129,32 +139,45 @@ final class IssueDiff
         foreach ($overlay_by_identity as $identity => $indexes) {
             $base_occurrences = $base_by_identity[$identity] ?? [];
 
-            // where each occurrence is expected with the overlays, unless the edit rewrote its code
-            $expected = [];
+            if (count($indexes) <= count($base_occurrences)) {
+                continue;
+            }
+
+            // the message with its literals, and where the occurrence is with the overlays: null where the edit
+            // rewrote its code
+            $old = [];
             foreach ($base_occurrences as $issue) {
-                $offset = self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null);
-                if ($offset !== null) {
-                    $expected[$offset] = ($expected[$offset] ?? 0) + 1;
-                }
+                $old[] = [
+                    self::normalizeGeneratedNames($issue['message'], $generated),
+                    self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null),
+                ];
             }
 
-            $unaligned = [];
-            $aligned = 0;
+            $unmatched = [];
             foreach ($indexes as $i) {
-                $from = $overlay[$i]['from'];
-                if (($expected[$from] ?? 0) > 0) {
-                    $expected[$from]--;
-                    $aligned++;
-                } else {
-                    $unaligned[] = $i;
+                $unmatched[$i] = [
+                    self::normalizeGeneratedNames($overlay[$i]['message'], $generated),
+                    $overlay[$i]['from'],
+                ];
+            }
+
+            foreach (self::MATCHES as [$by_message, $by_offset]) {
+                $expected = [];
+                foreach ($old as $k => [$message, $offset]) {
+                    if (!$by_offset || $offset !== null) {
+                        $expected[($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '')][] = $k;
+                    }
+                }
+
+                foreach ($unmatched as $i => [$message, $offset]) {
+                    $key = ($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '');
+                    if (isset($expected[$key]) && $expected[$key]) {
+                        unset($old[array_pop($expected[$key])], $unmatched[$i]);
+                    }
                 }
             }
 
-            // the occurrences the edit moved or rewrote are the first ones that are not where they were
-            $moved = min(count($base_occurrences) - $aligned, count($unaligned));
-            foreach (array_slice($unaligned, $moved) as $i) {
-                $introduced[$i] = true;
-            }
+            $introduced += $unmatched;
         }
 
         $order = array_keys($overlay);
@@ -194,6 +217,8 @@ final class IssueDiff
      * The message without the literal values and the positions it quotes: an edit that changes one of them leaves the
      * issue the same. Another type is another issue, so what is left keeps strings, numbers and booleans apart.
      *
+     * Only the first line: the next ones explain a mismatch, and group the keys of a shape by the value they have.
+     *
      * @param GeneratedNames $generated see getGeneratedNames()
      * @psalm-pure
      */
@@ -201,7 +226,10 @@ final class IssueDiff
     {
         $message = self::normalizeGeneratedNames($message, $generated);
 
-        return preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
+        $message = preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
+
+        // the value of a condition may hold a line break: it is gone here
+        return explode("\n", $message, 2)[0];
     }
 
     /**
