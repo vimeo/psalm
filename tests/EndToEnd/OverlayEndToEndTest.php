@@ -492,6 +492,23 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
     }
 
+    public function testAnOverlayOfAPluginInputIsUnsupported(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->writeFacts();
+        $this->recordReferences();
+
+        $this->assertSame(
+            ['unsupported', (string) realpath($this->project . '/facts/deprecated.txt')
+                . ' is an input of the plugin FactsPlugin: its overlay is not supported yet'],
+            $this->failure(['--overlay=facts/deprecated.txt=facts/deprecated.txt']),
+        );
+
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('public function', 'private function', self::A)]);
+        $this->assertSame(2, $code);
+        $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
+    }
+
     /** @param list<string> $options */
     #[DataProvider('provideCacheOptions')]
     public function testAChangedPluginInputLeavesNoRecording(array $options): void
