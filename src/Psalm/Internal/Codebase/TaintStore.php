@@ -194,10 +194,12 @@ final class TaintStore
         $args = self::getPossibleArgsByParam($storage, $args);
 
         foreach ($storage->taint_store_writes as $index => $write) {
-            // a node for each flow: what `($a) -> Store::$data[$x]` stores isn't under the key of another flow
+            // a node for each flow of each method called (of the classes of a union): what `($a) -> Store::$data[$x]`
+            // stores isn't under the key of another flow
             $write_node = DataFlowNode::getForAssignment(
-                'store write ' . $write['store'] . ($index === 0 ? '' : ' ' . $index),
+                'store write ' . $write['store'] . ' by ' . ($cased_function_id ?? '') . ' ' . $index,
                 $call_location,
+                label: 'store write ' . $write['store'],
             );
 
             $has_value = false;
@@ -601,6 +603,12 @@ final class TaintStore
                 continue;
             }
 
+            if ($arg->name !== null && !$storage->params[$offset]->is_variadic) {
+                // an array unpacked before can't give the parameter too
+                $by_param[$offset] = [$arg];
+                continue;
+            }
+
             if (!$arg->unpack) {
                 $by_param[$offset][] = $arg;
                 continue;
@@ -630,15 +638,23 @@ final class TaintStore
             return [[false, '']];
         }
 
-        // each argument of a variadic parameter is a key
-        $is_list = $is_list && !$storage->params[$key]->is_variadic;
+        $param = $storage->params[$key];
+
+        // an unpacked array may be too short to give the parameter anything else than its default
+        if ($param->is_optional && !$param->is_variadic && $args[$key][0]->unpack) {
+            return [[false, '']];
+        }
 
         $names = [];
         foreach ($args[$key] as $arg) {
+            // each argument of a variadic parameter is a key, or a list of keys
+            $is_key_list = $is_list && (!$param->is_variadic
+                || $statements_analyzer->node_data->getType($arg->value)?->hasArray() === true);
+
             $arg_names = match (true) {
                 // a list of lists
-                $arg->unpack && $is_list => [[false, '']],
-                $arg->unpack || $is_list => self::getItemNames($statements_analyzer, $arg->value),
+                $arg->unpack && $is_list && !$param->is_variadic => [[false, '']],
+                $arg->unpack || $is_key_list => self::getItemNames($statements_analyzer, $arg->value),
                 default => self::getNames($statements_analyzer, $arg->value),
             };
 
