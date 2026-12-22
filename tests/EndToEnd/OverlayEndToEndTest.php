@@ -959,6 +959,35 @@ final class OverlayEndToEndTest extends TestCase
             [['TypeDoesNotContainType', 'src/D.php', 'error']],
         ];
 
+        $d = '<?php namespace App; final class D { public static function make(): E { return new E(); } }';
+        foreach ([
+            'interface' => ['implements I {}', '{}', 'I', 'I'],
+            'signature of __invoke()' => [
+                '{ public function __invoke(): string { return ""; } }',
+                '{ public function __invoke(): int { return 1; } }',
+                'callable',
+                'callable(): string',
+            ],
+            'visibility of a property' => [
+                '{ public int $p = 1; }',
+                '{ protected int $p = 1; }',
+                'object',
+                'object{p: int}',
+            ],
+        ] as $name => [$old, $new, $native_type, $type]) {
+            yield $name . ' of a class the file only gets from another one' => [
+                [
+                    'B.php' => '<?php namespace App; final class B { /** @return ' . $type . ' */
+                        public function f(): ' . $native_type . ' { return D::make(); } }',
+                    'D.php' => $d,
+                    'E.php' => '<?php namespace App; final class E ' . $old,
+                    'I.php' => '<?php namespace App; interface I {}',
+                ],
+                ['src/E.php' => '<?php namespace App; final class E ' . $new],
+                [['InvalidReturnStatement', 'src/B.php', 'error'], ['InvalidReturnType', 'src/B.php', 'error']],
+            ];
+        }
+
         yield 'imported type alias' => [
             [
                 'A.php' => '<?php namespace App; /** @psalm-type TA = array{a: int} */ final class A {}',
