@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ConditionExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Scalar\VirtualString;
@@ -30,7 +31,6 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -79,19 +79,17 @@ final class MissingMethodCallHandler
         ));
 
         if ($resolved_storage->return_type !== null) {
-            $resolved_storage->return_type = $resolve_return_type
-                ? $expand($resolved_storage->return_type)
-                : self::expandConditionsOfReturnType(
-                    $resolved_storage->return_type,
-                    $expand,
-                    static fn(Union $condition): bool => TypeExpander::hasLateStaticConstant(
-                        $codebase,
-                        $condition,
-                        $defining_class_storage->name,
-                        $static_type,
-                        $final,
-                    ),
-                );
+            if ($resolve_return_type) {
+                $resolved_storage->return_type = $expand($resolved_storage->return_type);
+            } else {
+                (new ConditionExpander(
+                    $codebase,
+                    $defining_class_storage->name,
+                    $static_type,
+                    $defining_class_storage->parent_class,
+                    $final,
+                ))->traverse($resolved_storage->return_type);
+            }
         }
 
         if ($resolved_storage->template_types !== null) {
@@ -102,37 +100,6 @@ final class MissingMethodCallHandler
         }
 
         return $resolved_storage;
-    }
-
-    /**
-     * What a conditional return type tests is about the params, its results stay as written
-     *
-     * @psalm-capabilities read-props
-     * @param Closure[_](Union): Union $expand
-     * @param Closure[_](Union): bool $is_widened whether $expand widens the condition
-     */
-    private static function expandConditionsOfReturnType(Union $type, Closure $expand, Closure $is_widened): Union
-    {
-        $atomics = [];
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TConditional) {
-                if ($is_widened($atomic->conditional_type)) {
-                    $atomic = $atomic->setIsConditionWidened();
-                }
-
-                $atomic = $atomic->setTypes(
-                    $expand($atomic->as_type),
-                    $expand($atomic->conditional_type),
-                    self::expandConditionsOfReturnType($atomic->if_type, $expand, $is_widened),
-                    self::expandConditionsOfReturnType($atomic->else_type, $expand, $is_widened),
-                );
-            }
-
-            $atomics[] = $atomic;
-        }
-
-        return $type->setTypes($atomics);
     }
 
     /**
@@ -486,6 +453,18 @@ final class MissingMethodCallHandler
 
         if ($found_method_and_class_storage) {
             [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
+
+            // `static` in the params is the mixin, as in a call
+            if ($mixin_type !== null) {
+                $pseudo_method_storage = self::resolveStaticInParams(
+                    $codebase,
+                    $pseudo_method_storage,
+                    $defining_class_storage,
+                    $mixin_type,
+                    $pseudo_method_class_storage->final,
+                    false,
+                );
+            }
 
             $pseudo_method_closure_type = self::getFirstClassCallableType(
                 $statements_analyzer,

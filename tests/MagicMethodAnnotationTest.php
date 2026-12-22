@@ -993,6 +993,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$r===' => 'int|string',
                 ],
             ],
+            'staticInAConditionNestedInTheReturnTypeOfAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method list<($x is static ? int : string)> nest(mixed $x)
+                     * @method array{r: ($x is static ? int : string)} shape(mixed $x)
+                     */
+                    class Tree
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+
+                        /** @return list<int> */
+                        public function nestThis(): array
+                        {
+                            return $this->nest($this);
+                        }
+
+                        public function shapeThis(): int
+                        {
+                            return $this->shape($this)["r"];
+                        }
+                    }
+
+                    $object = (new Tree())->nest(new Tree());',
+                'assertions' => ['$object===' => 'list<int|string>'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticReturnOfAMethodTagIsTheClassOfTheObject' => [
                 'code' => '<?php
                     /**
@@ -2592,6 +2623,33 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$closure===' => 'Closure[impure]():Host',
                     '$get===' => 'Closure[impure]():int',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPseudoMethodOfAMixinTakesTheMixinAsStatic' => [
+                'code' => '<?php
+                    /** @method static add(static $other) */
+                    class Forwarder
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Forwarder */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+                    }
+
+                    $add = (new Host())->add(...);',
+                'assertions' => ['$add===' => 'Closure[impure](Forwarder&static):Host'],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
