@@ -263,6 +263,15 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertInAnotherCase' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        Assert($s !== null);
+                        return strlen($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
                 'code' => '<?php
                     function f(string $state): string {
@@ -8506,6 +8515,16 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'builtinAssertingItsArgumentIsNotRememberedInAnotherCase' => [
+                'code' => '<?php
+                    function check(string $text): void {
+                        if (StrLen($text) === 3) {
+                            /** @psalm-check-type-exact $text = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'rememberedCallKeepsWhatAConditionToldAboutItsArguments' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -12396,6 +12415,15 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'redundantAssertInAnotherCaseIsReportedForTheAssertionOnly' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        Assert(is_int($i));
+                        return $i;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['WrongCaseFunction'],
             ],
             'streamGetMetaDataUnknownKey' => [
                 'code' => <<<'PHP'
