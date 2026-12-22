@@ -155,8 +155,8 @@ final class TypeTokenizer
         }
 
         $tokens = [];
-        // whether the last token is a name or a number that the next characters continue
-        $in_name = false;
+        // the index of the last token, if it is a name or a number that the next characters continue
+        $open_name = null;
         $was_space = false;
         $length = strlen($string_type);
 
@@ -168,22 +168,21 @@ final class TypeTokenizer
                 continue;
             }
 
-            $last = count($tokens) - 1;
-
             if ($was_space) {
                 $was_space = false;
+                $last = count($tokens) - 1;
 
                 if ($char === '$' || substr($string_type, $i, 4) === '...$') {
                     if ($char === '.' || self::isParameterName($string_type, $i)) {
                         $tokens[] = [' ', $i - 1];
                     }
 
-                    $in_name = false;
+                    $open_name = null;
                 } elseif ($last >= 0 && ($keyword = self::readKeyword($string_type, $i)) !== null) {
-                    $tokens[] = [$keyword[0], $i - 1];
+                    $tokens[] = [$keyword[0], $i];
                     // a keyword follows a type: right after a keyword the word is a name, `T is super ? A : B`
                     $i = $keyword[1] + strspn($string_type, ' ', $keyword[1] + 1);
-                    $in_name = false;
+                    $open_name = null;
 
                     if ($i + 1 === $length || self::isParameterName($string_type, $i + 1)) {
                         throw new TypeParseTreeException('Missing type after ' . $keyword[0]);
@@ -194,8 +193,8 @@ final class TypeTokenizer
                     && (in_array($tokens[$last][0], ['covariant', 'contravariant'], true)
                         || self::isInvariantKeyword($tokens, $last))
                 ) {
-                    $in_name = false;
-                } elseif ($in_name) {
+                    $open_name = null;
+                } elseif ($open_name !== null) {
                     self::assertNoSpaceInName($tokens, $char);
                 }
             }
@@ -205,16 +204,16 @@ final class TypeTokenizer
                 $literal = substr($string_type, $i, self::findClosingQuote($string_type, $i) - $i + 1);
                 $tokens[] = [$literal, $i];
                 $i += strlen($literal) - 1;
-                $in_name = false;
+                $open_name = null;
                 continue;
             }
 
             if ($char === '('
-                && $in_name
-                && $tokens[$last][0] === 'func_num_args'
+                && $open_name !== null
+                && $tokens[$open_name][0] === 'func_num_args'
                 && ($string_type[$i + 1] ?? null) === ')'
             ) {
-                $tokens[$last][0] = 'func_num_args()';
+                $tokens[$open_name][0] = 'func_num_args()';
                 ++$i;
                 continue;
             }
@@ -223,28 +222,30 @@ final class TypeTokenizer
                 $token = $char === ':' && ($string_type[$i + 1] ?? null) === ':' ? '::' : $char;
                 $tokens[] = [$token, $i];
                 $i += strlen($token) - 1;
-                $in_name = false;
+                $open_name = null;
                 continue;
             }
 
-            if ($char === '.' && !self::isDecimalPoint($string_type, $i, $in_name ? $tokens[$last][0] : '')) {
+            if ($char === '.'
+                && !self::isDecimalPoint($string_type, $i, $open_name !== null ? $tokens[$open_name][0] : '')
+            ) {
                 if (substr($string_type, $i, 3) !== '...') {
                     throw new TypeParseTreeException('Unexpected token ' . $char);
                 }
 
                 $tokens[] = ['...', $i];
                 $i += 2;
-                $in_name = false;
+                $open_name = null;
                 continue;
             }
 
             $name = $char . substr($string_type, $i + 1, strcspn($string_type, self::NAME_DELIMITERS, $i + 1));
 
-            if ($in_name) {
-                $tokens[$last][0] .= $name;
+            if ($open_name !== null) {
+                $tokens[$open_name][0] .= $name;
             } else {
+                $open_name = count($tokens);
                 $tokens[] = [$name, $i];
-                $in_name = true;
             }
 
             $i += strlen($name) - 1;
@@ -531,7 +532,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if (strpos($token, '$')) {
+            if (strpos($token, '$') > 0) {
                 $token = (string) preg_replace('/(.+)\$.*/', '$1', $token);
             }
 
@@ -565,7 +566,7 @@ final class TypeTokenizer
 
             // these are not class names either
             if ($next_token === '('
-                || $token[0] === '$'
+                || str_starts_with($token, '$')
                 || $token === ' '
                 // the purity of a closure type (`Closure[_](): int`)
                 || ($token === PurityWildcard::NAME && $previous_token === '[')
