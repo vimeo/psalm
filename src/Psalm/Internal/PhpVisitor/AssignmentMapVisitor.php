@@ -114,7 +114,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $loop_value_written_var_ids = [];
 
     /**
-     * Whether there is a call, or a write to what has no id (`$a->{'b'} = 1`)
+     * Whether there is a call, an `include`, or a write to what has no id (`$a->{'b'} = 1`)
      */
     private bool $has_unfollowed_writes = false;
 
@@ -222,12 +222,20 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         if ($node instanceof PhpParser\Node\Expr\AssignRef) {
             $this->addReference($node);
-        } elseif (ExpressionIdentifier::isVarWrite($node)) {
+        } elseif ($node instanceof PhpParser\Node\Expr\PostInc
+            || $node instanceof PhpParser\Node\Expr\PostDec
+            || $node instanceof PhpParser\Node\Expr\PreInc
+            || $node instanceof PhpParser\Node\Expr\PreDec
+            || $node instanceof PhpParser\Node\Expr\AssignOp
+        ) {
             $this->addChange($node);
 
             return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
         } elseif ($node instanceof PhpParser\Node\Expr\CallLike) {
             $this->addCall($node);
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\Pipe || $node instanceof PhpParser\Node\Expr\Include_) {
+            // `$b |> $a->set(...)` calls the method
+            $this->has_unfollowed_writes = true;
         } elseif ($node instanceof PhpParser\Node\Expr\Yield_ || $node instanceof PhpParser\Node\Expr\YieldFrom) {
             // the next iteration finds objects in them that something else holds too
             $yielded = $node instanceof PhpParser\Node\Expr\Yield_ ? [$node->key, $node->value] : [$node->expr];
@@ -367,13 +375,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
     private function addCall(PhpParser\Node\Expr\CallLike $node): void
     {
+        // `$a->set(...)` calls nothing, but may be called where it is written (`$b |> $a->set(...)`)
         if ($node->isPartialFunctionApplication()) {
-            return;
+            $args = [];
+        } else {
+            $args = $node->getArgs();
+            $this->has_unfollowed_writes = true;
         }
-
-        $this->has_unfollowed_writes = true;
-
-        $args = $node->getArgs();
 
         foreach ($args as $arg) {
             $arg_var_id = ExpressionIdentifier::getRootVarId($arg->value, $this->this_class_name);
@@ -649,8 +657,8 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * Whether the code may change more than the variables of the map: a call may write properties and references, and
-     * `$a->{'b'} = 1` writes a property without an id
+     * Whether the code may change more than the variables of the map: a call may write properties and references, an
+     * included file any variable, and `$a->{'b'} = 1` a property without an id
      *
      * @psalm-mutation-free
      */
