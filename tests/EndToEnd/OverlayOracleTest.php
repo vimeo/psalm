@@ -227,6 +227,10 @@ final class OverlayOracleTest extends TestCase
             'shop', ['src/Legacy.php', "return 'legacy';", 'return null;'], 'S2',
             ['info InvalidNullableReturnType src/Legacy.php:14', 'info NullableReturnStatement src/Legacy.php:16'],
         ];
+        yield 'runtime constant derived in another autoload file' => [
+            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
+            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
+        ];
         yield 'issue only a plugin reports' => [
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
@@ -258,10 +262,6 @@ final class OverlayOracleTest extends TestCase
         yield 'int-mask bits' => [
             'shop', ['src/Price.php', '0|1|2|3', 'int-mask<1, 2>'], 'S0',
             ['IntMaskComparison src/Report.php:22'],
-        ];
-        yield 'runtime constant derived in another autoload file' => [
-            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
-            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
         ];
     }
 
