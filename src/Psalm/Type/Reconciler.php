@@ -246,7 +246,7 @@ class Reconciler
                 && !strpos($key, '$')
                 && !strpos($key, '[')
                 && !str_starts_with($key, 'static::')
-                && (!isset($existing_types[$key]) || $existing_types[$key]->isSingle())
+                && (!isset($existing_types[$key]) || $existing_types[$key]->isSingleAtomic())
             ) {
                 continue;
             }

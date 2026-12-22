@@ -231,6 +231,13 @@ final class ClassConstAnalyzer
             return false;
         }
 
+        // code that Psalm can't read may declare the class
+        if (!$context->check_classes
+            && !$statements_analyzer->codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)
+        ) {
+            return false;
+        }
+
         return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
             $statements_analyzer,
             $fq_class_name,
@@ -243,7 +250,6 @@ final class ClassConstAnalyzer
                 context: $context,
                 required_at_runtime: !$is_class_name,
             ),
-            $context->check_classes,
         ) === false;
     }
 
@@ -495,7 +501,11 @@ final class ClassConstAnalyzer
                         $lhs_atomic_type,
                     );
                 } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                    // of a union, as the class-string of the template in a docblock
+                    // a class-string has one class
+                    if (!$lhs_atomic_type->as->isSingleAtomic()) {
+                        return true;
+                    }
+
                     $bound = $lhs_atomic_type->as->getSingleAtomic();
                     $bound_object = $bound instanceof TNamedObject ? $bound : null;
 
@@ -967,7 +977,16 @@ final class ClassConstAnalyzer
         };
 
         if ($var_id !== null) {
-            $stmt_type = $context->vars_in_scope[$var_id] ?? $stmt_type;
+            // `self::NAME` in a trait has the values of every class using it, and `Foo::NAME` the one of `Foo`
+            if ($class_keyword === 'static'
+                || (!$stmt_type->isSingleAtomic()
+                    && !$statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
+            ) {
+                // a constant is defined even if the `try` it was first read in stops before it
+                $stmt_type = ($context->vars_in_scope[$var_id] ?? null)?->setPossiblyUndefined(false, false)
+                    ?? $stmt_type;
+            }
+
             $context->vars_in_scope[$var_id] = $stmt_type;
 
             if ($context->inside_conditional) {
@@ -1647,7 +1666,7 @@ final class ClassConstAnalyzer
                 ? $template_type_map[$atomic_type->param_name][$atomic_type->defining_class] ?? null
                 : null;
 
-            if ($bound !== null && !$bound->isSingle()) {
+            if ($bound !== null && !$bound->isSingleAtomic()) {
                 $types = [...$types, ...self::getObjectsAndNames($bound, $template_type_map)];
             } elseif ($atomic_type instanceof TDependentGetClass) {
                 $types = [...$types, ...self::getObjectsAndNames($atomic_type->as_type, $template_type_map)];

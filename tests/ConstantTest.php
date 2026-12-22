@@ -5949,6 +5949,69 @@ final class ConstantTest extends TestCase
                         }
                     }',
             ],
+            'classConstantReadInATryIsDefinedAfterIt' => [
+                'code' => '<?php
+                    class A {
+                        const DIR = "x";
+                        /** @var ?string */
+                        const NAME = PHP_OS === "Linux" ? "a" : null;
+
+                        /** @throws Exception */
+                        public static function run(?string $value): void {}
+
+                        public static function ofSelf(): string {
+                            try {
+                                self::run(self::DIR);
+                                self::run(self::NAME);
+                            } catch (Exception $e) {
+                                echo $e->getMessage();
+                            }
+
+                            $dir = self::DIR;
+                            $name = self::NAME;
+
+                            return $dir . ($name ?? "");
+                        }
+
+                        public static function ofStatic(): string {
+                            try {
+                                self::run(static::NAME);
+                            } catch (Exception $e) {
+                                echo $e->getMessage();
+                            }
+
+                            $name = static::NAME;
+
+                            return $name ?? "";
+                        }
+                    }',
+            ],
+            'classConstantInATraitIsThatOfEachClassAndOfTheNamedClass' => [
+                'code' => '<?php
+                    trait T {
+                        public static function namedFirst(): int {
+                            echo A::X;
+
+                            return self::X === 2 ? 5 : self::X;
+                        }
+
+                        public static function selfFirst(): void {
+                            echo self::X;
+                            $named = A::X;
+                            /** @psalm-check-type-exact $named = 1 */
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                        const X = 1;
+                    }
+
+                    final class B {
+                        use T;
+                        const X = 2;
+                    }',
+            ],
             'conditionOnAnotherClassConstantDoesNotNarrow' => [
                 'code' => '<?php
                     class A {
@@ -6120,7 +6183,6 @@ final class ConstantTest extends TestCase
             'classNameOfATemplate' => [
                 'code' => '<?php
                     class A {}
-                    class B {}
 
                     /**
                      * @template T
@@ -6132,15 +6194,6 @@ final class ConstantTest extends TestCase
                     }
 
                     /**
-                     * @template T of A|B
-                     * @param T $o
-                     * @return class-string<T>
-                     */
-                    function boundedByAUnion(object $o): string {
-                        return $o::class;
-                    }
-
-                    /**
                      * @template T of A
                      * @template U of T
                      * @param U $o
@@ -6148,6 +6201,25 @@ final class ConstantTest extends TestCase
                      */
                     function boundedByATemplate(object $o): string {
                         return $o::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfATemplateBoundedByAUnionMayBeAnyOfItsClasses' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param T $o
+                     */
+                    function f(object $o): int {
+                        /** @psalm-suppress MixedAssignment */
+                        $class = $o::class;
+
+                        return $class === B::class ? 1 : 2;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
