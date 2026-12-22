@@ -39,6 +39,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
@@ -221,6 +222,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         return $type instanceof TNamedObject
             || $type instanceof TObject
             || $type instanceof TTemplateParam
+            || $type instanceof TConditional
             || $type instanceof TMixed
             || $type instanceof TIterable
             || $type instanceof TCallable;
@@ -369,9 +371,18 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         // an iterable says nothing of the methods of an intersection, the other parts decide
-        if ($lhs_type_part instanceof TIterable && ($is_intersection || $lhs_type_part->extra_types)) {
-            if ($lhs_type_part->extra_types) {
-                $other_parts = self::intersectMembers($lhs_type_part->extra_types);
+        if ($lhs_type_part instanceof TIterable) {
+            $other_parts = array_filter(
+                $lhs_type_part->extra_types,
+                static fn(Atomic $part): bool => !$part instanceof TIterable,
+            );
+
+            if ($other_parts) {
+                // last, so that `static` is still iterable
+                $other_parts = self::intersectMembers([
+                    ...$other_parts,
+                    $lhs_type_part->getKey() => $lhs_type_part->setIntersectionTypes([]),
+                ]);
 
                 self::analyze(
                     $statements_analyzer,
@@ -389,9 +400,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $inferred_template_result,
                     $intersection_siblings,
                 );
+
+                return;
             }
 
-            return;
+            if ($is_intersection) {
+                return;
+            }
         }
 
         $calls_invoke = $stmt->name instanceof PhpParser\Node\Identifier
