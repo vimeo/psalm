@@ -31,7 +31,6 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
-use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -964,15 +963,11 @@ abstract class Type
         bool $allow_mixed_union,
         int $literal_limit,
     ): bool {
-        $types = $type_1->getAtomicTypes();
-        $first_key = array_key_first($types);
-
-        // the combiner puts an array first, then a generic object. Other unions cost little to combine, which merges
-        // those made without the combiner (`''|string`)
-        return ($first_key === 'array' || $types[$first_key] instanceof TGenericObject || count($types) === 1)
+        // other unions cost little to combine, which merges those made without the combiner (`''|string`)
+        return (array_key_first($type_1->getAtomicTypes()) === 'array' || $type_1->isSingleAtomic())
             && $type_1->hasSameTypesAs($type_2)
             // the combiner widens the literals that reach the limit
-            && count($types) < $literal_limit
+            && count($type_1->getAtomicTypes()) < $literal_limit
             && ($allow_mixed_union || !$type_1->hasMixed())
             && !$type_1->isFromTypeVariable();
     }

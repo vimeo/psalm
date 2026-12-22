@@ -148,36 +148,6 @@ class TNamedObject extends Atomic
             && $this->intersectionTypesEqual($other_type->extra_types, $ensure_source_equality);
     }
 
-    /**
-     * @internal
-     */
-    #[Override]
-    public function isSameAs(Atomic $other): bool
-    {
-        return $this === $other
-            || ($this::class === self::class
-                && $other::class === self::class
-                && $this->isSameClassAs($other));
-    }
-
-    /**
-     * Whether the other type is this one, leaving out what only subclasses hold
-     *
-     * @psalm-mutation-free
-     */
-    protected function isSameClassAs(self $other): bool
-    {
-        return $this->value === $other->value
-            && $this->is_static === $other->is_static
-            && $this->is_static_resolved === $other->is_static_resolved
-            && $this->definite_class === $other->definite_class
-            && $this->from_mixed === $other->from_mixed
-            && $this->imported_constant === $other->imported_constant
-            && $this->from_docblock === $other->from_docblock
-            && $this->from_type_variable === $other->from_type_variable
-            && $this->extra_types === $other->extra_types;
-    }
-
     #[Override]
     public function getKey(bool $include_extra = true): string
     {

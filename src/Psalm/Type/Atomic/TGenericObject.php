@@ -209,34 +209,37 @@ final class TGenericObject extends TNamedObject
     }
 
     /**
+     * The type arguments must be the same objects: combining keeps those as they are, while it may drop flags of equal
+     * ones
+     *
      * @internal
      */
     #[Override]
     public function isSameAs(Atomic $other): bool
     {
-        if ($this === $other) {
-            return true;
-        }
+        return $this === $other
+            || ($other instanceof self
+                && $this->value === $other->value
+                && $this->type_params === $other->type_params
+                && $this->projections === $other->projections
+                && $this->extra_types === $other->extra_types
+                && $this->is_static === $other->is_static
+                && $this->is_static_resolved === $other->is_static_resolved
+                && $this->from_docblock === $other->from_docblock
+                && $this->from_type_variable === $other->from_type_variable
+                && !$this->hasFlagsLostByCombining()
+                && !$other->hasFlagsLostByCombining());
+    }
 
-        if (!$other instanceof self
-            || count($this->type_params) !== count($other->type_params)
-            || $this->projections !== $other->projections
-            // the combiner drops them
-            || $this->remapped_params
-            || $other->remapped_params
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasFlagsLostByCombining(): bool
+    {
+        return $this->remapped_params
+            || $this->definite_class
             || $this->from_mixed
-            || !$this->isSameClassAs($other)
-        ) {
-            return false;
-        }
-
-        foreach ($this->type_params as $i => $type_param) {
-            if (!$type_param->isSameAs($other->type_params[$i])) {
-                return false;
-            }
-        }
-
-        return true;
+            || $this->imported_constant !== null;
     }
 
     #[Override]
