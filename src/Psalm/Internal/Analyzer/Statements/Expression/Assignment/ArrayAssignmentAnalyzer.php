@@ -375,6 +375,19 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
+        // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
+        if ($by_reference) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id !== null) {
+                $context->removeVarFromConflictingClauses($item_var_id, $assignment_type, $statements_analyzer);
+            }
+        }
+
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
             || $root_array_expr instanceof PhpParser\Node\Expr\StaticCall
             || $root_array_expr instanceof PhpParser\Node\Expr\FuncCall
@@ -3764,7 +3777,14 @@ final class ArrayAssignmentAnalyzer
         $written_literal_keys = [];
         $literal_keys = [];
 
-        foreach ($vars_in_scope + $context->list_key_bound_lists as $var_id => $_) {
+        $known_ids = $vars_in_scope + $context->list_key_bound_lists;
+
+        // a clause may be all that is known of an offset
+        foreach ($context->clauses as $clause) {
+            $known_ids += $clause->possibilities;
+        }
+
+        foreach ($known_ids as $var_id => $_) {
             if (!str_starts_with($var_id, $offset_prefix)) {
                 $offset_position = strpos($var_id, $nested_offset_prefix);
 

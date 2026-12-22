@@ -292,15 +292,18 @@ final class AssignmentAnalyzer
         $context->vars_in_scope[$rhs_var_id] ??= $referenced_type;
 
         // what is written through the item can't be tracked
-        self::markArrayHoldingItemAsUsed($statements_analyzer, $item, $context);
+        self::markReferencedLocationAsUsed($statements_analyzer, $item, $context);
     }
 
-    private static function markArrayHoldingItemAsUsed(
+    /**
+     * What is written through a reference to the location, or to the array holding it, can't be tracked
+     */
+    public static function markReferencedLocationAsUsed(
         StatementsAnalyzer $statements_analyzer,
-        ArrayDimFetch $item,
+        Expr $location,
         Context $context,
     ): void {
-        $root_var = $item->var;
+        $root_var = $location;
         while ($root_var instanceof ArrayDimFetch) {
             $root_var = $root_var->var;
         }
@@ -2877,7 +2880,7 @@ final class AssignmentAnalyzer
         }
 
         // and the call may read the item
-        self::markArrayHoldingItemAsUsed($statements_analyzer, $stmt, $context);
+        self::markReferencedLocationAsUsed($statements_analyzer, $stmt, $context);
     }
 
     public static function assignByRefParam(
