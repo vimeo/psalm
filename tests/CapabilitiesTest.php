@@ -791,9 +791,9 @@ final class CapabilitiesTest extends TestCase
 
                     /**
                      * @template R
-                     * @param pure-callable(): R $callback
+                     * @param callable[read-props](): R $callback
                      * @return R
-                     * @psalm-pure
+                     * @psalm-capabilities read-props
                      */
                     function call(callable $callback): mixed {
                         return $callback();
@@ -827,7 +827,7 @@ final class CapabilitiesTest extends TestCase
 
                         /**
                          * @return $this
-                         * @psalm-pure
+                         * @psalm-capabilities read-props
                          */
                         public function f(): static {
                             return $this;
