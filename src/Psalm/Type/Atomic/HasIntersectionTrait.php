@@ -155,6 +155,7 @@ trait HasIntersectionTrait
         if ($types === $this->extra_types) {
             return $this;
         }
+        $types = self::flattenIntersectionTypes($types);
         $cloned = clone $this;
         $cloned->extra_types = $types;
         return $cloned;
@@ -169,6 +170,9 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The intersected types once their templates are replaced, null if none changes: a template that says nothing more
+     * of an object, as one that stands for `object` or `mixed`, is left out
+     *
      * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>|null
      */
     protected function replaceIntersectionTemplateTypesWithArgTypes(
@@ -193,8 +197,16 @@ trait HasIntersectionTrait
                 foreach ($template_type->getAtomicTypes() as $template_type_part) {
                     if ($template_type_part instanceof TNamedObject
                         || $template_type_part instanceof TTemplateParam
+                        || ($template_type->isSingleAtomic()
+                            && ($template_type_part instanceof TIterable
+                                || $template_type_part instanceof TObjectWithProperties
+                                || $template_type_part instanceof TCallableObject))
                     ) {
                         $new_types[$template_type_part->getKey()] = $template_type_part;
+                    } elseif (!$template_type_part instanceof TObject
+                        && !TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject($template_type_part, [])
+                    ) {
+                        $new_types[$extra_type->getKey()] = $extra_type;
                     }
                 }
             } else {
@@ -203,7 +215,37 @@ trait HasIntersectionTrait
             }
         }
 
+        $new_types = self::flattenIntersectionTypes($new_types);
+
         return $new_types === $this->extra_types ? null : $new_types;
+    }
+
+    /**
+     * `A&B` as a member of an intersection is two members: replacing one that is a template keeps the other
+     *
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
+     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-pure
+     */
+    private static function flattenIntersectionTypes(array $types): array
+    {
+        $flat_types = [];
+
+        foreach ($types as $key => $type) {
+            if ($type->extra_types === []) {
+                $flat_types[$key] = $type;
+                continue;
+            }
+
+            $first_type = $type->setIntersectionTypes([]);
+            $flat_types[$first_type->getKey()] = $first_type;
+
+            foreach (self::flattenIntersectionTypes($type->extra_types) as $extra_key => $extra_type) {
+                $flat_types[$extra_key] = $extra_type;
+            }
+        }
+
+        return $flat_types;
     }
 
     /**

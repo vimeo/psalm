@@ -64,6 +64,16 @@ trait UnserializeMemoryUsageSuppressionTrait
             $properties = SerializedProperties::shareStrings($properties, $shared_string_keys);
         }
 
+        if (isset($properties[SerializedProperties::UNSET_KEY])) {
+            /** @var list<string> $unset_names */
+            $unset_names = $properties[SerializedProperties::UNSET_KEY];
+            unset($properties[SerializedProperties::UNSET_KEY]);
+
+            foreach ($unset_names as $name) {
+                unset($this->$name);
+            }
+        }
+
         if ($special_keys === []) {
             /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
             foreach ($properties as $key => $value) {

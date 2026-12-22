@@ -25,7 +25,7 @@ final class IssetTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
-    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteOnce(): void
+    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteAsWithoutIsset(): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -54,7 +54,10 @@ final class IssetTest extends TestCase
         }
 
         self::assertSame(
-            ['10: Cannot access array value on mixed variable $args[\'data\'][$id]'],
+            [
+                '10: Cannot access array value on mixed variable $args[\'data\'][$id]',
+                '10: Cannot access array value on mixed variable $args[\'data\'][$id][\'value\']',
+            ],
             $issues,
         );
     }
@@ -1382,6 +1385,17 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],
+            'notIssetOfANestedOffsetKeepsAnItemThatMayBeMixed' => [
+                'code' => '<?php
+                    function f(array $args, string $id): void {
+                        $args = array_merge(["data" => []], $args);
+                        if (!isset($args["data"][$id]["value"])) {
+                            echo is_array($args["data"][$id]) ? "array" : "other";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
             'instanceofCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValue' => [
                 'code' => '<?php
                     /** @param mixed $m */
@@ -1449,6 +1463,141 @@ final class IssetTest extends TestCase
                 'assertions' => [
                     '$attributes===' => 'array<string, non-empty-list<string|true>>',
                 ],
+            ],
+            'issetAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (isset($attributes[$key]) && \is_array($attributes[$key])) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'issetAndIsArrayOnVariableInALoopKeepsTheValueType' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getValues(): array {
+                        return [1, 2];
+                    }
+                    foreach (getValues() as $value) {
+                        if (isset($x) && \is_array($x)) {
+                            $x[] = $value;
+                        } else {
+                            $x = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'chainedIssetAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    function getFlag(): bool {
+                        return true;
+                    }
+                    $key = getKey();
+                    $flag = getFlag();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (isset($attributes[$key]) && \is_array($attributes[$key]) && $flag) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'notEmptyAndIsArrayInALoopKeepsTheValueTypeOfTheArray' => [
+                'code' => '<?php
+                    /** @return list<string|true> */
+                    function getValues(): array {
+                        return ["a", true];
+                    }
+                    function getKey(): string {
+                        return "a";
+                    }
+                    $key = getKey();
+                    $attributes = [];
+                    foreach (getValues() as $value) {
+                        if (!empty($attributes[$key]) && \is_array($attributes[$key])) {
+                            $attributes[$key][] = $value;
+                        } else {
+                            $attributes[$key] = [$value];
+                        }
+                    }',
+                'assertions' => [
+                    '$attributes===' => 'array<string, non-empty-list<string|true>>',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'issetAndIsArrayInALoopWithoutAssignmentStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @param list<int> $values */
+                    function f(array $values, string $k): void {
+                        $a = [];
+                        foreach ($values as $_v) {
+                            if (isset($a[$k]) && \is_array($a[$k])) {
+                                $y = $a[$k];
+                                echo count($y);
+                            }
+                        }
+                    }',
+            ],
+            'issetAndIsArrayInALoopWithUnsetStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @param list<int> $values */
+                    function f(array $values, string $k): void {
+                        $a = [];
+                        foreach ($values as $_v) {
+                            if (isset($a[$k]) && \is_array($a[$k])) {
+                                $y = $a[$k];
+                                echo count($y);
+                                unset($a[$k]);
+                            }
+                        }
+                    }',
+            ],
+            'notEmptyAndCountInALoopOnUndefinedVarStillNarrowsInBody' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function getKeys(): array {
+                        return ["a"];
+                    }
+                    foreach (getKeys() as $k) {
+                        if (!empty($submenu[$k]) && 1 === count($submenu[$k])) {
+                            $x = $submenu[$k];
+                            unset($submenu[$k]);
+                        }
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-mixed',
+                ],
+                'ignored_issues' => ['UndefinedGlobalVariable', 'UndefinedVariable', 'MixedAssignment', 'MixedArgument'],
             ],
             'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
@@ -5797,6 +5946,36 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16',
+            ],
+            'notIssetOfANestedOffsetKeepsTheInvalidAlternativeOfItsArray' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: int}}|int $a */
+                    function f($a): void {
+                        if (!isset($a["x"]["y"])) {
+                            echo count($a["x"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
+            ],
+            'issetOfAKeyWithAQuoteThatAShapeAlwaysHasIsRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{"it's": int} $a */
+                    function f(array $a): void {
+                        if (isset($a["it's"])) {
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'issetOfAKeyWithABackslashThatAShapeAlwaysHasIsRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = ['App\Foo' => 1];
+                    if (isset($a['App\Foo'])) {
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition',
             ],
             'comparisonOfACoalesceOfAnItemThatIsAlwaysSetWithADefaultItCannotBeIsRedundant' => [
                 'code' => '<?php
