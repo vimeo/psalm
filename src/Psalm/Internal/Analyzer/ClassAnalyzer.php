@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use Attribute;
-use Closure;
 use Exception;
 use InvalidArgumentException;
 use LogicException;
@@ -25,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
@@ -42,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -106,7 +107,6 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -3624,6 +3624,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
+        // the replacer below leaves the branches of a conditional type as they are
+        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+            $return_type = Methods::localizeType(
+                $codebase,
+                $return_type,
+                $original_fq_classlike_name,
+                $declaring_class_storage->name,
+            );
+        }
+
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
             $original_fq_classlike_name,
@@ -3637,8 +3647,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this_object_type,
         ) ?? [];
 
-        $localize = static fn(Union $type): Union => TemplateStandinTypeReplacer::replace(
-            $type,
+        return TemplateStandinTypeReplacer::replace(
+            $return_type,
             new TemplateResult($class_template_params, []),
             $codebase,
             null,
@@ -3646,29 +3656,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             null,
             $original_fq_classlike_name,
         );
-
-        return self::localizeConditionalBranches($localize($return_type), $localize);
-    }
-
-    /**
-     * @param Closure(Union):Union $localize
-     */
-    private static function localizeConditionalBranches(Union $type, Closure $localize): Union
-    {
-        $atomic_types = $type->getAtomicTypes();
-
-        foreach ($atomic_types as $key => $atomic_type) {
-            if ($atomic_type instanceof TConditional) {
-                $atomic_types[$key] = $atomic_type->setTypes(
-                    null,
-                    null,
-                    self::localizeConditionalBranches($localize($atomic_type->if_type), $localize),
-                    self::localizeConditionalBranches($localize($atomic_type->else_type), $localize),
-                );
-            }
-        }
-
-        return $type->setTypes($atomic_types);
     }
 
     /**

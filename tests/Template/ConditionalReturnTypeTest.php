@@ -1963,6 +1963,12 @@ final class ConditionalReturnTypeTest extends TestCase
 
                         /** @return ($x is int ? T : ($x is string ? list<T> : false)) */
                         public function find(mixed $x);
+
+                        /** @return array{a: ($x is int ? T : null)}|null */
+                        public function shape(mixed $x);
+
+                        /** @return list<($x is int ? T : null)> */
+                        public function all(mixed $x);
                     }
 
                     /** @implements I<DateTime> */
@@ -1977,6 +1983,14 @@ final class ConditionalReturnTypeTest extends TestCase
                             }
 
                             return is_string($x) ? [new DateTime()] : false;
+                        }
+
+                        public function shape(mixed $x) {
+                            return is_int($x) ? ["a" => new DateTime()] : null;
+                        }
+
+                        public function all(mixed $x) {
+                            return [is_int($x) ? new DateTime() : null];
                         }
                     }',
                 'assertions' => [],
@@ -2025,6 +2039,28 @@ final class ConditionalReturnTypeTest extends TestCase
 
                         public function __construct() {
                             $this->value = 1;
+                        }
+                    }',
+            ],
+            'conditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : false) */
+                        public function get();
+                    }
+
+                    /** @implements I<string> */
+                    final class A implements I {
+                        public function get() {
+                            return "a";
+                        }
+                    }
+
+                    /** @implements I<int> */
+                    final class B implements I {
+                        public function get() {
+                            return false;
                         }
                     }',
             ],
@@ -5573,6 +5609,38 @@ final class ConditionalReturnTypeTest extends TestCase
                     . ' array<array-key, (U:Pg as object)&Mdl|(U:Pg as object)>} provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'wrongReturnForConditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : false) */
+                        public function get();
+                    }
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        public function get() {
+                            return 5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
+            ],
+            'wrongReturnForNullableConditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : null) */
+                        public function get();
+                    }
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        public function get() {
+                            return 5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'conditionalOnAParamInAnInlineVarNeedsTheReturnTypeToDependOnIt' => [
                 'code' => '<?php
