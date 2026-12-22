@@ -1049,6 +1049,16 @@ final class Scanner
     }
 
     /**
+     * The type of a global constant the current file defined before
+     *
+     * @psalm-mutation-free
+     */
+    public function getOwnConstantType(string $name): ?Union
+    {
+        return $this->own_constants[$name] ?? null;
+    }
+
+    /**
      * The current file reads a global constant, which another file can define unless this one did before
      *
      * @param ?Union $type what it reads, null if that is only known after the scan
@@ -1056,7 +1066,7 @@ final class Scanner
      */
     public function addConstantRead(string $name, ?Union $type): void
     {
-        $own_type = $this->own_constants[$name] ?? null;
+        $own_type = $this->getOwnConstantType($name);
 
         // this process may have the value of a constant whose type the scan can't tell
         if ($own_type === null || ($type !== null && ($type !== $own_type || $type->isMixed()))) {

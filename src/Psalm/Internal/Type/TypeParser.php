@@ -1747,9 +1747,11 @@ final class TypeParser
             ? $member_tree->text
             : null;
 
-        // a later process can have the constant, then its value counts
-        if ($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name)) {
-            $codebase->scanner->addConstantRead($name, null);
+        // a later process can have the constant, and another value than the default the file defines
+        if (($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name))
+            && $codebase->scanner->getOwnConstantType($name)?->isSingleIntLiteral() !== true
+        ) {
+            $codebase->scanner->doNotCacheCurrentFile();
         }
 
         // the constants of the analysed code are not known yet: an unqualified name in a namespace
