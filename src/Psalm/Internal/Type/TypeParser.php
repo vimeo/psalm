@@ -1730,12 +1730,18 @@ final class TypeParser
         }
 
         $name = ltrim($atomic_type->value, '\\');
+        $unqualified_name = $member_tree->text !== null && !str_contains($member_tree->text, '\\')
+            ? $member_tree->text
+            : null;
+
+        // whether this process has the constant, and its value, does not depend on the file alone
+        if (!ConstFetchAnalyzer::isProvidedByPhp($name)
+            && ($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name))
+        ) {
+            $codebase->scanner->doNotCacheCurrentFile();
+        }
 
         if (defined($name)) {
-            if (!ConstFetchAnalyzer::isNative($name)) {
-                $codebase->scanner->addNameLookedUp($name);
-            }
-
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
             $constant_value = @constant($name);
@@ -1747,7 +1753,7 @@ final class TypeParser
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
             $name,
-            $member_tree->text !== null && !str_contains($member_tree->text, '\\') ? $member_tree->text : null,
+            $unqualified_name,
             $from_docblock,
         );
     }
