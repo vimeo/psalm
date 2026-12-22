@@ -1155,6 +1155,39 @@ public static function bar() : int { return 1; }
                     'Ns\A::foo' => 'Ns\A::renamed',
                 ],
             ],
+            'renameStaticMethodCalledOnAnObjectOrAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public static function foo(): string { return "a"; }
+
+                        public static function own(): Closure { return self::foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::foo() . $class::foo() . (A::foo(...))() . (B::foo(...))() . ($a::foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public static function renamed(): string { return "a"; }
+
+                        public static function own(): Closure { return self::renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::renamed() . $class::renamed() . (A::renamed(...))() . (B::renamed(...))() . ($a::renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
+                ],
+            ],
             'renameMethodThatAnInheritedMethodImplements' => [
                 'input' => '<?php
                     namespace Ns;

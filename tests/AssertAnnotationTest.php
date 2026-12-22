@@ -8601,6 +8601,31 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidDocblock'],
             ],
+            'assertionOfAParentMethodCalledInATrait' => [
+                'code' => '<?php
+                    class Checked {
+                        protected ?int $value = null;
+
+                        /** @psalm-assert !null $this->value */
+                        protected function assertValue(): void {
+                            if ($this->value === null) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    trait T {
+                        public function value(): int {
+                            parent::assertValue();
+
+                            return $this->value;
+                        }
+                    }
+
+                    final class A extends Checked {
+                        use T;
+                    }',
+            ],
             'assertOnThisPropertyOfAConstructorIsNotReportedOnNew' => [
                 'code' => '<?php
                     class Holder {
