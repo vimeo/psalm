@@ -258,19 +258,7 @@ final class NewAnalyzer extends CallAnalyzer
         $read_result = new TemplateResult($storage->template_types, []);
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param = null;
-
-            if ($arg->name) {
-                foreach ($method_storage->params as $candidate_param) {
-                    if ($candidate_param->name === $arg->name->name) {
-                        $param = $candidate_param;
-                        break;
-                    }
-                }
-            } else {
-                $param = $method_storage->params[$argument_offset] ?? null;
-            }
-
+            $param = ArgumentsAnalyzer::getParamOfArg($method_storage->params, $arg, $argument_offset);
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param || !$param->type || !$arg_type || $arg->unpack) {
@@ -634,13 +622,13 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         array $args,
     ): bool {
-        if ($storage->preserve_constructor_signature) {
+        // a final class has no children
+        if ($storage->preserve_constructor_signature || $storage->final) {
             return true;
         }
 
         foreach (self::getInterfaceConstructors($codebase, $storage) as $constructor) {
             $params = $constructor->params;
-            $last_param = $params === [] ? null : $params[count($params) - 1];
 
             // a child constructor may require every parameter of the interface one
             if (count($args) < ($constructor->required_param_count ?? count($params))) {
@@ -648,7 +636,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             foreach ($args as $offset => $arg) {
-                $param = $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+                $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset);
                 // the arguments of `new $class_name()` are not all analysed yet: read their type without analysing
                 $arg_type = $statements_analyzer->node_data->getType($arg->value)
                     ?? ($arg->value instanceof PhpParser\Node\Expr\Variable && is_string($arg->value->name)
@@ -783,6 +771,12 @@ final class NewAnalyzer extends CallAnalyzer
         $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
 
         if ($statements_analyzer->codebase->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,
@@ -1321,22 +1315,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param_offset = $argument_offset;
-
-            if ($arg->name !== null) {
-                $param_offset = $method_storage->getParamOffset($arg->name->name);
-            }
-
-            // the arguments a variadic parameter takes flow as it does
-            $last_offset = count($method_storage->params) - 1;
-            if ($param_offset !== null
-                && $param_offset > $last_offset
-                && $last_offset >= 0
-                && $method_storage->params[$last_offset]->is_variadic
-            ) {
-                $param_offset = $last_offset;
-            }
-
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_storage->params, $arg, $argument_offset);
             $path_type = $param_offset !== null ? $method_storage->return_source_params[$param_offset] ?? null : null;
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
@@ -1776,7 +1755,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
 
         // the template arguments of the constructor call would replace the ones of the class-string
-        return $storage->preserve_constructor_signature && $storage->template_types === null
+        return ($storage->preserve_constructor_signature || $storage->final) && $storage->template_types === null
             ? $class_string->as_type->value
             : null;
     }
@@ -2122,7 +2101,7 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
+            $param_type = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset)?->type;
 
             foreach ($param_type?->getAtomicTypes() ?? [] as $param_atomic_type) {
                 if ($param_atomic_type instanceof TGenericObject
@@ -2430,7 +2409,7 @@ final class NewAnalyzer extends CallAnalyzer
      * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
      *
      * @param array<string, true> $unconstrainable
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
     private static function removeConstrainableTemplates(
         array &$unconstrainable,

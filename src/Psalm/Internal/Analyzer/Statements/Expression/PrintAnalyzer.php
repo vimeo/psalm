@@ -59,7 +59,7 @@ final class PrintAnalyzer
                 $context,
                 null,
                 new FunctionLikeParameter('var', false),
-                false,
+                null,
                 null,
                 true,
                 true,

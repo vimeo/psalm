@@ -1259,9 +1259,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr $function_name,
         FunctionCallInfo $function_call_info,
     ): void {
-        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null || $context->collect_initializations) {
+        if ($function_call_info->callable_methods === []
+            || $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
+            || $context->collect_initializations
+        ) {
             return;
         }
+
+        // only one of the callables runs: none sees what another leaves in the variables
+        $original_context = clone $context;
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
             // `\::method` names no class
@@ -1291,7 +1297,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $context, $call)->parent_nodes ?? [];
+            $call_context = clone $original_context;
+            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $call_context, $call)->parent_nodes ?? [];
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -1300,12 +1307,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ->addParentNodes($parent_nodes),
                 );
             }
+
+            // the variables passed by reference and the object hold what the method leaves in them. What they held may
+            // still be there, as another of the callables the call target may be can run
+            foreach ($call_context->vars_in_scope as $var_id => $type) {
+                if (isset($original_context->vars_in_scope[$var_id], $context->vars_in_scope[$var_id])
+                    && $original_context->vars_in_scope[$var_id] !== $type
+                ) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->addParentNodes($type->parent_nodes);
+                }
+            }
         }
     }
 
     /**
-     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the context, the node
-     * types and the issues alone
+     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the node types and the
+     * issues alone
      */
     private static function getTypeOfTrialCall(
         StatementsAnalyzer $statements_analyzer,
@@ -1321,7 +1339,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
         try {
-            ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+            ExpressionAnalyzer::analyze($statements_analyzer, $call, $context);
 
             return $statements_analyzer->node_data->getType($call);
         } finally {
@@ -1359,7 +1377,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $type = Type::combineUnionTypes(
                     self::getTypeOfTrialCall(
                         $statements_analyzer,
-                        $context,
+                        clone $context,
                         new VirtualFuncCall($function_name, $stmt->getArgs(), $stmt->getAttributes()),
                     ) ?? Type::getMixed(),
                     $type,
@@ -3957,10 +3975,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
-
         foreach ($args as $offset => $arg) {
-            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->by_ref) {
                 continue;
             }
 
@@ -3996,20 +4012,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($stmt->getArgs() as $index => $argument) {
-            $parameter = null;
-            if (null !== $argument->name) {
-                $argument_name = $argument->name->toString();
-                foreach ($parameters as $param) {
-                    if ($param->name === $argument_name) {
-                        $parameter = $param;
-                        break;
-                    }
-                }
-            } else {
-                $parameter = $parameters[$index] ?? null;
-            }
-
-            if ($parameter && $parameter->by_ref) {
+            if (ArgumentsAnalyzer::getParamOfArg($parameters, $argument, $index)?->by_ref) {
                 return true;
             }
         }

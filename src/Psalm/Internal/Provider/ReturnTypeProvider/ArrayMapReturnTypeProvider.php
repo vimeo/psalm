@@ -465,9 +465,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 
@@ -795,15 +793,23 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      *
      * @psalm-pure
      */
-    private static function isPlainValue(Union $type): bool
+    private static function isPlainValue(Union $type, array $seen = []): bool
     {
+        if ($type->getRecursiveParts() !== null) {
+            if (isset($seen[$type->getId()])) {
+                return true;
+            }
+
+            $seen[$type->getId()] = true;
+        }
+
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof Scalar || $atomic_type instanceof TNull) {
                 continue;
             }
 
             if ($atomic_type instanceof TArray) {
-                if (!self::isPlainValue($atomic_type->type_params[1])) {
+                if (!self::isPlainValue($atomic_type->type_params[1], $seen)) {
                     return false;
                 }
 
@@ -812,12 +818,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $property_type) {
-                    if (!self::isPlainValue($property_type)) {
+                    if (!self::isPlainValue($property_type, $seen)) {
                         return false;
                     }
                 }
 
-                if ($atomic_type->fallback_params !== null && !self::isPlainValue($atomic_type->fallback_params[1])) {
+                if ($atomic_type->fallback_params !== null
+                    && !self::isPlainValue($atomic_type->fallback_params[1], $seen)
+                ) {
                     return false;
                 }
 

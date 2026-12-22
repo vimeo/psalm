@@ -11,6 +11,8 @@ use PhpParser\Node\Stmt;
 
 use function array_reverse;
 use function count;
+use function preg_match;
+use function substr;
 
 /**
  * Borrows from https://github.com/nikic/PHP-Parser/blob/master/lib/PhpParser/Internal/Differ.php
@@ -129,6 +131,29 @@ abstract class AstDiffer
         }
 
         return array_reverse($result);
+    }
+
+    /**
+     * Whether the code of a statement matches a regex: the docblock and the signature of a method or a function, and
+     * the whole code of another statement
+     *
+     * @param non-empty-string|null $regex
+     */
+    protected static function signatureMatches(Node\Stmt $node, string $code, ?string $regex): bool
+    {
+        if ($regex === null) {
+            return false;
+        }
+
+        [$start, $end] = self::getRange($node);
+
+        $first_stmt = $node instanceof Node\FunctionLike ? $node->getStmts()[0] ?? null : null;
+
+        if ($first_stmt !== null) {
+            $end = self::getRange($first_stmt)[0] - 1;
+        }
+
+        return preg_match($regex, substr($code, $start, $end - $start + 1)) === 1;
     }
 
     /**

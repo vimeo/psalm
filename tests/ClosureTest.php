@@ -2459,6 +2459,55 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'byRefCaptureTheBodyOnlyWritesKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    /** @return array{traits: list<string>} */
+                    function read(): array {
+                        return ["traits" => []];
+                    }
+
+                    $last = 0;
+                    $destructured = run(static function () use (&$last): array {
+                        [$last] = [1];
+                        return read();
+                    });
+                    $iterated = run(static function () use (&$last): array {
+                        foreach ([1, 2] as $last) {
+                        }
+                        return read();
+                    });
+                    $nested = run(static function () use (&$last): array {
+                        $last = 1;
+                        (function (): void {
+                            $last = 2;
+                            echo $last;
+                        })();
+                        return read();
+                    });
+                    $compacted = run(static function () use (&$last): array {
+                        $last = 1;
+                        $other = 2;
+                        print_r(compact("other"));
+                        return read();
+                    });',
+                'assertions' => [
+                    '$destructured===' => 'array{traits: list<string>}',
+                    '$iterated===' => 'array{traits: list<string>}',
+                    '$nested===' => 'array{traits: list<string>}',
+                    '$compacted===' => 'array{traits: list<string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'byRefCaptureTheBodyAppendsToGivesTheDeclaredTypeToEveryConsumer' => [
                 'code' => '<?php
                     /**
@@ -6013,6 +6062,77 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'narrowedOffsetHoldsInAnArrowFunction' => [
+                'code' => '<?php
+                    interface ValueObject {}
+
+                    /** @param class-string<ValueObject> $class */
+                    function hydrate(string $class): string {
+                        return $class;
+                    }
+
+                    /** @param array<array-key, string> $matches */
+                    function f(array $matches): void {
+                        if (!is_subclass_of($matches["generic"], ValueObject::class)) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => hydrate($matches["generic"]);
+
+                        echo $arrow();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfANestedArrayHoldsInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, array<int, ?string>> $m */
+                    function f(array $m): void {
+                        if ($m["a"][0] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m["a"][0];
+
+                        echo $arrow();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAVariableKeyHoldsInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m[$k];
+
+                        echo $arrow();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetHoldsInANestedArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): Closure => fn (): string => $m[$k];
+
+                        echo $arrow()();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'narrowedPropertyOfAnImmutableObjectHoldsInAClosure' => [
                 'code' => '<?php
                     /** @psalm-immutable */
@@ -8401,6 +8521,185 @@ final class ClosureTest extends TestCase
                         }
 
                         $arrow = fn (): string => $box->value;
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedReadonlyPropertyOfAVariableHiddenByAParameterOfAnArrowFunction' => [
+                'code' => '<?php
+                    final class Box {
+                        public function __construct(public readonly ?string $value = null) {}
+                    }
+
+                    function f(Box $box): void {
+                        if ($box->value === null) {
+                            return;
+                        }
+
+                        $arrow = fn (Box $box): string => $box->value;
+
+                        echo $arrow(new Box());
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAVariableHiddenByAParameterOfAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m): void {
+                        if ($m["a"] === null) {
+                            return;
+                        }
+
+                        $arrow =
+                            /** @param array<string, ?string> $m */
+                            fn (array $m): string => $m["a"];
+
+                        echo $arrow(["a" => null]);
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAKeyHiddenByAParameterOfAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (string $k): string => $m[$k];
+
+                        echo $arrow("b");
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAKeyHiddenByAParameterOfANestedArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): Closure => fn (string $k): string => $m[$k];
+
+                        echo $arrow()("b");
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAnArrayAccessObjectIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, ?string> $m */
+                    function f(ArrayObject $m): void {
+                        if ($m["a"] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m["a"];
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfAnArrayAccessObjectInAnArrayIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ArrayObject<string, ?string>> $m */
+                    function f(array $m): void {
+                        if ($m["o"]["a"] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m["o"]["a"];
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetOfASuperglobalIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param non-empty-string $k */
+                    function f(string $k): void {
+                        if (!isset($_GET[$k]) || !is_string($_GET[$k])) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $_GET[$k];
+
+                        $_GET[$k] = [];
+
+                        echo strlen($arrow());
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetBoundToAReferenceIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k): void {
+                        $ref = &$m[$k];
+
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m[$k];
+
+                        $ref = null;
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedOffsetThatIsAReferenceIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $m */
+                    function f(array $m, string $k, ?string $x): void {
+                        $m[$k] = &$x;
+
+                        if ($m[$k] === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m[$k];
+
+                        $x = null;
+
+                        echo $arrow();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedMutablePropertyOfAnObjectInAnArrayIsNotKnownInAnArrowFunction' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $value = null;
+                    }
+
+                    /** @param array<string, Box> $m */
+                    function f(array $m): void {
+                        if ($m["o"]->value === null) {
+                            return;
+                        }
+
+                        $arrow = fn (): string => $m["o"]->value;
 
                         echo $arrow();
                     }',

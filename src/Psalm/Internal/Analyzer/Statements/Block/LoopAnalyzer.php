@@ -90,7 +90,6 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
-use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -143,6 +142,9 @@ final class LoopAnalyzer
 
         $loop_scope->assigned_root_var_ids = ($loop_parent_context->loop_scope->assigned_root_var_ids ?? [])
             + $assignment_mapper->getAssignedVarIds();
+
+        $loop_scope->written_root_var_ids = ($loop_parent_context->loop_scope->written_root_var_ids ?? [])
+            + $assignment_mapper->getValueWrittenVarIds();
 
         $assignment_depth = 0;
 
@@ -857,6 +859,11 @@ final class LoopAnalyzer
                         }
 
                         $widened_var_types = self::getWidenedLists($vars_at_start, $vars_at_end, $widened_var_types);
+                        $widened_var_types = self::getWidenedNestedArrays(
+                            $vars_at_start,
+                            $vars_at_end,
+                            $widened_var_types,
+                        );
                     }
 
                     if ($widened_var_types || $widening_passes === 1) {
@@ -3431,6 +3438,273 @@ final class LoopAnalyzer
     }
 
     /**
+     * A value each pass nests once more (`$node = ['next' => $node]`) would be nested deeper still on the iterations
+     * not analysed: below the depth it started with, the keys it nests under can hold any array.
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @param array<string, Union> $widened_var_types
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getWidenedNestedArrays(
+        array $vars_at_start,
+        array $vars_at_end,
+        array $widened_var_types,
+    ): array {
+        foreach ($vars_at_end as $var_id => $end_type) {
+            if (!isset($vars_at_start[$var_id])) {
+                continue;
+            }
+
+            $type = $widened_var_types[$var_id] ?? $end_type;
+            $start_depth = self::getArrayDepth($vars_at_start[$var_id]);
+            $end_depth = self::getArrayDepth($type);
+
+            if ($start_depth === null || $end_depth === null || $end_depth <= $start_depth) {
+                continue;
+            }
+
+            $growing_keys = self::getNestingKeys($vars_at_start[$var_id], $vars_at_start[$var_id], $type, []);
+
+            if ($growing_keys === []) {
+                continue;
+            }
+
+            $widened_type = self::widenArraysBelow(
+                $type,
+                self::getArrayDepth($vars_at_start[$var_id], $growing_keys) ?? 0,
+                $growing_keys,
+                [],
+            );
+
+            if (!$widened_type->equals($type)) {
+                $widened_var_types[$var_id] = $widened_type;
+            }
+        }
+
+        return $widened_var_types;
+    }
+
+    /**
+     * null if the type holds arrays of any depth (`array<array-key, mixed>`)
+     *
+     * @param array<string, true>|null $keys only the arrays under these keys; a shape holding none is no level
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getArrayDepth(Union $type, ?array $keys = null): ?int
+    {
+        $values = self::getArrayValues($type);
+        $depth = $values === [] ? 0 : 1;
+
+        if ($keys !== null) {
+            $values = array_intersect_key($values, $keys);
+
+            if ($values === []
+                && !array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TArray)
+            ) {
+                $depth = 0;
+            }
+        }
+
+        foreach ($values as $value) {
+            if ($value->isMixed()) {
+                return null;
+            }
+
+            $inner_depth = self::getArrayDepth($value, $keys);
+
+            if ($inner_depth === null) {
+                return null;
+            }
+
+            $depth = max($depth, $inner_depth + 1);
+        }
+
+        return $depth;
+    }
+
+    /**
+     * The values of the arrays of the type, by key: `k` and the key of a shape, `*` for the other keys
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getArrayValues(Union $type): array
+    {
+        $values = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                foreach ($atomic->properties as $key => $value) {
+                    $values['k' . $key] = Type::combineUnionTypes($values['k' . $key] ?? null, $value);
+                }
+
+                if ($atomic->fallback_params !== null) {
+                    $values['*'] = Type::combineUnionTypes($values['*'] ?? null, $atomic->fallback_params[1]);
+                }
+            } elseif ($atomic instanceof TArray) {
+                $values['*'] = Type::combineUnionTypes($values['*'] ?? null, $atomic->type_params[1]);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * The keys under which the type at the end of a pass holds again, at the same place or deeper, an array it held
+     * at the start (`['next' => $node]`), with the keys leading to that place
+     *
+     * @param array<string, true> $path_keys
+     * @return array<string, true>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getNestingKeys(Union $whole_start, Union $start, Union $end, array $path_keys): array
+    {
+        $start_values = self::getArrayValues($start);
+
+        if ($start_values === []) {
+            return [];
+        }
+
+        $nesting_keys = [];
+
+        foreach (self::getArrayValues($end) as $key => $end_value) {
+            if (self::holdsAll($end_value, $start) || self::holdsAll($end_value, $whole_start)) {
+                $nesting_keys += $path_keys + [$key => true];
+            }
+
+            if (isset($start_values[$key])) {
+                $nesting_keys += self::getNestingKeys(
+                    $whole_start,
+                    $start_values[$key],
+                    $end_value,
+                    $path_keys + [$key => true],
+                );
+            }
+        }
+
+        return $nesting_keys;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsAll(Union $type, Union $held): bool
+    {
+        $ids = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $ids[$atomic->getId()] = true;
+        }
+
+        foreach ($held->getAtomicTypes() as $atomic) {
+            if (!isset($ids[$atomic->getId()])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, true> $growing_keys
+     * @param list<TKeyedArray> $upper_shapes the shapes the value nests in
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function widenArraysBelow(Union $type, int $depth, array $growing_keys, array $upper_shapes): Union
+    {
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = [];
+                $holds_growing_key = false;
+                // the later nodes: at the depth the passes stop, the shape stands for any of them
+                $all_properties = $depth === 0
+                    ? self::addLaterNodeProperties($atomic, $upper_shapes, $growing_keys)
+                    : $atomic->properties;
+                $inner_upper_shapes = [...$upper_shapes, $atomic];
+
+                foreach ($all_properties as $key => $value) {
+                    if (isset($growing_keys['k' . $key])) {
+                        $holds_growing_key = true;
+                        $value = $depth === 0
+                            ? Type::combineUnionTypes($value, Type::getArray())
+                            : self::widenArraysBelow($value, $depth - 1, $growing_keys, $inner_upper_shapes);
+                    }
+
+                    $properties[$key] = $value;
+                }
+
+                // what the value nests in: the next iterations nest arrays it does not know in its place
+                $atomic = $depth === 0 && !$holds_growing_key
+                    ? Type::getArrayAtomic()
+                    : $atomic->setProperties($properties);
+            } elseif ($atomic instanceof TArray && isset($growing_keys['*'])) {
+                $atomic = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    $depth === 0
+                        ? Type::combineUnionTypes($atomic->type_params[1], Type::getArray())
+                        : self::widenArraysBelow($atomic->type_params[1], $depth - 1, $growing_keys, $upper_shapes),
+                ]);
+            }
+
+            $types[] = $atomic;
+        }
+
+        return $type->setTypes($types);
+    }
+
+    /**
+     * The properties of the shape with those of the shapes above it that nest under the same keys: a key one of them
+     * lacks is optional
+     *
+     * @param list<TKeyedArray> $upper_shapes
+     * @param array<string, true> $growing_keys
+     * @return non-empty-array<array-key, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function addLaterNodeProperties(TKeyedArray $shape, array $upper_shapes, array $growing_keys): array
+    {
+        $properties = $shape->properties;
+
+        if ($shape->fallback_params !== null) {
+            return $properties;
+        }
+
+        $nesting_keys = array_intersect_key($growing_keys, self::getArrayValues(new Union([$shape])));
+
+        foreach ($upper_shapes as $upper_shape) {
+            if ($upper_shape->is_list !== $shape->is_list
+                || $upper_shape->fallback_params !== null
+                || array_intersect_key($growing_keys, self::getArrayValues(new Union([$upper_shape])))
+                    !== $nesting_keys
+            ) {
+                continue;
+            }
+
+            foreach ($upper_shape->properties as $key => $value) {
+                if (isset($nesting_keys['k' . $key])) {
+                    continue;
+                }
+
+                $properties[$key] = isset($properties[$key])
+                    ? Type::combineUnionTypes($properties[$key], $value)
+                    : $value->setPossiblyUndefined(true);
+            }
+
+            foreach ($properties as $key => $value) {
+                if (!isset($upper_shape->properties[$key])) {
+                    $properties[$key] = $value->setPossiblyUndefined(true);
+                }
+            }
+        }
+
+        return $properties;
+    }
+
+    /**
      * Literals are left alone: they come from assignments, so the passes reach all of them.
      *
      * @param ?list<int> $bounds sorted
@@ -3442,6 +3716,11 @@ final class LoopAnalyzer
         ?array $bounds,
         TypeVariableTracker $type_variable_tracker,
     ): Union {
+        // what is below a recursive alias is written in it: no pass makes it grow
+        if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
+            return $end_type;
+        }
+
         $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds, $type_variable_tracker);
 
         $start_bounds = self::getIntBounds($start_type);
@@ -4098,7 +4377,7 @@ final class LoopAnalyzer
 
         $node_finder = new PhpParser\NodeFinder();
 
-        if ($node_finder->findFirst($nodes, self::mayWriteAnyVariable(...)) !== null) {
+        if ($node_finder->findFirst($nodes, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null) {
             $written_var_ids += array_filter(
                 $context->vars_in_scope,
                 static fn(string $var_id): bool => $var_id !== '$this',
@@ -4129,7 +4408,12 @@ final class LoopAnalyzer
         foreach ($written_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
                 $context->removeDescendents($var_id, $context->vars_in_scope[$var_id]);
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+
+                // $this can't be reassigned: what is written is what it holds (`$this[$k] = $v`,
+                // `foreach ($this as &$v)`)
+                if ($var_id !== '$this') {
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             } elseif ($var_id !== '$this' && self::isLoopVar($var_id)) {
                 $context->vars_in_scope[$var_id] = Type::getMixed()->setPossiblyUndefined(true);
                 $context->vars_possibly_in_scope[$var_id] = true;
@@ -4174,18 +4458,5 @@ final class LoopAnalyzer
         preg_match_all('/\$\w+/', $issue->code_location->getSelectedText(), $matches);
 
         return array_intersect_key($var_ids, array_flip($matches[0] ?? [])) !== [];
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function mayWriteAnyVariable(PhpParser\Node $node): bool
-    {
-        return $node instanceof PhpParser\Node\Expr\Include_
-            || $node instanceof PhpParser\Node\Expr\Eval_
-            || ($node instanceof PhpParser\Node\Expr\FuncCall
-                && $node->name instanceof PhpParser\Node\Name
-                && strtolower($node->name->name) === 'extract')
-            || ($node instanceof PhpParser\Node\Expr\Variable && !is_string($node->name));
     }
 }

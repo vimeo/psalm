@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use Closure;
 use InvalidArgumentException;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -182,6 +183,8 @@ final class Populator
 
         foreach ($this->populated_storages as $class_storage) {
             $signature_inheritor->inherit($class_storage);
+
+            self::replaceInheritorAliases($codebase, $class_storage);
         }
 
         $this->populated_storages = [];
@@ -242,6 +245,32 @@ final class Populator
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+    }
+
+    /**
+     * Replaces the type aliases `@psalm-inheritors` names: one imported from another class is only known once every
+     * class is scanned. The types are left as they are, as some of their classes may not be scanned.
+     */
+    private static function replaceInheritorAliases(Codebase $codebase, ClassLikeStorage $storage): void
+    {
+        if ($storage->inheritors === null) {
+            return;
+        }
+
+        $types = [];
+
+        foreach ($storage->inheritors->getAtomicTypes() as $type) {
+            if ($type instanceof TTypeAlias) {
+                $types = [
+                    ...$types,
+                    ...TypeExpander::expandAtomic($codebase, $type, $storage->name, $storage->name, null),
+                ];
+            } else {
+                $types[] = $type;
+            }
+        }
+
+        $storage->inheritors = new Union($types, ['from_docblock' => true]);
     }
 
     /**
@@ -1035,6 +1064,13 @@ final class Populator
         // once every trait is in, so that a method of one trait wins over a `@method` of another
         foreach ($trait_storages as $trait_storage) {
             $this->inheritPseudoMethodsOfClassOrTrait($storage, $trait_storage);
+
+            // a __toString() of a trait makes the class Stringable, as one it declares does
+            if (isset($trait_storage->class_implements['stringable'])
+                && isset($storage->declaring_method_ids['__tostring'])
+            ) {
+                $storage->class_implements['stringable'] = 'Stringable';
+            }
         }
 
         if ($storage->parent_classes) {
@@ -1228,11 +1264,13 @@ final class Populator
             foreach ($this->invalid_class_storages[$fq_classlike_name_lc] as $dependency) {
                 // Dependencies may not be fully set yet, so we have to loop through dependencies of dependencies
                 $dependencies = [strtolower($dependency->name) => true];
+                $seen_dependencies = [];
                 do {
                     $current_dependency_name = key(array_splice($dependencies, 0, 1)); // Key shift
                     assert($current_dependency_name !== null);
                     $current_dependency = $storage_provider->get($current_dependency_name);
-                    $dependencies += $current_dependency->dependent_classlikes;
+                    $seen_dependencies[$current_dependency_name] = true;
+                    $dependencies += array_diff_key($current_dependency->dependent_classlikes, $seen_dependencies);
 
                     if (isset($current_dependency->dependent_classlikes[$fq_classlike_name_lc])) {
                         if ($dependency->location) {
@@ -1336,8 +1374,9 @@ final class Populator
     private function repopulateStaleClassLikes(): void
     {
         do {
-            $repopulated = false;
+            $repopulated_storages = [];
 
+            // all of them first: those that extend each other would give what they lacked back to one another
             foreach ($this->stale_class_storages as $dependency => $storages) {
                 if (!$this->classlike_storage_provider->has($dependency)) {
                     continue;
@@ -1345,14 +1384,17 @@ final class Populator
 
                 unset($this->stale_class_storages[$dependency]);
 
-                foreach ($storages as $storage) {
+                foreach ($storages as $fq_classlike_name_lc => $storage) {
                     unset($storage->invalid_dependencies[$dependency]);
                     $storage->populated = false;
-                    $this->populateClassLikeStorage($storage);
-                    $repopulated = true;
+                    $repopulated_storages[$fq_classlike_name_lc] = $storage;
                 }
             }
-        } while ($repopulated);
+
+            foreach ($repopulated_storages as $storage) {
+                $this->populateClassLikeStorage($storage);
+            }
+        } while ($repopulated_storages !== []);
     }
 
     /**
@@ -2254,6 +2296,9 @@ final class Populator
                 $parent_storage->template_extended_params,
             );
         }
+
+        // classes that extend each other would bind the templates of the class to themselves
+        unset($storage->template_extended_params[$storage->name]);
     }
 
     private function populateInterfaceDataFromParentInterface(

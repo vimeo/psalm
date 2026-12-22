@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -153,20 +154,9 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         // generic path: the result keys are the input values that can actually
         // be flipped (intersected with array-key), the result values the input
         // keys; when nothing can flip the runtime result is an empty array
-        if ($array instanceof TKeyedArray) {
-            $value_type = $array->getGenericValueType();
-            $key_type = $array->getGenericKeyType();
-            // isNonEmpty() covers sealed shapes with a required entry as well
-            // as non-empty unsealed shapes like non-empty-list<string>; plain
-            // unsealed shapes (list<string>) can still be empty at runtime
-            $non_empty_input = $array->isNonEmpty();
-        } else {
-            $value_type = $array->type_params[1];
-            $key_type = $array->type_params[0];
-            $non_empty_input = $array instanceof TNonEmptyArray;
-        }
+        $inferred = ArrayType::infer($array);
 
-        $flippable = self::getFlippableKeys($value_type, $array_key, $codebase);
+        $flippable = self::getFlippableKeys($inferred->value, $array_key, $codebase);
         if ($flippable === null) {
             return Type::getEmptyArray();
         }
@@ -174,11 +164,11 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         // strings become ints
         $flippable = ArrayAnalyzer::castArrayKeyType($flippable);
 
-        $key_type = ArrayAnalyzer::getReadKeyType($key_type);
+        $key_type = ArrayAnalyzer::getReadKeyType($inferred->key);
 
         // the flip of a non-empty input is itself non-empty only when every
         // value is flippable; otherwise entries may be skipped at runtime
-        $non_empty = $non_empty_input && self::allValuesFlippable($value_type);
+        $non_empty = ArrayType::isNonEmpty($array) && self::allValuesFlippable($inferred->value);
 
         return new Union([$non_empty
             ? new TNonEmptyArray([$flippable, $key_type])

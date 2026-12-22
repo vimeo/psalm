@@ -298,7 +298,7 @@ final class ReturnTypeVariables
         $template_result->upper_bounds = [];
 
         foreach ($args as $offset => $arg) {
-            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
+            $param_type = ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset)?->type;
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param_type || !$arg_type) {

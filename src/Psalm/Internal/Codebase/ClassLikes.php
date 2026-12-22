@@ -10,12 +10,17 @@ use PhpParser;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeTraverser;
 use Psalm\CodeLocation;
+use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\DocComment;
+use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -24,10 +29,14 @@ use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser;
 use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingImmutableAnnotation;
@@ -2148,6 +2157,77 @@ final class ClassLikes
     }
 
     /**
+     * Migrates the bounds and the defaults of the templates a docblock declares, as `Foo` and `Bar` in
+     * `@template T of Foo = Bar`
+     *
+     * @param lowercase-string|null $calling_method_id
+     */
+    public function handleTemplatesInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
+            foreach ($tags[$tag] ?? [] as $offset => $_) {
+                $declaration = substr($docblock->getText(), $offset - $docblock->getStartFilePos(), -strlen('*/'));
+
+                try {
+                    foreach (TemplateTagParser::getWrittenTypes($declaration) as $type_offset => $type) {
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $type),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset + $type_offset,
+                                $offset + $type_offset + strlen($type),
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    }
+                } catch (DocblockParseException | TypeParseTreeException) {
+                    // the scanner reports an invalid type
+                }
+            }
+        }
+    }
+
+    /**
+     * @throws TypeParseTreeException
+     */
+    private static function getWrittenType(Codebase $codebase, StatementsSource $source, string $type): Union
+    {
+        $template_types = $source->getTemplateTypeMap() ?? [];
+
+        // a type alias is no class and keeps its name, as a template does
+        foreach ($codebase->file_storage_provider->get($source->getFilePath())->type_aliases as $name => $_) {
+            $template_types[$name] ??= ['type-alias' => Type::getMixed()];
+        }
+
+        return TypeParser::parseTokens(
+            TypeTokenizer::getFullyQualifiedTokens(
+                CommentAnalyzer::sanitizeDocblockType($type),
+                $source->getAliases(),
+                $template_types,
+                null,
+                $source->getFQCLN(),
+                $source->getParentFQCLN(),
+            ),
+            null,
+            $template_types,
+            from_docblock: true,
+        );
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassLikeReference(
@@ -3476,11 +3556,13 @@ final class ClassLikes
     /**
      * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
      *
+     * @param array<string, true> $visited the classes gone through, which may extend each other
      * @psalm-capabilities read-props
      */
     public function getConstantDeclaringStorage(
         ClassLikeStorage $class_storage,
         string $constant_name,
+        array $visited = [],
     ): ClassLikeStorage {
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
@@ -3488,6 +3570,7 @@ final class ClassLikes
             return $class_storage;
         }
 
+        $visited[$class_storage->name] = true;
         $ancestors = [
             ...$class_storage->parent_classes,
             ...$class_storage->class_implements,
@@ -3498,9 +3581,10 @@ final class ClassLikes
             $ancestor_storage = $this->getStorageFor($ancestor);
 
             if ($ancestor_storage !== null
+                && !isset($visited[$ancestor_storage->name])
                 && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
             ) {
-                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name);
+                return $this->getConstantDeclaringStorage($ancestor_storage, $constant_name, $visited);
             }
         }
 
