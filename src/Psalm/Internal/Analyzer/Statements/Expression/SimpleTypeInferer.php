@@ -422,23 +422,25 @@ final class SimpleTypeInferer
                 && ($aliases->namespace ?? '') !== ''
                 && self::isNamespaceConstantDeclared($aliases->namespace . '\\' . $name)
             ) {
-                return null;
-            }
+                $codebase->scanner->addConstantRead($aliases->namespace . '\\' . $name, null);
 
-            if (!ConstFetchAnalyzer::isNative($name)) {
-                $codebase->scanner->addNameLookedUp($name);
+                return null;
             }
 
             // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
             if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 return null;
             }
 
-            if ($type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)) {
-                return $type;
+            $type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name);
+
+            if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
+                $codebase->scanner->addConstantRead($name, $type);
             }
 
-            return null;
+            return $type;
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir
