@@ -94,6 +94,40 @@ final class ClassTest extends TestCase
         $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
     }
 
+    public function testTheCodeAfterADuplicateClassDeclaredAfterATopLevelReturnDoesNotRun(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $first_path = self::$src_dir_path . 'first.php';
+        $second_path = self::$src_dir_path . 'second.php';
+
+        $this->addFile($first_path, '<?php
+            class Duplicate {}');
+        $this->addFile($second_path, '<?php
+            return;
+
+            class Duplicate {}
+
+            if (rand(0, 1)) {
+                class Later {}
+            }');
+        $this->addFile($file_path, '<?php
+            new Later();');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToDeepScan([$first_path => $first_path]);
+        $codebase->scanFiles();
+        $codebase->scanner->addFilesToDeepScan([$second_path => $second_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -2676,7 +2710,18 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'anonymousClassInASkippedBranch' => [
+            'anonymousClassUsingATraitInASkippedBranch' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): int { return 1; }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class { use T; };
+                        echo $o->f();
+                    }',
+            ],
+            'anonymousClassWithAnArrowFunctionInASkippedBranch' => [
                 'code' => '<?php
                     if (\PHP_VERSION_ID < 70000) {
                         $o = new class {

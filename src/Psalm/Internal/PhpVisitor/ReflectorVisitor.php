@@ -58,7 +58,6 @@ use function array_pop;
 use function array_search;
 use function array_slice;
 use function array_unshift;
-use function array_values;
 use function count;
 use function defined;
 use function end;
@@ -387,6 +386,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * Whether $node is declared although the file returned before it (see $hoisted_declaration)
      *
      * @psalm-assert-if-true PhpParser\Node\Stmt $node
+     * @psalm-capabilities read-props
      */
     private function isHoistedAfterReturn(PhpParser\Node $node): bool
     {
@@ -764,11 +764,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
-        $elseifs = array_values($if->elseifs);
-        $offset = array_search($node, $elseifs, true);
+        $offset = array_search($node, $if->elseifs, true);
 
         if ($offset !== false) {
-            $this->enterBranch($node->cond, $elseifs[$offset + 1] ?? $if->else ?? $if);
+            $this->enterBranch($node->cond, $if->elseifs[$offset + 1] ?? $if->else ?? $if);
         }
     }
 
