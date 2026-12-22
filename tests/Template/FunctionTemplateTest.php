@@ -9866,6 +9866,224 @@ final class FunctionTemplateTest extends TestCase
                         return $x === null ? 0 : $x;
                     }',
             ],
+            'templateOfWhichEachBoundPartFitsAUnionWithATemplate' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return int|string|U
+                     */
+                    function scalars($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T of Suit
+                     * @template U of int
+                     * @param T $t
+                     * @param U $u
+                     * @return Suit::Hearts|Suit::Spades|U
+                     */
+                    function cases($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template T of U|null
+                     * @param T $t
+                     * @param U $u
+                     * @return U|null
+                     */
+                    function boundedByATemplate($t, $u) {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T|int
+                     * @param U $u
+                     * @param T $t
+                     * @return T|int
+                     */
+                    function boundedByAnUnboundedTemplate($u, $t) {
+                        return $u;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateWhereStaticOrAnIntersectedShapeIsExpected' => [
+                'code' => '<?php
+                    class Id {
+                        /** @param static|null $_id */
+                        public function equals(?self $_id): bool {
+                            return true;
+                        }
+                    }
+
+                    final class Foo {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of Id
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function same(Id $a, Id $b): bool {
+                        return $a->equals($b);
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @template U of int
+                     * @param T $t
+                     * @param U $_u
+                     * @return (object{a: int}&T)|U
+                     */
+                    function shape($t, $_u) {
+                        return $t;
+                    }',
+            ],
+            'templateWhereStaticIntersectedWithItIsExpected' => [
+                'code' => '<?php
+                    abstract class Q {
+                        /**
+                         * @template T of static
+                         * @param T $t
+                         * @return static&T
+                         */
+                        public function staticBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return static&T
+                         */
+                        public function classBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return (static&T)|int
+                         */
+                        public function inAUnion($t) {
+                            return $t;
+                        }
+                    }',
+            ],
+            'templateBoundedByTemplatesOfTheReturnedUnion' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template V of int
+                     * @template T of U|V
+                     * @param T $t
+                     * @param U $_u
+                     * @param V $_v
+                     * @return U|V
+                     */
+                    function run($t, $_u, $_v) {
+                        return $t;
+                    }',
+            ],
+            'arrayKeyTemplateAsAnIntAStringOrAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @template U of object
+                     * @param T $t
+                     * @param U $_u
+                     * @return int|string|U
+                     */
+                    function run($t, $_u) {
+                        return $t;
+                    }',
+            ],
+            'keyOfTemplateAsAUnionOfItsBoundAndAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @template U
+                     * @param T $_a
+                     * @param K $k
+                     * @param U $_u
+                     * @return key-of<T>|U
+                     */
+                    function run(array $_a, $k, $_u) {
+                        return $k;
+                    }',
+            ],
+            'intersectedTemplateOfWhichEachBoundPartFits' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    function takesEither(A|B $_x): void {}
+                    function takesNamed(Countable $_x): void {}
+
+                    /** @param A|(B&Countable) $_x */
+                    function takesIntersection(object $_x): void {}
+
+                    /**
+                     * @template T of A|B|null
+                     * @param T&Countable $x
+                     */
+                    function run(object $x): void {
+                        takesEither($x);
+                        takesNamed($x);
+                        takesIntersection($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateWithStaticOrIntersectionInTheReturnType' => [
+                'code' => '<?php
+                    interface Named {}
+                    class Bar {}
+                    class Foo {
+                        /**
+                         * @template T of Bar|static
+                         * @param T $t
+                         * @return Bar|static
+                         */
+                        public function staticBound($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Bar
+                         * @param T&Named $t
+                         * @return (T&Named)|static
+                         */
+                        public function intersection($t) {
+                            return $t;
+                        }
+
+                        /**
+                         * @template T of Bar|null
+                         * @param T $t
+                         * @return T|static
+                         */
+                        public function itself($t) {
+                            return $t;
+                        }
+                    }',
+            ],
             'closureReturningNullAcceptedWhereTheFunctionTemplateAllowsNull' => [
                 'code' => '<?php
                     /**
@@ -11360,6 +11578,115 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAUnionWithAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return int|U
+                     */
+                    function run($t, $u) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAUnionWithStatic' => [
+                'code' => '<?php
+                    class Bar {}
+                    class Foo {
+                        /**
+                         * @template T of int|Bar
+                         * @param T $t
+                         * @return Bar|static
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAnIntersectedIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayObject<int, int>|int
+                     * @param T $t
+                     * @return iterable<mixed, mixed>&Countable
+                     */
+                    function run($t) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAShapeIntersectedWithIt' => [
+                'code' => '<?php
+                    abstract class Shape implements Countable {
+                        public int $a = 1;
+                    }
+
+                    final class Other {}
+
+                    /**
+                     * @template T of Shape|Other
+                     * @param T $t
+                     * @return object{a: int}&T
+                     */
+                    function run($t) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'templateOfWhichOnlyOneBoundPartFitsAnInterfaceIntersectedWithItAndAShape' => [
+                'code' => '<?php
+                    abstract class Shape implements Countable {
+                        public int $a = 1;
+                    }
+
+                    final class OtherShape {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of Shape|OtherShape
+                     * @param T $t
+                     * @return object{a: int}&T&Countable
+                     */
+                    function run($t) {
+                        return $t;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
+            ],
+            'templateWhereStaticIntersectedWithAnInterfaceIsExpected' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    abstract class Q {
+                        /**
+                         * @template T of Q
+                         * @param T $t
+                         * @return static&Named
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
+            'templateOfAClassOrAnIntWhereStaticOrAnIntIsExpected' => [
+                'code' => '<?php
+                    abstract class Q {
+                        /**
+                         * @template T of Q|int
+                         * @param T $t
+                         * @return static|int
+                         */
+                        public function run($t) {
+                            return $t;
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php
