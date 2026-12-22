@@ -13489,6 +13489,54 @@ final class TaintTest extends TestCase
 
                     echo store_get("b");',
             ],
+            'keyedStoreListsGivenToVariadicKeysDoNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /**
+                     * @param list<string>|string ...$keys
+                     * @psalm-flow Store::$data[$keys[*]] -> return
+                     */
+                    function store_get_many(array|string ...$keys): string {}
+
+                    store_set("c", (string) $_GET["x"]);
+                    echo store_get_many(["b", "a"]);
+                    $keys = ["b", "a"];
+                    echo store_get_many($keys, "d");',
+            ],
+            'keyedStoreFlowsOfTheMethodsOfAUnionDoNotReachTheKeysOfEachOther' => [
+                'code' => '<?php
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class First {
+                        /** @psalm-flow ($a) -> Store::$data[$first] */
+                        public function set(string $first, string $a, string $second, string $b): void {}
+                    }
+
+                    final class Second {
+                        /** @psalm-flow ($b) -> Store::$data[$second] */
+                        public function set(string $first, string $a, string $second, string $b): void {}
+                    }
+
+                    function write(First|Second $store, string $safe): void {
+                        $store->set("a", (string) $_GET["x"], "b", $safe);
+                    }
+
+                    echo store_get("b");',
+            ],
+            'keyedStoreNamedKeyAfterAnUnpackedValueDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_value(string $value, string $key): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    store_value(...[(string) $_GET["x"]], key: "a");
+                    echo store_get("b");',
+            ],
             'keyedStoreOfTheValuesOfAnArrayKeepsTheKeysInThemApart' => [
                 'code' => '<?php
                     /** @psalm-flow ($values) -(arrayvalue-fetch)-> Store::$items[*] */
@@ -36866,6 +36914,30 @@ final class TaintTest extends TestCase
                     store_set("a", (string) $_GET["x"]);
                     $args = ["a"];
                     echo store_get(...$args);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreNamedKeyAfterAnUnpackedValue' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_value(string $value, string $key): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    store_value(...[(string) $_GET["x"]], key: "a");
+                    echo store_get("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreDefaultKeyAfterAnUnpackedValue' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_value(string $value, string $key = "default"): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    store_value(...["<b>" . (string) $_GET["x"]]);
+                    echo store_get("default");',
                 'error_message' => 'TaintedHtml',
             ],
             'keyedStoreEachFlowOfACallStoresUnderItsKey' => [
