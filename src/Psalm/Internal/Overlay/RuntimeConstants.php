@@ -6,8 +6,10 @@ namespace Psalm\Internal\Overlay;
 
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Internal\Codebase\CodeUseGraph;
 
 use function array_change_key_case;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -50,6 +52,18 @@ final class RuntimeConstants
     ): void {
         if (!$before) {
             return;
+        }
+
+        foreach ($before as $path => $declarations) {
+            $changed = array_diff_assoc($after[$path]['constants'], $declarations['constants']);
+            $file_storage = $codebase->file_storage_provider->get($path);
+            foreach (array_intersect_key($file_storage->registered_constants, $changed) as $constant => $type) {
+                if (count($type->getAtomicTypes()) !== 1
+                    || ($file_storage->declared_constants[CodeUseGraph::constantMemberId($constant)] ?? 1) > 1
+                ) {
+                    throw self::getFailure('only running ' . $path . ' tells the value of ' . $constant);
+                }
+            }
         }
 
         $vendor_dir = realpath($codebase->config->getProjectVendorDir());

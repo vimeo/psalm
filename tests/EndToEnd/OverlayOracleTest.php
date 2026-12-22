@@ -77,7 +77,13 @@ final class OverlayOracleTest extends TestCase
                     if (getenv('PSALM_TEST_PHASE') === 'dev') { define('PHASE', 1); }
                     final class Steps { public static function first(): int { return 1; } }
                     PHP,
-                'src/z.php' => "<?php if (getenv('PSALM_TEST_PHASE') !== 'dev') { define('PHASE', 2); }",
+                'src/z.php' => <<<'PHP'
+                    <?php
+                    if (getenv('PSALM_TEST_PHASE') !== 'dev') { define('PHASE', 2); }
+                    function early(): void { define('SPEED', 1); }
+                    function late(): void { define('SPEED', 4); }
+                    early();
+                    PHP,
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
                 'src/Reader.php' => <<<'PHP'
@@ -439,6 +445,12 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'file with a constant whose type the scan does not know' => [
             'boot', ['src/boot.php', 'dirname(__DIR__)', 'dirname(__FILE__)'], 'src/boot.php tells the value of ROOT',
+        ];
+        yield 'constant with one of two values, one of them changed' => [
+            'boot', ['src/tune.php', "'TUNED', 1", "'TUNED', 3"], 'src/tune.php tells the value of TUNED',
+        ];
+        yield 'constant that two functions define, one of them changed' => [
+            'boot', ['src/z.php', "'SPEED', 4", "'SPEED', 8"], 'src/z.php tells the value of SPEED',
         ];
         yield 'function that gives the value of a constant' => [
             'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',

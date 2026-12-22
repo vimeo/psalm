@@ -138,6 +138,9 @@ function level(): int { return 1; }        // return 2: unsupported, paths.php c
 define('ROOT', dirname(__DIR__));
 define('LEVEL', level());
 
+// mode.php: another value in one of the branches is unsupported, only running the file tells which one counts
+if (getenv('APP_DEBUG')) { define('MODE', 1); } else { define('MODE', 2); }
+
 // aliases.php
 class_alias(\App\A::class, 'App\Old');    // removed: unsupported
 ```
