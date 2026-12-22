@@ -433,6 +433,10 @@ final class ConstFetchAnalyzer
         $memoized = self::$initialized_members[$storage] ?? null;
 
         if ($memoized !== null) {
+            if (\Psalm\Internal\ReadLog::$on) {
+                \Psalm\Internal\ReadLog::$sources[$location->file_path] = true;
+            }
+
             return $memoized;
         }
 
