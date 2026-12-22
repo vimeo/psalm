@@ -1820,6 +1820,7 @@ final class TypeExpander
                 $codebase->classlike_storage_provider->get($self_class)->name,
                 $static->type_params,
             ))->setProjections($static->getProjections()),
+            check_bounds: false,
         )->setIsStatic($is_static, $is_static_resolved);
     }
 
