@@ -49,12 +49,9 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -474,7 +471,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
                 if ($lhs_var_id !== null) {
                     $context->vars_in_scope[$lhs_var_id] = $self_out_type->setParentNodes(
-                        ($context->vars_in_scope[$lhs_var_id] ?? null)?->parent_nodes ?? [],
+                        $context->vars_in_scope[$lhs_var_id]->parent_nodes ?? [],
                     );
                 }
 
@@ -635,16 +632,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
     ): Union {
         $binds_static = MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type);
 
-        $other_members = [];
-
-        // the method says what the object is as the member of the intersection it is called on
-        if ($static_type?->extra_types) {
-            [$static_type, $other_members] = self::splitIntersectionReceiver(
-                $codebase,
-                $static_type,
-                $lhs_type_part,
-                $method_id->method_name,
-            );
+        if ($static_type !== null && $static_type->extra_types !== []) {
+            $static_type = self::getStaticOfIntersectionReceiver($codebase, $static_type, $lhs_type_part, $method_id);
         }
 
         if ($template_result->lower_bounds) {
@@ -661,7 +650,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        $self_out_type = TypeExpander::expandUnion(
+        return TypeExpander::expandUnion(
             $codebase,
             MethodCallReturnTypeFetcher::replaceTemplateTypes(
                 $self_out_type,
@@ -678,41 +667,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $binds_static,
             true,
         );
-
-        if ($other_members === []) {
-            return $self_out_type;
-        }
-
-        $types = [];
-
-        foreach ($self_out_type->getAtomicTypes() as $type) {
-            if ($type instanceof TNamedObject || $type instanceof TTemplateParam) {
-                foreach ($other_members as $other_member) {
-                    $type = $type->addIntersectionType($other_member);
-                }
-            }
-
-            $types[] = $type;
-        }
-
-        return $self_out_type->setTypes($types);
     }
 
     /**
-     * The member of an intersection receiver the method is called on, and those the call leaves as they are: a member
-     * whose own declaration of the method has a `@psalm-self-out` says itself what it becomes
-     *
-     * @return array{
-     *      TNamedObject|TTemplateParam,
-     *      list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
-     * }
+     * What `static` is in the `@psalm-self-out` of a method called on a member of an intersection: that member, with
+     * the others, but for those whose own declaration of the method says what they become
      */
-    private static function splitIntersectionReceiver(
+    private static function getStaticOfIntersectionReceiver(
         Codebase $codebase,
         TNamedObject|TTemplateParam $receiver,
         TNamedObject $called_member,
-        string $method_name_lc,
-    ): array {
+        MethodIdentifier $method_id,
+    ): TNamedObject|TTemplateParam {
         $member = $receiver->setIntersectionTypes([]);
         $others = $receiver->extra_types;
         $called_class = strtolower($called_member->value);
@@ -720,33 +686,32 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if (!$member instanceof TNamedObject || strtolower($member->value) !== $called_class) {
             foreach ($others as $key => $other) {
                 if ($other instanceof TNamedObject && strtolower($other->value) === $called_class) {
-                    $others[$key] = $member;
+                    unset($others[$key]);
+                    $others[$member->getKey()] = $member;
                     $member = $other;
                     break;
                 }
             }
         }
 
-        $unchanged_members = [];
-
-        foreach ($others as $other) {
-            if ($other instanceof TNamedObject) {
-                $method_id = $codebase->methods->getDeclaringMethodId(
-                    new MethodIdentifier($other->value, $method_name_lc),
-                );
-
-                if ($method_id !== null
-                    && $codebase->methods->hasStorage($method_id)
-                    && $codebase->methods->getStorage($method_id)->self_out_type
-                ) {
-                    continue;
-                }
+        foreach ($others as $key => $other) {
+            if (!$other instanceof TNamedObject) {
+                continue;
             }
 
-            $unchanged_members[] = $other;
+            $other_method_id = $codebase->methods->getDeclaringMethodId(
+                new MethodIdentifier($other->value, $method_id->method_name),
+            );
+
+            if ($other_method_id !== null
+                && $codebase->methods->hasStorage($other_method_id)
+                && $codebase->methods->getStorage($other_method_id)->self_out_type
+            ) {
+                unset($others[$key]);
+            }
         }
 
-        return [$member, $unchanged_members];
+        return $member->setIntersectionTypes($others);
     }
 
     /**
@@ -985,7 +950,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($comparison_result->type_coerced) {
             $before = $prop_name . ' expects \'' . $pseudo_type->getId() . '\',  parent type `';
-            $message = $before . $value_type . '` provided' . $explanation->lines;
+            $message = $before . (string) $value_type . '` provided' . $explanation->lines;
             $issue = $comparison_result->type_coerced_from_mixed
                 ? new MixedPropertyTypeCoercion($message, $location, $property_id)
                 : new PropertyTypeCoercion($message, $location, $property_id);
@@ -1005,9 +970,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 true,
                 coerced_parts_match: true,
             );
-            $before = $prop_name . ' with declared type \'' . $pseudo_type . '\' cannot be assigned '
+            $before = $prop_name . ' with declared type \'' . (string) $pseudo_type . '\' cannot be assigned '
                 . ($is_possible ? 'possibly different ' : '') . 'type \'';
-            $message = $before . $value_type . '\'' . $explanation->lines;
+            $message = $before . (string) $value_type . '\'' . $explanation->lines;
             $issue = $is_possible
                 ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
                 : new InvalidPropertyAssignmentValue($message, $location, $property_id);
@@ -1078,7 +1043,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * Analyses `$closure->m(...$args)` as `$closure(...$args)`
      *
-     * @param array<PhpParser\Node\Arg|PhpParser\Node\VariadicPlaceholder> $args
+     * @param array<PhpParser\Node\Arg|PhpParser\Node\ArgPlaceholder|PhpParser\Node\VariadicPlaceholder> $args
      */
     private static function analyzeAsFunctionCall(
         StatementsAnalyzer $statements_analyzer,

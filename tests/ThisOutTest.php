@@ -140,38 +140,52 @@ final class ThisOutTest extends TestCase
                       $bar->far();
                 ',
             ],
-            'otherMembersOfAnIntersectionAreKept' => [
+            'staticSelfOutOfAnyMemberOfAnIntersectionKeepsTheOthers' => [
                 'code' => '<?php
                     /** @template T */
                     interface Box {
-                        /** @psalm-self-out self<string> */
-                        public function toSelf(): void;
-
                         /** @psalm-self-out static<string> */
-                        public function toStatic(): void;
+                        public function change(): void;
                     }
 
-                    interface Named {
-                        public function name(): string;
-                    }
+                    interface Named {}
 
-                    /** @var Box<int>&Named $a */
-                    $a->toSelf();
-                    $a->name();
+                    /** @var Box<int>&Named $first */
+                    $first->change();
 
-                    /** @var Named&Box<int> $b */
-                    $b->toSelf();
-
-                    /** @var Box<int>&Named $c */
-                    $c->toStatic();
-
-                    /** @var Named&Box<int> $d */
-                    $d->toStatic();',
+                    /** @var Named&Box<int> $last */
+                    $last->change();',
                 'assertions' => [
-                    '$a===' => 'Box<string>&Named',
-                    '$b===' => 'Box<string>&Named',
-                    '$c===' => 'Box<string>&Named',
-                    '$d===' => 'Box<string>&Named',
+                    '$first===' => 'Box<string>&Named',
+                    '$last===' => 'Box<string>&Named',
+                ],
+            ],
+            'selfOutOfSelfReplacesTheOtherMembersOfAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface State {}
+
+                    class Connection {
+                        /** @psalm-self-out self&State<true> */
+                        public function open(): void {}
+
+                        /** @psalm-self-out self&State<false> */
+                        public function close(): void {}
+
+                        /** @psalm-self-out self */
+                        public function reset(): void {}
+                    }
+
+                    $closed = new Connection();
+                    $closed->open();
+                    $closed->close();
+
+                    $reset = new Connection();
+                    $reset->open();
+                    $reset->reset();',
+                'assertions' => [
+                    '$closed===' => 'Connection&State<false>',
+                    '$reset===' => 'Connection',
                 ],
             ],
             'everyMemberOfAnIntersectionWithASelfOutChanges' => [
