@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -29,7 +30,11 @@ use const JSON_THROW_ON_ERROR;
  * on disk (`autoload.files`). What the scan of the file declares and the scan of its overlay no longer does must not
  * be taken from the process.
  *
- * @psalm-type Declarations = array{functions: array<string, true>, constants: array<string, true>}
+ * @psalm-type Declarations = array{
+ *     functions: array<string, true>,
+ *     classlikes: array<string, true>,
+ *     constants: array<string, string>
+ * } the constants with their types
  * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
  * @internal
  */
@@ -39,15 +44,16 @@ final class RuntimeDeclarations
     public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
 
     /**
-     * What the scans of the files this process loaded declare: lowercase function ids and constant names
+     * What the scans of the files this process loaded declare: lowercase function ids, class-likes with the names
+     * class_alias() gives them, and constants
      *
      * @param list<string> $paths
-     * @return Declarations
+     * @return array<string, Declarations> by path
      */
     public static function getDeclarations(Codebase $codebase, array $paths): array
     {
         $loaded = array_flip(get_included_files());
-        $declarations = ['functions' => [], 'constants' => []];
+        $declarations = [];
 
         foreach ($paths as $path) {
             if (!isset($loaded[$path]) || !$codebase->file_storage_provider->has($path)) {
@@ -55,12 +61,17 @@ final class RuntimeDeclarations
             }
 
             $file_storage = $codebase->file_storage_provider->get($path);
-            foreach (array_keys($file_storage->functions) as $function_id) {
-                $declarations['functions'][$function_id] = true;
+            $constants = [];
+            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
+                // a function may define one of the file too
+                $constants[$constant] = ($constants[$constant] ?? '') . $type->getId() . ';';
             }
-            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $_) {
-                $declarations['constants'][$constant] = true;
-            }
+            $declarations[$path] = [
+                'functions' => array_fill_keys(array_keys($file_storage->functions), true),
+                'classlikes' => array_fill_keys($file_storage->classlikes_in_file, true)
+                    + array_fill_keys(array_keys($file_storage->possible_class_aliases), true),
+                'constants' => $constants,
+            ];
         }
 
         return $declarations;
@@ -102,17 +113,37 @@ final class RuntimeDeclarations
     }
 
     /**
-     * @param Declarations $before
-     * @param Declarations $after
+     * @param array<string, Declarations> $before see getDeclarations()
+     * @param array<string, Declarations> $after
      * @return Removed
      * @psalm-pure
      */
     public static function getRemoved(array $before, array $after): array
     {
+        [$functions, $constants] = self::merge($before);
+        [$functions_after, $constants_after] = self::merge($after);
+
         return [
-            'functions' => array_keys(array_diff_key($before['functions'], $after['functions'])),
-            'constants' => array_keys(array_diff_key($before['constants'], $after['constants'])),
+            'functions' => array_keys(array_diff_key($functions, $functions_after)),
+            'constants' => array_keys(array_diff_key($constants, $constants_after)),
         ];
+    }
+
+    /**
+     * @param array<string, Declarations> $declarations
+     * @return array{array<string, true>, array<string, string>} the functions and the constants of all the files
+     * @psalm-pure
+     */
+    private static function merge(array $declarations): array
+    {
+        $functions = [];
+        $constants = [];
+        foreach ($declarations as $file_declarations) {
+            $functions += $file_declarations['functions'];
+            $constants += $file_declarations['constants'];
+        }
+
+        return [$functions, $constants];
     }
 
     /**

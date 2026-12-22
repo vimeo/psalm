@@ -46,13 +46,9 @@ final class OverlayOracleTest extends TestCase
                     defined('GUARDED') || define('GUARDED', 1);
                     const LETTER = \App\Letters::ALL[0];
                     function readLevel(): int { return 7; }
-                    function boot(): void {
-                        define('BOOTED', true);
-                    }
                     function tune(): void {
                         if (getenv('PSALM_TEST_TUNE') === 'a') { define('TUNED', 1); } else { define('TUNED', 2); }
                     }
-                    boot();
                     tune();
                     PHP,
                 'src/a.php' => '<?php const COPY = GUARDED;',
@@ -60,6 +56,10 @@ final class OverlayOracleTest extends TestCase
                     <?php
                     const NUMBER = 1;
                     function negate(int $i): int { return $i; }
+                    function start(): void {
+                        define('BOOTED', true);
+                    }
+                    start();
                     PHP,
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
@@ -324,12 +324,6 @@ final class OverlayOracleTest extends TestCase
         yield 'signature beside such constants, in a new process' => [
             'boot', ['src/functions.php', '(int $i)', '(int $i, int $j = 0)'], 'S3-fresh', [],
         ];
-        yield 'signature in the file of such constants' => [
-            'boot', ['src/boot.php', '(): int', '(): ?int'], 'S3-fresh', ['LessSpecificReturnType src/boot.php:7'],
-        ];
-        yield 'constant next to those another autoload file reads' => [
-            'boot', ['src/boot.php', 'const LETTER', 'const OTHER = 1; const LETTER'], 'S3-fresh', [],
-        ];
         yield 'constant of an autoload file' => [
             'boot', ['src/functions.php', 'NUMBER = 1', 'NUMBER = 2'], 'S3-fresh',
             [
@@ -344,7 +338,7 @@ final class OverlayOracleTest extends TestCase
             ['DeprecatedConstant src/Reader.php:16'],
         ];
         yield 'constant a function no longer defines' => [
-            'boot', ['src/boot.php', "define('BOOTED', true);", ''], 'S3-fresh',
+            'boot', ['src/functions.php', "define('BOOTED', true);", ''], 'S3-fresh',
             ['MixedReturnStatement src/Reader.php:8', 'UndefinedConstant src/Reader.php:8'],
         ];
         yield 'constant of a namespace' => [
@@ -403,10 +397,7 @@ final class OverlayOracleTest extends TestCase
             'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],
             'lib/derived.php uses SHOP_MAX_ITEMS',
         ];
-        yield 'default value another autoload file reads' => [
-            'boot', ['src/boot.php', "'GUARDED', 1", "'GUARDED', 2"], 'src/a.php uses GUARDED',
-        ];
-        yield 'code of a constant whose type the scan does not know' => [
+        yield 'file with a constant whose type the scan does not know' => [
             'boot', ['src/boot.php', 'dirname(__DIR__)', 'dirname(__FILE__)'], 'src/boot.php tells the value of ROOT',
         ];
         yield 'function that gives the value of a constant' => [

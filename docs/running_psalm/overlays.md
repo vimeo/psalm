@@ -124,22 +124,25 @@ The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileex
 Composer loads the files in the `files` list of its `autoload` section into Psalm itself, as they are on disk. If an overlay of such a file changes what loading them gives, the answer is `255` with the kind `unsupported`:
 
 ```php
-// a constant that another file of the list reads: `const DOUBLE = BASE * 2;`
-const BASE = 1;                            // BASE = 2: unsupported
+// config.php
+const BASE = 1;                            // BASE = 2: unsupported, derived.php reads it
+function twice(int $i): int { return $i; } // return $i * 2: answered
 
-// a constant whose value only the code of the project gives
-function level(): int { return 1; }        // return 2: unsupported
+// derived.php
+const DOUBLE = BASE * 2;
+
+// level.php
+function level(): int { return 1; }        // return 2: unsupported, paths.php calls it
+
+// paths.php: any change is unsupported, only running the file tells the value of ROOT and LEVEL
+define('ROOT', dirname(__DIR__));
 define('LEVEL', level());
 
-// a class_alias()
+// aliases.php
 class_alias(\App\A::class, 'App\Old');    // removed: unsupported
-
-// constants whose value PHP gives do not matter
-define('ROOT', dirname(__DIR__));
-function twice(int $i): int { return $i; } // return $i * 2: answered
 ```
 
-While a constant like `LEVEL` is there, every overlay of a file of the list is `unsupported`.
+A name counts wherever it occurs: if `paths.php` has the word `twice` in a comment, a change of `config.php` is `unsupported` too.
 
 ## Known limits
 

@@ -4,39 +4,24 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
-use PhpParser\Node;
-use PhpParser\Node\Expr;
-use PhpParser\Node\Name;
-use PhpParser\Node\Scalar\String_;
-use PhpParser\Node\Stmt;
-use PhpParser\NodeFinder;
-use PhpParser\PrettyPrinter\Standard;
 use Psalm\Codebase;
 use Psalm\Config;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
-use Psalm\Internal\Provider\StatementsProvider;
-use Psalm\Type\Union;
-use ReflectionFunction;
 
-use function array_column;
+use function array_combine;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
-use function array_pop;
-use function count;
+use function array_values;
 use function defined;
-use function explode;
-use function file_get_contents;
-use function function_exists;
 use function implode;
-use function is_string;
-use function preg_match;
-use function preg_quote;
+use function preg_match_all;
+use function preg_replace;
 use function realpath;
 use function str_starts_with;
+use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -45,76 +30,74 @@ use const DIRECTORY_SEPARATOR;
  * The analysis takes the value of one whose type the scan can't tell from the process, and a file has the values that
  * the constants of other files had when it was scanned or run.
  *
- * @psalm-type Definition = array{node: Node, unit: Stmt, namespace: string}
+ * @psalm-import-type Declarations from RuntimeDeclarations
  * @internal
  */
 final class RuntimeConstants
 {
     /**
-     * @param array<string, string> $overlays
+     * @param array<string, Declarations> $before what the overlaid files declared, see RuntimeDeclarations
      * @throws OverlayFailure if an overlay can change a value that comes from the process
      */
-    public static function requireSameValues(Codebase $codebase, array $overlays): void
+    public static function requireSameValues(Codebase $codebase, array $before): void
     {
         $vendor_dir = $codebase->config->getProjectVendorDir();
         $real_vendor_dir = realpath($vendor_dir);
         $vendor_dir = ($real_vendor_dir !== false ? $real_vendor_dir : $vendor_dir) . DIRECTORY_SEPARATOR;
-        $loaded = $codebase->getAutoloadedFiles();
-        // Composer loads the files of the vendor directory first, and they don't call the code of the project
-        $files = array_filter($loaded, static fn(string $path): bool => !str_starts_with($path, $vendor_dir));
-
-        $changed = [];
-        foreach (array_intersect_key($overlays, $files) as $path => $contents) {
-            $changed[$path] = self::getChangedNames(
-                self::getDefinitions($codebase, (string) file_get_contents($path)),
-                self::getDefinitions($codebase, $contents),
-            );
-        }
-        if (!$changed) {
+        $files = array_filter(
+            $codebase->getAutoloadedFiles(),
+            static fn(string $path): bool => !str_starts_with($path, $vendor_dir),
+        );
+        $before = array_intersect_key($before, $files);
+        if (!$before) {
             return;
         }
 
-        $vendor_constants = [];
-        foreach (array_diff_key($loaded, $files) as $path) {
-            foreach (self::getConstants($codebase, $path) as $constant => $_) {
-                $vendor_constants[$constant] = true;
+        $after = RuntimeDeclarations::getDeclarations($codebase, array_values($files));
+        $words = array_map(
+            static fn(string $path): array => self::getWords($codebase->file_provider->getContents($path)),
+            $files,
+        );
+
+        $names = [];
+        foreach ($before as $path => $declarations) {
+            $names += self::getNames($declarations) + self::getNames($after[$path]);
+
+            $changed = self::getShortNames(array_diff_assoc($declarations['constants'], $after[$path]['constants'])
+                + array_diff_assoc($after[$path]['constants'], $declarations['constants']));
+            foreach (array_diff_key($words, [$path => true]) as $other_path => $other_words) {
+                foreach (array_intersect_key($changed, $other_words) as $name) {
+                    throw self::getFailure($other_path . ' uses ' . $name . ', which changes in ' . $path);
+                }
             }
         }
 
-        foreach ($files as $path) {
-            $contents = $codebase->file_provider->getContents($path);
-
-            foreach (array_diff_key($changed, [$path => true]) as $changed_path => $names) {
-                $name = self::findName($names, $contents);
-                if ($name !== null) {
-                    throw self::getFailure($path . ' uses ' . $name . ', which changes in ' . $changed_path);
+        // the files whose code may use what the overlaid files declare, directly or through other files
+        $reached = $before;
+        while ($names) {
+            $used = $names;
+            $names = [];
+            foreach (array_diff_key($words, $reached) as $path => $file_words) {
+                if (array_intersect_key($file_words, $used)) {
+                    $reached[$path] = true;
+                    $names += isset($after[$path]) ? self::getNames($after[$path]) : [];
                 }
             }
+        }
 
-            $definitions = null;
-            foreach (self::getConstants($codebase, $path) as $constant => $type) {
-                if (!$type->isMixed() || isset($vendor_constants[$constant])
-                    // one of PHP keeps its value
-                    || (defined($constant) && !Config::isUserConstant($constant))
+        foreach (array_keys(array_intersect_key($after, $reached)) as $path) {
+            $file_storage = $codebase->file_storage_provider->get($path);
+            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
+                if ($type->isMixed()
+                    // not one of PHP; the code of a function may not have run
+                    && (defined($constant)
+                        ? Config::isUserConstant($constant)
+                        : isset($file_storage->constants[$constant]))
                 ) {
-                    continue;
-                }
-
-                $definitions ??= self::getDefinitions($codebase, $contents);
-                $name = self::getShortName($constant);
-                if (isset($changed[$path][$name]) || self::runsProjectCode($definitions[$name] ?? [])) {
                     throw self::getFailure('only running ' . $path . ' tells the value of ' . $constant);
                 }
             }
         }
-    }
-
-    /** @return iterable<string, Union> */
-    private static function getConstants(Codebase $codebase, string $path): iterable
-    {
-        return $codebase->file_storage_provider->has($path)
-            ? $codebase->getConstantsOfFile($codebase->file_storage_provider->get($path))
-            : [];
     }
 
     /** @psalm-pure */
@@ -127,144 +110,37 @@ final class RuntimeConstants
     }
 
     /**
-     * Where the code defines global constants, class constants and enum cases: the function, the method or else the
-     * outermost statement, as a condition around it tells the value too
-     *
-     * @return array<string, non-empty-list<Definition>> by the name without the namespace or class
-     */
-    private static function getDefinitions(Codebase $codebase, string $contents): array
-    {
-        $definitions = [];
-        $statements = [['', StatementsProvider::parseStatements($contents, $codebase->analysis_php_version_id)]];
-        while ($statements) {
-            [$namespace, $units] = array_pop($statements);
-            foreach ($units as $unit) {
-                if ($unit instanceof Stmt\Namespace_ || $unit instanceof Stmt\ClassLike) {
-                    $statements[] = [
-                        $unit instanceof Stmt\Namespace_ ? (string) $unit->name?->toString() : $namespace,
-                        $unit->stmts,
-                    ];
-                    continue;
-                }
-
-                foreach ((new NodeFinder())->find($unit, self::isDefinition(...)) as $node) {
-                    if ($node instanceof Expr\FuncCall) {
-                        $name = $node->getArgs()[0]->value ?? null;
-                        // __NAMESPACE__ . '\NAME'
-                        $name = $name instanceof Expr\BinaryOp\Concat ? $name->right : $name;
-                        $name = $name instanceof String_ ? self::getShortName($name->value) : '';
-                    } else {
-                        /** @var Node\Const_|Stmt\EnumCase $node */
-                        $name = $node->name->toString();
-                    }
-
-                    if ($name !== '') {
-                        $definitions[$name][] = ['node' => $node, 'unit' => $unit, 'namespace' => $namespace];
-                    }
-                }
-            }
-        }
-
-        return $definitions;
-    }
-
-    /** @psalm-capabilities read-props */
-    private static function isDefinition(Node $node): bool
-    {
-        return $node instanceof Node\Const_
-            || $node instanceof Stmt\EnumCase
-            || ($node instanceof Expr\FuncCall
-                && $node->name instanceof Name
-                && $node->name->toLowerString() === 'define'
-                && !$node->isFirstClassCallable());
-    }
-
-    /**
-     * @param array<string, non-empty-list<Definition>> $before
-     * @param array<string, non-empty-list<Definition>> $after
-     * @return array<string, string> by the names of the constants defined otherwise, and of those made of them
-     */
-    private static function getChangedNames(array $before, array $after): array
-    {
-        /** @param non-empty-list<Definition> $definitions */
-        $print = static fn(array $definitions): string
-            => (new Standard())->prettyPrint(array_column($definitions, 'unit'));
-        $before = array_map($print, $before);
-        $after = array_map($print, $after);
-        $names = array_diff_assoc($before, $after) + array_diff_assoc($after, $before);
-        do {
-            $count = count($names);
-            foreach (array_diff_key($after, $names) as $name => $code) {
-                if (self::findName($names, $code) !== null) {
-                    $names[$name] = $code;
-                }
-            }
-        } while ($count !== count($names));
-
-        return $names;
-    }
-
-    /**
-     * The first of the names that the code has as a word
-     *
-     * @param array<string, string> $names the keys
+     * @param Declarations $declarations
+     * @return array<string, string> see getWords()
      * @psalm-pure
      */
-    private static function findName(array $names, string $code): ?string
+    private static function getNames(array $declarations): array
     {
-        $pattern = '#\b(?:' . implode('|', array_map(preg_quote(...), array_keys($names))) . ')\b#';
-
-        return $names && preg_match($pattern, $code, $matches) ? $matches[0] ?? null : null;
+        return self::getShortNames(
+            $declarations['functions'] + $declarations['classlikes'] + $declarations['constants'],
+        );
     }
 
     /**
-     * Whether the value depends on a function, a method, a file or a variable of the project
-     *
-     * @param list<Definition> $definitions
+     * @param array<string, mixed> $declarations by name
+     * @return array<string, string> the words of the names, without their namespaces
+     * @psalm-pure
      */
-    private static function runsProjectCode(array $definitions): bool
+    private static function getShortNames(array $declarations): array
     {
-        foreach ($definitions as ['node' => $node, 'unit' => $unit, 'namespace' => $namespace]) {
-            if ((new NodeFinder())->findFirst(
-                $unit instanceof Node\FunctionLike ? $node : $unit,
-                static fn(Node $node): bool => $node instanceof Expr\MethodCall
-                    || $node instanceof Expr\NullsafeMethodCall
-                    || $node instanceof Expr\StaticCall
-                    || $node instanceof Expr\StaticPropertyFetch
-                    || $node instanceof Expr\New_
-                    || $node instanceof Expr\Include_
-                    || ($node instanceof Expr\FuncCall && !self::isNativeCall($node, $namespace))
-                    || ($node instanceof Expr\Variable
-                        && !(is_string($node->name) && VariableFetchAnalyzer::isSuperGlobal('$' . $node->name))),
-            ) !== null) {
-                return true;
-            }
-        }
-
-        // the scan found it where this doesn't
-        return $definitions === [];
+        return self::getWords(implode(' ', (array) preg_replace('/^.*\\\\/', '', array_keys($declarations))));
     }
 
-    private static function isNativeCall(Expr\FuncCall $call, string $namespace): bool
+    /**
+     * @return array<string, string> by the lowercase word, as PHP ignores the case of most names
+     * @psalm-pure
+     */
+    private static function getWords(string $code): array
     {
-        if (!$call->name instanceof Name) {
-            return false;
-        }
+        preg_match_all('/[\w\x80-\xff]+/', $code, $matches);
 
-        // an unqualified name in a namespace has no such attribute
-        $function = $call->name->getAttribute('resolvedName') ?? $call->name->toString();
+        $words = $matches[0] ?? [];
 
-        return function_exists($function)
-            && (new ReflectionFunction($function))->isInternal()
-            && ($namespace === '' || $call->name->isFullyQualified()
-                || !function_exists($namespace . '\\' . $function));
-    }
-
-    /** @psalm-pure */
-    private static function getShortName(string $constant): string
-    {
-        $parts = explode('\\', $constant);
-
-        return array_pop($parts);
+        return array_combine(array_map(strtolower(...), $words), $words);
     }
 }
