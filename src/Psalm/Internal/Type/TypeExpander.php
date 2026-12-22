@@ -1797,54 +1797,11 @@ final class TypeExpander
         bool &$is_receiver = false,
     ): TNamedObject|TTemplateParam {
         // a static type is resolved to the called class below, with its own type arguments
-        if ($expand_generic
-            && $return_type::class === TNamedObject::class
-            && !$return_type->extra_types
-            && !($return_type->is_static && !$return_type->is_static_resolved)
-            && $codebase->classOrInterfaceExists($return_type->value)
-        ) {
-            // null for a class that exists but is not scanned yet
-            $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
+        if ($expand_generic && !($return_type->is_static && !$return_type->is_static_resolved)) {
+            $generic_type = self::getTypeWithOmittedArguments($codebase, $return_type);
 
-            if ($container_class_storage !== null
-                && $container_class_storage->template_types !== null
-                && $container_class_storage->template_types !== []
-                && array_any(
-                    $container_class_storage->template_types,
-                    static fn($type_map): bool => !reset($type_map)->hasMixed(),
-                )
-            ) {
-                $omitted_arguments = [];
-
-                foreach ($container_class_storage->template_types as $template_name => $type_map) {
-                    $omitted_arguments[$template_name][array_key_first($type_map)]
-                        = PurityArguments::getOmittedArgument(reset($type_map));
-                }
-
-                $type_params = [];
-
-                // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
-                // holds what they are left to
-                foreach ($omitted_arguments as $template_name => $omitted_argument) {
-                    $other_arguments = $omitted_arguments;
-                    unset($other_arguments[$template_name]);
-
-                    $type_params[] = TemplateDefaults::resolve(
-                        reset($omitted_argument),
-                        new TemplateResult([], $other_arguments),
-                        null,
-                    );
-                }
-
-                $return_type = (new TGenericObject(
-                    $return_type->value,
-                    $type_params,
-                ))->setProjections(array_fill(
-                    0,
-                    PurityArguments::countTypeTemplates($container_class_storage),
-                    TypeArgumentProjection::Omitted,
-                ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
-
+            if ($generic_type !== null) {
+                $return_type = $generic_type;
                 // we don't want to expand generic types recursively
                 $expand_generic = false;
             }
@@ -2013,6 +1970,64 @@ final class TypeExpander
         }
 
         return $return_type;
+    }
+
+    /**
+     * A class named without the type arguments its templates have a bound for, with what they are left to
+     */
+    private static function getTypeWithOmittedArguments(Codebase $codebase, TNamedObject $return_type): ?TGenericObject
+    {
+        if ($return_type::class !== TNamedObject::class
+            || $return_type->extra_types
+            || !$codebase->classOrInterfaceExists($return_type->value)
+        ) {
+            return null;
+        }
+
+        // null for a class that exists but is not scanned yet
+        $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
+
+        if ($container_class_storage !== null
+            && $container_class_storage->template_types !== null
+            && $container_class_storage->template_types !== []
+            && array_any(
+                $container_class_storage->template_types,
+                static fn($type_map): bool => !reset($type_map)->hasMixed(),
+            )
+        ) {
+            $omitted_arguments = [];
+
+            foreach ($container_class_storage->template_types as $template_name => $type_map) {
+                $omitted_arguments[$template_name][array_key_first($type_map)]
+                    = PurityArguments::getOmittedArgument(reset($type_map));
+            }
+
+            $type_params = [];
+
+            // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
+            // holds what they are left to
+            foreach ($omitted_arguments as $template_name => $omitted_argument) {
+                $other_arguments = $omitted_arguments;
+                unset($other_arguments[$template_name]);
+
+                $type_params[] = TemplateDefaults::resolve(
+                    reset($omitted_argument),
+                    new TemplateResult([], $other_arguments),
+                    null,
+                );
+            }
+
+            return (new TGenericObject(
+                $return_type->value,
+                $type_params,
+            ))->setProjections(array_fill(
+                0,
+                PurityArguments::countTypeTemplates($container_class_storage),
+                TypeArgumentProjection::Omitted,
+            ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
+        }
+
+        return null;
     }
 
     /**

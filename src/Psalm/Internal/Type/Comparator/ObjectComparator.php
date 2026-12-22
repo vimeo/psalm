@@ -144,18 +144,22 @@ final class ObjectComparator
                 }
             }
 
-            // a class with the properties of the shape, as when the shape is alone
+            // a class with the properties of the shape, or the __toString() of a stringable-object, as when the
+            // shape is alone; the other methods of a shape are not compared
             if (!$any_inputs_contained
                 && $intersection_container_type instanceof TObjectWithProperties
                 && $input_type_part instanceof TNamedObject
                 && $input_type_part->value !== 'stdClass'
+                && ($intersection_container_type->methods === []
+                    || $intersection_container_type->is_stringable_object_only)
             ) {
-                $any_inputs_contained = KeyedArrayComparator::isContainedByObjectWithProperties(
+                $any_inputs_contained = AtomicTypeComparator::isContainedBy(
                     $codebase,
                     $input_type_part,
                     $intersection_container_type,
                     $allow_interface_equality,
-                    null,
+                    true,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 );
             }
 

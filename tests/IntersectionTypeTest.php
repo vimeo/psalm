@@ -740,6 +740,25 @@ final class IntersectionTypeTest extends TestCase
                         return $xy->x + $xy->y + $yx->x + $yx->y;
                     }',
             ],
+            'classWithToStringIsAStringableObjectOfItsClass' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { return ""; }
+                    }
+                    class NotStringable {}
+
+                    /** @param Name&stringable-object $name */
+                    function takesName(object $name): void {}
+
+                    /** @psalm-assert-if-true NotStringable&stringable-object $o */
+                    function isStringable(object $o): bool { return method_exists($o, "__toString"); }
+
+                    takesName(new Name());
+
+                    function f(NotStringable $o): void {
+                        if (isStringable($o)) {}
+                    }',
+            ],
             'staticIntersectedWithATemplateBoundToTheCalledClassIsTheClass' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -1763,6 +1782,26 @@ final class IntersectionTypeTest extends TestCase
                         return strlen($x);
                     }',
                 'error_message' => 'but object{a:int}&(T:fn-f as object) provided',
+            ],
+            'classWithoutToStringIsNotAStringableObjectOfItsClass' => [
+                'code' => '<?php
+                    class NotStringable { public ?int $n = 0; }
+
+                    /** @param NotStringable&stringable-object $o */
+                    function takesStringable(object $o): void {}
+
+                    takesStringable(new NotStringable());',
+                'error_message' => 'InvalidArgument',
+            ],
+            'classWithAWiderPropertyThanTheIntersectedShapeIsCoerced' => [
+                'code' => '<?php
+                    class Row { public ?int $n = 0; }
+
+                    /** @param Row&object{n: int} $o */
+                    function takesRow(object $o): void {}
+
+                    takesRow(new Row());',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'staticIntersectedWithAnObjectShapeIsNotReturnedByAClassWithoutItsProperties' => [
                 'code' => '<?php
