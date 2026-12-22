@@ -16,10 +16,12 @@ use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
 use Psalm\Internal\Overlay\Job;
 use Psalm\Internal\Overlay\OverlayFailure;
+use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Overlay\Protocol;
 use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
 use Psalm\Internal\Overlay\RuntimeDeclarations;
+use Psalm\Internal\Overlay\SnapshotServer;
 use Psalm\Internal\Overlay\Strategy;
 use Psalm\Internal\Overlay\Worker;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -27,6 +29,7 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
 
+use function array_diff;
 use function array_map;
 use function array_slice;
 use function array_values;
@@ -38,23 +41,30 @@ use function fclose;
 use function feof;
 use function file_get_contents;
 use function fmod;
+use function fopen;
 use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function in_array;
+use function ini_get;
+use function intdiv;
 use function is_file;
 use function is_resource;
 use function is_string;
 use function json_decode;
 use function max;
+use function memory_get_usage;
 use function microtime;
+use function min;
 use function posix_kill;
 use function posix_setpgid;
 use function proc_open;
 use function rewind;
 use function serialize;
 use function sort;
+use function sprintf;
 use function str_replace;
 use function str_starts_with;
 use function stream_get_contents;
@@ -159,6 +169,71 @@ final class OverlayCommand
                 : self::render($project_analyzer, $envelope['new_issues']),
             $exit_code,
         );
+    }
+
+    /**
+     * The snapshot process of `psalm --overlay-server`, see OverlayServer
+     *
+     * @param array<int, string> $argv
+     * @param string $cwd where the server started: relative overlay paths are relative to it
+     * @param Closure(): ProjectAnalyzer $rebootstrap
+     * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @param array<string, ?string> $settings see ProjectState
+     * @param int $threads how many requests run at once
+     */
+    public static function serve(
+        array $argv,
+        string $cwd,
+        ProjectAnalyzer $project_analyzer,
+        Closure $rebootstrap,
+        IncludeCollector $include_collector,
+        array $baseline,
+        array $settings,
+        int $threads,
+    ): never {
+        try {
+            $engine = self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline);
+        } catch (OverlayFailure $failure) {
+            OverlayExitGuard::fail($failure->kind, $failure->getMessage());
+        }
+        // each pass takes a tenth longer and a fifth less memory: several run at once
+        $project_analyzer->getCodebase()->populator->may_share_equal_values = true;
+        $engine->project_state = new ProjectState($project_analyzer, $engine->index, $settings);
+
+        $limit = PsalmRestarter::toBytes(ini_get('memory_limit'));
+        if ($limit <= 0) {
+            // no --memory-limit
+            $limit = SnapshotServer::getMachineMemory();
+        }
+        $snapshot = memory_get_usage(true);
+        $max_requests = $limit === null ? $threads : min($threads, SnapshotServer::getMaxRequests($snapshot, $limit));
+        if ($max_requests < 1) {
+            OverlayExitGuard::fail(OverlayFailure::MEMORY_LIMIT, sprintf(
+                'The scanned project takes %d MB: --memory-limit or the memory of the machine, %d MB, is too little'
+                    . ' to answer a request',
+                intdiv($snapshot, 1_048_576),
+                intdiv((int) $limit, 1_048_576),
+            ));
+        }
+
+        OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+        $answers = fopen('php://fd/' . OverlayServer::ANSWERS, 'w');
+        if ($answers === false) {
+            OverlayExitGuard::fail(OverlayFailure::WORKER_FAILED, 'There is no server to answer');
+        }
+        (new SnapshotServer(
+            new OverlayConnection(STDIN, $answers),
+            $engine,
+            $engine->project_state,
+            $cwd,
+            $max_requests,
+            static fn(Request $request, ?float $deadline, array $removed): array
+                => self::startFreshProcess($request, $argv, $cwd, $deadline, $removed),
+        ))->run();
+
+        OverlayExitGuard::answered(0);
+
+        exit(0);
     }
 
     /**
@@ -525,7 +600,11 @@ final class OverlayCommand
         $env[self::FRESH_ENV] = '1';
         // killed on the deadline: a process the restarter would leave behind is not
         $env['PSALM_ALLOW_XDEBUG'] = '1';
-        unset($env[OverlayExitGuard::DEADLINE_ENV], $env[OverlayExitGuard::GROUP_ENV]);
+        unset(
+            $env[OverlayExitGuard::DEADLINE_ENV],
+            $env[OverlayExitGuard::GROUP_ENV],
+            $env[OverlayServer::SNAPSHOT_ENV],
+        );
         if ($deadline !== null) {
             // from its start, as long as it takes to start
             $env[OverlayExitGuard::DEADLINE_ENV] = (string) $deadline;
@@ -595,6 +674,13 @@ final class OverlayCommand
         $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format'];
         $arguments = [];
         $skip_value = false;
+
+        if (in_array('--overlay-server', $argv, true)) {
+            // its threads are how many requests run at once: each of them gets one
+            $request_options = [...$request_options, '--threads', '--scan-threads'];
+            $arguments[] = '--threads=1';
+            $argv = array_diff($argv, ['--overlay-server']);
+        }
 
         foreach (array_slice($argv, 1) as $argument) {
             if ($skip_value) {

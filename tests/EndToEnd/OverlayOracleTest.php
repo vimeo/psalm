@@ -13,18 +13,25 @@ use Psalm\Internal\Overlay\IssueDiff;
 use Psalm\Internal\Overlay\Strategy;
 use Psalm\Internal\VersionUtils;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_map;
+use function count;
 use function define;
 use function defined;
+use function explode;
+use function function_exists;
 use function json_decode;
+use function json_encode;
+use function ksort;
 use function preg_match;
 use function realpath;
 use function sort;
 use function str_replace;
 use function substr_count;
 use function sys_get_temp_dir;
+use function trim;
 use function uniqid;
 
 use const JSON_THROW_ON_ERROR;
@@ -212,6 +219,49 @@ final class OverlayOracleTest extends TestCase
         // the last one: a fresh process prints its own before the process that started it
         preg_match('/.*\{"strategy":"([^"]+)"/s', $process->getErrorOutput(), $matches);
         $this->assertSame($strategy, $matches[1] ?? null);
+    }
+
+    public function testAServerGivesTheSameAnswers(): void
+    {
+        if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
+            $this->markTestSkipped('The server needs pcntl and posix');
+        }
+
+        $input = new InputStream();
+        $expected = [];
+        foreach (self::provideChanges() as $name => [$file, $search, $replace, , $new_issues]) {
+            $overlay = ['path' => $file, 'contents' => str_replace($search, $replace, self::PROJECT[$file])];
+            $input->write(json_encode([
+                'jsonrpc' => '2.0', 'id' => $name, 'method' => 'analyze', 'params' => ['overlays' => [$overlay]],
+            ], JSON_THROW_ON_ERROR) . "\n");
+            $expected[$name] = $new_issues;
+        }
+
+        $server = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm', '--overlay-server', '--threads=2', '--no-progress'],
+            self::$project,
+            self::agentEnvVarsToUnset(),
+        );
+        $server->setInput($input);
+        $server->start();
+        $output = '';
+        $server->waitUntil(static function (string $type, string $data) use (&$output, $expected): bool {
+            $output .= $type === Process::OUT ? $data : '';
+
+            return substr_count($output, "\n") === count($expected);
+        });
+        $input->close();
+        $this->assertSame(0, $server->wait(), $server->getErrorOutput());
+
+        $answers = [];
+        foreach (explode("\n", trim($output)) as $line) {
+            /** @var array{id: string, result?: array{new_issues: list<IssueArray>}} $answer */
+            $answer = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+            $answers[$answer['id']] = isset($answer['result']) ? self::describe($answer['result']['new_issues']) : $line;
+        }
+        ksort($expected);
+        ksort($answers);
+        $this->assertSame($expected, $answers);
     }
 
     /**

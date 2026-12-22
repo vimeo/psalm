@@ -12,6 +12,7 @@ use function ceil;
 use function error_get_last;
 use function explode;
 use function fclose;
+use function fopen;
 use function function_exists;
 use function fwrite;
 use function getenv;
@@ -72,6 +73,7 @@ final class OverlayExitGuard
         'overlay' => true,
         'overlays-from' => true,
         'overlay-timeout' => true,
+        'overlay-server' => true,
         'c' => true,
         'config' => true,
         'r' => true,
@@ -111,7 +113,7 @@ final class OverlayExitGuard
         'debug-by-line' => true,
         'debug-emitted-issues' => true,
     ];
-    private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-timeout'];
+    private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-timeout', '--overlay-server'];
 
     /**
      * Of the answers. 0 while overlay analysis is experimental: they may change without another number. It is here, as
@@ -283,11 +285,15 @@ final class OverlayExitGuard
      */
     public static function rejectOptions(array $options): void
     {
-        if (isset($options['overlay']) && isset($options['overlays-from'])) {
+        if (isset($options['overlay-server'])) {
+            foreach (['overlay', 'overlays-from', 'overlay-timeout'] as $option) {
+                if (isset($options[$option])) {
+                    self::fail('invalid_request', '--overlay-server takes requests, not --' . $option);
+                }
+            }
+        } elseif (isset($options['overlay']) && isset($options['overlays-from'])) {
             self::fail('invalid_request', '--overlay and --overlays-from exclude each other');
-        }
-
-        if (!isset($options['overlay']) && !isset($options['overlays-from'])) {
+        } elseif (!isset($options['overlay']) && !isset($options['overlays-from'])) {
             self::fail('invalid_request', 'No overlay given: use --overlay or --overlays-from');
         }
 
@@ -583,7 +589,13 @@ final class OverlayExitGuard
     {
         self::writeWithoutWaiting(STDERR, 'Overlay analysis failed (' . $kind . '): ' . $message . PHP_EOL);
 
-        if (self::$json) {
+        if (getenv(OverlayServer::SNAPSHOT_ENV) === '1') {
+            $answers = @fopen('php://fd/' . OverlayServer::ANSWERS, 'w');
+            if ($answers !== false) {
+                // of no request: OverlayServer answers them all with it
+                @fwrite($answers, OverlayServer::encodeError(null, $kind, $message) . "\n");
+            }
+        } elseif (self::$json) {
             // a message that is not valid UTF-8 is still an answer
             self::writeWithoutWaiting(STDOUT, json_encode(
                 ['protocol' => self::PROTOCOL_VERSION, 'error' => ['kind' => $kind, 'message' => $message]],

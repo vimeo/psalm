@@ -23,6 +23,7 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
+use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -112,6 +113,8 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
+require_once __DIR__ . '/OverlayConnection.php';
+require_once __DIR__ . '/OverlayServer.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -200,6 +203,7 @@ final class Psalm
         'overlay:',
         'overlays-from:',
         'overlay-timeout:',
+        'overlay-server',
     ];
 
     /**
@@ -439,7 +443,9 @@ final class Psalm
             } catch (ProjectBootstrapException $exception) {
                 OverlayExitGuard::fail('config', $exception->getMessage());
             }
+            $overlay_settings = isset($options['overlay-server']) ? ProjectState::stampSettings($config) : [];
         } else {
+            $overlay_settings = [];
             $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
         }
 
@@ -541,6 +547,19 @@ final class Psalm
             };
 
             InternalCallMapHandler::getCallMap();
+
+            if (isset($options['overlay-server'])) {
+                OverlayCommand::serve(
+                    $argv,
+                    $overlay_cwd,
+                    $project_analyzer,
+                    $rebootstrap,
+                    $include_collector,
+                    $issue_baseline,
+                    $overlay_settings,
+                    $threads,
+                );
+            }
 
             OverlayCommand::run(
                 $options,
@@ -1314,6 +1333,10 @@ final class Psalm
             exit;
         }
 
+        if (isset($options['overlay-server']) && getenv(OverlayServer::SNAPSHOT_ENV) !== '1') {
+            OverlayServer::run($argv);
+        }
+
         if (isset($options['language-server'])) {
             require_once __DIR__ . '/LanguageServer.php';
             LanguageServer::run($argv);
@@ -1746,6 +1769,9 @@ final class Psalm
 
             --overlay-timeout=SECONDS
                 Give up SECONDS after the start, bootstrap and scan included (exit 255)
+
+            --overlay-server
+                Experimental. Scans the project once and answers overlay requests from standard input
 
         Miscellaneous:
             -h, --help

@@ -74,7 +74,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif            
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```
 
-With `--output-format=json` a failure prints `{"protocol":0,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout` and `config`.
+With `--output-format=json` a failure prints `{"protocol":0,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout` and `config`. The [server](#server) also has `cancelled` and `memory_limit`.
 
 ## Which files are analysed
 
@@ -176,4 +176,45 @@ Without pcntl (Windows), the deadline is PHP's time limit, which counts whole se
 
 ## Protocol versions
 
-`protocol` is `0` while overlay analysis is experimental: the envelope may change in any release. Clients compare the number exactly, and ignore keys they do not know. From `1` on, a change that removes or redefines a key raises it, and a new key does not.
+`protocol` is `0` while overlay analysis is experimental: the envelope and the messages of the server may change in any release. Clients compare the number exactly, and ignore keys they do not know. From `1` on, a change that removes or redefines a key raises it, and a new key does not.
+
+## Server
+
+`psalm --overlay-server` scans the project once and answers requests from standard input, for a tool that asks often. It gives the answers of `psalm --overlay` and refuses what that refuses. It speaks JSON-RPC 2.0, one message per line. Linux and macOS only.
+
+```text
+→ {"jsonrpc":"2.0","id":1,"method":"initialize"}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol":0,"psalm_version":"...","identity":"9d3c..."}}
+→ {"jsonrpc":"2.0","id":2,"method":"analyze","params":{"overlays":[{"path":"src/A.php","contents":"<?php ..."}]}}
+← {"jsonrpc":"2.0","id":2,"result":{"protocol":0,"new_issues":[...],"analyzed_files":[...],"not_checked":[...],"not_modelled":[...]}}
+→ {"jsonrpc":"2.0","id":3,"method":"analyze","params":{"overlays":[...],"timeout_ms":5000}}
+→ {"jsonrpc":"2.0","method":"$/cancel","params":{"id":3}}
+← {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"The request was cancelled","data":{"kind":"cancelled"}}}
+→ {"jsonrpc":"2.0","id":4,"method":"shutdown"}
+← {"jsonrpc":"2.0","id":4,"result":{}}
+```
+
+`analyze` takes what `--overlays-from` takes. Its `timeout_ms` counts from when the server receives the request. The end of standard input stops the server, so keep it open until the answers arrive. The `identity` is the same for the same config, version of Psalm and recorded files.
+
+Up to `--threads` requests run at once, and their answers can come in another order. Fewer run if the memory is too small, which is `--memory-limit`, or else the memory of the machine or the container. Psalm counts 256 MB, the scanned project, and four times its size for each request:
+
+```bash
+# a project that takes 600 MB once scanned
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=16G   # 6 requests at once, the others wait
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=4G    # 1
+vendor/bin/psalm --overlay-server --threads=8 --memory-limit=3G    # every request fails with memory_limit
+```
+
+After a change on disk every request fails with `project_changed`. Record the references again, which works while the server runs, and send `projectChanged`:
+
+```text
+→ {"jsonrpc":"2.0","id":5,"method":"analyze","params":{...}}
+← {"jsonrpc":"2.0","id":5,"error":{"code":-32000,"message":"The project is not the one Psalm scanned (/app/src/B.php changed): ...","data":{"kind":"project_changed"}}}
+→ {"jsonrpc":"2.0","id":6,"method":"projectChanged"}
+← {"jsonrpc":"2.0","id":6,"result":{}}
+→ {"jsonrpc":"2.0","id":7,"method":"analyze","params":{...}}      # answered
+```
+
+The server does not notice a new stub file or a new file of `<extraFiles>`, a changed file that the config includes or only a plugin reads, and a new `psalm.xml` beside the `psalm.xml.dist` it uses. Send `projectChanged` after those too.
+
+If the server cannot scan the project, every request fails with the reason, such as `config` or `references_stale`, until `projectChanged`.

@@ -35,6 +35,9 @@ use const STDERR;
  */
 final class Engine
 {
+    /** For a server, whose project can change between the scan and a pass; null where the scan is for one request */
+    public ?ProjectState $project_state = null;
+
     /**
      * @param array<string, string> $project_files
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
@@ -173,6 +176,8 @@ final class Engine
         }
 
         if ($strategy === Strategy::FRESH) {
+            // another process loads the project as it is now
+            $this->requireUnchangedProject();
             Pass::rejectRemovedLoadedClass($signatures, $this->registry_files);
         }
 
@@ -195,7 +200,20 @@ final class Engine
      */
     public function analyze(ProjectAnalyzer $project_analyzer, array $files, bool $whole_project): array
     {
-        return Pass::analyze($project_analyzer, $files, $whole_project, $this->taint);
+        try {
+            return Pass::analyze($project_analyzer, $files, $whole_project, $this->taint);
+        } finally {
+            // also when it failed: it reads the files again
+            $this->requireUnchangedProject();
+        }
+    }
+
+    private function requireUnchangedProject(): void
+    {
+        $change = $this->project_state?->getChange();
+        if ($change !== null) {
+            throw $change;
+        }
     }
 
     /**
