@@ -477,6 +477,9 @@ final class Analyzer
 
     private function doAnalysis(ProjectAnalyzer $project_analyzer, int $pool_size, bool $in_copy): void
     {
+        // a language server goes on after an analysis crashed in a loop: the issues of this one would only be recorded
+        IssueBuffer::endRecordings();
+
         $this->progress->expand(count($this->files_to_analyze));
 
         ksort($this->files_to_analyze);

@@ -2245,33 +2245,55 @@ final class AtomicPropertyFetchAnalyzer
 
             $class_property_type = Type::getMixed();
         } else {
-            $class_property_type = self::expandSelfAndStatic(
+            $class_property_type = self::localizeReadType(
                 $codebase,
                 $class_property_type,
+                $lhs_type_part,
+                $class_storage,
                 $declaring_class_storage,
                 $property_id,
-                $lhs_type_part,
-                $class_storage->final,
             );
-
-            if (!$lhs_type_part instanceof TGenericObject
-                && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
-            ) {
-                $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
-            }
-
-            if ($lhs_type_part instanceof TGenericObject) {
-                $class_property_type = self::localizePropertyType(
-                    $codebase,
-                    $class_property_type,
-                    $lhs_type_part,
-                    $class_storage,
-                    $declaring_class_storage,
-                    false,
-                );
-            }
         }
 
         return $class_property_type;
+    }
+
+    /**
+     * What a read of a property of type $property_type gives on an object of $lhs_type_part: the type with `self` and
+     * `static` expanded and the type arguments of the object for the templates of its class and of the declaring one
+     */
+    public static function localizeReadType(
+        Codebase $codebase,
+        Union $property_type,
+        TNamedObject $lhs_type_part,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $declaring_class_storage,
+        string $property_id,
+    ): Union {
+        $property_type = self::expandSelfAndStatic(
+            $codebase,
+            $property_type,
+            $declaring_class_storage,
+            $property_id,
+            $lhs_type_part,
+            $class_storage->final,
+        );
+
+        if (!$lhs_type_part instanceof TGenericObject
+            && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
+        ) {
+            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+        }
+
+        return $lhs_type_part instanceof TGenericObject
+            ? self::localizePropertyType(
+                $codebase,
+                $property_type,
+                $lhs_type_part,
+                $class_storage,
+                $declaring_class_storage,
+                false,
+            )
+            : $property_type;
     }
 }

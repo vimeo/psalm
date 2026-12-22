@@ -1878,8 +1878,7 @@ final class AnnotationTest extends TestCase
                     interface Container {}
 
                     /**
-                     * @template T
-                     * @implements Container<T>
+                     * @implements Container<int>
                      */
                     final class SomeContainer implements Container {}
 

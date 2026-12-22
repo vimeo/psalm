@@ -41,6 +41,29 @@ final class EmptyClassNameTest extends TestCase
     }
 
     /**
+     * An array key turns the name into an int, which merging the queue of a scanning process renumbers
+     */
+    public function testNumericNameQueuedByAScanningProcess(): void
+    {
+        $scanner = $this->project_analyzer->getCodebase()->scanner;
+
+        $this->addFile('somefile.php', '<?php
+            function isChild(object $value): bool
+            {
+                return is_a($value, "123");
+            }');
+
+        $this->withErrorsThrown(function () use ($scanner): void {
+            $scanner->addFileToDeepScan('somefile.php');
+            $scanner->scanAPath('somefile.php');
+            $scanner->addThreadData($scanner->getThreadData());
+            $scanner->scanFiles($this->project_analyzer->getCodebase()->classlikes);
+        });
+
+        $this->assertNotContains(123, $scanner->getMissingClassNames());
+    }
+
+    /**
      * @return iterable<string, array{code: string, expected_issues: list<string>}>
      * @psalm-pure
      */
@@ -74,6 +97,17 @@ final class EmptyClassNameTest extends TestCase
                 function isChild(object $value): bool
                 {
                     return is_subclass_of($value, '\\');
+                }
+                PHP,
+            'expected_issues' => ['ArgumentTypeCoercion:4', 'UndefinedClass:4'],
+        ];
+
+        yield 'isAOfANumber' => [
+            'code' => <<<'PHP'
+                <?php
+                function isChild(object $value): bool
+                {
+                    return is_a($value, '123');
                 }
                 PHP,
             'expected_issues' => ['ArgumentTypeCoercion:4', 'UndefinedClass:4'],

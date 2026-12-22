@@ -342,7 +342,7 @@ final class ArrayFunctionArgumentsAnalyzer
     /**
      * The type of the values `...` passes to a function from an argument of this type
      */
-    private static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
+    public static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
     {
         $value_type = null;
 
@@ -681,8 +681,17 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         $array_type = $array_arg_type->getArray();
-        $list = $array_type instanceof TKeyedArray && $array_type->is_list ? $array_type : null;
-        $is_list = $list || ($array_type instanceof TArray && $array_type->isEmptyArray());
+
+        // array_unshift() renumbers the keys, array_push() uses the next one, which may make the array no list
+        if ($method_id === 'array_unshift' && !$array_type instanceof TClassStringMap) {
+            $array_type = $array_type->setNextKey(null);
+        }
+
+        $list = $array_type instanceof TKeyedArray && $array_type->is_list && $array_type->next_key === null
+            ? $array_type
+            : null;
+        $is_list = $list
+            || ($array_type instanceof TArray && $array_type->isEmptyArray() && $array_type->next_key === null);
 
         // array_push() adds the values at the end of the list, array_unshift() makes them the start of a new one
         $new_list = $method_id === 'array_push' ? $list : null;
@@ -816,12 +825,14 @@ final class ArrayFunctionArgumentsAnalyzer
             $array_type = $array_type->getGenericArrayType();
         }
 
-        if ($array_type instanceof TArray && !$array_type->isEmptyArray()) {
-            // removing elements can leave none
-            $array_type = self::renumberIntKeys(
-                new TArray($array_type->type_params),
-                $codebase->config->max_shaped_array_size,
-            );
+        if ($array_type instanceof TArray) {
+            // removing elements can leave none, and the next append uses the key after the last item
+            $array_type = $array_type->isEmptyArray()
+                ? $array_type->setNextKey(null)
+                : self::renumberIntKeys(
+                    new TArray($array_type->type_params),
+                    $codebase->config->max_shaped_array_size,
+                );
         }
 
         $spliced_type = match (true) {
@@ -1172,7 +1183,8 @@ final class ArrayFunctionArgumentsAnalyzer
                             ? Type::getListAtomic($array_atomic_type->fallback_params[1])
                             : Type::getEmptyArrayAtomic();
                     } else {
-                        $array_atomic_types []= $array_atomic_type->setProperties($array_properties);
+                        // the keys are renumbered
+                        $array_atomic_types []= $array_atomic_type->setNextKey(null)->setProperties($array_properties);
                     }
                     continue;
                 } elseif (!$is_array_shift && $array_atomic_type->is_list
@@ -1184,7 +1196,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     array_pop($array_properties);
 
                     if (!$array_properties) {
-                        $array_atomic_types []= Type::getEmptyArrayAtomic();
+                        $array_atomic_types []= Type::getEmptyArrayAtomic()->setNextKey($array_atomic_type->next_key);
                     } else {
                         // if the popped element was optional, an earlier one may have been removed instead
                         $min_count = $array_atomic_type->getMinCount() - 1;
