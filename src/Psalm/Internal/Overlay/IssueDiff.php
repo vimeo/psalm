@@ -80,12 +80,6 @@ final class IssueDiff
     ];
 
     /**
-     * What an occurrence with the overlays has in common with one that was there before, [message, offset], the surest
-     * match first. The last ones are those the edit rewrote: they take the first occurrences that are left.
-     */
-    private const MATCHES = [[true, true], [true, false], [false, true], [false, false]];
-
-    /**
      * The introduced issues, with the severity the baseline leaves them. The baseline is used up by the issues
      * that were there before first, so that only an entry no such issue takes can cover an introduced one.
      *
@@ -143,34 +137,32 @@ final class IssueDiff
                 continue;
             }
 
-            // the message with its literals, and where the occurrence is with the overlays: null where the edit
-            // rewrote its code
             $old = [];
             foreach ($base_occurrences as $issue) {
-                $old[] = [
-                    self::normalizeGeneratedNames($issue['message'], $generated),
-                    self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null),
-                ];
+                $message = self::normalizeGeneratedNames($issue['message'], $generated);
+                // null where the edit rewrote the code
+                $offset = self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null);
+                $old[] = [$issue['selected_text'], $message, $offset];
             }
 
             $unmatched = [];
             foreach ($indexes as $i) {
-                $unmatched[$i] = [
-                    self::normalizeGeneratedNames($overlay[$i]['message'], $generated),
-                    $overlay[$i]['from'],
-                ];
+                $message = self::normalizeGeneratedNames($overlay[$i]['message'], $generated);
+                $unmatched[$i] = [$overlay[$i]['selected_text'], $message, $overlay[$i]['from']];
             }
 
-            foreach (self::MATCHES as [$by_message, $by_offset]) {
+            // an occurrence is matched to the old one it has most in common with: its code (4), its message with the
+            // literals (2), its place (1)
+            for ($common = 7; $old && $common >= 0; $common--) {
                 $expected = [];
-                foreach ($old as $k => [$message, $offset]) {
-                    if (!$by_offset || $offset !== null) {
-                        $expected[($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '')][] = $k;
+                foreach ($old as $k => $occurrence) {
+                    if ($occurrence[2] !== null || ($common & 1) === 0) {
+                        $expected[self::getKey($common, $occurrence)][] = $k;
                     }
                 }
 
-                foreach ($unmatched as $i => [$message, $offset]) {
-                    $key = ($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '');
+                foreach ($unmatched as $i => $occurrence) {
+                    $key = self::getKey($common, $occurrence);
                     if (isset($expected[$key]) && $expected[$key]) {
                         unset($old[array_pop($expected[$key])], $unmatched[$i]);
                     }
@@ -266,7 +258,7 @@ final class IssueDiff
         [$anonymous_classes, $closures] = $generated;
 
         if ($anonymous_classes && preg_match('/_\d+_\d+/', $value)) {
-            $value = (string) preg_replace_callback(
+            $value = preg_replace_callback(
                 '/(?<![A-Za-z0-9_])([A-Za-z0-9_]+)_\d+_\d+(?![A-Za-z0-9_])/',
                 static function (array $match) use ($anonymous_classes): string {
                     $name = $match[1] ?? '';
@@ -274,17 +266,17 @@ final class IssueDiff
                     return isset($anonymous_classes[strtolower($name)]) ? $name . '_#_#' : ($match[0] ?? '');
                 },
                 $value,
-            );
+            ) ?? $value;
         }
 
         if (str_contains($value, ':-:closure')) {
             foreach ($closures as $closure) {
                 if (str_contains($value, $closure)) {
-                    $value = (string) preg_replace(
+                    $value = preg_replace(
                         '/' . preg_quote($closure, '/') . ':\d+:\d+:-:closure/',
                         $closure . ':#:#:-:closure',
                         $value,
-                    );
+                    ) ?? $value;
                 }
             }
         }
@@ -303,6 +295,18 @@ final class IssueDiff
         return str_replace('\\', '/', $issue['file_name'])
             . "\0" . $issue['type']
             . "\0" . self::normalizeMessage($issue['message'], $generated);
+    }
+
+    /**
+     * @param int $common the parts that count
+     * @param array{string, string, ?int} $occurrence code, message and offset
+     * @psalm-pure
+     */
+    private static function getKey(int $common, array $occurrence): string
+    {
+        return (($common & 4) !== 0 ? $occurrence[0] : '')
+            . "\0" . (($common & 2) !== 0 ? $occurrence[1] : '')
+            . "\0" . (($common & 1) !== 0 ? (string) $occurrence[2] : '');
     }
 
     /**

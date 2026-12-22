@@ -130,9 +130,11 @@ final class OverlayExitGuard
 
     private static ?int $pid = null;
 
-    private static bool $answered = false;
+    /** What the process ends with once it has answered or failed, whatever runs after that */
+    private static ?int $exit_code = null;
 
-    private static bool $failed = false;
+    /** Ends the process with $exit_code when PHP destructs it */
+    private static ?self $status = null;
 
     private static bool $json = false;
 
@@ -156,6 +158,29 @@ final class OverlayExitGuard
     private static ?Closure $teardown = null;
 
     private static ?string $explanation = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function __construct(private readonly bool $is_last)
+    {
+    }
+
+    /**
+     * PHP destructs what is left after the shutdown functions, even if one of them ended the process with an exit code
+     * of its own. An object that a destructor creates comes after all others, so what they clean up is gone. A
+     * destructor of the project that calls exit() still wins: PHP then skips the remaining ones.
+     */
+    public function __destruct()
+    {
+        if (!$this->is_last) {
+            self::$status = new self(true);
+
+            return;
+        }
+
+        exit((int) self::$exit_code);
+    }
 
     /**
      * @param array<int, string> $argv
@@ -336,7 +361,7 @@ final class OverlayExitGuard
         pcntl_async_signals(true);
         pcntl_signal(SIGALRM, static function (): void {
             // a signal the watchdog sent before it was stopped
-            if (!self::$answered && !self::$disarmed) {
+            if (self::$exit_code === null && !self::$disarmed) {
                 self::fail('timeout', self::TIMEOUT_MESSAGE);
             }
         });
@@ -389,10 +414,12 @@ final class OverlayExitGuard
 
     /**
      * The process has answered, or another one answers for it: the deadline no longer interrupts it
+     *
+     * @param int $exit_code what the process ends with
      */
-    public static function answered(): void
+    public static function answered(int $exit_code): void
     {
-        self::$answered = true;
+        self::$exit_code = $exit_code;
         self::stopWatchdog();
     }
 
@@ -416,8 +443,7 @@ final class OverlayExitGuard
 
     public static function fail(string $kind, string $message): never
     {
-        self::$answered = true;
-        self::$failed = true;
+        self::$exit_code = 255;
 
         $teardown = self::$teardown;
         self::$teardown = null;
@@ -438,12 +464,9 @@ final class OverlayExitGuard
 
         self::stopWatchdog();
 
-        if (self::$failed) {
-            // the shutdown functions after this one do not run: one of them would exit with a code of its own
-            exit(255);
-        }
+        if (self::$exit_code !== null) {
+            self::$status = new self(false);
 
-        if (self::$answered) {
             return;
         }
 

@@ -338,7 +338,7 @@ final class PsalmRestarter extends XdebugHandler
     {
         // the restarted process keeps the deadline
         set_time_limit(0);
-        OverlayExitGuard::answered();
+        OverlayExitGuard::answered(255);
 
         // Ctrl-C ends the restarted process, and this one answers for it. The restarted process would inherit SIG_IGN,
         // but no handler
@@ -374,6 +374,8 @@ final class PsalmRestarter extends XdebugHandler
         if (!in_array($status['exitcode'], [0, 2, 255], true)) {
             OverlayExitGuard::fail('worker_failed', 'Psalm stopped with exit code ' . $status['exitcode']);
         }
+
+        OverlayExitGuard::answered($status['exitcode']);
 
         exit($status['exitcode']);
     }
