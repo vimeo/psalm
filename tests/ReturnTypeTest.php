@@ -490,6 +490,26 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'returnTypeIsInheritedFromTheMostDerivedInterfaceNamingItsParentInAnotherCase' => [
+                'code' => '<?php
+                    interface Base {
+                        /** @return list<int> */
+                        public function all(): array;
+                    }
+                    interface Narrow extends base {
+                        /** @return non-empty-list<int> */
+                        public function all(): array;
+                    }
+                    final class Both implements Base, Narrow {
+                        public function all(): array { return [1]; }
+                    }
+
+                    $all = (new Both())->all();',
+                'assertions' => [
+                    '$all===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+            ],
             'returnTypeIsInheritedFromTwoGenericInterfacesResolvingToTheSameOne' => [
                 'code' => '<?php
                     /** @template T */

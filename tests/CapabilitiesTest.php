@@ -779,6 +779,70 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callOfATraitMethodReturnsThisWhateverItReturnsInAnotherClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Other {
+                        /** @psalm-pure */
+                        public function set(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param callable[read-props](): R $callback
+                     * @return R
+                     * @psalm-capabilities read-props
+                     */
+                    function call(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    trait SetsWhatFReturns {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callF(): void {
+                            $this->f()->set();
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callFAsACallable(): void {
+                            call($this->f(...))->set();
+                        }
+                    }
+
+                    final class First {
+                        use SetsWhatFReturns;
+
+                        /** @psalm-pure */
+                        public function f(): Other {
+                            return new Other();
+                        }
+                    }
+
+                    final class Second {
+                        use SetsWhatFReturns;
+
+                        /**
+                         * @return $this
+                         * @psalm-capabilities read-props
+                         */
+                        public function f(): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'parentSelfAndStaticCallsOfMethodReturningThisReturnThis' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3035,6 +3099,44 @@ final class CapabilitiesTest extends TestCase
                      * @param class-string<Pure> $c
                      */
                     function make(string $c): Pure {
+                        return new $c();
+                    }',
+            ],
+            'dynamicNewOfAFinalClassAssigningItsPropertiesIsPure' => [
+                'code' => '<?php
+                    final class Point {
+                        public function __construct(public int $x) {}
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param class-string<Point> $c
+                     */
+                    function make(string $c): Point {
+                        return new $c(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnObjectOrOneOfSeveralClassesWithPureConstructors' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                    }
+                    final class B {}
+
+                    /** @psalm-pure */
+                    function ofObject(A $a): A {
+                        return new $a();
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param A::class|B::class $c
+                     */
+                    function ofEither(string $c): object {
                         return new $c();
                     }',
             ],
@@ -7021,6 +7123,52 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'staticCallOnClassesOfWhichOnlyTheLastReturnsThisIsNotThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Factory {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public static function f(Factory $other): Factory {
+                            return $other;
+                        }
+                    }
+
+                    final class Fluent {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /**
+                         * @return $this
+                         * @psalm-capabilities read-props
+                         */
+                        public function f(Factory $other): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @param class-string<Factory>|class-string<Fluent> $class
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function setOnEither(string $class, Factory $other): void {
+                            $class::f($other)->set();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnArrayObjectPassedByReferenceWritesIt' => [
                 'code' => '<?php
                     /**
@@ -7163,6 +7311,46 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'callOfACallableArrayOrANamedFunctionForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(string $_s): void { $this->child = null; }
+                    }
+                    function f(Owner $owner, bool $b): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $f = $b ? [$owner, 'reset'] : 'trim';
+                        $f('a');
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'callOfAClosureOrANamedFunctionForgetsAPropertyTheClosureWrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Owner {
+                        public ?int $id = null;
+                    }
+                    function f(Owner $owner, bool $b): int {
+                        if ($owner->id === null) {
+                            return 0;
+                        }
+                        $f = $b
+                            ? function (string $s) use ($owner): string { $owner->id = null; return $s; }
+                            : 'trim';
+                        $f('a');
+                        return $owner->id;
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:12',
             ],
             'callableArrayOfExternalMutationFreeMethodForgetsMemoizedGetter' => [
                 'code' => <<<'PHP'
@@ -10931,6 +11119,23 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'eitherOfTwoGlobalsOfUnknownTypeIsGlobal' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-capabilities read-globals|write-props */
+                    function reset_counter(bool $first): void {
+                        global $a, $b;
+                        $counter = $first ? $a : $b;
+                        if ($counter instanceof Counter) {
+                            $counter->count = 0;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'varDocblockOnAssignmentKeepsAGlobalObjectGlobal' => [
                 'code' => '<?php
                     final class Box {
@@ -11100,6 +11305,46 @@ final class CapabilitiesTest extends TestCase
                      */
                     function make(string $c): Noisy {
                         return new $c();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'newOfAnObjectChecksConstructor' => [
+                'code' => '<?php
+                    final class Noisy {
+                        public function __construct() {
+                            echo "created";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function make(Noisy $noisy): Noisy {
+                        return new $noisy();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'newOfOneOfSeveralClassesChecksTheConstructorOfEach' => [
+                'code' => '<?php
+                    final class Noisy {
+                        public function __construct() {
+                            echo "created";
+                        }
+                    }
+                    final class Quiet {}
+
+                    /**
+                     * @psalm-pure
+                     * @param Noisy::class|Quiet::class $c
+                     */
+                    function make(string $c): object {
+                        return new $c();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'newOfAnUnknownObjectIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(object $o): object {
+                        return new $o();
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -14985,6 +15230,37 @@ final class CapabilitiesTest extends TestCase
                     }
                     touchCaches($a);
                     return $a->x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNewOfOneOfSeveralClassesForgetsWhatAnyConstructorWrites(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public static ?int $x = null; }
+                final class Writer {
+                    public function __construct() { A::$x = null; }
+                }
+                final class Quiet {
+                    /** @psalm-pure */
+                    public function __construct() {}
+                }
+
+                /** @param class-string<Writer>|class-string<Quiet> $class */
+                function forget(string $class): int {
+                    if (A::$x === null) {
+                        return 0;
+                    }
+                    new $class();
+                    return A::$x;
                 }',
         );
 

@@ -83,7 +83,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -174,7 +173,6 @@ final class ArgumentsAnalyzer
         'extract' => self::BY_REF_ARRAY_FUNCTION,
         'array_push' => self::BY_REF_OWN_OUT_TYPE,
         'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
-        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
         'array_splice' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
@@ -266,7 +264,7 @@ final class ArgumentsAnalyzer
 
         // assert() reconciles its own argument, not the arguments of another call inside it
         $was_inside_assert = $context->inside_assert;
-        $context->inside_assert = $was_inside_assert && $method_id === 'assert';
+        $context->inside_assert = $was_inside_assert && $method_id !== null && strtolower($method_id) === 'assert';
 
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);
@@ -2131,7 +2129,7 @@ final class ArgumentsAnalyzer
         );
 
         // the callable of an imported type alias is what types the closure's params
-        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+        if ($replaced_type->hasTypeAlias()) {
             $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
         }
 
@@ -3186,22 +3184,16 @@ final class ArgumentsAnalyzer
                 }
 
                 $lower_bound_type = reset($lower_bounds)->type;
+
+                // an argument holding a template of the function has the caller's (a recursive call) or a leaked one:
+                // in the types of the parameters it would be taken for the template to infer, so it is inferred again
+                if (str_starts_with($class, 'fn-') && self::namesATemplateOf($lower_bound_type, $class)) {
+                    continue;
+                }
+
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
-
-                // a bound of a template of the function that names that template comes from an argument holding the
-                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
-                if (str_starts_with($class, 'fn-')
-                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
-                ) {
-                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
-                        $lower_bound_type,
-                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
-                        $codebase,
-                    );
-                }
-
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
@@ -3727,7 +3719,6 @@ final class ArgumentsAnalyzer
                 $context,
                 $args,
                 $method_id,
-                $context->check_functions,
             );
 
             return;
@@ -3952,17 +3943,18 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * Whether the type holds a template of the given class or function-like (`fn-` and its id)
+     *
      * @psalm-pure
      */
-    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    private static function namesATemplateOf(Union $type, string $defining_class): bool
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($bound->getAtomicTypes());
+        $collector->traverseArray($type->getAtomicTypes());
 
         return array_any(
             $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
-                && $template_type->defining_class === $defining_class,
+            static fn(TTemplateParam $template_type): bool => $template_type->defining_class === $defining_class,
         );
     }
 
@@ -5073,16 +5065,6 @@ final class ArgumentsAnalyzer
                     );
 
                     return null;
-                }
-            }
-
-            if ($method_id === 'socket_select') {
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
                 }
             }
 
