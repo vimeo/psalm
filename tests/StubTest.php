@@ -3980,6 +3980,54 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testProjectClassImplementingAnAliasOfAStubTakesItsSinks(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:8');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class LocalRunner implements AliasOfStubRunner {
+                    public function run(string $command): void {}
+                }
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new LocalRunner())->run($command);
+                }',
+        );
+    }
+
+    public function testProjectClassExtendingAnAliasOfAStubTakesItsMethods(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedShell - src/somefile.php:6');
+
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                final class Child extends AliasOfStubParent {}
+
+                $command = $_GET["command"];
+                if (is_string($command)) {
+                    (new Child())->exec($command);
+                }',
+        );
+    }
+
+    public function testProjectClassImplementingAnAliasOfAGenericStubBindsItsTemplate(): void
+    {
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                /** @implements AliasOfStubBox<int> */
+                final class IntBox implements AliasOfStubBox {
+                    public function get() { return 1; }
+                }
+
+                $value = (new IntBox())->get();
+                /** @psalm-check-type-exact $value = int */;',
+        );
+    }
+
     public function testProjectClassUsingAStubTraitTakesItsMethods(): void
     {
         $this->expectException(CodeException::class);

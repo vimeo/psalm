@@ -187,16 +187,16 @@ final class FileStorage
     public bool $has_dynamic_define = false;
 
     /**
-     * The variables of the global scope the code of the file may write from elsewhere: those it declares `global`
-     * and those it reads in `$GLOBALS`
+     * The variables of the global scope the code of the file may read or write from elsewhere: those it declares
+     * `global` and those it uses in `$GLOBALS`
      *
      * @var array<string, true>
      */
     public array $global_variables = [];
 
     /**
-     * Whether the code of the file may write a variable of the global scope psalm doesn't know: `global $$name`,
-     * `$GLOBALS[$name]` or `$GLOBALS` itself
+     * Whether the code of the file may read or write a variable of the global scope psalm doesn't know:
+     * `global $$name`, `$GLOBALS[$name]` or `$GLOBALS` itself
      */
     public bool $has_dynamic_global = false;
 

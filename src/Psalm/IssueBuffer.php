@@ -196,6 +196,13 @@ final class IssueBuffer
     /** How many issues accepts() was given, suppressed ones included */
     private static int $accepted_issue_count = 0;
 
+    /**
+     * While they are recorded, the files of the issues accepts() was given, suppressed ones included
+     *
+     * @var array<string, true>|null
+     */
+    private static ?array $accepted_issue_files = null;
+
     /** @var array<string, int<1, max>> */
     private static array $baselined_issue_counts = [];
 
@@ -208,6 +215,10 @@ final class IssueBuffer
     {
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
+
+        if (self::$accepted_issue_files !== null) {
+            self::$accepted_issue_files[$e->getFilePath()] = true;
+        }
 
         $raised_issue_keys = array_pop(self::$raised_issue_keys);
 
@@ -641,6 +652,56 @@ final class IssueBuffer
     public static function getAcceptedIssueCount(): int
     {
         return self::$accepted_issue_count;
+    }
+
+    /**
+     * Starts recording the files of the issues accepts() is given, suppressed ones included
+     *
+     * @internal
+     * @psalm-capabilities write-globals
+     */
+    public static function recordAcceptedIssueFiles(): void
+    {
+        self::$accepted_issue_files = [];
+    }
+
+    /**
+     * @internal
+     * @return array<string, true>|null null when they aren't recorded
+     * @psalm-capabilities read-globals
+     */
+    public static function getAcceptedIssueFiles(): ?array
+    {
+        return self::$accepted_issue_files;
+    }
+
+    /**
+     * Adds the files a worker recorded
+     *
+     * @internal
+     * @param array<string, true> $file_paths
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function addAcceptedIssueFiles(array $file_paths): void
+    {
+        if (self::$accepted_issue_files !== null) {
+            self::$accepted_issue_files += $file_paths;
+        }
+    }
+
+    /**
+     * Stops recording the files of the issues accepts() is given, and returns them
+     *
+     * @internal
+     * @return array<string, true>
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function stopRecordingAcceptedIssueFiles(): array
+    {
+        $file_paths = self::$accepted_issue_files ?? [];
+        self::$accepted_issue_files = null;
+
+        return $file_paths;
     }
 
     /**

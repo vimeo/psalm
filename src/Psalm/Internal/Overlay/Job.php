@@ -155,12 +155,18 @@ final class Job
             && $this->base_issues !== null
         ) {
             ($this->memo_set)($this->files, $this->request->whole_project, $this->base_issues);
-            $this->envelope = $this->engine->buildEnvelope(
-                $this->request,
-                $this->files,
-                $this->base_issues,
-                $this->overlay_issues,
-            );
+            try {
+                $this->envelope = $this->engine->buildEnvelope(
+                    $this->request,
+                    $this->files,
+                    $this->base_issues,
+                    $this->overlay_issues,
+                );
+            } catch (OverlayFailure $failure) {
+                $this->fail($failure);
+
+                return;
+            }
             $this->stop();
         }
     }
@@ -233,17 +239,6 @@ final class Job
         }
 
         $this->files = $files;
-
-        foreach ($files as $file) {
-            if (!ReferenceIndex::isUnchanged($file, $this->engine->index->stamps[$file] ?? null)) {
-                $this->fail(new OverlayFailure(
-                    OverlayFailure::PROJECT_CHANGED,
-                    $file . ' changed since the analysis started',
-                ));
-
-                return;
-            }
-        }
 
         if (!$files) {
             $this->overlay_issues = [];

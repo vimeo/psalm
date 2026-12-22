@@ -11,16 +11,20 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 
+use function array_combine;
 use function array_fill_keys;
 use function array_intersect_key;
 use function array_keys;
 use function array_values;
+use function class_exists;
 use function in_array;
+use function interface_exists;
 use function json_decode;
 use function ksort;
 use function preg_match;
 use function str_starts_with;
 use function strtolower;
+use function trait_exists;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -44,7 +48,6 @@ final class Pass
         $codebase = $project_analyzer->getCodebase();
         $scanned_files = $codebase->scanner->getScannedFiles();
 
-        $autoloaded_files = [];
         // before any is gone: a constant can depend on a class of another overlaid file
         $signatures = [];
         foreach ($overlays as $path => $_) {
@@ -53,21 +56,23 @@ final class Pass
 
         foreach ($overlays as $path => $contents) {
             $codebase->addTemporaryFileChanges($path, $contents);
-
             $codebase->invalidateInformationForFile($path);
+        }
 
-            if (isset($codebase->getAutoloadedFiles()[$path])) {
-                $autoloaded_files[$path] = $path;
-            } elseif ($scanned_files[$path]) {
+        $codebase->rescanAutoloadedFiles();
+
+        foreach (array_intersect_key($scanned_files, $overlays) as $path => $deep) {
+            if ($codebase->file_storage_provider->has($path)) {
+                continue;
+            }
+
+            if ($deep) {
                 $codebase->scanner->addFileToDeepScan($path);
             } else {
                 $codebase->scanner->addFileToShallowScan($path);
             }
         }
 
-        if ($autoloaded_files) {
-            $codebase->rescanAutoloadedFiles($autoloaded_files);
-        }
         $codebase->scanFilesWithoutPopulating();
 
         foreach ($signatures as $path => [$before]) {
@@ -109,6 +114,11 @@ final class Pass
         return [$strategy, $strategy === Strategy::VISIBILITY ? array_values($members) : []];
     }
 
+    /** What code only finds with a reference to the class, and what only the classes inheriting from it see */
+    private const MEMBER_LEAVES = '#^/classlikes/[^/]+/(?:methods/(?!__invoke/)|pseudo_|\w+_ids/'
+        . '|initialized_properties/|properties/[^/]+/(?!(?:signature_)?type(?:/|$)|(?:set_)?visibility$|is_static$)'
+        . '|aliases/|(?:docblock_)?suppressed_issues/|string_starts/|description$)#';
+
     private const RANK = [
         Strategy::BODY => 0,
         Strategy::VISIBILITY => 1,
@@ -121,7 +131,6 @@ final class Pass
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
      * @return key-of<self::RANK>
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
@@ -141,6 +150,17 @@ final class Pass
         // the class-likes extending an alias have the name it stands for since they were scanned, and the index doesn't
         // know what uses a name that another file declares the class-like of
         if (preg_match('#^/file/(classlike|possible_class)_aliases/#', $leaf)) {
+            return Strategy::FRESH;
+        }
+
+        // the scan skipped the declaration another file may have of it too. A fresh process would load a class of an
+        // autoload file again, as it is on disk
+        if ($kind === 'removed'
+            && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
+            && !class_exists($matches[1], false)
+            && !interface_exists($matches[1], false)
+            && !trait_exists($matches[1], false)
+        ) {
             return Strategy::FRESH;
         }
 
@@ -171,39 +191,27 @@ final class Pass
             return Strategy::DECLARATIONS;
         }
 
-        if ($kind === 'changed'
-            && preg_match('#^/classlikes/([^/]+)/(methods|properties|constants)/([^/]+)/visibility$#', $leaf, $matches)
-        ) {
-            [, $class, $member_kind, $name] = $matches;
+        if ($kind === 'changed' && preg_match('#^/classlikes/([^/]+)/methods/([^/]+)/visibility$#', $leaf, $matches)) {
+            $method_id = strtolower($matches[1] . '::' . $matches[2]);
 
-            foreach (self::getMemberNodes($class, $member_kind, $name) as $node) {
+            foreach ([
+                CodeUseGraph::functionLikeNode($method_id),
+                CodeUseGraph::functionLikeReturnNode($method_id),
+            ] as $node) {
                 $members[$node] = $node;
             }
 
             return Strategy::VISIBILITY;
         }
 
+        // Comparing types tells what a class is: its parents and interfaces, their template arguments, the signature of
+        // __invoke(), the properties an object shape asks for. That happens too in a file that only gets an object of
+        // it from another class, which no reference to the class leads to
+        if (str_starts_with($leaf, '/classlikes/') && !preg_match(self::MEMBER_LEAVES, $leaf)) {
+            return Strategy::DECLARATIONS;
+        }
+
         return Strategy::SIGNATURE;
-    }
-
-    /**
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function getMemberNodes(string $class, string $member_kind, string $name): array
-    {
-        /** @var lowercase-string $class */
-        if ($member_kind === 'methods') {
-            $method_id = strtolower($class . '::' . $name);
-
-            return [CodeUseGraph::functionLikeNode($method_id), CodeUseGraph::functionLikeReturnNode($method_id)];
-        }
-
-        if ($member_kind === 'properties') {
-            return [CodeUseGraph::propertyNode($class, $name)];
-        }
-
-        return [CodeUseGraph::classConstantNode($class, $name)];
     }
 
     /**
@@ -304,13 +312,17 @@ final class Pass
         $config->visitStubFiles($codebase, $project_analyzer->progress);
         $config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
 
-        $codebase->analyzer->addFilesToAnalyze(self::combine($files));
+        $codebase->analyzer->addFilesToAnalyze(array_combine($files, $files));
         $codebase->analyzer->analyzeFiles($project_analyzer, 1, false, $whole_project);
 
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
-                $issues[] = $issue->toReportArray();
+                $data = $issue->toReportArray();
+                if ($issue->group_key !== null) {
+                    $data['group'] = $issue->group_key;
+                }
+                $issues[] = $data;
             }
         }
 
@@ -321,20 +333,5 @@ final class Pass
 
         /** @var list<IssueArray> plain data, taint traces included */
         return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-    }
-
-    /**
-     * @param list<string> $files
-     * @return array<string, string>
-     * @psalm-pure
-     */
-    private static function combine(array $files): array
-    {
-        $combined = [];
-        foreach ($files as $file) {
-            $combined[$file] = $file;
-        }
-
-        return $combined;
     }
 }

@@ -344,6 +344,22 @@ final class ReadonlyPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'readonlyPropertySetInConstructorUnderANameThatCanBeTheOneOfAnotherSetAlready' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly int $p;
+                        public readonly ?int $q;
+
+                        /** @param "p"|"q" $name */
+                        public function __construct(string $name) {
+                            $this->p = 1;
+                            $this->$name = 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
+                'php_version' => '8.1',
+            ],
             'mixedReadonlyPropertySetInConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -931,6 +947,22 @@ final class ReadonlyPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertySetTwiceByItsNameInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly int $p;
+
+                        public function __construct() {
+                            $name = "p";
+                            $this->$name = 1;
+                            $this->{"p"} = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29'
                     . ' - A::$p is readonly and already initialised',
                 'error_levels' => [],
                 'php_version' => '8.1',

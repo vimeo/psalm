@@ -776,8 +776,11 @@ final class Psalm
      */
     public static function getFileCacheDirectory(Config $config): ?string
     {
+        // only a mode that writes to the cache creates it
+        $mode = OverlayExitGuard::isInstalled() ? CacheMode::ReadOnly : CacheMode::Persistent;
+
         try {
-            $cache_directory = $config->getCacheDirectory();
+            $cache_directory = $mode->getDirectory($config);
         } catch (RuntimeException) {
             return null;
         }

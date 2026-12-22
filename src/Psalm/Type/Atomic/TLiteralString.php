@@ -121,10 +121,9 @@ class TLiteralString extends TString
      * The value as a string literal of a type: in single quotes, or in double quotes for control characters, which
      * only have escapes there, and for `*` followed by `/`, which would end the docblock the type is written in
      *
-     * @internal
      * @psalm-pure
      */
-    public static function quote(string $value): string
+    private static function quote(string $value): string
     {
         if (!preg_match('@[\0-\37\177]|\*/@', $value)) {
             return "'" . addcslashes($value, "'\\") . "'";

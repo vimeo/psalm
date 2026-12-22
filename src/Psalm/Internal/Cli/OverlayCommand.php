@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -27,23 +28,29 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_map;
 use function array_slice;
+use function array_values;
 use function ceil;
 use function count;
 use function defined;
 use function extension_loaded;
 use function fclose;
+use function feof;
 use function file_get_contents;
 use function fmod;
+use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_file;
 use function is_resource;
 use function is_string;
 use function json_decode;
 use function max;
 use function microtime;
 use function proc_open;
+use function rewind;
+use function serialize;
 use function sort;
 use function str_replace;
 use function str_starts_with;
@@ -51,6 +58,8 @@ use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
+use function tmpfile;
+use function unserialize;
 use function usleep;
 
 use const DIRECTORY_SEPARATOR;
@@ -59,7 +68,6 @@ use const PHP_BINARY;
 use const PHP_EOL;
 use const STDERR;
 use const STDIN;
-use const STDOUT;
 
 /**
  * `psalm --overlay=ORIGINAL=REPLACEMENT` and `psalm --overlays-from=FILE`: the issues the overlays introduce
@@ -136,17 +144,6 @@ final class OverlayCommand
             ]) . PHP_EOL);
         }
 
-        // nothing interrupts the answer, and until it is out, a failure is not one
-        OverlayExitGuard::disarm();
-
-        if ($project_analyzer->stdout_report_options?->format === Report::TYPE_JSON) {
-            if (fwrite(STDOUT, Protocol::encode($envelope) . "\n") === false) {
-                OverlayExitGuard::fail(OverlayFailure::WORKER_FAILED, 'The answer could not be written');
-            }
-        } else {
-            self::render($project_analyzer, $envelope['new_issues']);
-        }
-
         $exit_code = 0;
         foreach ($envelope['new_issues'] as $issue) {
             if ($issue['severity'] === IssueData::SEVERITY_ERROR) {
@@ -155,9 +152,12 @@ final class OverlayCommand
             }
         }
 
-        OverlayExitGuard::answered($exit_code);
-
-        exit($exit_code);
+        OverlayExitGuard::answer(
+            $project_analyzer->stdout_report_options?->format === Report::TYPE_JSON
+                ? Protocol::encode($envelope) . "\n"
+                : self::render($project_analyzer, $envelope['new_issues']),
+            $exit_code,
+        );
     }
 
     /**
@@ -165,13 +165,23 @@ final class OverlayCommand
      */
     private static function readRequest(array $options, string $cwd): Request
     {
+        if (getenv(self::FRESH_ENV) === '1') {
+            // the process that started this one wrote it, see startFreshProcess()
+            /** @psalm-taint-escape input */
+            $input = self::readStandardInput();
+
+            return Protocol::parseAnalyzeParams(unserialize($input, ['allowed_classes' => false]), $cwd);
+        }
+
         if (isset($options['overlays-from'])) {
             $source = $options['overlays-from'];
             if (!is_string($source)) {
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, '--overlays-from takes one file');
             }
 
-            $json = $source === '-' ? stream_get_contents(STDIN) : @file_get_contents(self::absolute($source, $cwd));
+            $json = $source === '-'
+                ? self::readStandardInput()
+                : @file_get_contents(self::absolute($source, $cwd));
             if ($json === false) {
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'Cannot read ' . $source);
             }
@@ -220,6 +230,28 @@ final class OverlayCommand
     }
 
     /**
+     * A signal does not end a read, and PHP only handles it after that. It ends the wait for the input.
+     */
+    private static function readStandardInput(): string
+    {
+        if (!OverlayExitGuard::canHandleSignals()) {
+            // on Windows, stream_select() does not tell whether a pipe can be read
+            return (string) stream_get_contents(STDIN);
+        }
+
+        $input = '';
+        while (!feof(STDIN)) {
+            $read = [STDIN];
+            $write = null;
+            $except = null;
+            @stream_select($read, $write, $except, null);
+            $input .= (string) fread(STDIN, 65_536);
+        }
+
+        return $input;
+    }
+
+    /**
      * @param Closure(): ProjectAnalyzer $rebootstrap
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      */
@@ -252,7 +284,11 @@ final class OverlayCommand
             );
         }
 
-        $stale = $index->getStaleReason($project_analyzer->initProjectFiles());
+        $stale = $index->getStaleReason($project_analyzer->initProjectFiles(), [
+            ...array_values($project_analyzer->initExtraFiles()),
+            ...array_values($config->getStubFiles()),
+            ...array_values($config->getPreloadedStubFiles()),
+        ]);
         if ($stale !== null) {
             throw OverlayFailure::staleReferences($stale);
         }
@@ -383,19 +419,24 @@ final class OverlayCommand
         // it scans the overlays only: what they no longer declare comes from the overlay pass
         $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
 
+        // serialized, as contents and paths need not be UTF-8. Not through a pipe: the process may stop, or write more
+        // than its pipe holds, before it has read a large request
+        $input = @tmpfile();
+        if ($input === false || @fwrite($input, serialize($request->toParams())) === false || !rewind($input)) {
+            throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not write a request to a temporary file');
+        }
+
         $process = proc_open(
             self::getFreshCommand($argv, $cwd),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
+            [0 => $input, 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
             $cwd,
             $env,
         );
-        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
+        fclose($input);
+        if (!is_resource($process) || !isset($pipes[1])) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not start a fresh Psalm process');
         }
-
-        fwrite($pipes[0], Protocol::encode($request->toParams()));
-        fclose($pipes[0]);
 
         return [$process, $pipes[1]];
     }
@@ -410,8 +451,13 @@ final class OverlayCommand
      */
     private static function getFreshCommand(array $argv, string $cwd): array
     {
+        // The restart adds and removes extensions, and the caches are keyed on their functions. The fresh process
+        // doesn't restart, so it starts with the ini file of the restart.
+        $ini_file = PsalmRestarter::getRestartSettings()['tmpIni'] ?? null;
+
         return [
             PHP_BINARY,
+            ...($ini_file !== null && is_file($ini_file) ? ['-n', '-c', $ini_file] : []),
             Path::makeAbsolute($argv[0] ?? '', $cwd),
             ...self::getAnalysisArguments($argv),
             '--overlays-from=-',
@@ -428,7 +474,7 @@ final class OverlayCommand
      */
     public static function getAnalysisArguments(array $argv): array
     {
-        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format', '--threads'];
+        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format'];
         $arguments = [];
         $skip_value = false;
 
@@ -436,6 +482,11 @@ final class OverlayCommand
             if ($skip_value) {
                 $skip_value = false;
                 continue;
+            }
+
+            if ($argument === '--') {
+                // no path follows it, and no option would count after it
+                break;
             }
 
             foreach ($request_options as $option) {
@@ -506,11 +557,11 @@ final class OverlayCommand
     /**
      * @param list<IssueArray> $new_issues
      */
-    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): void
+    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): string
     {
         $report_options = $project_analyzer->stdout_report_options;
         if ($report_options === null) {
-            return;
+            return '';
         }
 
         $issues_data = [];
@@ -544,7 +595,7 @@ final class OverlayCommand
             );
         }
 
-        fwrite(STDOUT, IssueBuffer::getOutput($issues_data, $report_options));
+        return IssueBuffer::getOutput($issues_data, $report_options);
     }
 
     /**

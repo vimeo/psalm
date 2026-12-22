@@ -82,6 +82,7 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
@@ -972,6 +973,13 @@ final class Config
      * @var array<string, string>
      */
     private array $extension_stub_paths = [];
+
+    /**
+     * The stubs the config and the plugins add, by the path the scanner gives them
+     *
+     * @var array<string, true>
+     */
+    private array $user_stub_paths = [];
 
     /**
      * @internal
@@ -3539,6 +3547,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
 
         $progress->debug('Finished registering preloaded stub files' . "\n");
@@ -3705,6 +3714,7 @@ final class Config
 
         $codebase->register_stub_files = false;
 
+        $this->user_stub_paths += array_fill_keys($user_stub_paths, true);
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
     }
 
@@ -3841,6 +3851,17 @@ final class Config
         }
 
         return $classlikes;
+    }
+
+    /**
+     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
+     * doesn't visit
+     *
+     * @internal
+     */
+    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    {
+        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
     }
 
     /**
@@ -4874,6 +4895,18 @@ final class Config
     }
 
     /**
+     * @param string $path with the directory separators of the platform
+     * @internal
+     */
+    public function isInProjectVendorDir(string $path): bool
+    {
+        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+
+        return $path === $this->project_vendor_dir
+            || str_starts_with($path, $this->project_vendor_dir . DIRECTORY_SEPARATOR);
+    }
+
+    /**
      * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
      */
     private function readComposerPackageOf(string $directory): ?array
@@ -4885,10 +4918,7 @@ final class Config
             return null;
         }
 
-        $this->project_vendor_dir ??= str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
-        if ($directory === $this->project_vendor_dir
-            || str_starts_with($directory, $this->project_vendor_dir . DIRECTORY_SEPARATOR)
-        ) {
+        if ($this->isInProjectVendorDir($directory)) {
             return null;
         }
 

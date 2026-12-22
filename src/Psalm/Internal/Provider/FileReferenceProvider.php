@@ -66,11 +66,6 @@ final class FileReferenceProvider
     private static array $method_dependencies = [];
 
     /**
-     * @var array<string, array<string, bool>>
-     */
-    private static array $references_to_mixed_member_names = [];
-
-    /**
      * @var array<string, string>
      */
     private static array $classlike_files = [];
@@ -741,15 +736,6 @@ final class FileReferenceProvider
     }
 
     /**
-     * @return array<string, array<string,bool>>
-     * @psalm-external-mutation-free
-     */
-    public function getAllReferencesToMixedMemberNames(): array
-    {
-        return self::$references_to_mixed_member_names;
-    }
-
-    /**
      * @return array<string, array<int, array<string, string>>>
      * @psalm-external-mutation-free
      */
@@ -778,7 +764,6 @@ final class FileReferenceProvider
             // nothing is kept unless every item is there, so that a missing one doesn't leave the others half loaded
             $file_references = $this->cache->getCachedFileReferences();
             $method_dependencies = $this->cache->getCachedMethodDependencies();
-            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
             $analyzed_methods = $this->cache->getAnalyzedMethodCache();
             $issues = $this->cache->getCachedIssues();
             $method_param_uses = $this->cache->getCachedMethodParamUses();
@@ -788,7 +773,6 @@ final class FileReferenceProvider
 
             if ($file_references === null
                 || $method_dependencies === null
-                || $references_to_mixed_member_names === null
                 || $analyzed_methods === false
                 || $issues === null
                 || $method_param_uses === null
@@ -801,7 +785,6 @@ final class FileReferenceProvider
 
             self::$file_references = $file_references;
             self::$method_dependencies = $method_dependencies;
-            self::$references_to_mixed_member_names = $references_to_mixed_member_names;
             self::$analyzed_methods = $analyzed_methods;
             self::$issues = $issues;
             self::$method_param_uses = $method_param_uses;
@@ -866,7 +849,6 @@ final class FileReferenceProvider
         if ($this->cache && !$codebase->server_mode) {
             $this->cache->setCachedFileReferences(self::$file_references);
             $this->cache->setCachedMethodDependencies(self::$method_dependencies);
-            $this->cache->setCachedMixedMemberNameReferences(self::$references_to_mixed_member_names);
             $this->cache->setCachedMethodParamUses(self::$method_param_uses);
             $this->cache->setCachedIssues(self::$issues);
             $this->cache->setCachedClassLikeFiles(self::$classlike_files);
@@ -952,15 +934,6 @@ final class FileReferenceProvider
     }
 
     /**
-     * @param array<string, array<string,bool>> $references
-     * @psalm-external-mutation-free
-     */
-    public function setReferencesToMixedMemberNames(array $references): void
-    {
-        self::$references_to_mixed_member_names = $references;
-    }
-
-    /**
      * @param array<string, array<int, array<string, string>>> $references
      * @psalm-external-mutation-free
      */
@@ -979,19 +952,20 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @param array<string, array<int, IssueData>> $issues
+     * @psalm-capabilities write-globals
      */
-    public function clearExistingIssuesForFile(string $file_path): void
+    public function setExistingIssues(array $issues): void
     {
-        unset(self::$issues[$file_path]);
+        self::$issues = $issues;
     }
 
     /**
      * @psalm-external-mutation-free
      */
-    public function clearExistingFileMapsForFile(string $file_path): void
+    public function clearExistingIssuesForFile(string $file_path): void
     {
-        unset(self::$file_maps[$file_path]);
+        unset(self::$issues[$file_path]);
     }
 
     /**
@@ -1082,7 +1056,6 @@ final class FileReferenceProvider
         self::$deleted_files = null;
         self::$file_references = [];
         self::$method_dependencies = [];
-        self::$references_to_mixed_member_names = [];
         self::$analyzed_methods = [];
         self::$issues = [];
         self::$file_maps = [];

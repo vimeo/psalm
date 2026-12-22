@@ -1243,16 +1243,7 @@ final class Codebase
             $this->scanner->removeFile($referenced_file_path, $scan_afresh);
         }
 
-        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
-        $autoloaded_files_to_scan = array_filter(
-            $this->autoloaded_files,
-            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
-                && $this->file_provider->fileExists($file_path),
-        );
-
-        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
-            $this->rescanAutoloadedFiles($autoloaded_files_to_scan);
-        }
+        $this->rescanAutoloadedFiles();
 
         $this->scanner->addFilesToDeepScan($referenced_files);
         $this->addFilesToAnalyze(array_combine($candidate_files, $candidate_files));
@@ -1290,6 +1281,29 @@ final class Codebase
     }
 
     /**
+     * Scans the files the autoloader includes whose information was removed, as the scan of a project file would not
+     * make their functions and constants known to every file
+     *
+     * @internal
+     */
+    public function rescanAutoloadedFiles(): void
+    {
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
+
+        if ($autoloaded_files_to_scan !== [] || $this->invalidated_autoloaded_constants !== null) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->restorePredefinedConstants();
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
+        }
+    }
+
+    /**
      * Scans files the project's autoloader includes: every file knows their functions and constants
      *
      * @internal
@@ -1309,20 +1323,6 @@ final class Codebase
         $this->scanner->restoreQueue($queued);
 
         $this->register_autoload_files = false;
-    }
-
-    /**
-     * Scans changed autoloaded files whose information was removed, as if all of them were scanned
-     *
-     * @internal
-     * @param array<string, string> $file_paths
-     */
-    public function rescanAutoloadedFiles(array $file_paths): void
-    {
-        // the scan reads the constants the autoloader defined, like the first one
-        $this->config->restorePredefinedConstants();
-        $this->scanAutoloadedFiles($file_paths);
-        $this->restoreAutoloadedSymbols($file_paths);
     }
 
     /**
@@ -2043,9 +2043,7 @@ final class Codebase
      */
     public function getParentInterfaces(string $fq_interface_name): array
     {
-        return $this->classlikes->getParentInterfaces(
-            $this->classlikes->getUnAliasedName($fq_interface_name),
-        );
+        return $this->classlikes->getParentInterfaces($fq_interface_name);
     }
 
     /**
@@ -3428,10 +3426,7 @@ final class Codebase
      */
     public function getKeyValueParamsForTraversableObject(Atomic $type): array
     {
-        $key_type = null;
-        $value_type = null;
-
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this, $key_type, $value_type);
+        [$key_type, $value_type] = ForeachAnalyzer::getKeyValueParamsForTraversableObject($type, $this);
 
         return [
             $key_type ?? Type::getMixed(),

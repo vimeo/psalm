@@ -54,7 +54,6 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
@@ -799,10 +798,7 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkKeyOrValueOfAlias(TKeyOf|TValueOf $atomic): void
     {
-        if (!array_any(
-            $atomic->type->getAtomicTypes(),
-            static fn(Atomic $part): bool => $part instanceof TTypeAlias,
-        )) {
+        if (!$atomic->type->hasTypeAlias()) {
             return;
         }
 
