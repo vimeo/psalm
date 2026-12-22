@@ -2807,7 +2807,7 @@ final class FormulaGenerator
     /**
      * @psalm-capabilities read-props
      */
-    private static function getOperandComparedWithNull(PhpParser\Node\Expr\BinaryOp $comparison): ?PhpParser\Node\Expr
+    public static function getOperandComparedWithNull(PhpParser\Node\Expr\BinaryOp $comparison): ?PhpParser\Node\Expr
     {
         return match (true) {
             self::isNullLiteral($comparison->right) => $comparison->left,
