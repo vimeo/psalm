@@ -954,6 +954,23 @@ final class ClassTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'newParentInAClosureOfAClassExtendingAnAlias' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+                    class_alias(A::class, "AliasOfA");
+
+                    class B extends AliasOfA {
+                        /** @return Closure(): A */
+                        public function f(): Closure {
+                            return fn(): A => new parent(1);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringNewOfGenericClassKeepsTheTemplateArguments' => [
                 'code' => '<?php
                     /**

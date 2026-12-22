@@ -3076,6 +3076,28 @@ final class CapabilitiesTest extends TestCase
                         return new $c();
                     }',
             ],
+            'newOfAnObjectWhoseClassIsKnownExactlyRunsNoHookOfAChildClass' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Point {
+                        public function __construct(public int $x) {}
+                    }
+
+                    /** @psalm-pure */
+                    function ofObject(): Point {
+                        $point = new Point(1);
+                        return new $point(2);
+                    }
+
+                    /** @psalm-pure */
+                    function ofGetClass(): Point {
+                        $point = new Point(1);
+                        return new (get_class($point))(2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'throwingExceptionWithPureConstructor' => [
                 'code' => '<?php
                     final class MyException extends Exception {
@@ -15139,6 +15161,7 @@ final class CapabilitiesTest extends TestCase
 
         $this->analyzeFile('somefile.php', new Context());
     }
+
     public function testWriteGlobalsCallForgetsSuperGlobalRefinements(): void
     {
         $this->expectException(CodeException::class);

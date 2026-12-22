@@ -86,6 +86,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
@@ -164,6 +165,71 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         return $found_bounds;
+    }
+
+    /**
+     * The lower bounds of the given templates, without those of a parent template the arguments say nothing about when
+     * they bind another one: `new Twin(1, [])` is a `Twin<1>` for `@extends Pair<T, T>`, whatever `list<B>` takes.
+     *
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds
+     * @return list<TemplateBound>
+     * @psalm-mutation-free
+     */
+    private static function getArgumentBounds(
+        array $templates,
+        array $lower_bounds,
+        ?MethodStorage $constructor_storage,
+    ): array {
+        $bounds_by_template = self::getTemplateBounds($templates, $lower_bounds);
+
+        if (count($bounds_by_template) > 1) {
+            $informative_templates = [];
+
+            foreach ($templates as [$class, $name]) {
+                $null_says_nothing = self::doesNullSayNothingAboutTemplate($constructor_storage, $name, $class);
+
+                if (array_any(
+                    $lower_bounds[$name][$class] ?? [],
+                    static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback
+                        && !($null_says_nothing && $bound->type->isNull()),
+                )) {
+                    $informative_templates[] = [$class, $name];
+                }
+            }
+
+            if ($informative_templates !== []) {
+                $bounds_by_template = self::getTemplateBounds($informative_templates, $lower_bounds);
+            }
+        }
+
+        return array_merge(...$bounds_by_template);
+    }
+
+    /**
+     * Whether each parameter that names the template is a `T|null`, which takes `null` whatever the template is
+     *
+     * @psalm-mutation-free
+     */
+    private static function doesNullSayNothingAboutTemplate(?MethodStorage $storage, string $name, string $class): bool
+    {
+        foreach ($storage->params ?? [] as $param) {
+            $named_templates = array_filter(
+                $param->type?->getTemplateTypes() ?? [],
+                static fn(TTemplateParam $template): bool => $template->param_name === $name
+                    && $template->defining_class === $class,
+            );
+
+            if ($named_templates !== []
+                && (count($named_templates) > 1
+                    || !$param->type?->hasType($name . ':' . $class)
+                    || !$param->type->isNullable())
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1540,7 +1606,7 @@ final class NewAnalyzer extends CallAnalyzer
             return ltrim($class_string->value, '\\');
         }
 
-        if ($stmt_class_type?->parent_nodes) {
+        if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {
             $statements_analyzer->addValueSink(
                 $stmt,
                 $context,
@@ -1704,7 +1770,9 @@ final class NewAnalyzer extends CallAnalyzer
         if ($class_type instanceof TDependentGetClass) {
             $object_type = $class_type->as_type->isSingleAtomic() ? $class_type->as_type->getSingleAtomic() : null;
 
-            return $object_type instanceof TNamedObject ? new TNamedObject($object_type->value) : new TObject();
+            return $object_type instanceof TNamedObject
+                ? new TNamedObject($object_type->value, false, $object_type->definite_class)
+                : new TObject();
         }
 
         if ($class_type instanceof TNamedObject) {
@@ -1773,9 +1841,10 @@ final class NewAnalyzer extends CallAnalyzer
                 ? $class_type->as_type?->value
                 : ($constructed_type instanceof TNamedObject ? $constructed_type->value : null);
 
-            // no class extends these
+            // whether it may be a class extending the known one
             $can_extend = !$class_type instanceof TLiteralClassString
-                && !$class_type instanceof TAnonymousClassInstance;
+                && !$constructed_type instanceof TAnonymousClassInstance
+                && !($constructed_type instanceof TNamedObject && $constructed_type->definite_class);
 
             if ($fq_class_name !== null) {
                 // marks the constructor as used
@@ -2412,7 +2481,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $bound_templates = isset($lower_bounds[$template_name][$fq_class_name])
                     ? [[$fq_class_name, $template_name]]
                     : $templates;
-                $arg_bounds = array_merge(...self::getTemplateBounds($bound_templates, $lower_bounds));
+                $arg_bounds = self::getArgumentBounds($bound_templates, $lower_bounds, $method_storage);
 
                 if ($arg_bounds !== []) {
                     $generic_param_type = self::getTypeVariableOfBoundTemplate(
