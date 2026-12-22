@@ -263,7 +263,7 @@ final class StringRefinement
     /**
      * @psalm-pure
      */
-    private static function isNameString(TString $type): bool
+    public static function isNameString(TString $type): bool
     {
         return $type instanceof TCallableString || $type instanceof TClassString || $type instanceof TTraitString;
     }
