@@ -2669,7 +2669,8 @@ final class FunctionCallReturnTypeFetcher
             foreach ($possible_branches->getAtomicTypes() as $branch_number) {
                 $branch_taints = 0;
                 $branch = $branch_number instanceof TLiteralInt ? $branches[$branch_number->value] ?? null : null;
-                foreach ($branch?->getLiteralStrings() ?? [] as $literal_string) {
+                $literal_strings = $branch === null || $branch->isNullable() ? [] : $branch->getLiteralStrings();
+                foreach ($literal_strings as $literal_string) {
                     $taint = $codebase->getOrRegisterEscapedTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
                         $branch_taints |= TaintFlowGraph::withSecretKeys($taint);
@@ -2977,8 +2978,8 @@ final class FunctionCallReturnTypeFetcher
         ?CodeLocation $specialization_location,
         Union $stmt_type,
     ): Union {
-        // the stores (`static::$data`) and the statements of a method depend on the object or the class it is called
-        // on, which a callable doesn't tell
+        // the stores (`static::$data`) and the statements of a method may depend on the object or the class it is
+        // called on, which a callable doesn't tell
         if ($method_id === null) {
             $stmt_type = TaintStore::taintCall(
                 $statements_analyzer,
