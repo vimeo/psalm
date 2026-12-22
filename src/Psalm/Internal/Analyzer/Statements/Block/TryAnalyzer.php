@@ -21,6 +21,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Issue\InvalidCatch;
+use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
@@ -485,7 +486,16 @@ final class TryAnalyzer
             // discard all clauses because crazy stuff may have happened in try block
             $catch_context->clauses = [];
 
-            if ($catch->var && is_string($catch->var->name)) {
+            if ($catch->var
+                && is_string($catch->var->name)
+                && !($catch->var->name === 'this' && IssueBuffer::acceptsOrRecords(
+                    new InvalidScope(
+                        'Cannot re-assign $this',
+                        new CodeLocation($statements_analyzer, $catch->var),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                ))
+            ) {
                 $catch_var_id = '$' . $catch->var->name;
 
                 // a closure binds the variable it captured by reference

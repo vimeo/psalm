@@ -611,6 +611,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
                 }
 
+                $this->codebase->scanner->registerConstant(
+                    $this->file_storage,
+                    $fq_const_name,
+                    $const_type,
+                    $const_type,
+                );
                 $this->file_storage->constants[$fq_const_name] = $const_type;
                 $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
 
@@ -1437,6 +1443,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
             if (!$this->file_storage->has_visitor_issues
                 && !($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path))
+                && $this->codebase->scanner->isCurrentFileCacheable()
             ) {
                 $this->codebase->cacheClassLikeStorage($classlike_storage, $this->file_path);
             }
