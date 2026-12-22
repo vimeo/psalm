@@ -7263,7 +7263,7 @@ final class FunctionTemplateTest extends TestCase
                     $list = orList(taskOrListOrBool());',
                 'assertions' => [
                     '$iterable===' => 'int|string',
-                    '$closure===' => 'string',
+                    '$closure===' => 'float|string',
                     '$list===' => 'bool|int|string',
                 ],
                 'ignored_issues' => [],
@@ -7292,6 +7292,99 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [
                     '$value===' => 'Countable',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrIterableOrClosureOfItKeepsWhatTheBareTemplateTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|iterable<T> $items
+                     * @return list<T>
+                     */
+                    function toList(mixed $items): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<(Closure(): T)|T> $items
+                     * @return list<T>
+                     */
+                    function resolve(array $items): array {
+                        return [];
+                    }
+
+                    final class Resolver {
+                        /**
+                         * @template T
+                         * @param list<(Closure(): T)|T> $items
+                         * @return list<T>
+                         */
+                        public static function statically(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T|iterable<T> $items
+                         * @return list<T>
+                         */
+                        public function toList(mixed $items): array {
+                            return [];
+                        }
+                    }
+
+                    /** @return list<string>|int */
+                    function listOrInt(): array|int {
+                        return 1;
+                    }
+
+                    /** @return Closure(): string */
+                    function name(): Closure {
+                        return static fn(): string => "a";
+                    }
+
+                    $iterable = toList(listOrInt());
+                    $method = (new Resolver())->toList(listOrInt());
+                    $closure = resolve([12, name()]);
+                    $reversed = resolve([name(), 12]);
+                    $static = Resolver::statically([12, name()]);
+                    $only_closures = resolve([name()]);
+                    $only_iterables = toList([1, 2]);
+                    $required_param = resolve([12, static fn(int $i): int => $i]);',
+                'assertions' => [
+                    '$iterable===' => 'list<int|string>',
+                    '$method===' => 'list<int|string>',
+                    '$closure===' => 'list<12|string>',
+                    '$reversed===' => 'list<12|string>',
+                    '$static===' => 'list<12|string>',
+                    '$only_closures===' => 'list<string>',
+                    '$only_iterables===' => 'list<1|2>',
+                    '$required_param===' => 'list<12|Closure[pure](int):int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrCallableOfItKeepsAStringThatIsNotKnownToBeCallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (callable(): T)|T $item
+                     * @return T
+                     */
+                    function resolve(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @param string|int $value */
+                    function run(string|int $value): void {
+                        $resolved = resolve($value);
+                        /** @psalm-check-type-exact $resolved = int|string */;
+                    }
+
+                    $name = resolve("strlen");',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
