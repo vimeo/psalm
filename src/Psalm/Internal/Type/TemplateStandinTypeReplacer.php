@@ -1479,8 +1479,13 @@ final class TemplateStandinTypeReplacer
                 continue;
             }
 
+            // in a param of a callable, the type behind a type variable would bind the variable of a wider closure
+            $read_extra_union = $add_lower_bound
+                ? $replaced_extra_union
+                : TypeVariableResolver::resolveTopLevel($replaced_extra_union, $codebase);
+
             $branches = [];
-            foreach (TypeVariableResolver::resolveTopLevel($replaced_extra_union, $codebase)->getAtomicTypes() as $extra_atomic) {
+            foreach ($read_extra_union->getAtomicTypes() as $extra_atomic) {
                 if ($extra_atomic !== $extra_type) {
                     $changed = true;
                 }
