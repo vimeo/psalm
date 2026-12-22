@@ -4663,6 +4663,7 @@ final class AssertionReconciler extends Reconciler
         TNamedObject $assertion_type,
         Union $asserted_class_string,
         array $template_type_map,
+        bool $is_asserted,
     ): array {
         $narrowed_parts = [];
 
@@ -4673,7 +4674,7 @@ final class AssertionReconciler extends Reconciler
                     $part,
                     $assertion_type,
                     $template_type_map,
-                    false,
+                    $is_asserted,
                 );
 
                 if ($narrowed_part !== null) {
@@ -4764,39 +4765,29 @@ final class AssertionReconciler extends Reconciler
                     return $assertion_type;
                 }
 
-                // a `class-string<T>` stays one of `T`, restricted to the asserted class
-                $template_class_strings = [];
+                $new_type = Type::getClassString($assertion_type->value);
 
-                foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
-                    if (!$existing_type_part instanceof TTemplateParamClass) {
-                        $template_class_strings = [];
-                        break;
-                    }
-
-                    $template_class_strings[] = $existing_type_part;
-                }
-
-                // those whose bound can't be of the asserted class are kept only when none can
-                foreach ($template_class_strings ? [false, true] : [] as $is_asserted) {
-                    $narrowed_class_strings = [];
-
-                    foreach ($template_class_strings as $template_class_string) {
-                        $narrowed_class_string = self::narrowClassString(
-                            $codebase,
-                            $template_class_string,
-                            $assertion_type,
-                            $template_type_map,
-                            $is_asserted,
-                        );
-
-                        if ($narrowed_class_string !== null) {
-                            $narrowed_class_strings[] = $narrowed_class_string;
-                        }
-                    }
-
-                    if ($narrowed_class_strings) {
-                        return new Union($narrowed_class_strings);
-                    }
+                // a `class-string<T>` stays one of `T`, restricted to the asserted class; those whose bound can't be of
+                // that class are kept only when none can
+                if (array_all(
+                    $existing_var_type->getAtomicTypes(),
+                    static fn(Atomic $part): bool => $part instanceof TTemplateParamClass,
+                )) {
+                    return new Union(self::narrowClassStrings(
+                        $codebase,
+                        $existing_var_type,
+                        $assertion_type,
+                        $new_type,
+                        $template_type_map,
+                        false,
+                    ) ?: self::narrowClassStrings(
+                        $codebase,
+                        $existing_var_type,
+                        $assertion_type,
+                        $new_type,
+                        $template_type_map,
+                        true,
+                    ));
                 }
 
                 $new_type_has_interface_string = self::canBeInterface($codebase, $assertion_type->value);
@@ -4815,8 +4806,6 @@ final class AssertionReconciler extends Reconciler
                         break;
                     }
                 }
-
-                $new_type = Type::getClassString($assertion_type->value);
 
                 if ((
                         $new_type_has_interface_string
@@ -4841,6 +4830,7 @@ final class AssertionReconciler extends Reconciler
                         $assertion_type,
                         $new_type,
                         $template_type_map,
+                        false,
                     );
 
                     if ($narrowed_class_strings) {
