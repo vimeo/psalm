@@ -268,6 +268,46 @@ final class GlobalConstantsFromCacheTest extends TestCase
         );
     }
 
+    /**
+     * The scan makes the last definition known, wherever it is
+     *
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideDefinitionsOfOneConstant')]
+    public function testConstantThatAFunctionDefinesToo(string $contents, array $expected): void
+    {
+        self::defineMask();
+
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php ' . $contents,
+                'b.php' => '<?php final class B {
+                    /** @return 2 */
+                    public function f(): int { return PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER; }
+                }',
+            ],
+            $expected,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideDefinitionsOfOneConstant(): iterable
+    {
+        $one = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);';
+        $two = 'define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 2);';
+
+        yield 'function first' => ['function f(): void { ' . $one . ' } ' . $two, []];
+        yield 'function last' => [$one . ' function f(): void { ' . $two . ' }', []];
+        yield 'only in a method' => ['final class A { public static function f(): void { ' . $two . ' } }', []];
+        yield 'function last, whose type the scan does not know' => [
+            $one . ' function f(int $i): void { define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", $i); }',
+            ['b.php:InvalidReturnStatement', 'b.php:InvalidReturnType'],
+        ];
+    }
+
     private static function defineMask(): void
     {
         if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {

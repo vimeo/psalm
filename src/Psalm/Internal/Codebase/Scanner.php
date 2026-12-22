@@ -990,7 +990,8 @@ final class Scanner
             $all_constants_global = $this->codebase->register_autoload_files
                 || $this->codebase->all_constants_global;
 
-            foreach ($file_storage->constants as $name => $type) {
+            $constants = $all_constants_global ? $file_storage->registered_constants : $file_storage->constants;
+            foreach ($constants as $name => $type) {
                 // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)

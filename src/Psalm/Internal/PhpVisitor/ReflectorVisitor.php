@@ -611,6 +611,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
                 }
 
+                if (!$const_type->isMixed() || !isset($this->file_storage->registered_constants[$fq_const_name])) {
+                    $this->file_storage->registered_constants[$fq_const_name] = $const_type;
+                }
+
                 $this->file_storage->constants[$fq_const_name] = $const_type;
                 $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
 

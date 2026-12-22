@@ -7,6 +7,7 @@ namespace Psalm\Internal\Overlay;
 use JsonException;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_fill_keys;
@@ -15,6 +16,7 @@ use function array_flip;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function array_map;
 use function array_values;
 use function get_defined_functions;
 use function get_included_files;
@@ -63,10 +65,6 @@ final class RuntimeDeclarations
             }
 
             $file_storage = $codebase->file_storage_provider->get($path);
-            $constants = [];
-            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
-                $constants[$constant] ??= $type->getId();
-            }
             $declarations[$path] = [
                 // the id of a closure has the path of the file
                 'functions' => array_fill_keys(array_filter(
@@ -75,7 +73,10 @@ final class RuntimeDeclarations
                 ), true),
                 'classlikes' => array_fill_keys($file_storage->classlikes_in_file, true)
                     + array_fill_keys(array_keys($file_storage->possible_class_aliases), true),
-                'constants' => $constants,
+                'constants' => array_map(
+                    static fn(Union $type): string => $type->getId(),
+                    $file_storage->registered_constants,
+                ),
             ];
         }
 

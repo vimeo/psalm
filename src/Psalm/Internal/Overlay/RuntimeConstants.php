@@ -97,7 +97,7 @@ final class RuntimeConstants
 
         foreach (array_keys(array_intersect_key($after, $reached)) as $path) {
             $file_storage = $codebase->file_storage_provider->get($path);
-            foreach ($codebase->getConstantsOfFile($file_storage) as $constant => $type) {
+            foreach ($file_storage->registered_constants as $constant => $type) {
                 if ($type->isMixed()
                     // not one of PHP; the code of a function may not have run
                     && (defined($constant)

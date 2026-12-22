@@ -1339,30 +1339,6 @@ final class Codebase
     }
 
     /**
-     * The constants a file defines, also in its functions and methods, which are global in an autoloaded file
-     *
-     * @internal
-     * @return iterable<string, Union>
-     * @psalm-capabilities read-props
-     */
-    public function getConstantsOfFile(FileStorage $file_storage): iterable
-    {
-        yield from $file_storage->constants;
-
-        foreach ($file_storage->functions as $function_storage) {
-            yield from $function_storage->defined_constants;
-        }
-
-        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
-            if ($this->classlike_storage_provider->has($fq_classlike_name)) {
-                foreach ($this->classlike_storage_provider->get($fq_classlike_name)->methods as $method_storage) {
-                    yield from $method_storage->defined_constants;
-                }
-            }
-        }
-    }
-
-    /**
      * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
      * and the last declaration of a constant is the global one, as after a scan of all of them
      *
@@ -1384,9 +1360,7 @@ final class Codebase
             $file_storages[] = $file_storage;
 
             if (isset($scanned_files[$file_path])) {
-                foreach ($this->getConstantsOfFile($file_storage) as $const_id => $type) {
-                    $changed_constants[$const_id] = $type;
-                }
+                $changed_constants += $file_storage->registered_constants;
             }
 
             foreach ($file_storage->functions as $function_id => $storage) {
@@ -1407,10 +1381,11 @@ final class Codebase
         foreach ($file_storages as $file_storage) {
             $this->removed_autoloaded_constants = array_diff_key(
                 $this->removed_autoloaded_constants,
-                $file_storage->constants,
+                $file_storage->registered_constants,
             );
 
-            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
+            $constants = array_intersect_key($file_storage->registered_constants, $changed_constants);
+            foreach ($constants as $const_id => $type) {
                 // the autoloader has the value of a constant whose type the scan can't tell
                 if ($type->isMixed() && defined($const_id)) {
                     continue;

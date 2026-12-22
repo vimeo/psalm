@@ -1072,6 +1072,10 @@ final class ExpressionScanner
                         $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
+                    if (!$const_type->isMixed() || !isset($file_storage->registered_constants[$const_name])) {
+                        $file_storage->registered_constants[$const_name] = $stored_const_type;
+                    }
+
                     // the constants of a namespace are known in every file, like its classes
                     if (($codebase->register_stub_files
                         || $codebase->register_autoload_files

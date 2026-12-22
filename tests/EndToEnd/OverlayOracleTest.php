@@ -35,7 +35,7 @@ final class OverlayOracleTest extends TestCase
     private const PROJECTS = [
         // constants the process has from the files Composer loads
         'boot' => [
-            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php', 'src/z.php'],
+            ['vendor/acme/lib/boot.php', 'src/boot.php', 'src/a.php', 'src/functions.php', 'src/tune.php', 'src/z.php'],
             [
                 'vendor/acme/lib/boot.php' => <<<'PHP'
                     <?php
@@ -51,6 +51,10 @@ final class OverlayOracleTest extends TestCase
                     defined('GUARDED') || define('GUARDED', 1);
                     const LETTER = \App\Letters::ALL[0];
                     function readLevel(): int { return 7; }
+                    PHP,
+                'src/tune.php' => <<<'PHP'
+                    <?php
+                    function steps(): int { return 1; }
                     function tune(): void {
                         if (getenv('PSALM_TEST_TUNE') === 'a') { define('TUNED', 1); } else { define('TUNED', 2); }
                     }
@@ -346,6 +350,9 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'signature in a file whose constant a later autoload file defines too' => [
             'boot', ['src/functions.php', 'first(): int', 'first(int $i = 0): int'], 'S2', [],
+        ];
+        yield 'signature in a file whose function defines one of two values' => [
+            'boot', ['src/tune.php', 'steps(): int', 'steps(int $i = 0): int'], 'S3-fresh', [],
         ];
         yield 'constant that a library defines too, no longer in a function' => [
             'boot', ['src/functions.php', "define('ACME_SIZE', 1);", ''], 'S3-fresh', [],
