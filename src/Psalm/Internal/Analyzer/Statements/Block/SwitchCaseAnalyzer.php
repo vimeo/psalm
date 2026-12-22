@@ -1278,11 +1278,18 @@ final class SwitchCaseAnalyzer
             }
 
             $previous_type = $switch_scope->possibly_redefined_vars[$var_id] ?? null;
+
+            if ($previous_type === null) {
+                $switch_scope->possibly_redefined_vars[$var_id] = $type;
+
+                continue;
+            }
+
             $combined_type = Type::combineUnionTypes($type, $previous_type);
             $switch_scope->possibly_redefined_vars[$var_id] = $combined_type;
 
             // combining a type again may still change the result: `(B|C)|B` is not always `B|C` for open array shapes
-            if ($previous_type !== null && $combined_type->equals($previous_type)) {
+            if ($combined_type->isSameAs($previous_type)) {
                 $switch_scope->settled_types[$var_id] = $type;
             } else {
                 unset($switch_scope->settled_types[$var_id]);
