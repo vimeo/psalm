@@ -27,6 +27,7 @@ use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyHookStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Tests\TestCase;
+use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
@@ -45,11 +46,8 @@ use function dirname;
 use function glob;
 use function in_array;
 use function is_a;
-use function serialize;
 use function str_contains;
-use function str_repeat;
 use function str_replace;
-use function strlen;
 use function substr;
 
 /**
@@ -336,22 +334,29 @@ final class StorageFingerprintTest extends TestCase
     }
 
     /**
-     * A list has the type of its items in two properties: every level would double the signature
+     * A list has the type of its items in two properties: a walk of both at every level would not end
      */
-    public function testTheSignatureOfANestedListStaysSmall(): void
+    public function testATypeNestedInAnotherIsWalkedOnce(): void
     {
         $file_path = self::$src_dir_path . 'A.php';
-        $type = str_repeat('list<', 15) . 'int' . str_repeat('>', 15);
-        $contents = '<?php class A { /** @return ' . $type . ' */ public function f(): array { return []; } }';
-        $this->addFile($file_path, $contents);
+        $this->addFile($file_path, '<?php class A { public function f(): array { return []; } }');
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->scanner->addFileToDeepScan($file_path);
         $codebase->scanFilesWithoutPopulating();
-        $this->assertLessThan(50_000, strlen(serialize(StorageFingerprint::getSignature($codebase, $file_path))));
 
-        $signatures = Pass::applyOverlays($this->project_analyzer, [$file_path => str_replace('int', 'string', $contents)]);
+        $getSignature = static function (Union $type) use ($codebase, $file_path): ?array {
+            for ($level = 0; $level < 40; $level++) {
+                $type = new Union([Type::getListAtomic($type)]);
+            }
+            $codebase->classlike_storage_provider->get('A')->methods['f']->return_type = $type;
 
-        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
+            return StorageFingerprint::getSignature($codebase, $file_path);
+        };
+
+        $this->assertSame(
+            [['/classlikes/a/methods/f/return_type', 'changed']],
+            StorageFingerprint::getDifferences($getSignature(Type::getInt()), $getSignature(Type::getString())),
+        );
     }
 
     public function testFilesWhoseConstantsDependOnEachOtherAreComparedAsTheyWere(): void
