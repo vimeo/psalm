@@ -2433,7 +2433,12 @@ final class TypeExpander
             // the call binds the templates of the parents, the type arguments of the object being unknown here
             $object_type = null;
         } else {
-            $object_type = self::getWithOwnTemplates($class_storage);
+            $object_type = ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name);
+
+            if (!$object_type instanceof TGenericObject) {
+                // the argument of a class without templates is not read
+                $object_type = new TGenericObject($class_storage->name, [Type::getMixed()]);
+            }
         }
 
         self::$expanding_properties[$class_id] = true;
@@ -2531,24 +2536,6 @@ final class TypeExpander
             null,
             $all_sealed ? null : [Type::getString(), Type::getMixed()],
         );
-    }
-
-    /**
-     * The class with its own templates for type arguments, to read what it passes to its parents
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getWithOwnTemplates(ClassLikeStorage $class_storage): TGenericObject
-    {
-        $type_params = [];
-
-        foreach ($class_storage->template_types ?? [] as $name => $bounds) {
-            $defining_class = array_key_first($bounds);
-            $type_params[] = new Union([new TTemplateParam($name, $bounds[$defining_class], $defining_class)]);
-        }
-
-        // the argument of a class without templates is not read
-        return new TGenericObject($class_storage->name, $type_params === [] ? [Type::getMixed()] : $type_params);
     }
 
     /**
