@@ -49,6 +49,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -62,6 +63,7 @@ use Psalm\Type\Union;
 
 use function array_map;
 use function array_pop;
+use function array_values;
 use function count;
 use function explode;
 use function extension_loaded;
@@ -457,6 +459,11 @@ final class NamedFunctionCallHandler
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
                 }
+            } else {
+                $statements_analyzer->markVariablesInScopeUsed(
+                    $context,
+                    self::getCompactedVarIds($statements_analyzer, $stmt),
+                );
             }
 
             return;
@@ -947,6 +954,40 @@ final class NamedFunctionCallHandler
             $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
             $context->possibly_assigned_var_ids[$var_id] = true;
         }
+    }
+
+    /**
+     * The variables a call of `compact()` may read, by id (`$x`), null when it may read any
+     *
+     * @return array<string, true>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getCompactedVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+    ): ?array {
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $names[] = $statements_analyzer->node_data->getType($arg->value);
+        }
+
+        $var_ids = [];
+
+        // each is a name, or an array of names, that may be nested
+        while ($names) {
+            foreach (array_pop($names)?->getAtomicTypes() ?? [null] as $atomic_type) {
+                if ($atomic_type instanceof TLiteralString) {
+                    $var_ids['$' . $atomic_type->value] = true;
+                } elseif ($atomic_type instanceof TKeyedArray && $atomic_type->fallback_params === null) {
+                    $names = [...$names, ...array_values($atomic_type->properties)];
+                } else {
+                    return null;
+                }
+            }
+        }
+
+        return $var_ids;
     }
 
     private static function handleDependentTypeFunction(

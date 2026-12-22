@@ -190,7 +190,7 @@ final class ArrayAssignmentAnalyzer
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
-        $kept_types = self::getTypesKeptByTheWrite($statements_analyzer, $context, $child_stmts);
+        [$types_before_write, $keeps_types] = self::getTypesBeforeWrite($statements_analyzer, $context, $child_stmts);
 
         $root_is_mixed = $root_type->hasMixed();
 
@@ -218,6 +218,7 @@ final class ArrayAssignmentAnalyzer
         self::forgetWritesUnderAnotherItem($statements_analyzer, $context, $child_stmts);
 
         $write_below = null;
+        $written_offsets = [];
 
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
@@ -234,6 +235,15 @@ final class ArrayAssignmentAnalyzer
             $offset_already_existed,
             $by_reference,
             $write_below,
+            $written_offsets,
+        );
+
+        self::addItemsToPossibleAliases(
+            $statements_analyzer,
+            $context,
+            $root_array_expr,
+            $root_var_id,
+            $written_offsets,
         );
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
@@ -267,8 +277,8 @@ final class ArrayAssignmentAnalyzer
         $new_child_type->removeType('null');
         $new_child_type = $new_child_type->freeze();
 
-        if ($kept_types) {
-            $root_type = self::restoreKeptTypes($context, $kept_types, $new_child_type);
+        if ($keeps_types || self::isUnderAKeyThatCannotBe($statements_analyzer, $context, $child_stmts)) {
+            $root_type = self::restoreKeptTypes($context, $types_before_write, $new_child_type);
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
@@ -303,34 +313,14 @@ final class ArrayAssignmentAnalyzer
 
                 self::trackPropertyElementImpurity($statements_analyzer, $root_array_expr, $context);
             } else {
-                assert(!$root_array_expr->name instanceof PhpParser\Node\Identifier);
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->name, $context) === false) {
+                if (!self::assignPropertyOfUnknownName(
+                    $statements_analyzer,
+                    $root_array_expr,
+                    $root_var_id,
+                    $root_type,
+                    $context,
+                )) {
                     return false;
-                }
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
-                    return false;
-                }
-
-                $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
-
-                if ($object_type !== null) {
-                    // the node of the array after the assignment (see taintArrayAssignment())
-                    $array_node = DataFlowNode::getForAssignment(
-                        $root_var_id ?? 'assignment',
-                        new CodeLocation($statements_analyzer, $root_array_expr),
-                    );
-
-                    DynamicPropertyTaints::taintAssignment(
-                        $statements_analyzer,
-                        $root_array_expr,
-                        $root_array_expr->name,
-                        $object_type,
-                        null,
-                        $root_type->addParentNodes([$array_node->id => $array_node]),
-                        $context,
-                    );
                 }
             }
         } elseif ($assigns_root_property
@@ -347,41 +337,14 @@ final class ArrayAssignmentAnalyzer
                 return false;
             }
         } elseif ($root_var_id) {
-            // PHP creates the array an item is assigned to: it's defined from now on
-            $context->vars_in_scope[$root_var_id] = $root_type->possibly_undefined
-                && !$root_type->possibly_undefined_from_try
-                    ? $root_type->setPossiblyUndefined(false)
-                    : $root_type;
-            $context->forgetFunctionCallsDependingOn($root_var_id);
-            $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $codebase);
-
-            if ($context->references_possibly_bound_to) {
-                foreach ($child_stmts as $child_stmt) {
-                    $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $child_stmt,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    );
-
-                    if ($child_var_id !== null && isset($context->vars_in_scope[$child_var_id])) {
-                        $context->writeToReferencesPossiblyBound(
-                            $child_var_id,
-                            $context->vars_in_scope[$child_var_id],
-                            $codebase,
-                        );
-                    }
-                }
-            }
-
-            if ($context->references_in_scope) {
-                self::updateArraysHoldingWrittenItems(
-                    $statements_analyzer,
-                    $context,
-                    $stmt,
-                    $root_var_id,
-                    $child_stmts,
-                );
-            }
+            self::updateRootVariable(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $root_var_id,
+                $root_type,
+                $child_stmts,
+            );
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -526,13 +489,14 @@ final class ArrayAssignmentAnalyzer
      *
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
      *     arrays holding it
-     * @return ?array{Union, array<string, ?Union>}
+     * @return array{array{Union, array<string, ?Union>}, bool} the types of the array and of the items, and whether
+     *     they keep them
      */
-    private static function getTypesKeptByTheWrite(
+    private static function getTypesBeforeWrite(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $child_stmts,
-    ): ?array {
+    ): array {
         $root_array_expr = $child_stmts[count($child_stmts) - 1]->var;
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
         $item_types = [];
@@ -572,14 +536,41 @@ final class ArrayAssignmentAnalyzer
                     ));
         }
 
-        if ($root_type->isNever()) {
-            return $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
-                || $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                ? null
-                : [$root_type, $item_types];
+        $keeps_types = $root_type->isNever()
+            ? !$root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            : $item_cannot_be;
+
+        return [[$root_type, $item_types], $keeps_types];
+    }
+
+    /**
+     * Whether a condition proved that one of the keys has no value (`array_key_last([]) !== null`): nothing is written.
+     * The keys are analyzed, as a call is only remembered from then on.
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function isUnderAKeyThatCannotBe(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+    ): bool {
+        foreach ($child_stmts as $child_stmt) {
+            $key_var_id = $child_stmt->dim !== null
+                ? ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt->dim,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                )
+                : null;
+            $key_type = $key_var_id !== null ? $context->vars_in_scope[$key_var_id] ?? null : null;
+
+            if ($key_type?->isNever()) {
+                return true;
+            }
         }
 
-        return $item_cannot_be ? [$root_type, $item_types] : null;
+        return false;
     }
 
     /**
@@ -693,6 +684,10 @@ final class ArrayAssignmentAnalyzer
      */
     private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
     {
+        if ($type->getRecursiveParts() !== null || $written_type->getRecursiveParts() !== null) {
+            return $written_type;
+        }
+
         $array = $type->getAtomicTypes()['array'] ?? null;
         $written_array = $written_type->getAtomicTypes()['array'] ?? null;
 
@@ -2727,6 +2722,8 @@ final class ArrayAssignmentAnalyzer
      * @param-out PhpParser\Node\Expr $child_stmt
      * @param (Closure(Union): ?Union)|null $write_below
      * @param-out (Closure(Union): ?Union)|null $write_below the write below the outermost key, for the item of one key
+     * @param list<array{string, Union}|null> $written_offsets empty
+     * @param-out list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
      */
     private static function analyzeNestedArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -2743,9 +2740,9 @@ final class ArrayAssignmentAnalyzer
         bool &$offset_already_existed,
         bool $by_reference,
         ?Closure &$write_below,
+        array &$written_offsets,
     ): void {
         $var_id_additions = [];
-        $written_offsets = [];
         $existing_offsets = [];
 
         $root_var = end($child_stmts)->var;
@@ -2942,6 +2939,157 @@ final class ArrayAssignmentAnalyzer
             $var_id_additions,
             $write_below,
         );
+    }
+
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function updateRootVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        string $root_var_id,
+        Union $root_type,
+        array $child_stmts,
+    ): void {
+        // PHP creates the array an item is assigned to: it's defined from now on
+        $context->vars_in_scope[$root_var_id] = $root_type->possibly_undefined
+            && !$root_type->possibly_undefined_from_try
+                ? $root_type->setPossiblyUndefined(false)
+                : $root_type;
+        $context->forgetFunctionCallsDependingOn($root_var_id);
+        $context->writeToReferencesPossiblyBound($root_var_id, $root_type, $statements_analyzer->codebase);
+
+        if ($context->references_possibly_bound_to) {
+            foreach ($child_stmts as $child_stmt) {
+                $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($child_var_id !== null && isset($context->vars_in_scope[$child_var_id])) {
+                    $context->writeToReferencesPossiblyBound(
+                        $child_var_id,
+                        $context->vars_in_scope[$child_var_id],
+                        $statements_analyzer->codebase,
+                    );
+                }
+            }
+        }
+
+        if ($context->references_in_scope) {
+            self::updateArraysHoldingWrittenItems(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $root_var_id,
+                $child_stmts,
+            );
+        }
+    }
+
+    /**
+     * `$object->{$name}['k'] = 1`
+     */
+    private static function assignPropertyOfUnknownName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $root_array_expr,
+        ?string $root_var_id,
+        Union $root_type,
+        Context $context,
+    ): bool {
+        assert(!$root_array_expr->name instanceof PhpParser\Node\Identifier);
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->name, $context) === false) {
+            return false;
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
+            return false;
+        }
+
+        $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
+
+        if ($object_type !== null) {
+            // the node of the array after the assignment (see taintArrayAssignment())
+            $array_node = DataFlowNode::getForAssignment(
+                $root_var_id ?? 'assignment',
+                new CodeLocation($statements_analyzer, $root_array_expr),
+            );
+
+            DynamicPropertyTaints::taintAssignment(
+                $statements_analyzer,
+                $root_array_expr,
+                $root_array_expr->name,
+                $object_type,
+                null,
+                $root_type->addParentNodes([$array_node->id => $array_node]),
+                $context,
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * The property holding the written array may be one of an object another variable holds (`$other->p['k'] = 1`
+     * where `$other` may be `$this`): its items on the way to the written one hold what they held or what they hold
+     * after the write, and the others the write may overwrite aren't known any more
+     *
+     * @param list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
+     */
+    private static function addItemsToPossibleAliases(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $root_var,
+        ?string $root_var_id,
+        array $written_offsets,
+    ): void {
+        if ($root_var_id === null || !$root_var instanceof PhpParser\Node\Expr\PropertyFetch) {
+            return;
+        }
+
+        foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
+            $statements_analyzer,
+            $context,
+            $root_var,
+            $root_var_id,
+        ) as $alias_id => $_) {
+            $types_before_write = $context->vars_in_scope;
+
+            self::removeAliasedOffsets($statements_analyzer->codebase, $context, $alias_id, $written_offsets);
+
+            $item = '';
+
+            foreach ($written_offsets as $written_offset) {
+                // an appended item is a new one
+                if ($written_offset === null) {
+                    break;
+                }
+
+                $item .= $written_offset[0];
+                $type_before_write = $types_before_write[$alias_id . $item] ?? null;
+                $written_type = $context->vars_in_scope[$root_var_id . $item] ?? null;
+
+                if ($type_before_write === null) {
+                    continue;
+                }
+
+                if ($written_type === null) {
+                    $context->remove($alias_id . $item, false);
+                } else {
+                    InstancePropertyAssignmentAnalyzer::addTypeToPossibleAlias(
+                        $statements_analyzer->codebase,
+                        $context,
+                        $alias_id . $item,
+                        $type_before_write,
+                        $written_type,
+                        null,
+                    );
+                }
+            }
+        }
     }
 
     /**
@@ -3379,7 +3527,9 @@ final class ArrayAssignmentAnalyzer
 
         $key_atomic_type = $key_type->getSingleAtomic();
 
-        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_key === $list_var_id;
+        return $key_atomic_type instanceof TIntRange
+            && $key_atomic_type->dependent_list_key === $list_var_id
+            && $key_atomic_type->isPositiveOrZero();
     }
 
     /**
