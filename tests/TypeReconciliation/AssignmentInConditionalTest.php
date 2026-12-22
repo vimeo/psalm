@@ -1145,6 +1145,25 @@ final class AssignmentInConditionalTest extends TestCase
                         return $x;
                     }',
             ],
+            'variableDefinedByTwoOperandsOfAnOrOrByTheIfHasTheTypeOfTheLastOneAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function find(int $i): ?string {
+                        return rand(0, 1) ? "s$i" : null;
+                    }
+
+                    function f(bool $t): string {
+                        if ($t || ($x = get()) === false || ($x = find($x)) === null) {
+                            $x = "a";
+                        }
+
+                        return $x;
+                    }',
+            ],
             'variableDefinedByTheRightOfANegatedAndOrByTheIfIsDefinedAfterIt' => [
                 'code' => '<?php
                     /** @return int|false */
@@ -2743,6 +2762,26 @@ final class AssignmentInConditionalTest extends TestCase
                             $x = 1;
                         } elseif (rand(0, 1)) {
                             unset($x);
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableDefinedByTheRightOfAnOrAndUnsetInALoopOfTheElseIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function get() {
+                        return rand(0, 3) ?: false;
+                    }
+
+                    function f(bool $t): void {
+                        if ($t || ($x = get()) === false) {
+                            $x = 1;
+                        } else {
+                            foreach ([1, 2] as $_) {
+                                unset($x);
+                            }
                         }
 
                         echo $x;
