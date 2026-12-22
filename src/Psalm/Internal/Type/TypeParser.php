@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTree\CallableParamTree;
@@ -1569,6 +1570,7 @@ final class TypeParser
                 $atomic_type = self::getIntMaskMember(
                     $generic_param->getSingleAtomic(),
                     $parse_tree->children[$generic_param_offset] ?? null,
+                    $codebase,
                     $from_docblock,
                 );
 
@@ -1610,7 +1612,7 @@ final class TypeParser
                     );
 
                     $int_mask_member = $member_type instanceof Atomic
-                        ? self::getIntMaskMember($member_type, $member_tree, $from_docblock)
+                        ? self::getIntMaskMember($member_type, $member_tree, $codebase, $from_docblock)
                         : null;
 
                     if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member, true)) {
@@ -1715,12 +1717,11 @@ final class TypeParser
     /**
      * The atomic type of an `int-mask` member, with the name of a global constant resolved to the constant.
      * Null for a defined global constant that is not an int.
-     *
-     * @psalm-capabilities read-props
      */
     private static function getIntMaskMember(
         Atomic $atomic_type,
         ?ParseTree $member_tree,
+        Codebase $codebase,
         bool $from_docblock,
     ): ?Atomic {
         // only a bare name is the name of a global constant, not a generic, an intersection or a callable
@@ -1728,10 +1729,16 @@ final class TypeParser
             return $atomic_type;
         }
 
-        if (defined($atomic_type->value)) {
+        $name = ltrim($atomic_type->value, '\\');
+
+        if (defined($name)) {
+            if (!ConstFetchAnalyzer::isNative($name)) {
+                $codebase->scanner->addNameLookedUp($name);
+            }
+
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
-            $constant_value = @constant($atomic_type->value);
+            $constant_value = @constant($name);
 
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
         }
@@ -1739,7 +1746,7 @@ final class TypeParser
         // the constants of the analysed code are not known yet: an unqualified name in a namespace
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
-            ltrim($atomic_type->value, '\\'),
+            $name,
             $member_tree->text !== null && !str_contains($member_tree->text, '\\') ? $member_tree->text : null,
             $from_docblock,
         );

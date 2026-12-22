@@ -1317,6 +1317,7 @@ final class ClassLikeNodeScanner
         $aliased_classlike_name = $this->codebase->classlikes->getUnAliasedName($fq_classlike_name);
 
         if ($aliased_classlike_name !== $fq_classlike_name) {
+            $this->codebase->scanner->addNameLookedUp($fq_classlike_name);
             $file_path = $this->codebase->config->getComposerFilePathForClassLike($fq_classlike_name);
 
             if (is_string($file_path) && file_exists($file_path)) {
