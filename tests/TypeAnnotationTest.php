@@ -1922,7 +1922,7 @@ final class TypeAnnotationTest extends TestCase
                     $ints = filter_var(Query::get(), FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
                     PHP,
                 'assertions' => [
-                    '$ints===' => 'array<0|string, array<string, array<string, mixed>|false|int>|false|int>',
+                    '$ints===' => 'array<string, array<string, array<string, mixed>|false|int>|false|int>',
                 ],
             ],
             'freshObjectOrRecursiveTypeAlias' => [

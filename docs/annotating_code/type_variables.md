@@ -162,11 +162,10 @@ The practical differences:
 
 ## What stays the same
 
-- Templates with a `mixed` constraint and templates with no public mutation channel
-  (named only in the constructor) are never turned into type variables — there is
-  nothing to check, and nothing later could constrain them — so plain `@template T`
-  classes keep the type argument they were constructed with. A new object of such a class, or one a generic call
-  returns, still fits a wider type argument:
+- A template with no public mutation channel (named only in the constructor) is not turned into a type variable if
+  the constructor arguments give it a type: nothing later could constrain it, so the object keeps the type argument
+  it was constructed with. A new object of such a class, or one a generic call returns, still fits a wider type
+  argument:
 
   ```php
   <?php
@@ -198,6 +197,38 @@ The practical differences:
       save(setting($locale)); // no issue
       save(new Setting(5)); // InvalidArgument
       save($setting); // InvalidArgument: the declared type argument is invariant
+  }
+  ```
+
+  If the arguments give it nothing, the object fits any one type argument:
+
+  ```php
+  <?php
+
+  /** @template T */
+  final class Coll {
+      /** @param list<T> $items */
+      public function __construct(private readonly array $items = []) {}
+
+      /** @return list<T> */
+      public function all(): array {
+          return $this->items;
+      }
+  }
+
+  /** @param Coll<int> $ids */
+  function saveIds(Coll $ids): void {}
+
+  /** @param Coll<string> $names */
+  function saveNames(Coll $names): void {}
+
+  function saveNothing(): void {
+      saveIds(new Coll()); // no issue
+      saveNames(new Coll()); // no issue
+
+      $coll = new Coll();
+      saveIds($coll);
+      saveNames($coll); // IncompatibleTypeParameters: Type int should be a subtype of string
   }
   ```
 - `SplObjectStorage` keeps its `never` special case for unbound templates.

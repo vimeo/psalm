@@ -1417,9 +1417,19 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        $live_type = null;
+
         if ($template_type) {
             // the condition is on what the result of a call holds
             $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+
+            // and on what a new object holds, or may hold when nothing bound its template
+            $resolved_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase);
+
+            if ($resolved_type !== $template_type) {
+                $live_type = $template_type;
+                $template_type = $resolved_type;
+            }
 
             // the condition is decided on the values the variables of an array hold so far, not on a variable that
             // accepts any type
@@ -1427,7 +1437,7 @@ final class TemplateInferredTypeReplacer
         }
 
         $subject_type = $atomic_type->subject_type;
-        $from_type_variable = $template_type?->containsFromTypeVariable() === true;
+        $from_type_variable = $live_type !== null || $template_type?->containsFromTypeVariable() === true;
 
         if ($template_type && $subject_type !== null) {
             $template_type = TypeExpander::expandUnion(
@@ -1456,7 +1466,8 @@ final class TemplateInferredTypeReplacer
             return [null, null, $from_type_variable];
         }
 
-        $conditional_type = $atomic_type->conditional_type;
+        // a condition in `@extends` is not expanded yet
+        $conditional_type = TypeExpander::expandUnion($codebase, $atomic_type->conditional_type, null, null, null);
         $as_type = self::replace(
             $atomic_type->as_type,
             $template_result,
@@ -1565,9 +1576,9 @@ final class TemplateInferredTypeReplacer
 
         $else_comparison_result = new TypeComparisonResult();
 
-        if (!$else_candidate_type
-            || $subject_type !== null
-            || UnionTypeComparator::isContainedBy(
+        if ($else_candidate_type
+            && $subject_type === null
+            && !UnionTypeComparator::isContainedBy(
                 $codebase,
                 $else_candidate_type,
                 $as_type,
@@ -1575,14 +1586,30 @@ final class TemplateInferredTypeReplacer
                 allow_float_int_equality: false,
             )
         ) {
-            return [$if_candidate_type, $else_candidate_type, $from_type_variable];
+            // Failure to refine an unresolved generic is not proof that its branch is impossible.
+            if ($has_overlapping_candidate
+                && ($else_candidate_type->hasTemplateOrStatic() || $else_comparison_result->type_coerced_from_mixed)
+            ) {
+                return [null, null, $from_type_variable];
+            }
+
+            $else_candidate_type = null;
         }
 
-        // Failure to refine an unresolved generic is not proof that its branch is impossible.
-        $is_unresolved = $has_overlapping_candidate
-            && ($else_candidate_type->hasTemplateOrStatic() || $else_comparison_result->type_coerced_from_mixed);
+        // a branch all of the values may take keeps the variable of the new object, which later code may still widen
+        if ($live_type !== null && $subject_type === null) {
+            $resolved_id = $template_type->getId();
 
-        return [$is_unresolved ? null : $if_candidate_type, null, $from_type_variable];
+            if ($if_candidate_type?->getId() === $resolved_id) {
+                $if_candidate_type = $live_type;
+            }
+
+            if ($else_candidate_type?->getId() === $resolved_id) {
+                $else_candidate_type = $live_type;
+            }
+        }
+
+        return [$if_candidate_type, $else_candidate_type, $from_type_variable];
     }
 
     /**
