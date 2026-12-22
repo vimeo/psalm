@@ -703,7 +703,11 @@ function intdiv(int $num1, int $num2): int {}
  * @param TStep $step
  * @return (
  *     T is int
- *     ? (TStep is int ? non-empty-list<int> : non-empty-list<float>)
+ *     ? (
+ *         TStep is int
+ *         ? non-empty-list<int>
+ *         : (PHP_VERSION_ID is int<80300, max> ? non-empty-list<int|float> : non-empty-list<float>)
+ *     )
  *     : (
  *         T is float
  *         ? non-empty-list<float>
