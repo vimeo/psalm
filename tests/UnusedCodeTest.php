@@ -5841,6 +5841,25 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'Cannot find any calls to private method A::foo',
                 'error_levels' => ['MixedMethodCall'],
             ],
+            'variablePropertyIgnoredAroundAnotherIgnoredOne' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function f(string $p): void {
+                            /** @psalm-ignore-variable-property */
+                            if (rand(0, 1)) {
+                                /** @psalm-ignore-variable-property */
+                                echo (string) $this->$p;
+                                echo (string) $this->$p;
+                            }
+                        }
+                    }
+
+                    (new A())->f("foo");',
+                'error_message' => 'Cannot find any references to private property A::$foo',
+                'error_levels' => ['MixedPropertyFetch'],
+            ],
             'methodNeverUnevaluatedCode' => [
                 'code' => '<?php
                     final class A{

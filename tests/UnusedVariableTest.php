@@ -1537,6 +1537,25 @@ final class UnusedVariableTest extends TestCase
                     }
                     example();',
             ],
+            'globalReadThroughGlobalsByAVariableName' => [
+                'code' => '<?php
+                    $a = "hello";
+                    /** @param non-empty-string $name */
+                    function example(string $name): void {
+                        echo (string) $GLOBALS[$name];
+                    }
+                    example("a");',
+            ],
+            'globalReadInAFileWithANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    $a = "hello";
+                    function example(): void {
+                        echo (string) $GLOBALS["a"];
+                    }
+                    example();',
+            ],
             'staticVar' => [
                 'code' => '<?php
                     function use_static() : void {

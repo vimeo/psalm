@@ -507,7 +507,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         try {
             // hoist functions to the top
-            $this->hoistFunctions($stmts, $context);
+            $this->hoistFunctions($stmts);
 
             $codebase = $this->codebase;
 
@@ -694,7 +694,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             $conditional_functions = self::getConditionalFunctions($stmt);
-            $this->hoistFunctions($conditional_functions, $context);
+            $this->hoistFunctions($conditional_functions);
 
             foreach ($conditional_functions as $function) {
                 $this->analyzeStatement($function, $context, $global_context);
@@ -1065,7 +1065,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @param  array<PhpParser\Node\Stmt>   $stmts
      */
-    private function hoistFunctions(array $stmts, Context $context): void
+    private function hoistFunctions(array $stmts): void
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Function_) {
@@ -1440,10 +1440,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $tags = $this->parsed_docblock->tags ?? [];
 
             foreach ($tags['psalm-trace'] ?? [] as $traced_variable_line) {
-                $traced_variables = [
-                    ...$traced_variables,
-                    ...(preg_split('/[\s,]+/', $traced_variable_line, -1, PREG_SPLIT_NO_EMPTY) ?: []),
-                ];
+                $names = preg_split('/[\s,]+/', $traced_variable_line, -1, PREG_SPLIT_NO_EMPTY);
+
+                if ($names !== false) {
+                    $traced_variables = [...$traced_variables, ...$names];
+                }
             }
 
             foreach ($tags['psalm-check-type'] ?? [] as $inexact_check) {
@@ -1893,9 +1894,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        return $context->is_global
-            && isset($this->codebase->file_storage_provider->get($this->file_path)
-                ->global_variables[substr($var_id, 1)]);
+        if (!$context->is_global) {
+            return false;
+        }
+
+        $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
+
+        return $file_storage->has_dynamic_global
+            || isset($file_storage->global_variables[substr($var_id, 1)]);
     }
 
     /**
