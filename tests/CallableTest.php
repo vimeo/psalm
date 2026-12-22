@@ -2464,6 +2464,110 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callablesOfAClassExtendingAGenericClassHaveTheTypesItBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method static T make()
+                     */
+                    abstract class Box {
+                        /** @return T */
+                        abstract public static function real(): mixed;
+
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    abstract class IntBox extends Box {}
+
+                    /** @param callable(): int $c */
+                    function take(callable $c): void {}
+
+                    function test(IntBox $box): void {
+                        take([$box, "make"]);
+                        take([$box, "real"]);
+                        take([IntBox::class, "real"]);
+                        take("IntBox::make");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callablesOfAnEnumUsingAGenericTraitHaveTheTypesItBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Gets {
+                        /** @return T|null */
+                        public function get(): mixed {
+                            return null;
+                        }
+                    }
+
+                    enum Suit {
+                        /** @use Gets<string> */
+                        use Gets;
+
+                        case Hearts;
+                    }
+
+                    $closure = Closure::fromCallable([Suit::Hearts, "get"]);',
+                'assertions' => [
+                    '$closure===' => 'Closure[impure]():(null|string)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callablesOfATraitMethodInheritingTheTemplatesOfTheInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        /**
+                         * @template U of int
+                         * @param U $x
+                         * @param list<U> $list
+                         */
+                        public function __invoke(int $x, array $list): void;
+                    }
+
+                    trait Handles {
+                        public function __invoke(int $x, array $list): void {}
+                    }
+
+                    final class C implements Handler {
+                        use Handles;
+                    }
+
+                    /** @param Closure(int, list<int>): void $c */
+                    function takeClosure(Closure $c): void {}
+
+                    /** @param callable(int, list<int>): void $c */
+                    function takeCallable(callable $c): void {}
+
+                    function test(C $c): void {
+                        takeCallable($c);
+                        takeCallable([$c, "__invoke"]);
+
+                        $of_object = Closure::fromCallable($c);
+                        $of_object(1, [1]);
+                        takeClosure($of_object);
+
+                        $of_method = Closure::fromCallable([$c, "__invoke"]);
+                        $of_method(1, [1]);
+                        takeClosure($of_method);
+
+                        $first_class = $c(...);
+                        $first_class(1, [1]);
+                        takeClosure($first_class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableArrayOfAMagicMethodReturningStatic' => [
                 'code' => '<?php
                     /** @method static with(int $x) */
