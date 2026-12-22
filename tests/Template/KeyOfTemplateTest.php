@@ -202,6 +202,56 @@ final class KeyOfTemplateTest extends TestCase
                         return $t[$k]["x"];
                     }',
             ],
+            'itemOfATemplateAtAUnionOfTemplateKeysOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $t
+                     * @param K|L $k
+                     * @return T[K|L]
+                     */
+                    function ofAnArray(array $t, string $k) {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array{a: string, b: int}
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $t
+                     * @param K|L $k
+                     * @return T[K|L]
+                     */
+                    function ofAShape(array $t, string $k) {
+                        return $t[$k];
+                    }',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItOrAnotherKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|"z" $k
+                     */
+                    function at(array $t, string $k): int {
+                        return $t[$k];
+                    }',
+            ],
+            'itemOfATemplateAtATemplateThatIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of string
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, string $k): int {
+                        return $t[$k];
+                    }',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
@@ -991,6 +1041,20 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+            ],
+            'itemOfATemplateAtATemplateThatIsNoKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of int
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, int $k): int {
+                        return $t[$k];
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
             ],
             'itemOfATemplateAtATemplateKeyOfItIsNoTypeOutsideTheValuesOfTheBound' => [
                 'code' => '<?php

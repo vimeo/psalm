@@ -382,6 +382,27 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNoIssueForTheOnlyKeyOfANonEmptyArray(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param non-empty-array<"foo", string> $by_name
+                 * @param non-empty-array<5, string> $by_index
+                 */
+                function show(array $by_name, array $by_index): void {
+                    echo $by_name["foo"];
+                    echo $by_index[5];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNoIssueWhenEachKeyTheOffsetMayBeIsSet(): void
     {
         Config::getInstance()->ensure_array_string_offsets_exist = true;
@@ -7671,6 +7692,38 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'literalKeyThatIsNoKeyOfTheRestOfAShape' => [
+                'code' => '<?php
+                    /** @param array{id: string, ...<int, string>} $a */
+                    function f(array $a): string {
+                        return $a["id"] . $a[5] . $a["name"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:51 - Cannot access value on variable $a using offset value of \'name\', expecting \'id\'|int',
+            ],
+            'literalKeysOfWhichOneIsNoKeyOfTheRestOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: string, ...<int, string>} $a
+                     * @param 5|"name" $k
+                     */
+                    function f(array $a, int|string $k): string {
+                        return $a[$k];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negativeOffsetAfterAnOffsetOfTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param list{string, string} $a
+                     * @param 0|-1 $k
+                     */
+                    function f(array $a, int $k): string {
+                        return $a[$k];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'invalidOffsetOfConstantNamesTheConstant' => [
                 'code' => '<?php
