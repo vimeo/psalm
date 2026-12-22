@@ -4608,6 +4608,38 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'offsetOfSeveralLiteralKeysOnAnArrayOrUntypedArrayAccessIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @var array<string, int|string>|ArrayAccess $tags */
+                    $tags = $_GET["x"];
+                    /** @var "num"|"track" $key */
+                    $key = $_GET["y"];
+                    $a = $tags[$key] ?? 0;
+                    $b = isset($tags[$key]) ? $tags[$key] : 0;
+                    $c = isset($tags[$key]) && is_string($tags[$key]) ? $tags[$key] : "";',
+                'assertions' => [
+                    '$a===' => 'int|mixed|string',
+                    '$b===' => 'int|mixed|string',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'checkOfTheValueOfACoalescedOffsetOnAnArrayOrArrayAccessNarrowsTheRead' => [
+                'code' => '<?php
+                    /** @var array<string, int|string>|ArrayAccess<string, int|string> $t */
+                    $t = $_GET["x"];
+                    $a = is_string($t["k"] ?? null) ? $t["k"] : "";
+                    /** @var array<string, mixed> $p */
+                    $p = $_GET["y"];
+                    $b = is_string($p["data"]["n"] ?? null) ? $p["data"]["n"] : "";',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'issetOfSeveralLiteralKeysKeepsTheValueTypesOfAllObjects' => [
                 'code' => '<?php
                     /** @var array{num?: int}|ArrayAccess<string, int>|ArrayObject<string, string> $tags */

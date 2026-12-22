@@ -65,7 +65,8 @@ final class ClassDocblockManipulator extends DocblockManipulator
      */
     private function getDocblock(int $capabilities): string
     {
-        $parsed_docblock = LegacySyntaxFixes::parse($this->stmt->getDocComment(), $this->file_path);
+        $docblock = DocblockFixes::apply($this->stmt->getDocComment(), $this->file_path);
+        $parsed_docblock = DocblockFixes::parse($docblock);
 
         self::replacePurityTags($parsed_docblock, Capabilities::toClassAnnotation($capabilities));
 

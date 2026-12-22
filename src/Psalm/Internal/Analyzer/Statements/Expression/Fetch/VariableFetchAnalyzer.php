@@ -38,6 +38,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 
 use function in_array;
@@ -50,6 +51,9 @@ use function strpbrk;
  */
 final class VariableFetchAnalyzer
 {
+    /** Declares the aliases of the recursive types of PHP (see stubs/RecursiveTypes.phpstub) */
+    public const RECURSIVE_TYPES = 'Psalm\RecursiveTypes';
+
     private const SUPER_GLOBALS = [
         '$GLOBALS' => true,
         '$_SERVER' => true,
@@ -853,6 +857,19 @@ final class VariableFetchAnalyzer
     }
 
     /**
+     * A type stubs/RecursiveTypes.phpstub names
+     *
+     * @param 'RequestInput'|'UploadedSizes'|'UploadedErrors' $alias_name
+     * @psalm-pure
+     */
+    private static function getRecursiveType(string $alias_name): Union
+    {
+        return Union::makeRecursive([
+            (new TTypeAlias(self::RECURSIVE_TYPES, $alias_name))->setFromDocblock(false),
+        ]);
+    }
+
+    /**
      * @param key-of<self::SUPER_GLOBALS>|'$argv'|'$argc' $var_id
      */
     private static function getGlobalTypeInner(string $var_id, bool $files_full_path = false): Union
@@ -900,28 +917,12 @@ final class VariableFetchAnalyzer
         }
 
         if (in_array($var_id, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'], true)) {
-            $array_key = new Union([new TNonEmptyString(), new TInt()]);
-            $array = new TNonEmptyArray(
-                [
-                    $array_key,
-                    new Union([
-                        new TString(),
-                        new TArray([
-                            $array_key,
-                            Type::getMixed(),
-                        ]),
-                    ]),
-                ],
-            );
-
-            $type = new TArray(
-                [
-                    $array_key,
-                    new Union([new TString(), $array]),
-                ],
-            );
-
-            return new Union([$type]);
+            return new Union([
+                new TArray([
+                    new Union([new TNonEmptyString(), new TInt()]),
+                    self::getRecursiveType('RequestInput'),
+                ]),
+            ]);
         }
 
         if ($var_id === '$_ENV') {
@@ -1051,21 +1052,22 @@ final class VariableFetchAnalyzer
         }
 
         if ($var_id === '$_FILES') {
-            $str = Type::getString();
+            // each is an array, of the same shape, for a field whose name ends with [] or [key]
+            $strings = self::getRecursiveType('RequestInput');
             $values = [
-                'name' => $str,
-                'type' => $str,
-                'tmp_name' => $str,
-                'size' => Type::getListKey(),
-                'error' => Type::getIntRange(0, 8),
+                'name' => $strings,
+                'type' => $strings,
+                'tmp_name' => $strings,
+                'size' => self::getRecursiveType('UploadedSizes'),
+                'error' => self::getRecursiveType('UploadedErrors'),
             ];
 
             if ($files_full_path) {
-                $values['full_path'] = $str;
+                $values['full_path'] = $strings;
             }
 
             $type = new Union([TKeyedArray::make($values)]);
-            $parent = new TArray([Type::getNonEmptyString(), $type]);
+            $parent = new TArray([Type::getArrayKey(), $type]);
 
             return new Union([$parent]);
         }

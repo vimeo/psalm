@@ -146,6 +146,13 @@ final class TypeExpander
     private static ?WeakMap $unfolded_by_union = null;
 
     /**
+     * The unfolded types above, for the recursive unions that are not from a docblock
+     *
+     * @var WeakMap<Union, Union>|null
+     */
+    private static ?WeakMap $unfolded_not_from_docblock = null;
+
+    /**
      * The recursive unions being unfolded, by their id, with how many are being unfolded around them
      *
      * @var array<string, int>
@@ -181,6 +188,7 @@ final class TypeExpander
         self::$recursive_aliases = [];
         self::$unfolded = [];
         self::$unfolded_by_union = null;
+        self::$unfolded_not_from_docblock = null;
         self::$computed_from_themselves = [];
     }
 
@@ -193,14 +201,26 @@ final class TypeExpander
 
         $unfolded = $unfolded_by_union[$union] ?? null;
 
-        if ($unfolded !== null) {
+        if ($unfolded === null) {
+            $parts = $union->getRecursiveParts();
+            assert($parts !== null);
+
+            $unfolded = self::unfoldParts(
+                ProjectAnalyzer::getInstance()->getCodebase(),
+                $parts,
+                $union->getId(),
+                $union,
+            );
+        }
+
+        if ($union->from_docblock) {
             return $unfolded;
         }
 
-        $parts = $union->getRecursiveParts();
-        assert($parts !== null);
+        // a docblock declares the aliases, but not the values PHP gives, like those of $_GET
+        $not_from_docblock = self::$unfolded_not_from_docblock ??= new WeakMap();
 
-        return self::unfoldParts(ProjectAnalyzer::getInstance()->getCodebase(), $parts, $union->getId(), $union);
+        return $not_from_docblock[$unfolded] ??= $unfolded->setFromDocblock(false);
     }
 
     /**
