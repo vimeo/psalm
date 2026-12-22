@@ -545,9 +545,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 // a value that is not equal to any of the kind is not of it where the type has only one value
                 if ($compared_with_one_value
                     || ($is_equality
-                        && !$type instanceof TTrue
-                        && !$type instanceof TFalse
-                        && !$type instanceof TResource)
+                        && !$kind instanceof TResource
+                        && (!$kind instanceof TBool || $type::class === TBool::class))
                 ) {
                     $remaining_types[] = $type;
                 } elseif ($may_have_overflowed && $kind instanceof TInt) {

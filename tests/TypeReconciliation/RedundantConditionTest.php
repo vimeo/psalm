@@ -8522,6 +8522,30 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction',
             ],
+            'negatedIsObjectOfAnIterableIntersectedWithATemplateOfObjectsIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param iterable<int, string>&T $value
+                     */
+                    function check($value): void {
+                        if (!is_object($value)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'destructuringAnIterableIntersectedWithATemplateOfObjects' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param iterable<int, string>&T $value
+                     */
+                    function check($value): void {
+                        [$first] = $value;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'negatedInstanceofTraversableOfAnIterableIntersectedWithAClassIsImpossible' => [
                 'code' => '<?php
                     /** @param iterable<int, string>&Countable $value */
