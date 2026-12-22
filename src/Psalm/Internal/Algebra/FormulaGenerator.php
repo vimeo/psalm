@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -2232,11 +2231,7 @@ final class FormulaGenerator
                 return $array_id;
             }
 
-            $key = ArrayAnalyzer::getLiteralArrayKeyInt($target->dim->value);
-
-            return $array_id . '[' . (
-                $key === false ? ExpressionIdentifier::quoteOffset((string) $target->dim->value) : $key
-            ) . ']';
+            return $array_id . '[' . ExpressionIdentifier::getLiteralOffsetId($target->dim->value) . ']';
         }
 
         return null;
@@ -2426,7 +2421,7 @@ final class FormulaGenerator
      * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
      * to counts as assigned, as it may be written through the reference, and so does what `global` and `static` bind.
      * With $node_data, the ids of the variables a closure that is called, or passed to a call, captures by reference
-     * are included too.
+     * are included too, and those of the properties the calls in the right operand of an `&&` may have written.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
@@ -2515,9 +2510,11 @@ final class FormulaGenerator
             $callable = $node->name;
         }
 
-        if ($callable !== null) {
-            foreach ($node_data?->getVarIdsWrittenByCall($callable) ?? [] as $var_id => $_) {
-                $targets[] = $var_id;
+        foreach ($callable === null ? [$node] : [$node, $callable] as $caller) {
+            if ($caller instanceof PhpParser\Node\Expr) {
+                foreach ($node_data?->getVarIdsWrittenByCall($caller) ?? [] as $var_id => $_) {
+                    $targets[] = $var_id;
+                }
             }
         }
 
