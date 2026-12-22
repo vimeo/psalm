@@ -824,6 +824,150 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayMapOfUnpackedArraysWithANamedCallback' => [
+                'code' => '<?php
+                    /** @param array<string> $words */
+                    function repeat(int $times, string $word, array $words = []): string {
+                        return str_repeat($word, $times) . implode("", $words);
+                    }
+
+                    class Repeater {
+                        public function repeat(int $times, string $word): string { return repeat($times, $word); }
+                        public static function twice(string $word): string { return repeat(2, $word); }
+                    }
+
+                    /** @return array{list<int>, list<string>} */
+                    function pair(): array { return [[2], ["a"]]; }
+
+                    /** @return list<array<string>> */
+                    function lists(): array { return [["a"], ["b"]]; }
+
+                    $ofPair = array_map("repeat", ...pair());
+                    $ofMethod = array_map([new Repeater(), "repeat"], ...pair());
+                    /** @return Generator<int, list<string>> */
+                    function generate(): Generator { yield ["a"]; yield ["b"]; }
+
+                    /** @return iterable<int, list<string>> */
+                    function iterate(): iterable { return [["a"], ["b"]]; }
+
+                    $ofStaticMethod = array_map("Repeater::twice", ...[["a", "b"]]);
+                    $ofLists = array_map("strcmp", ...lists());
+                    $ofAListAndLists = array_map("strcmp", ["a"], ...lists());
+                    $ofGenerator = array_map("strcmp", ...generate());
+                    $ofIterable = array_map("strcmp", ...iterate());',
+                'assertions' => [
+                    '$ofPair===' => 'list<string>',
+                    '$ofMethod===' => 'list<string>',
+                    '$ofStaticMethod===' => 'list{string, string}',
+                    '$ofLists===' => 'array<array-key, int>',
+                    '$ofAListAndLists===' => 'non-empty-list<int>',
+                    '$ofGenerator===' => 'array<array-key, int>',
+                    '$ofIterable===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMapAndArrayFilterEvaluateTheirArrayOnce' => [
+                'code' => '<?php
+                    $a = $b = $c = $d = 1;
+                    $e = $f = 0;
+                    $rows = [[1], [2]];
+                    /** @var array<string, list<int>> */
+                    $namedRows = [];
+                    array_map("strval", [$a++]);
+                    array_map("strval", array_map("intval", [$b++]));
+                    array_filter([$c++], "is_int");
+                    array_map("max", [$d++], [$d++]);
+                    array_map("strval", $rows[$e++]);
+                    array_map("strval", $namedRows["k{$rows[$f++][0]}"]);',
+                'assertions' => [
+                    '$a===' => '2',
+                    '$b===' => '2',
+                    '$c===' => '2',
+                    '$d===' => '3',
+                    '$e===' => '1',
+                    '$f===' => '1',
+                ],
+                'ignored_issues' => ['UnusedFunctionCall', 'RedundantCondition'],
+            ],
+            'arrayFilterReadsAgainAnArrayTheCallNarrowed' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    class Rows {
+                        /** @var mixed */
+                        public static $static;
+
+                        /** @var mixed */
+                        public $property;
+
+                        public static function isFilled(array $row): bool { return $row !== []; }
+
+                        public function filter(mixed $variable): void {
+                            array_filter(self::$static, [Rows::class, "isFilled"]);
+                            array_filter($this->property, [Rows::class, "isFilled"]);
+                            array_filter($variable, [Rows::class, "isFilled"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedArgumentTypeCoercion', 'UnusedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'arrayMapWithAVoidFunctionHoldsNull' => [
+                'code' => '<?php
+                    function log_it(int $i): void { echo $i; }
+
+                    class Logger {
+                        public function log(int $i): void { echo $i; }
+                    }
+
+                    $function = array_map("log_it", ["a" => 1]);
+                    $method = array_map([new Logger(), "log"], [1]);',
+                'assertions' => [
+                    '$function===' => 'array{a: null}',
+                    '$method===' => 'list{null}',
+                ],
+            ],
+            'arrayMapOfSeveralArraysIsAsLongAsTheLongestOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param list<int> $list
+                     * @param non-empty-list<int> $nonEmptyList
+                     * @param non-empty-array<string, int> $nonEmptyMap
+                     * @param T $template
+                     * @param list<int>|non-empty-array<string, int> $either
+                     */
+                    function f(array $list, array $nonEmptyList, array $nonEmptyMap, array $template, array $either): void {
+                        $sum = fn(?int $a, ?int $b): int => (int) $a + (int) $b;
+                        $first = array_map($sum, $nonEmptyList, $list);
+                        /** @psalm-check-type-exact $first = non-empty-list<int> */;
+                        $second = array_map($sum, $list, $nonEmptyList);
+                        /** @psalm-check-type-exact $second = non-empty-list<int> */;
+                        $map = array_map($sum, $nonEmptyMap, $list);
+                        /** @psalm-check-type-exact $map = non-empty-list<int> */;
+                        $ofTemplate = array_map($sum, $list, $template);
+                        /** @psalm-check-type-exact $ofTemplate = non-empty-list<int> */;
+                        $maybeEmpty = array_map($sum, $list, $either);
+                        /** @psalm-check-type-exact $maybeEmpty = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMapWithAnUnknownCallbackKeepsTheKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $name
+                     * @param non-empty-list<int> $list
+                     */
+                    function f(string $name, array $list): void {
+                        $shape = array_map($name, ["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $shape = array{a: mixed, b: mixed} */;
+                        $mapped = array_map($name, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+                    }',
+            ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
                 'code' => '<?php
                     /** @param list<mixed> $args */
@@ -10559,6 +10703,26 @@ final class ArrayFunctionCallTest extends TestCase
 
                     array_map("foo", ["hello"]);',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'arrayMapOfUnpackedArraysWithANamedCallbackOfAnotherType' => [
+                'code' => '<?php
+                    function half(int $i): float { return $i / 2; }
+
+                    /** @return array{list<string>} */
+                    function arrays(): array { return [["hello"]]; }
+
+                    array_map("half", ...arrays());',
+                'error_message' => 'Argument 1 of half expects int, but string provided',
+            ],
+            'arrayMapOfUnpackedArraysWithTooManyForTheNamedCallback' => [
+                'code' => '<?php
+                    function half(int $i): float { return $i / 2; }
+
+                    /** @return array{list<int>, list<int>} */
+                    function arrays(): array { return [[1], [2]]; }
+
+                    array_map("half", ...arrays());',
+                'error_message' => 'TooManyArguments',
             ],
             'arrayFindWithoutACallbackIsTooFewArguments' => [
                 'code' => '<?php
