@@ -1158,11 +1158,15 @@ final class TemplateStandinTypeReplacer
             $declared_bound = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class]
                 ?? null;
 
-            // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound
-            return self::getPropertiesOfClasses(
-                $atomic_type,
-                $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null,
-            ) ?? self::getPropertiesOfClasses($atomic_type, $declared_bound) ?? [$atomic_type];
+            $argument_type = $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null;
+
+            // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound, or
+            // what properties-of gives for it where the bound has none
+            return self::getPropertiesOfClasses($atomic_type, $argument_type)
+                ?? self::getPropertiesOfClasses($atomic_type, $declared_bound)
+                ?? (($argument_type
+                    ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $argument_type)
+                    : []) ?: [$atomic_type]);
         }
 
         if ($atomic_type instanceof TIntersection) {
@@ -1476,8 +1480,13 @@ final class TemplateStandinTypeReplacer
                 continue;
             }
 
+            // in a param of a callable, the type behind a type variable would bind the variable of a wider closure
+            $read_extra_union = $add_lower_bound
+                ? $replaced_extra_union
+                : TypeVariableResolver::resolveTopLevel($replaced_extra_union, $codebase);
+
             $branches = [];
-            foreach ($replaced_extra_union->getAtomicTypes() as $extra_atomic) {
+            foreach ($read_extra_union->getAtomicTypes() as $extra_atomic) {
                 if ($extra_atomic !== $extra_type) {
                     $changed = true;
                 }

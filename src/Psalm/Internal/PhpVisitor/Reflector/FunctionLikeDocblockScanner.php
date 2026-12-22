@@ -16,7 +16,7 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
@@ -130,6 +130,12 @@ final class FunctionLikeDocblockScanner
         FunctionDocblockComment $docblock_info,
         array $template_types,
     ): void {
+        if ($docblock_info->throws === []) {
+            $storage->throw_templates = [];
+
+            return;
+        }
+
         $templates_by_bound = [];
         $declared_classes = [];
 
@@ -218,9 +224,7 @@ final class FunctionLikeDocblockScanner
 
                 if (count($throw_group) === 1) {
                     $storage->throws_alone[$throw_group[0]] = true;
-                }
-
-                if (count($throw_group) > 1) {
+                } else {
                     foreach ($throw_group as $exception_fqcln) {
                         $storage->throw_intersections[$exception_fqcln][] = array_values(
                             array_diff($throw_group, [$exception_fqcln]),
@@ -297,6 +301,7 @@ final class FunctionLikeDocblockScanner
         FunctionLikeStorage $storage,
         PhpParser\Node\FunctionLike $stmt,
         FunctionDocblockComment $docblock_info,
+        CodeLocation $location,
         bool $is_functionlike_override,
         bool $fake_method,
         string $cased_function_id,
@@ -335,13 +340,12 @@ final class FunctionLikeDocblockScanner
 
         if (!$config->use_docblock_types) {
             self::applyCapabilities(
-                $file_scanner,
                 $aliases,
                 $type_aliases,
                 $classlike_storage,
                 $storage,
-                $stmt,
                 $docblock_info,
+                $location,
                 $cased_function_id,
             );
 
@@ -372,19 +376,18 @@ final class FunctionLikeDocblockScanner
                 || $stmt instanceof PhpParser\Node\Expr\ArrowFunction
                 ? $existing_function_template_types
                 : [];
-            $function_template_types = array_merge($outer_template_types, self::handleTemplates(
+            $function_template_types = self::handleTemplates(
                 $storage,
                 $docblock_info,
                 $aliases,
                 $outer_template_types + $class_template_types,
                 $type_aliases,
-                $file_scanner,
-                $stmt,
+                $location,
                 $cased_function_id,
                 $codebase,
                 $file_storage,
                 $classlike_storage,
-            ));
+            );
 
             foreach ($docblock_info->purity_templates as $purity_template) {
                 foreach ($storage->template_types[$purity_template] ?? [] as $bound) {
@@ -393,12 +396,14 @@ final class FunctionLikeDocblockScanner
                             'The bound of the purity template ' . $purity_template . ' must be a set of'
                             . ' capabilities (e.g. write-props|io), ' . $bound->getId() . ' given, in docblock for '
                             . $cased_function_id,
-                            new CodeLocation($file_scanner, $stmt, null, true),
+                            $location,
                         );
                     }
                 }
             }
         }
+
+        $template_types = $function_template_types + $class_template_types;
 
         // after the templates, as a thrown exception may be a template of the function-like
         self::scanThrows(
@@ -415,38 +420,27 @@ final class FunctionLikeDocblockScanner
             $docblock_info,
             $storage,
             $codebase,
-            $file_scanner,
             $file_storage,
             $aliases,
-            $stmt,
-            $class_template_types,
-            $function_template_types,
+            $location,
+            $template_types,
             $type_aliases,
             $classlike_storage,
         );
 
         foreach ($docblock_info->globals as $global) {
             try {
-                $global_type = TypeParser::parseTokens(
-                    TypeTokenizer::getFullyQualifiedTokens(
-                        $global['type'],
-                        $aliases,
-                        $function_template_types + $class_template_types,
-                        $type_aliases,
-                        $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-                    ),
-                    null,
-                    $function_template_types + $class_template_types,
+                $global_type = self::parseType(
+                    $global['type'],
+                    $aliases,
+                    $template_types,
                     $type_aliases,
-                    true,
+                    $classlike_storage,
+                    from_docblock: true,
                 );
                 $storage->global_types[$global['name']] = $global_type;
                 /** @psalm-suppress UnusedMethodCall */
-                $global_type->queueClassLikesForScanning(
-                    $codebase,
-                    $file_storage,
-                    $function_template_types + $class_template_types,
-                );
+                $global_type->queueClassLikesForScanning($codebase, $file_storage, $template_types);
                 $storage->global_type_locations[$global['name']] = new DocblockTypeLocation(
                     $file_scanner,
                     $global['start'],
@@ -456,10 +450,8 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
-
-                continue;
             }
         }
 
@@ -472,12 +464,10 @@ final class FunctionLikeDocblockScanner
                 $type_aliases,
                 $classlike_storage,
                 $storage,
-                $function_template_types,
-                $class_template_types,
+                $template_types,
                 $docblock_info->params,
                 $stmt,
                 $fake_method,
-                $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
             );
         }
 
@@ -488,15 +478,15 @@ final class FunctionLikeDocblockScanner
             );
         }
 
-        $function_template_types = self::handleOutAndThisTags(
+        $template_types = self::handleOutAndThisTags(
             $docblock_info,
             $aliases,
-            $function_template_types,
-            $class_template_types,
+            $template_types,
             $type_aliases,
             $cased_function_id,
             $file_scanner,
             $stmt,
+            $location,
             $storage,
             $codebase,
             $file_storage,
@@ -505,28 +495,25 @@ final class FunctionLikeDocblockScanner
 
         self::addTaintAnnotations(
             $codebase,
-            $file_scanner,
             $file_storage,
             $aliases,
             $type_aliases,
             $classlike_storage,
-            $function_template_types,
-            $class_template_types,
+            $template_types,
             $storage,
-            $stmt,
             $docblock_info,
+            $location,
             $cased_function_id,
         );
 
         // conditional capabilities depend on the templates and the documented types of the parameters
         self::applyCapabilities(
-            $file_scanner,
             $aliases,
             $type_aliases,
             $classlike_storage,
             $storage,
-            $stmt,
             $docblock_info,
+            $location,
             $cased_function_id,
         );
 
@@ -534,13 +521,7 @@ final class FunctionLikeDocblockScanner
             self::applyPurityTemplateLowerBounds($classlike_storage, $storage);
         }
 
-        self::checkPurityTemplates(
-            $file_scanner,
-            $classlike_storage,
-            $storage,
-            $stmt,
-            $cased_function_id,
-        );
+        self::checkPurityTemplates($classlike_storage, $storage, $location, $cased_function_id);
 
         if ($docblock_info->return_type !== null) {
             self::handleReturn(
@@ -551,9 +532,9 @@ final class FunctionLikeDocblockScanner
                 $file_scanner,
                 $storage,
                 $stmt,
+                $location,
                 $aliases,
-                $function_template_types,
-                $class_template_types,
+                $template_types,
                 $type_aliases,
                 $classlike_storage,
                 $cased_function_id,
@@ -589,21 +570,18 @@ final class FunctionLikeDocblockScanner
 
     /**
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      */
     private static function addTaintAnnotations(
         Codebase $codebase,
-        FileScanner $file_scanner,
         FileStorage $file_storage,
         Aliases $aliases,
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         FunctionLikeStorage $storage,
-        PhpParser\Node\FunctionLike $stmt,
         FunctionDocblockComment $docblock_info,
+        CodeLocation $location,
         string $cased_function_id,
     ): void {
         $param_names = [];
@@ -611,7 +589,7 @@ final class FunctionLikeDocblockScanner
             $param_names[$param_storage->name] = $param_storage;
         }
 
-        $invalid_annotations = self::addTaintSinkParams($docblock_info, $storage, $param_names);
+        $invalid_annotations = self::addTaintSinkParams($docblock_info, $param_names);
 
         foreach ($docblock_info->taint_source_params as $taint_source_param) {
             $param_storage = $param_names[substr($taint_source_param['name'], 1)] ?? null;
@@ -628,7 +606,6 @@ final class FunctionLikeDocblockScanner
         $storage->taint_source_types |= $docblock_info->taint_source_types;
         $storage->no_taint_source = $storage->no_taint_source || $docblock_info->no_taint_source;
         $storage->taint_source_keys = [...$storage->taint_source_keys, ...$docblock_info->taint_source_keys];
-        $location = new CodeLocation($file_scanner, $stmt, null, true);
 
         foreach ($docblock_info->added_taints as $taint) {
             $t = FunctionLikeDocblockParser::registerTaint($codebase, $taint, $location, $file_storage->scan_issues);
@@ -653,21 +630,20 @@ final class FunctionLikeDocblockScanner
             ...$invalid_annotations,
             ...self::handleTaintConditionals(
                 $codebase,
-                $stmt,
                 $docblock_info,
                 $aliases,
-                $function_template_types,
-                $class_template_types,
+                $template_types,
                 $type_aliases,
                 $storage,
                 $classlike_storage,
                 $cased_function_id,
                 $file_storage,
-                $file_scanner,
+                $location,
             ),
         ];
 
-        self::handleTaintFlow($docblock_info, $storage, $aliases, $classlike_storage);
+        $flows = array_map(TaintFlowAnnotation::parse(...), $docblock_info->flows);
+        self::handleTaintFlow($flows, $storage, $aliases, $classlike_storage);
 
         $invalid_annotations = [
             ...$invalid_annotations,
@@ -675,32 +651,29 @@ final class FunctionLikeDocblockScanner
         ];
 
         foreach ($docblock_info->assert_untainted_params as $untainted_assert_param) {
-            $param_name = substr($untainted_assert_param['name'], 1);
+            $param_storage = $param_names[substr($untainted_assert_param['name'], 1)] ?? null;
 
-            if (!isset($param_names[$param_name])) {
+            if ($param_storage === null) {
                 $invalid_annotations[] = '@psalm-assert-untainted names ' . $untainted_assert_param['name']
                     . ', which is not a parameter';
-            }
-
-            foreach ($storage->params as $param_storage) {
-                if ($param_storage->name === $param_name) {
-                    $param_storage->assert_untainted = true;
-                }
+            } else {
+                $param_storage->assert_untainted = true;
             }
         }
 
         $has_this = $storage instanceof MethodStorage && !$storage->is_static;
         $write_targets = [];
-        foreach ($docblock_info->flows as $flow) {
-            $invalid_flow = self::getInvalidFlow($flow, $param_names, $has_this);
-            if ($invalid_flow !== null) {
-                $invalid_annotations[] = $invalid_flow;
+        foreach ($flows as $flow) {
+            if (is_string($flow)) {
+                $invalid_annotations[] = $flow;
                 continue;
             }
 
-            $parsed_flow = TaintFlowAnnotation::parse($flow);
-            if (!is_string($parsed_flow) && $parsed_flow->kind === TaintFlowAnnotation::PROPERTY_WRITE) {
-                $write_targets[$parsed_flow->into_return ? 'return' : 'this'] = true;
+            $invalid_flow = self::getInvalidFlow($flow, $param_names, $has_this);
+            if ($invalid_flow !== null) {
+                $invalid_annotations[] = $invalid_flow;
+            } elseif ($flow->kind === TaintFlowAnnotation::PROPERTY_WRITE) {
+                $write_targets[$flow->into_return ? 'return' : 'this'] = true;
             }
         }
 
@@ -723,7 +696,6 @@ final class FunctionLikeDocblockScanner
      */
     private static function addTaintSinkParams(
         FunctionDocblockComment $docblock_info,
-        FunctionLikeStorage $storage,
         array $param_names,
     ): array {
         $invalid_annotations = [];
@@ -745,28 +717,26 @@ final class FunctionLikeDocblockScanner
                 $key = $matches[2] ?? $matches[3] ?? $matches[4] ?? null;
             }
 
-            if (!isset($param_names[$param_name])) {
+            $param_storage = $param_names[$param_name] ?? null;
+
+            if ($param_storage === null) {
                 $invalid_annotations[] = '@psalm-taint-sink names ' . $taint_sink_param['name']
                     . ', which is not a parameter';
+
+                continue;
             }
 
-            foreach ($storage->params as $param_storage) {
-                if ($param_storage->name !== $param_name) {
-                    continue;
-                }
+            $param_storage->declares_sinks = true;
 
-                $param_storage->declares_sinks = true;
-
-                if ($values_only) {
-                    $param_storage->value_sinks |= $taint_sink_param['taint'];
-                } elseif ($key !== null) {
-                    if ($taint_sink_param['taint'] !== 0) {
-                        $param_storage->key_sinks[$key] = ($param_storage->key_sinks[$key] ?? 0)
-                            | $taint_sink_param['taint'];
-                    }
-                } else {
-                    $param_storage->sinks |= $taint_sink_param['taint'];
+            if ($values_only) {
+                $param_storage->value_sinks |= $taint_sink_param['taint'];
+            } elseif ($key !== null) {
+                if ($taint_sink_param['taint'] !== 0) {
+                    $param_storage->key_sinks[$key] = ($param_storage->key_sinks[$key] ?? 0)
+                        | $taint_sink_param['taint'];
                 }
+            } else {
+                $param_storage->sinks |= $taint_sink_param['taint'];
             }
         }
 
@@ -774,30 +744,24 @@ final class FunctionLikeDocblockScanner
     }
 
     private static function checkPurityTemplates(
-        FileScanner $file_scanner,
         ?ClassLikeStorage $classlike_storage,
         FunctionLikeStorage $storage,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         string $cased_function_id,
     ): void {
         foreach ($storage->purity_from_templates as $purity_template) {
             $bounds = $storage->template_types[$purity_template]
                 ?? ($classlike_storage->template_types[$purity_template] ?? null);
 
-            $is_purity_source = $bounds !== null;
-
-            foreach ($bounds ?? [] as $bound) {
-                if (!Capabilities::isPurityType($bound) && !$bound->hasCallableType()) {
-                    $is_purity_source = false;
-                }
-            }
-
-            if (!$is_purity_source) {
+            if ($bounds === null || array_any(
+                $bounds,
+                static fn(Union $bound): bool => !Capabilities::isPurityType($bound) && !$bound->hasCallableType(),
+            )) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     '@psalm-purity-from-template ' . $purity_template . ' must name a template declared with'
                     . ' @psalm-purity-template, or a template bound to a closure or callable type, in '
                     . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
             }
         }
@@ -807,23 +771,21 @@ final class FunctionLikeDocblockScanner
      * @param array<string, TypeAlias> $type_aliases
      */
     private static function applyCapabilities(
-        FileScanner $file_scanner,
         Aliases $aliases,
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
         FunctionLikeStorage $storage,
-        PhpParser\Node\FunctionLike $stmt,
         FunctionDocblockComment $docblock_info,
+        CodeLocation $location,
         string $cased_function_id,
     ): void {
         $deferred_capabilities = self::resolveCapabilitiesExpressions(
-            $file_scanner,
             $aliases,
             $type_aliases,
             $classlike_storage,
             $storage,
-            $stmt,
             $docblock_info,
+            $location,
             $cased_function_id,
         );
 
@@ -874,13 +836,12 @@ final class FunctionLikeDocblockScanner
      * @return list<Union>
      */
     private static function resolveCapabilitiesExpressions(
-        FileScanner $file_scanner,
         Aliases $aliases,
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
         FunctionLikeStorage $storage,
-        PhpParser\Node\FunctionLike $stmt,
         FunctionDocblockComment $docblock_info,
+        CodeLocation $location,
         string $cased_function_id,
     ): array {
         $deferred_capabilities = [];
@@ -917,7 +878,7 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'Invalid @psalm-capabilities tag: ' . $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
             }
         }
@@ -931,7 +892,6 @@ final class FunctionLikeDocblockScanner
                 $docblock_info->capabilities |= Capabilities::fromType($conditional);
             }
         }
-
 
         $docblock_info->capabilities_expressions = [];
 
@@ -952,24 +912,14 @@ final class FunctionLikeDocblockScanner
         ?ClassLikeStorage $classlike_storage,
         string $cased_function_id,
     ): Union {
-        $class_template_types = $classlike_storage->template_types ?? [];
-
-        [$fixed_type_tokens, $function_template_types] = self::getConditionalSanitizedTypeTokens(
+        [$type] = self::parseConditionalType(
             $expression,
             $aliases,
-            ($storage->template_types ?? []) + $class_template_types,
+            ($storage->template_types ?? []) + ($classlike_storage->template_types ?? []),
             $type_aliases,
             $storage,
             $classlike_storage,
             $cased_function_id,
-            $storage->template_types ?? [],
-        );
-
-        $type = TypeParser::parseTokens(
-            array_values($fixed_type_tokens),
-            null,
-            $function_template_types + $class_template_types,
-            $type_aliases,
         );
 
         if (!$type->isSingleAtomic()
@@ -986,137 +936,158 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * @param  array<string, array<string, Union>> $template_types
-     * @param  array<string, TypeAlias>|null   $type_aliases
-     * @param  array<string, non-empty-array<string, Union>> $function_template_types
-     * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
-     *     array<string, non-empty-array<string, Union>>
-     * }
+     * @param array<string, array<string, Union>> $template_types
+     * @param array<string, TypeAlias> $type_aliases
+     * @throws TypeParseTreeException
      */
-    private static function getConditionalSanitizedTypeTokens(
-        string $docblock_return_type,
+    private static function parseType(
+        string $type,
         Aliases $aliases,
         array $template_types,
-        ?array $type_aliases,
-        FunctionLikeStorage $storage,
+        array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
-        string $cased_function_id,
-        array $function_template_types,
-    ): array {
-        $fixed_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-            $docblock_return_type,
-            $aliases,
+        bool $from_docblock = false,
+        bool $allow_assertions = false,
+        bool $allow_purity_wildcard = false,
+    ): Union {
+        return TypeParser::parseTokens(
+            self::getTypeTokens($type, $aliases, $template_types, $type_aliases, $classlike_storage, $allow_assertions),
+            null,
             $template_types,
             $type_aliases,
-            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->parent_class : null,
+            $from_docblock,
+            $allow_purity_wildcard,
         );
-
-        $param_type_mapping = [];
-        $template_function_id = 'fn-' . strtolower($cased_function_id);
-
-        // This checks for param references in the return type tokens
-        // If found, the param is replaced with a generated template param
-        foreach ($fixed_type_tokens as $i => $type_token) {
-            $token_body = $type_token[0];
-
-            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
-            // the function
-            if (str_starts_with($token_body, '$')
-                && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
-                && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
-            ) {
-                foreach ($storage->params as $j => $param_storage) {
-                    if ('$' . $param_storage->name === $token_body) {
-                        if (!isset($param_type_mapping[$token_body])) {
-                            $template_name = 'TGeneratedFromParam' . $j;
-                            $param_atomic = $param_storage->type?->isSingleAtomic()
-                                ? $param_storage->type->getSingleAtomic()
-                                : null;
-                            // a stub re-scanning the method replaces its params, so the generated template of the
-                            // first scan only holds while the param is still typed with it
-                            if (isset($storage->template_types[$template_name])
-                                && $param_atomic instanceof TTemplateParam
-                                && $param_atomic->param_name === $template_name
-                            ) {
-                                $function_template_types[$template_name]
-                                    = $storage->template_types[$template_name];
-                                $param_type_mapping[$token_body] = $template_name;
-                            } else {
-                                $template_as_type = $param_storage->type ?: Type::getMixed();
-
-                                $storage->template_types[$template_name] = [
-                                    $template_function_id => $template_as_type,
-                                ];
-
-                                $function_template_types[$template_name]
-                                    = $storage->template_types[$template_name];
-
-                                $param_type_mapping[$token_body] = $template_name;
-
-                                // a check of the param against its docblock type is still one against the docblock
-                                $param_storage->type = new Union([
-                                    new TTemplateParam(
-                                        $template_name,
-                                        $template_as_type,
-                                        $template_function_id,
-                                    ),
-                                ], ['from_docblock' => $template_as_type->from_docblock]);
-                            }
-                        }
-
-                        // spaces are allowed before $foo in get(string $foo) magic method
-                        // definitions, but we want to remove them in this instance
-                        if ($i > 0
-                            && isset($fixed_type_tokens[$i - 1])
-                            && str_starts_with($fixed_type_tokens[$i - 1][0], ' ')
-                        ) {
-                            unset($fixed_type_tokens[$i - 1]);
-                        }
-
-                        $fixed_type_tokens[$i][0] = $param_type_mapping[$token_body];
-
-                        continue 2;
-                    }
-                }
-            }
-
-            if (isset(self::SPECIAL_RETURN_TEMPLATES[$token_body])) {
-                $template_name = self::SPECIAL_RETURN_TEMPLATES[$token_body];
-
-                $storage->template_types[$template_name] = [
-                    'fn-' . strtolower($storage->cased_name ?? '') => Type::getInt(),
-                ];
-
-                $function_template_types[$template_name]
-                    = $storage->template_types[$template_name];
-
-                $fixed_type_tokens[$i][0] = $template_name;
-            }
-        }
-
-        return [$fixed_type_tokens, $function_template_types];
     }
 
     /**
-     * @param array<string, array<string, Union>> $class_template_types
-     * @param array<string, array<string, Union>> $function_template_types
+     * @param array<string, array<string, Union>> $template_types
+     * @param array<string, TypeAlias> $type_aliases
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @throws TypeParseTreeException
+     * @psalm-external-mutation-free
+     */
+    private static function getTypeTokens(
+        string $type,
+        Aliases $aliases,
+        array $template_types,
+        array $type_aliases,
+        ?ClassLikeStorage $classlike_storage,
+        bool $allow_assertions = false,
+    ): array {
+        // which class `self` and `parent` are in a trait depends on the class using it
+        if ($classlike_storage?->is_trait) {
+            $classlike_storage = null;
+        }
+
+        return TypeTokenizer::getFullyQualifiedTokens(
+            $type,
+            $aliases,
+            $template_types,
+            $type_aliases,
+            $classlike_storage?->name,
+            $classlike_storage?->parent_class,
+            $allow_assertions,
+        );
+    }
+
+    /**
+     * Parses a type that may be a conditional over the parameters of the function-like: a parameter it names is
+     * replaced with a generated template, which types the parameter from then on
+     *
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param array<string, TypeAlias> $type_aliases
+     * @return array{
+     *     Union,
+     *     array<string, non-empty-array<string, Union>>,
+     *     list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * } the type, the templates in scope with the generated ones, and the tokens of the type
+     * @throws TypeParseTreeException
+     */
+    private static function parseConditionalType(
+        string $type,
+        Aliases $aliases,
+        array $template_types,
+        array $type_aliases,
+        FunctionLikeStorage $storage,
+        ?ClassLikeStorage $classlike_storage,
+        string $cased_function_id,
+        bool $from_docblock = false,
+    ): array {
+        $tokens = self::getTypeTokens($type, $aliases, $template_types, $type_aliases, $classlike_storage);
+        $template_function_id = 'fn-' . strtolower($cased_function_id);
+
+        foreach ($tokens as $i => [$token_body]) {
+            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
+            // the function
+            if (str_starts_with($token_body, '$')
+                && !ParseTreeCreator::isCallableParamName($tokens, $i)
+                && !ParseTreeCreator::isShapeKeyAt($tokens, $i)
+                && ($param_offset = $storage->getParamOffset(substr($token_body, 1))) !== null
+            ) {
+                $param_storage = $storage->params[$param_offset];
+                $template_name = 'TGeneratedFromParam' . $param_offset;
+                $param_atomic = $param_storage->type?->isSingleAtomic()
+                    ? $param_storage->type->getSingleAtomic()
+                    : null;
+
+                // a stub re-scanning the method replaces its params, so the generated template of the
+                // first scan only holds while the param is still typed with it
+                if (!isset($storage->template_types[$template_name])
+                    || !$param_atomic instanceof TTemplateParam
+                    || $param_atomic->param_name !== $template_name
+                ) {
+                    $template_as_type = $param_storage->type ?: Type::getMixed();
+                    $storage->template_types[$template_name] = [$template_function_id => $template_as_type];
+
+                    // a check of the param against its docblock type is still one against the docblock
+                    $param_storage->type = new Union([
+                        new TTemplateParam($template_name, $template_as_type, $template_function_id),
+                    ], ['from_docblock' => $template_as_type->from_docblock]);
+                }
+
+                // spaces are allowed before $foo in get(string $foo) magic method
+                // definitions, but we want to remove them in this instance
+                if (isset($tokens[$i - 1]) && str_starts_with($tokens[$i - 1][0], ' ')) {
+                    unset($tokens[$i - 1]);
+                }
+            } elseif (isset(self::SPECIAL_RETURN_TEMPLATES[$token_body])) {
+                $template_name = self::SPECIAL_RETURN_TEMPLATES[$token_body];
+                $storage->template_types[$template_name] = [
+                    'fn-' . strtolower($storage->cased_name ?? '') => Type::getInt(),
+                ];
+            } else {
+                continue;
+            }
+
+            $template_types[$template_name] = $storage->template_types[$template_name];
+            $tokens[$i][0] = $template_name;
+        }
+
+        $tokens = array_values($tokens);
+
+        return [
+            TypeParser::parseTokens($tokens, null, $template_types, $type_aliases, $from_docblock),
+            $template_types,
+            $tokens,
+        ];
+    }
+
+    /**
+     * @param array<string, array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
      * @return non-empty-list<Assertion>|null
      */
     private static function getAssertionParts(
         Codebase $codebase,
-        FileScanner $file_scanner,
         FileStorage $file_storage,
         Aliases $aliases,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         FunctionLikeStorage $storage,
         string $assertion_type,
-        array $class_template_types,
-        array $function_template_types,
+        array $template_types,
         array $type_aliases,
-        ?string $self_fqcln,
+        ?ClassLikeStorage $classlike_storage,
     ): ?array {
         $is_negation = false;
         $is_loose_equality = false;
@@ -1153,27 +1124,19 @@ final class FunctionLikeDocblockScanner
             return [$is_negation ? new NonEmpty() : new Empty_()];
         }
 
-        $template_types = $function_template_types + $class_template_types;
-
         try {
-            $namespaced_type = TypeParser::parseTokens(
-                TypeTokenizer::getFullyQualifiedTokens(
-                    $assertion_type,
-                    $aliases,
-                    $template_types,
-                    $type_aliases,
-                    $self_fqcln,
-                    null,
-                    true,
-                ),
-                null,
+            $namespaced_type = self::parseType(
+                $assertion_type,
+                $aliases,
                 $template_types,
                 $type_aliases,
+                $classlike_storage,
+                allow_assertions: true,
             );
         } catch (TypeParseTreeException $e) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Invalid @psalm-assert union type: ' . $e->getMessage(),
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
 
             return null;
@@ -1184,18 +1147,14 @@ final class FunctionLikeDocblockScanner
         ) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Docblock assertions cannot contain | characters together with a prefix',
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
 
             return null;
         }
 
         /** @psalm-suppress UnusedMethodCall */
-        $namespaced_type->queueClassLikesForScanning(
-            $codebase,
-            $file_storage,
-            $function_template_types + $class_template_types,
-        );
+        $namespaced_type->queueClassLikesForScanning($codebase, $file_storage, $template_types);
 
         $assertion_type_parts = [];
 
@@ -1225,8 +1184,7 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * @param array<string, array<string, Union>> $class_template_types
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
      * @param array<
      *     int,
@@ -1248,12 +1206,10 @@ final class FunctionLikeDocblockScanner
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
         FunctionLikeStorage $storage,
-        array &$function_template_types,
-        array $class_template_types,
+        array &$template_types,
         array $docblock_params,
         PhpParser\Node\FunctionLike $function,
         bool $fake_method,
-        ?string $fq_classlike_name,
     ): void {
         $base = $classlike_storage ? $classlike_storage->name . '::' : '';
 
@@ -1272,14 +1228,8 @@ final class FunctionLikeDocblockScanner
 
             $param_name = substr($param_name, 1);
 
-            $storage_param = null;
-
-            foreach ($storage->params as $function_signature_param) {
-                if ($function_signature_param->name === $param_name) {
-                    $storage_param = $function_signature_param;
-                    break;
-                }
-            }
+            $param_offset = $storage->getParamOffset($param_name);
+            $storage_param = $param_offset !== null ? $storage->params[$param_offset] : null;
 
             if (!$fake_method) {
                 $docblock_type_location = new DocblockTypeLocation(
@@ -1316,36 +1266,20 @@ final class FunctionLikeDocblockScanner
                     continue;
                 }
 
-                $storage_param = new FunctionLikeParameter(
-                    $param_name,
-                    false,
-                    null,
-                    null,
-                    null,
-                    null,
-                    false,
-                    false,
-                    true,
-                    null,
-                );
+                $storage_param = new FunctionLikeParameter($param_name, false, is_optional: false, is_variadic: true);
 
                 $storage->addParam($storage_param);
             }
 
             try {
-                $new_param_type = TypeParser::parseTokens(
-                    TypeTokenizer::getFullyQualifiedTokens(
-                        $docblock_param['type'],
-                        $aliases,
-                        $function_template_types + $class_template_types,
-                        $type_aliases,
-                        $fq_classlike_name,
-                    ),
-                    null,
-                    $function_template_types + $class_template_types,
+                $new_param_type = self::parseType(
+                    $docblock_param['type'],
+                    $aliases,
+                    $template_types,
                     $type_aliases,
-                    true,
-                    true,
+                    $classlike_storage,
+                    from_docblock: true,
+                    allow_purity_wildcard: true,
                 );
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
@@ -1364,7 +1298,7 @@ final class FunctionLikeDocblockScanner
                 $wildcard_bound = new Union([new TCapabilities(Capabilities::ALL)]);
 
                 $storage->template_types[$wildcard_template] = [$defining_id => $wildcard_bound];
-                $function_template_types[$wildcard_template] = [$defining_id => $wildcard_bound];
+                $template_types[$wildcard_template] = [$defining_id => $wildcard_bound];
 
                 if (!in_array($wildcard_template, $storage->purity_from_templates, true)) {
                     $storage->purity_from_templates[] = $wildcard_template;
@@ -1382,14 +1316,14 @@ final class FunctionLikeDocblockScanner
                 $storage->template_types ?: [],
             );
 
-            if ($storage->template_types) {
+            if ($storage->template_types !== null) {
                 foreach ($storage->template_types as $t => $type_map) {
                     foreach ($type_map as $obj => $type) {
                         if ($type->isMixed() && $docblock_param['type'] === 'class-string<' . $t . '>') {
                             $storage->template_types[$t][$obj] = Type::getObject();
 
-                            if (isset($function_template_types[$t])) {
-                                $function_template_types[$t][$obj] = $storage->template_types[$t][$obj];
+                            if (isset($template_types[$t])) {
+                                $template_types[$t][$obj] = $storage->template_types[$t][$obj];
                             }
                         }
                     }
@@ -1420,8 +1354,6 @@ final class FunctionLikeDocblockScanner
                 }
             }
 
-            $existing_param_type_nullable = $storage_param->is_nullable;
-
             if (isset($docblock_param['description'])) {
                 $storage_param->description = $docblock_param['description'];
             }
@@ -1430,7 +1362,7 @@ final class FunctionLikeDocblockScanner
                 || $storage_param->type->hasMixed()
                 || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
             ) {
-                if ($existing_param_type_nullable
+                if ($storage_param->is_nullable
                     && !$new_param_type->isNullable()
                     && !$new_param_type->hasTemplate()
                 ) {
@@ -1468,43 +1400,20 @@ final class FunctionLikeDocblockScanner
                 continue;
             }
 
-            $storage_param_atomic_types = $storage_param->type->getAtomicTypes();
+            $native_array = $storage_param->type->getAtomicTypes()['array'] ?? null;
+            $docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null;
 
-            $all_typehint_types_match = true;
-
-            foreach ($new_param_type->getAtomicTypes() as $key => $type) {
-                if (isset($storage_param_atomic_types[$key])) {
-                    /** @psalm-suppress InaccessibleProperty We just created this type */
-                    $type->from_docblock = false;
-
-                    if ($storage_param_atomic_types[$key] instanceof TArray
-                        && $type instanceof TArray
-                        && $type->type_params[0]->hasArrayKey()
-                    ) {
-                        /** @psalm-suppress InaccessibleProperty We just created this type */
-                        $type->type_params[0]->from_docblock = false;
-                    }
-                } else {
-                    $all_typehint_types_match = false;
-                }
-            }
-
-            if ($all_typehint_types_match) {
-                /** @psalm-suppress InaccessibleProperty We just created this type */
-                $new_param_type->from_docblock = false;
-            }
-
-            // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
-            if (isset($storage_param_atomic_types['array'])
-                && $storage_param_atomic_types['array'] instanceof TArray
-                && ($docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            if ($native_array instanceof TArray
+                && $docblock_array instanceof TArray
+                && $docblock_array->type_params[0]->hasArrayKey()
             ) {
-                $new_param_type = $new_param_type->getBuilder()
-                    ->addType($docblock_array->setRefinesNativeArray(true))
-                    ->freeze();
+                /** @psalm-suppress InaccessibleProperty We just created this type */
+                $docblock_array->type_params[0]->from_docblock = false;
             }
 
-            if ($existing_param_type_nullable && !$new_param_type->isNullable()) {
+            $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
+
+            if ($storage_param->is_nullable && !$new_param_type->isNullable()) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
 
@@ -1521,8 +1430,7 @@ final class FunctionLikeDocblockScanner
 
     /**
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      */
     private static function handleReturn(
         Codebase $codebase,
@@ -1532,9 +1440,9 @@ final class FunctionLikeDocblockScanner
         FileScanner $file_scanner,
         FunctionLikeStorage $storage,
         PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         Aliases $aliases,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
         string $cased_function_id,
@@ -1568,23 +1476,15 @@ final class FunctionLikeDocblockScanner
         }
 
         try {
-            [$fixed_type_tokens, $function_template_types] = self::getConditionalSanitizedTypeTokens(
+            [$storage->return_type, $template_types, $tokens] = self::parseConditionalType(
                 $docblock_return_type,
                 $aliases,
-                $function_template_types + $class_template_types,
+                $template_types,
                 $type_aliases,
                 $storage,
                 $classlike_storage,
                 $cased_function_id,
-                $function_template_types,
-            );
-
-            $storage->return_type = TypeParser::parseTokens(
-                array_values($fixed_type_tokens),
-                null,
-                $function_template_types + $class_template_types,
-                $type_aliases,
-                true,
+                from_docblock: true,
             );
 
             if ($storage instanceof MethodStorage) {
@@ -1600,7 +1500,7 @@ final class FunctionLikeDocblockScanner
                     && !$fake_method
                     && !$storage->is_static
                     && str_contains($docblock_return_type, '$this')
-                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                    && TypeParser::hasThisUnionMember($tokens)
                         ? $docblock_return_type
                         : null;
 
@@ -1611,9 +1511,9 @@ final class FunctionLikeDocblockScanner
                     && !$storage->is_static
                     && $storage->return_type->isSingleAtomic()
                     && $storage->return_type->getSingleAtomic() instanceof TConditional
-                    && array_any($fixed_type_tokens, static fn(array $token): bool => $token[0] === '$this')
+                    && array_any($tokens, static fn(array $token): bool => $token[0] === '$this')
                 ) {
-                    $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $receiver_template = ReturnsThisAnalyzer::RECEIVER_TEMPLATE;
                     $conditional_this_return_type = TypeParser::parseTokens(
                         array_map(
                             static function (array $token) use ($receiver_template): array {
@@ -1623,11 +1523,10 @@ final class FunctionLikeDocblockScanner
 
                                 return $token;
                             },
-                            array_values($fixed_type_tokens),
+                            $tokens,
                         ),
                         null,
-                        $function_template_types + $class_template_types
-                            + [$receiver_template => [$receiver_template => Type::getObject()]],
+                        $template_types + [$receiver_template => [$receiver_template => Type::getObject()]],
                         $type_aliases,
                         true,
                     );
@@ -1640,26 +1539,10 @@ final class FunctionLikeDocblockScanner
             }
 
             if ($storage->signature_return_type) {
-                $all_typehint_types_match = true;
-                $signature_return_atomic_types = $storage->signature_return_type->getAtomicTypes();
-
-                foreach ($storage->return_type->getAtomicTypes() as $key => $type) {
-                    if (isset($signature_return_atomic_types[$key])) {
-                        /** @psalm-suppress InaccessibleProperty We just created this atomic type */
-                        $type->from_docblock = false;
-                    } else {
-                        $all_typehint_types_match = false;
-                    }
-                }
-
-                if ($all_typehint_types_match) {
-                    /** @psalm-suppress InaccessibleProperty We just created this type */
-                    $storage->return_type->from_docblock = false;
-
-                    if ($storage instanceof MethodStorage) {
-                        $storage->has_docblock_return_type = true;
-                    }
-                }
+                $storage->return_type = TypeHintResolver::markNativeParts(
+                    $storage->signature_return_type,
+                    $storage->return_type,
+                );
 
                 // if the signature type contains null, we add null into the final return type too
                 if ($storage->signature_return_type->isNullable()
@@ -1698,7 +1581,7 @@ final class FunctionLikeDocblockScanner
                         $storage->docblock_issues[] = new InvalidDocblock(
                             'The @return of ' . $cased_function_id . ' must be the type of the object it constructs, '
                             . $classlike_storage->name . ', not ' . $atomic->getId(),
-                            new CodeLocation($file_scanner, $stmt, null, true),
+                            $location,
                         );
                         $storage->return_type = null;
 
@@ -1712,7 +1595,7 @@ final class FunctionLikeDocblockScanner
         } catch (TypeParseTreeException $e) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
         }
 
@@ -1811,21 +1694,23 @@ final class FunctionLikeDocblockScanner
         return false;
     }
 
+    /**
+     * @param array<TaintFlowAnnotation|string> $flows
+     */
     private static function handleTaintFlow(
-        FunctionDocblockComment $docblock_info,
+        array $flows,
         FunctionLikeStorage $storage,
         Aliases $aliases,
         ?ClassLikeStorage $classlike_storage,
     ): void {
-        foreach ($docblock_info->flows as $flow_annotation) {
-            // a malformed one is reported by handleTaintAnnotations()
-            $flow = TaintFlowAnnotation::parse($flow_annotation);
+        foreach ($flows as $flow) {
+            // a malformed one is reported by addTaintAnnotations()
             if (is_string($flow)) {
                 continue;
             }
 
             if ($flow->isOfProperty()) {
-                // one of a function-like without `$this` is reported by handleTaintAnnotations()
+                // one of a function-like without `$this` is reported by addTaintAnnotations()
                 if ($storage instanceof MethodStorage && !$storage->is_static) {
                     ReceiverPropertyTaints::addFlow($storage, $flow);
                 }
@@ -1841,21 +1726,16 @@ final class FunctionLikeDocblockScanner
                     }
 
                     // what the callable given to the parameter returns
-                    if (str_ends_with($source_param, '()')) {
-                        $source_param = substr($source_param, 0, -2);
+                    $returns = str_ends_with($source_param, '()');
+                    $source_offset = $storage->getParamOffset($returns ? substr($source_param, 0, -2) : $source_param);
 
-                        $source_offset = $storage->getParamOffset($source_param);
-
-                        if ($source_offset !== null) {
-                            $storage->return_source_callable_params[$source_offset] = $flow->path_type;
-                        }
-
+                    if ($source_offset === null) {
                         continue;
                     }
 
-                    $source_offset = $storage->getParamOffset($source_param);
-
-                    if ($source_offset !== null) {
+                    if ($returns) {
+                        $storage->return_source_callable_params[$source_offset] = $flow->path_type;
+                    } else {
                         $storage->return_source_params[$source_offset] = DecodingCalls::getDeclaredPathType(
                             ($classlike_storage ? $classlike_storage->name . '::' : '') . $storage->cased_name,
                             $flow->path_type,
@@ -1904,7 +1784,6 @@ final class FunctionLikeDocblockScanner
                     }
                 }
 
-                $storage->proxy_calls ??= [];
                 $storage->proxy_calls[] = [
                     'fqn' => $flow->proxy_function,
                     'params' => $call_params,
@@ -1919,42 +1798,38 @@ final class FunctionLikeDocblockScanner
      * returns what is wrong with the annotations
      *
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      * @return list<string>
      */
     private static function handleTaintConditionals(
         Codebase $codebase,
-        PhpParser\Node\FunctionLike $stmt,
         FunctionDocblockComment $docblock_info,
         Aliases $aliases,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         array $type_aliases,
         FunctionLikeStorage $storage,
         ?ClassLikeStorage $classlike_storage,
         string $cased_function_id,
         FileStorage $file_storage,
-        FileScanner $file_scanner,
+        CodeLocation $location,
     ): array {
         $invalid = [];
+        $parse = static fn(string $conditional, string $what): ?Union => self::parseTaintConditional(
+            $codebase,
+            $aliases,
+            $conditional,
+            $what,
+            $template_types,
+            $type_aliases,
+            $storage,
+            $classlike_storage,
+            $cased_function_id,
+            $file_storage,
+            $location,
+        );
 
         foreach ($docblock_info->conditionally_removed_taints as $removed_taint) {
-            $conditional = self::parseTaintConditional(
-                $codebase,
-                $stmt,
-                $aliases,
-                $removed_taint,
-                'Escaped taint',
-                $function_template_types,
-                $class_template_types,
-                $type_aliases,
-                $storage,
-                $classlike_storage,
-                $cased_function_id,
-                $file_storage,
-                $file_scanner,
-            );
+            $conditional = $parse($removed_taint, 'Escaped taint');
 
             if ($conditional !== null) {
                 $storage->conditionally_removed_taints[] = $conditional;
@@ -1962,21 +1837,7 @@ final class FunctionLikeDocblockScanner
         }
 
         foreach ($docblock_info->conditional_taint_sources as $source) {
-            $conditional = self::parseTaintConditional(
-                $codebase,
-                $stmt,
-                $aliases,
-                $source,
-                'The taint of a source',
-                $function_template_types,
-                $class_template_types,
-                $type_aliases,
-                $storage,
-                $classlike_storage,
-                $cased_function_id,
-                $file_storage,
-                $file_scanner,
-            );
+            $conditional = $parse($source, 'The taint of a source');
 
             if ($conditional !== null) {
                 $storage->conditional_taint_sources[] = $conditional;
@@ -1993,21 +1854,7 @@ final class FunctionLikeDocblockScanner
                 continue;
             }
 
-            $conditional = self::parseTaintConditional(
-                $codebase,
-                $stmt,
-                $aliases,
-                $sink_param['type'],
-                'The taint of a sink',
-                $function_template_types,
-                $class_template_types,
-                $type_aliases,
-                $storage,
-                $classlike_storage,
-                $cased_function_id,
-                $file_storage,
-                $file_scanner,
-            );
+            $conditional = $parse($sink_param['type'], 'The taint of a sink');
 
             if ($conditional !== null) {
                 $storage->params[$sink_offset]->declares_sinks = true;
@@ -2023,41 +1870,30 @@ final class FunctionLikeDocblockScanner
      * parameters it names become templates the calls resolve, or null when it isn't one (reported)
      *
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      */
     private static function parseTaintConditional(
         Codebase $codebase,
-        PhpParser\Node\FunctionLike $stmt,
         Aliases $aliases,
         string $conditional,
         string $what,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         array $type_aliases,
         FunctionLikeStorage $storage,
         ?ClassLikeStorage $classlike_storage,
         string $cased_function_id,
         FileStorage $file_storage,
-        FileScanner $file_scanner,
+        CodeLocation $location,
     ): ?Union {
         try {
-            [$fixed_type_tokens, $function_template_types] = self::getConditionalSanitizedTypeTokens(
+            [$type] = self::parseConditionalType(
                 $conditional,
                 $aliases,
-                $function_template_types + $class_template_types,
+                $template_types,
                 $type_aliases,
                 $storage,
                 $classlike_storage,
                 $cased_function_id,
-                $function_template_types,
-            );
-
-            $type = TypeParser::parseTokens(
-                array_values($fixed_type_tokens),
-                null,
-                $function_template_types + $class_template_types,
-                $type_aliases,
             );
 
             /** @psalm-suppress UnusedMethodCall */
@@ -2071,7 +1907,7 @@ final class FunctionLikeDocblockScanner
         } catch (TypeParseTreeException $e) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
 
             return null;
@@ -2079,29 +1915,27 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * What is wrong with the `@psalm-flow` annotation $flow: it is malformed (see TaintFlowAnnotation), it names a
-     * parameter (`$name`) that isn't one of $param_names, or a property of `$this` in a function-like without it
+     * What is wrong with the `@psalm-flow` annotation $flow: it names a parameter (`$name`) that isn't one of
+     * $param_names, or a property of `$this` in a function-like without it
      *
      * @param array<string, FunctionLikeParameter> $param_names
      * @return non-empty-string|null
      * @psalm-pure
      */
-    private static function getInvalidFlow(string $flow, array $param_names, bool $has_this): ?string
-    {
-        $parsed_flow = TaintFlowAnnotation::parse($flow);
-        if (is_string($parsed_flow)) {
-            return $parsed_flow;
-        }
-
-        if (!$has_this && $parsed_flow->isOfProperty()) {
+    private static function getInvalidFlow(
+        TaintFlowAnnotation $flow,
+        array $param_names,
+        bool $has_this,
+    ): ?string {
+        if (!$has_this && $flow->isOfProperty()) {
             return '@psalm-flow names a property of $this, which only a method that is not static has';
         }
 
-        if (!$has_this && in_array('this', $parsed_flow->sources, true)) {
+        if (!$has_this && in_array('this', $flow->sources, true)) {
             return '@psalm-flow names $this, which only a method that is not static has';
         }
 
-        foreach ($parsed_flow->getParamNames() as $name) {
+        foreach ($flow->getParamNames() as $name) {
             if ($name !== 'this' && !isset($param_names[$name])) {
                 return '@psalm-flow names $' . $name . ', which is not a parameter';
             }
@@ -2112,23 +1946,19 @@ final class FunctionLikeDocblockScanner
 
     /**
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      */
     private static function handleAssertions(
         FunctionDocblockComment $docblock_info,
         FunctionLikeStorage $storage,
         Codebase $codebase,
-        FileScanner $file_scanner,
         FileStorage $file_storage,
         Aliases $aliases,
-        PhpParser\Node\FunctionLike $stmt,
-        array $class_template_types,
-        array $function_template_types,
+        CodeLocation $location,
+        array $template_types,
         array $type_aliases,
         ?ClassLikeStorage $classlike_storage,
     ): void {
-        $self_fqcln = $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null;
         $get_assertions =
             /**
              * @param array<int, array{type: string, param_name: string}> $docblock_assertions
@@ -2137,15 +1967,13 @@ final class FunctionLikeDocblockScanner
             static fn(array $docblock_assertions): array => self::getAssertions(
                 $docblock_assertions,
                 $codebase,
-                $file_scanner,
                 $file_storage,
                 $aliases,
-                $stmt,
+                $location,
                 $storage,
-                $class_template_types,
-                $function_template_types,
+                $template_types,
                 $type_aliases,
-                $self_fqcln,
+                $classlike_storage,
             );
 
         if ($docblock_info->assertions) {
@@ -2163,39 +1991,34 @@ final class FunctionLikeDocblockScanner
 
     /**
      * @param array<int, array{type: string, param_name: string}> $docblock_assertions
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
      * @return list<Possibilities>
      */
     private static function getAssertions(
         array $docblock_assertions,
         Codebase $codebase,
-        FileScanner $file_scanner,
         FileStorage $file_storage,
         Aliases $aliases,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         FunctionLikeStorage $storage,
-        array $class_template_types,
-        array $function_template_types,
+        array $template_types,
         array $type_aliases,
-        ?string $self_fqcln,
+        ?ClassLikeStorage $classlike_storage,
     ): array {
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
             $assertion_type_parts = self::getAssertionParts(
                 $codebase,
-                $file_scanner,
                 $file_storage,
                 $aliases,
-                $stmt,
+                $location,
                 $storage,
                 $assertion['type'],
-                $class_template_types,
-                $function_template_types,
+                $template_types,
                 $type_aliases,
-                $self_fqcln,
+                $classlike_storage,
             );
 
             if (!$assertion_type_parts) {
@@ -2207,7 +2030,7 @@ final class FunctionLikeDocblockScanner
                 continue;
             }
 
-            $offset_target = self::getArrayOffsetTarget($storage, $file_scanner, $stmt, $assertion['param_name']);
+            $offset_target = self::getArrayOffsetTarget($storage, $location, $assertion['param_name']);
 
             if ($offset_target !== null) {
                 $assertions[] = new Possibilities($offset_target, $assertion_type_parts);
@@ -2262,8 +2085,7 @@ final class FunctionLikeDocblockScanner
      */
     private static function getArrayOffsetTarget(
         FunctionLikeStorage $storage,
-        FileScanner $file_scanner,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         string $param_name,
     ): ?string {
         if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1 || !isset($matches[1], $matches[2])) {
@@ -2276,7 +2098,7 @@ final class FunctionLikeDocblockScanner
         if ($array_index === null || $key_index === null) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Assertion on ' . $param_name . ' needs both of its variables to be parameters',
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
 
             return null;
@@ -2289,81 +2111,65 @@ final class FunctionLikeDocblockScanner
      * Handles `@param-out`, `@param-closure-this`, `@psalm-self-out` and `@psalm-if-this-is`.
      *
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, non-empty-array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      * @return array<string, non-empty-array<string, Union>>
      */
     private static function handleOutAndThisTags(
         FunctionDocblockComment $docblock_info,
         Aliases $aliases,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         array $type_aliases,
         string $cased_function_id,
         FileScanner $file_scanner,
         PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         FunctionLikeStorage $storage,
         Codebase $codebase,
         FileStorage $file_storage,
         ?ClassLikeStorage $classlike_storage,
     ): array {
-        foreach ($docblock_info->params_out as $docblock_param_out) {
-            self::handleParamTag(
-                $docblock_param_out,
-                $aliases,
-                $function_template_types,
-                $class_template_types,
-                $type_aliases,
-                $cased_function_id,
-                $file_scanner,
-                $stmt,
-                $storage,
-                $codebase,
-                $file_storage,
-                $classlike_storage,
-            );
-        }
-
-        foreach ($docblock_info->params_closure_this as $docblock_param_closure_this) {
-            self::handleParamTag(
-                $docblock_param_closure_this,
-                $aliases,
-                $function_template_types,
-                $class_template_types,
-                $type_aliases,
-                $cased_function_id,
-                $file_scanner,
-                $stmt,
-                $storage,
-                $codebase,
-                $file_storage,
-                $classlike_storage,
-                true,
-            );
+        foreach ([
+            [$docblock_info->params_out, false],
+            [$docblock_info->params_closure_this, true],
+        ] as [$docblock_params, $is_closure_this]) {
+            foreach ($docblock_params as $docblock_param) {
+                self::handleParamTag(
+                    $docblock_param,
+                    $aliases,
+                    $template_types,
+                    $type_aliases,
+                    $cased_function_id,
+                    $location,
+                    $storage,
+                    $codebase,
+                    $file_storage,
+                    $classlike_storage,
+                    $is_closure_this,
+                );
+            }
         }
 
         if (!$storage instanceof MethodStorage) {
-            return $function_template_types;
+            return $template_types;
         }
 
         if ($docblock_info->self_out) {
             try {
-                [$fixed_type_tokens, $function_template_types] = self::getConditionalSanitizedTypeTokens(
+                [$storage->self_out_type, $template_types] = self::parseConditionalType(
                     $docblock_info->self_out['type'],
                     $aliases,
-                    $function_template_types + $class_template_types,
+                    $template_types,
                     $type_aliases,
                     $storage,
                     $classlike_storage,
                     $cased_function_id,
-                    $function_template_types,
                 );
 
-                $storage->self_out_type = TypeParser::parseTokens(
-                    array_values($fixed_type_tokens),
-                    null,
-                    $function_template_types + $class_template_types,
-                    $type_aliases,
+                /** @psalm-suppress UnusedMethodCall */
+                $storage->self_out_type->queueClassLikesForScanning(
+                    $codebase,
+                    $file_storage,
+                    $storage->template_types ?? [],
                 );
 
                 $storage->self_out_type_location = new CodeLocation(
@@ -2378,77 +2184,68 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
             }
         }
 
         if ($docblock_info->if_this_is) {
             try {
-                $storage->if_this_is_type = TypeParser::parseTokens(
-                    TypeTokenizer::getFullyQualifiedTokens(
-                        $docblock_info->if_this_is['type'],
-                        $aliases,
-                        $function_template_types + $class_template_types,
-                        $type_aliases,
-                        $classlike_storage ? $classlike_storage->name : null,
-                    ),
-                    null,
-                    $function_template_types + $class_template_types,
+                $storage->if_this_is_type = self::parseType(
+                    $docblock_info->if_this_is['type'],
+                    $aliases,
+                    $template_types,
                     $type_aliases,
+                    $classlike_storage,
+                );
+
+                /** @psalm-suppress UnusedMethodCall */
+                $storage->if_this_is_type->queueClassLikesForScanning(
+                    $codebase,
+                    $file_storage,
+                    $storage->template_types ?? [],
                 );
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
             }
         }
 
-        return $function_template_types;
+        return $template_types;
     }
 
     /**
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<string, array<string, Union>> $function_template_types
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array{name:string, type:string, line_number: int} $docblock_param
      */
     private static function handleParamTag(
         array $docblock_param,
         Aliases $aliases,
-        array $function_template_types,
-        array $class_template_types,
+        array $template_types,
         array $type_aliases,
         string $cased_function_id,
-        FileScanner $file_scanner,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         FunctionLikeStorage $storage,
         Codebase $codebase,
         FileStorage $file_storage,
         ?ClassLikeStorage $classlike_storage,
-        bool $is_closure_this = false,
+        bool $is_closure_this,
     ): void {
-        $template_types = $function_template_types + $class_template_types;
-
         try {
-            $param_type = TypeParser::parseTokens(
-                TypeTokenizer::getFullyQualifiedTokens(
-                    $docblock_param['type'],
-                    $aliases,
-                    $template_types,
-                    $type_aliases,
-                    $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-                    $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->parent_class : null,
-                ),
-                null,
+            $param_type = self::parseType(
+                $docblock_param['type'],
+                $aliases,
                 $template_types,
                 $type_aliases,
+                $classlike_storage,
             );
         } catch (TypeParseTreeException $e) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
             );
 
             return;
@@ -2461,24 +2258,21 @@ final class FunctionLikeDocblockScanner
             $storage->template_types ?? [],
         );
 
-        $param_name = substr($docblock_param['name'], 1);
+        $param_offset = $storage->getParamOffset(substr($docblock_param['name'], 1));
 
-        foreach ($storage->params as $param_storage) {
-            if ($param_storage->name !== $param_name) {
-                continue;
-            }
+        if ($param_offset === null) {
+            return;
+        }
 
-            if ($is_closure_this) {
-                $param_storage->closure_this_type = $param_type;
-            } else {
-                $param_storage->out_type = $param_type;
-            }
+        if ($is_closure_this) {
+            $storage->params[$param_offset]->closure_this_type = $param_type;
+        } else {
+            $storage->params[$param_offset]->out_type = $param_type;
         }
     }
 
-
     /**
-     * @param ?array<string, non-empty-array<string, Union>> $template_types
+     * @param array<string, non-empty-array<string, Union>> $template_types the ones declared around the function-like
      * @param array<string, TypeAlias> $type_aliases
      * @return array<string, non-empty-array<string, Union>>
      */
@@ -2486,10 +2280,9 @@ final class FunctionLikeDocblockScanner
         FunctionLikeStorage $storage,
         FunctionDocblockComment $docblock_info,
         Aliases $aliases,
-        ?array $template_types,
+        array $template_types,
         array $type_aliases,
-        FileScanner $file_scanner,
-        PhpParser\Node\FunctionLike $stmt,
+        CodeLocation $location,
         string $cased_function_id,
         Codebase $codebase,
         FileStorage $file_storage,
@@ -2497,87 +2290,60 @@ final class FunctionLikeDocblockScanner
     ): array {
         $storage->template_types = [];
 
+        $defining_id = 'fn-' . strtolower($cased_function_id);
+        $template_names = array_column($docblock_info->templates, 0);
         // a bound may name a template declared after it
-        $declared_template_types = [];
-
-        foreach ($docblock_info->templates as $template_map) {
-            $declared_template_types[$template_map[0]] = ['fn-' . strtolower($cased_function_id) => Type::getMixed()];
-        }
-
+        $declared_template_types = array_fill_keys($template_names, [$defining_id => Type::getMixed()]);
         $dependent_bounds = [];
 
         foreach ($docblock_info->templates as $template_map) {
             $template_name = $template_map[0];
+            $template_type = Type::getMixed();
 
             if ($template_map[1] !== null && $template_map[2] !== null) {
-                if (trim($template_map[2])) {
-                    $type_string = $template_map[2];
-                    try {
-                        $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
-                    } catch (DocblockParseException $e) {
-                        throw new DocblockParseException(
-                            $type_string . ' is not a valid type: '.$e->getMessage(),
-                            0,
-                            $e,
-                        );
-                    }
-                    $type_string = CommentAnalyzer::sanitizeDocblockType($type_string);
-
-                    $other_templates = array_map(
-                        preg_quote(...),
-                        array_diff(array_column($docblock_info->templates, 0), [$template_name]),
-                    );
-
-                    if ($other_templates !== []
-                        && preg_match('/\\b(?:' . implode('|', $other_templates) . ')\\b/', $type_string)
-                    ) {
-                        $dependent_bounds[$template_name] = $type_string;
-                    }
-
-                    try {
-                        $template_type = TypeParser::parseTokens(
-                            TypeTokenizer::getFullyQualifiedTokens(
-                                $type_string,
-                                $aliases,
-                                $storage->template_types + ($template_types ?: []) + $declared_template_types,
-                                $type_aliases,
-                                $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-                            ),
-                            null,
-                            $storage->template_types + ($template_types ?: []) + $declared_template_types,
-                            $type_aliases,
-                        );
-                        $template_type = FromDocblockSetter::markResources($template_type);
-                    } catch (TypeParseTreeException $e) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            'Template ' . $template_name . ' has invalid as type - ' . $e->getMessage(),
-                            new CodeLocation($file_scanner, $stmt, null, true),
-                        );
-
-                        $template_type = Type::getMixed();
-                    }
-                } else {
+                if (!trim($template_map[2])) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         'Template ' . $template_name . ' missing as type',
-                        new CodeLocation($file_scanner, $stmt, null, true),
+                        $location,
                     );
+                } else {
+                    try {
+                        $type_string = ClassLikeDocblockParser::getTagType($template_map[2]);
+                        $other_templates = array_map(
+                            preg_quote(...),
+                            array_diff($template_names, [$template_name]),
+                        );
 
-                    $template_type = Type::getMixed();
+                        if ($other_templates !== []
+                            && preg_match('/\\b(?:' . implode('|', $other_templates) . ')\\b/', $type_string)
+                        ) {
+                            $dependent_bounds[$template_name] = $type_string;
+                        }
+
+                        $template_type = FromDocblockSetter::markResources(self::parseType(
+                            $type_string,
+                            $aliases,
+                            $storage->template_types + $template_types + $declared_template_types,
+                            $type_aliases,
+                            $classlike_storage,
+                        ));
+                    } catch (DocblockParseException | TypeParseTreeException $e) {
+                        $storage->docblock_issues[] = new InvalidDocblock(
+                            'Template ' . $template_name . ' has invalid as type - ' . $e->getMessage(),
+                            $location,
+                        );
+                    }
                 }
-            } else {
-                $template_type = Type::getMixed();
             }
 
             if (isset($template_types[$template_name])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'Duplicate template param ' . $template_name . ' in docblock for '
                     . $cased_function_id,
-                    new CodeLocation($file_scanner, $stmt, null, true),
+                    $location,
                 );
             } else {
-                $storage->template_types[$template_name] = [
-                    'fn-' . strtolower($cased_function_id) => $template_type,
-                ];
+                $storage->template_types[$template_name] = [$defining_id => $template_type];
             }
         }
 
@@ -2586,7 +2352,7 @@ final class FunctionLikeDocblockScanner
             $storage->params,
             $storage->signature_return_type,
             $docblock_info,
-            'fn-' . strtolower($cased_function_id),
+            $defining_id,
         );
 
         // a bound read another template before that template's own bound was final
@@ -2598,28 +2364,17 @@ final class FunctionLikeDocblockScanner
                     continue;
                 }
 
-                $known_template_types = $storage->template_types + ($template_types ?? []);
-
                 try {
-                    $bound = TypeParser::parseTokens(
-                        TypeTokenizer::getFullyQualifiedTokens(
-                            $type_string,
-                            $aliases,
-                            $known_template_types,
-                            $type_aliases,
-                            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-                        ),
-                        null,
-                        $known_template_types,
+                    $bound = FromDocblockSetter::markResources(self::parseType(
+                        $type_string,
+                        $aliases,
+                        $storage->template_types + $template_types,
                         $type_aliases,
-                    );
+                        $classlike_storage,
+                    ));
                 } catch (TypeParseTreeException) {
                     continue;
                 }
-
-                $bound = FromDocblockSetter::markResources($bound);
-
-                $defining_id = 'fn-' . strtolower($cased_function_id);
 
                 if ($bound->getId() !== $storage->template_types[$template_name][$defining_id]->getId()) {
                     $storage->template_types[$template_name][$defining_id] = $bound;
@@ -2636,19 +2391,19 @@ final class FunctionLikeDocblockScanner
             = TemplateDefaults::parseDefaults(
                 $docblock_info->template_defaults,
                 $storage->template_types,
-                $storage->template_types + ($template_types ?? []),
+                $storage->template_types + $template_types,
                 array_fill_keys($docblock_info->purity_templates, true),
                 $aliases,
                 $type_aliases,
                 $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
                 $classlike_storage?->parent_class,
-                new CodeLocation($file_scanner, $stmt, null, true),
+                $location,
                 $cased_function_id,
                 new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
-        return array_merge($template_types ?: [], $storage->template_types);
+        return array_merge($template_types, $storage->template_types);
     }
 
     /**

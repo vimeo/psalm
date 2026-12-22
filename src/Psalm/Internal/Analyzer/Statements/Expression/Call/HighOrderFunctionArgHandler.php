@@ -303,16 +303,7 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
-                [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName(
-                    $statements_analyzer,
-                    $input_arg_expr,
-                );
-                $constant = ConstFetchAnalyzer::getConstType(
-                    $statements_analyzer,
-                    $const_name,
-                    $is_fully_qualified,
-                    $context,
-                );
+                $constant = ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $input_arg_expr, $context);
 
                 return null !== $constant
                     ? self::fromLiteralString($constant, $statements_analyzer, $context)

@@ -233,7 +233,16 @@ foreach (array_slice($selected, 0, $max_cases) as $case) {
 
     @unlink($log);
     $run([
+        // a case may be for an analysis that fills the memory there, which would stop the runner; the tests lift
+        // PHP's own memory_limit
+        'sh',
+        '-c',
+        'ulimit -v 4194304; exec "$@"',
+        'sh',
         PHP_BINARY,
+        // or for one that never ends
+        '-d',
+        'max_execution_time=120',
         'vendor/bin/phpunit',
         $case['target'],
         '--filter',

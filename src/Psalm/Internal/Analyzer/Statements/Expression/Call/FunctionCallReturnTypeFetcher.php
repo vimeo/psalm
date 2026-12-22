@@ -2872,7 +2872,7 @@ final class FunctionCallReturnTypeFetcher
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function addEscapedCallNode(
+    public static function addEscapedCallNode(
         TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
         ?TaintFlowGraph $taint_flow_graph,
         string $function_id,
@@ -3122,7 +3122,7 @@ final class FunctionCallReturnTypeFetcher
      * @param string $cased_function_id the function called, or the callable invoked
      * @param ?MethodIdentifier $method_id the method called, if it is one
      */
-    private static function taintDeclaredEffects(
+    public static function taintDeclaredEffects(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $graph,
         FunctionLikeStorage $storage,
@@ -4292,7 +4292,7 @@ final class FunctionCallReturnTypeFetcher
      * @param int $removed_taints the taints it can't return, as for a source of the whole return
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function addReturnKeySources(
+    public static function addReturnKeySources(
         FunctionLikeStorage $function_storage,
         TaintFlowGraph $graph,
         DataFlowNode $return_node,

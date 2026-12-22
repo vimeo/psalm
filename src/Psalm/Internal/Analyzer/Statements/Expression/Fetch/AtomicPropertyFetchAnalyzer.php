@@ -24,7 +24,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\MixinLookup;
+use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -68,7 +70,6 @@ use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function count;
-use function explode;
 use function in_array;
 use function strtolower;
 
@@ -133,37 +134,7 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($lhs_type_part instanceof TObjectWithProperties && isset($lhs_type_part->properties[$prop_name])) {
             $has_valid_fetch_type = true;
-
-            $stmt_type = $statements_analyzer->node_data->getType($stmt);
-
-            // an optional property reads as its type or null, the flag must not leak into the read value
-            $shape_property_type = $lhs_type_part->properties[$prop_name];
-            if ($shape_property_type->possibly_undefined) {
-                $shape_property_type = $shape_property_type->getBuilder()
-                    ->addType(new TNull())
-                    ->freeze()
-                    ->setPossiblyUndefined(false);
-            }
-
-            $statements_analyzer->node_data->setType(
-                $stmt,
-                Type::combineUnionTypes(
-                    TypeExpander::expandUnion(
-                        $statements_analyzer->codebase,
-                        $shape_property_type,
-                        null,
-                        null,
-                        null,
-                        true,
-                        true,
-                        false,
-                        true,
-                        false,
-                        true,
-                    ),
-                    $stmt_type,
-                ),
-            );
+            self::addShapePropertyType($statements_analyzer, $stmt, $lhs_type_part, $prop_name);
 
             return;
         }
@@ -201,50 +172,57 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $fq_class_name = $lhs_type_part->value;
-
         $override_property_visibility = false;
 
         $has_magic_getter = false;
-
-        $class_exists = false;
 
         $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classExists($lhs_type_part->value, null, $context)
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
-            $interface_exists = false;
-            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+            if ($codebase->interfaceExists($lhs_type_part->value)) {
+                $override_property_visibility = $codebase->classlike_storage_provider->get($lhs_type_part->value)
+                    ->override_property_visibility;
 
-            $has_missing_class = self::handleNonExistentClass(
-                $statements_analyzer,
-                $codebase,
-                $stmt,
-                $lhs_type_part,
-                $prop_name,
-                $intersection_types,
-                $class_exists,
-                $interface_exists,
-                $fq_class_name,
-                $override_property_visibility,
-                $context,
-                $intersected_with_class,
-                $property_var_id !== null && $context->hasFoundProperty($property_var_id),
-            );
+                $receiver_type = self::findReceiverOfInterface(
+                    $statements_analyzer,
+                    $codebase,
+                    $stmt,
+                    $lhs_type_part,
+                    $prop_name,
+                    $intersection_types,
+                    $context,
+                    $intersected_with_class,
+                    $has_missing_class,
+                );
+            } else {
+                $receiver_type = self::findReceiverOfMissingClass(
+                    $statements_analyzer,
+                    $codebase,
+                    $stmt,
+                    $lhs_type_part,
+                    $prop_name,
+                    $intersection_types,
+                    $context,
+                    $has_missing_class,
+                );
+            }
 
-            if (!$class_exists && !$interface_exists) {
+            if ($receiver_type === null) {
                 $has_valid_fetch_type = $has_valid_fetch_type
                     || $context->isPhantomClass($lhs_type_part->value)
                     || PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types);
 
                 return;
             }
-        } else {
-            $class_exists = true;
+
+            $lhs_type_part = $receiver_type;
         }
 
+        $fq_class_name = $lhs_type_part->value;
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $class_exists = !$class_storage->is_interface;
 
         $config = $statements_analyzer->getProjectAnalyzer()->getConfig();
 
@@ -278,21 +256,11 @@ final class AtomicPropertyFetchAnalyzer
             } elseif ($prop_name === 'name') {
                 $has_valid_fetch_type = true;
                 self::handleEnumName($statements_analyzer, $stmt, $stmt_var_type, $class_storage, $lhs_type_part);
-            } elseif (($shape = self::findShapeWithProperty($lhs_type_part, $prop_name)) !== null) {
-                self::analyze(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $in_assignment,
-                    $var_id,
-                    $stmt_var_id,
-                    $stmt_var_type,
-                    $shape,
-                    $prop_name,
-                    $has_valid_fetch_type,
-                    $invalid_fetch_types,
-                    $is_static_access,
-                );
+            } elseif (($shape = self::findShapeWithProperty($lhs_type_part->getIntersectionTypes(), $prop_name))
+                !== null
+            ) {
+                $has_valid_fetch_type = true;
+                self::addShapePropertyType($statements_analyzer, $stmt, $shape, $prop_name);
             } else {
                 self::handleNonExistentProperty(
                     $statements_analyzer,
@@ -356,50 +324,28 @@ final class AtomicPropertyFetchAnalyzer
         if ((!$naive_property_exists && !$is_property_of_self_on_child) || $inaccessible_property_read_by_getter) {
             // Resolve explicit shape properties before consulting other class-like types.
             // Keep final classes closed unless they provide a magic getter.
-            if ($intersection_types !== []
+            $shape = self::findShapeWithProperty($intersection_types, $prop_name);
+
+            if ($shape !== null
                 && (!$class_storage->final || $codebase->methods->methodExists($codebase, $get_method_id))
             ) {
-                foreach ($intersection_types as $intersection_type) {
-                    if (!$intersection_type instanceof TObjectWithProperties
-                        || !isset($intersection_type->properties[$prop_name])
-                    ) {
-                        continue;
-                    }
+                $has_valid_fetch_type = true;
+                $shape_type = self::addShapePropertyType($statements_analyzer, $stmt, $shape, $prop_name);
 
-                    self::analyze(
-                        $statements_analyzer,
-                        $stmt,
-                        $context,
-                        $in_assignment,
-                        $var_id,
-                        $stmt_var_id,
-                        $stmt_var_type,
-                        $intersection_type,
-                        $prop_name,
-                        $has_valid_fetch_type,
-                        $invalid_fetch_types,
-                        $is_static_access,
-                    );
+                // the shape only narrows the type: taint flows through the class's own property
+                self::processTaints(
+                    $statements_analyzer,
+                    $stmt,
+                    $shape_type,
+                    $property_id,
+                    $class_storage,
+                    $in_assignment,
+                    $context,
+                );
 
-                    // the shape only narrows the type: taint flows through the class's own property
-                    $shape_type = $statements_analyzer->node_data->getType($stmt);
+                $statements_analyzer->node_data->setType($stmt, $shape_type);
 
-                    if ($shape_type) {
-                        self::processTaints(
-                            $statements_analyzer,
-                            $stmt,
-                            $shape_type,
-                            $property_id,
-                            $class_storage,
-                            $in_assignment,
-                            $context,
-                        );
-
-                        $statements_analyzer->node_data->setType($stmt, $shape_type);
-                    }
-
-                    return;
-                }
+                return;
             }
 
             $matched_mixin = false;
@@ -512,7 +458,7 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer,
         );
 
-        if (self::propertyFetchCanBeAnalyzed(
+        if (!self::propertyFetchCanBeAnalyzed(
             $statements_analyzer,
             $codebase,
             $stmt,
@@ -532,7 +478,7 @@ final class AtomicPropertyFetchAnalyzer
             $get_method_id,
             $in_assignment,
             $has_valid_fetch_type,
-        ) === false) {
+        )) {
             return;
         }
 
@@ -593,11 +539,12 @@ final class AtomicPropertyFetchAnalyzer
             }
 
             // unsetting a property is a write, so the set visibility applies
-            if (UnsetAnalyzer::writesFetchedProperty(
-                $context,
-                $stmt,
-                $codebase->properties->findStorage($property_id)?->type,
-            )
+            if ($context->inside_unset
+                && UnsetAnalyzer::writesFetchedProperty(
+                    $context,
+                    $stmt,
+                    $codebase->properties->findStorage($property_id)?->type,
+                )
                 && ClassLikeAnalyzer::checkPropertyVisibility(
                     $property_id,
                     $context,
@@ -630,34 +577,32 @@ final class AtomicPropertyFetchAnalyzer
             && $property_storage->readonly
             && !$property_storage->allow_private_mutation;
 
-        self::checkWriteOnlyVirtualPropertyRead(
-            $statements_analyzer,
-            $stmt,
-            $property_id,
-            $property_storage,
-            $declaring_class_storage,
-        );
-
         if ($property_storage !== null) {
+            self::checkWriteOnlyVirtualPropertyRead(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                $property_storage,
+                $declaring_class_storage,
+            );
+
             PropertyAccessAnalyzer::checkDeprecation(
                 $statements_analyzer,
                 $stmt,
                 $prop_name,
                 $declaring_class_storage,
             );
-        }
 
-        PropertyAccessAnalyzer::checkDeclaredProperty(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $prop_name,
-            $property_id,
-            $declaring_class_storage,
-            false,
-        );
+            PropertyAccessAnalyzer::checkDeclaredProperty(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $prop_name,
+                $property_id,
+                $declaring_class_storage,
+                false,
+            );
 
-        if ($property_storage !== null) {
             if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $property_storage->type)) {
                 $unset_charged = InstancePropertyAssignmentAnalyzer::trackPropertyImpurity(
                     $statements_analyzer,
@@ -759,6 +704,47 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
+    /**
+     * Adds to the type of the fetch what the property of a shape reads as, and returns the type of the fetch
+     */
+    private static function addShapePropertyType(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        TObjectWithProperties $shape,
+        string $prop_name,
+    ): Union {
+        $property_type = $shape->properties[$prop_name];
+
+        // an optional property reads as its type or null, the flag must not leak into the read value
+        if ($property_type->possibly_undefined) {
+            $property_type = $property_type->getBuilder()
+                ->addType(new TNull())
+                ->freeze()
+                ->setPossiblyUndefined(false);
+        }
+
+        $stmt_type = Type::combineUnionTypes(
+            TypeExpander::expandUnion(
+                $statements_analyzer->codebase,
+                $property_type,
+                null,
+                null,
+                null,
+                true,
+                true,
+                false,
+                true,
+                false,
+                true,
+            ),
+            $statements_analyzer->node_data->getType($stmt),
+        );
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        return $stmt_type;
+    }
+
     public static function checkWriteOnlyVirtualPropertyRead(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -802,13 +788,7 @@ final class AtomicPropertyFetchAnalyzer
         $var_property_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer)
             ?? '$object->' . $prop_name;
 
-        $property_node = DataFlowNode::getForAssignment(
-            $var_property_id,
-            new CodeLocation($statements_analyzer, $stmt),
-            null,
-            self::getNodeLabel($statements_analyzer, $var_property_id),
-        );
-        $graph->addNode($property_node);
+        $property_node = self::addNode($statements_analyzer, $graph, $var_property_id, $stmt);
 
         foreach ($stmt_var_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $property_node, 'arrayvalue-fetch-\'' . $prop_name . '\'');
@@ -825,7 +805,7 @@ final class AtomicPropertyFetchAnalyzer
         string $fq_class_name,
         string $prop_name,
         TNamedObject $lhs_type_part,
-        string &$property_id,
+        string $property_id,
         bool &$has_magic_getter,
         ?string $stmt_var_id,
         bool $naive_property_exists,
@@ -909,12 +889,10 @@ final class AtomicPropertyFetchAnalyzer
             }
 
             if (!$class_exists) {
-                $property_id = $lhs_type_part->value . '::$' . $prop_name;
-
                 PropertyAccessAnalyzer::reportUndefinedProperty(
                     $statements_analyzer,
                     $stmt,
-                    $property_id,
+                    $lhs_type_part->value . '::$' . $prop_name,
                     false,
                     through_magic_method: true,
                 );
@@ -1023,33 +1001,16 @@ final class AtomicPropertyFetchAnalyzer
         );
 
         if ($template_types) {
-            if ($property_class_storage->template_types) {
-                foreach ($lhs_type_part->type_params as $param_offset => $lhs_param_type) {
-                    $i = -1;
-
-                    foreach ($property_class_storage->template_types as $calling_param_name => $_) {
-                        $i++;
-
-                        if ($i === $param_offset) {
-                            $template_types[$calling_param_name][$property_class_storage->name] = $lhs_param_type;
-                            break;
-                        }
-                    }
-                }
-            }
-
             // what the class passes to the declaring class (`@extends Base<list<U>>`), with the arguments of the
             // object for its own templates
             $lhs_template_types = [];
-            $param_offset = 0;
 
-            foreach ($property_class_storage->template_types ?? [] as $param_name => $_) {
+            foreach (array_keys($property_class_storage->template_types ?? []) as $param_offset => $param_name) {
                 if (isset($lhs_type_part->type_params[$param_offset])) {
-                    $lhs_template_types[$param_name][$property_class_storage->name]
-                        = $lhs_type_part->type_params[$param_offset];
+                    $lhs_param_type = $lhs_type_part->type_params[$param_offset];
+                    $lhs_template_types[$param_name][$property_class_storage->name] = $lhs_param_type;
+                    $template_types[$param_name][$property_class_storage->name] = $lhs_param_type;
                 }
-
-                $param_offset++;
             }
 
             $extended_types = $property_class_storage->template_extended_params;
@@ -1198,40 +1159,25 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $var_location = new CodeLocation($statements_analyzer, $stmt->var);
-        $property_location = new CodeLocation($statements_analyzer, $stmt);
-
-        $var_node = DataFlowNode::getForAssignment(
-            $var_id,
-            $var_location,
-            null,
-            self::getNodeLabel($statements_analyzer, $var_id),
+        $var_node = self::addNode($statements_analyzer, $graph, $var_id, $stmt->var);
+        $property_node = self::addNode(
+            $statements_analyzer,
+            $graph,
+            $var_property_id ?? $var_id . '->$property',
+            $stmt,
         );
-
-        $graph->addNode($var_node);
-
-        $var_property_id = $var_property_id ?: $var_id . '->$property';
-
-        $property_node = DataFlowNode::getForAssignment(
-            $var_property_id,
-            $property_location,
-            null,
-            self::getNodeLabel($statements_analyzer, $var_property_id),
-        );
-
-        $graph->addNode($property_node);
 
         $graph->addPath(
             $var_node,
             $property_node,
-            'property-fetch'
-                . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
+            // each name $stmt can have has its fetch, between the same nodes: two nodes have one path
+            InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) === null
+                ? 'property-fetch'
+                : 'property-fetch-' . Properties::splitPropertyId($property_id)[1],
         );
 
-        if ($var_type && $var_type->parent_nodes) {
-            foreach ($var_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $var_node, '=');
-            }
+        foreach ($var_type->parent_nodes ?? [] as $parent_node) {
+            $graph->addPath($parent_node, $var_node, '=');
         }
 
         $type = $type->setParentNodes([$property_node->id => $property_node], true);
@@ -1339,6 +1285,26 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * Adds the node of what $expr, called $var_id, holds
+     */
+    private static function addNode(
+        StatementsAnalyzer $statements_analyzer,
+        DataFlowGraph $graph,
+        string $var_id,
+        PhpParser\Node\Expr $expr,
+    ): DataFlowNode {
+        $node = DataFlowNode::getForAssignment(
+            $var_id,
+            new CodeLocation($statements_analyzer, $expr),
+            null,
+            self::getNodeLabel($statements_analyzer, $var_id),
+        );
+        $graph->addNode($node);
+
+        return $node;
+    }
+
+    /**
      * What the taint traces call the node of $var_id: the temporary variable of the receiver of a nullsafe operator is
      * shown as the code of the receiver. Only the taint graph shows its labels.
      */
@@ -1362,24 +1328,12 @@ final class AtomicPropertyFetchAnalyzer
 
         $data_flow_graph = $statements_analyzer->data_flow_graph;
 
-        $var_property_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            null,
+        $localized_property_node = self::addNode(
             $statements_analyzer,
+            $data_flow_graph,
+            ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? $property_id,
+            $stmt,
         );
-
-        $property_location = new CodeLocation($statements_analyzer, $stmt);
-
-        $var_property_id = $var_property_id ?: $property_id;
-
-        $localized_property_node = DataFlowNode::getForAssignment(
-            $var_property_id,
-            $property_location,
-            null,
-            self::getNodeLabel($statements_analyzer, $var_property_id),
-        );
-
-        $data_flow_graph->addNode($localized_property_node);
 
         $property_node = DataFlowNode::getForPropertyFetch($property_id);
 
@@ -1390,14 +1344,10 @@ final class AtomicPropertyFetchAnalyzer
         } else {
             $data_flow_graph->addPath($property_node, $localized_property_node, 'property-fetch');
 
-            if ($statements_analyzer->taint_flow_graph
-                && $stmt instanceof PropertyFetch
-                && $stmt->name instanceof PhpParser\Node\Identifier
-            ) {
+            if ($statements_analyzer->taint_flow_graph && $stmt instanceof PropertyFetch) {
                 // The object may have got its property through a parent class (see
                 // InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty())
-                [$fq_class_name] = explode('::$', $property_id, 2);
-                $prop_name = $stmt->name->name;
+                [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
                 $inheriting_node = $localized_property_node;
 
                 foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
@@ -1676,184 +1626,165 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * @param  array<Atomic>     $intersection_types
+     * The part of an intersection starting with the interface $lhs_type_part whose property is read: of the classes
+     * the interface is intersected with, the one that declares the property wins, then an interface with a matching
+     * hook, then any other class. Null when nothing more is to be read.
+     *
+     * @param array<Atomic> $intersection_types
      */
-    private static function handleNonExistentClass(
+    private static function findReceiverOfInterface(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-        PhpParser\Node\Expr\PropertyFetch $stmt,
-        TNamedObject &$lhs_type_part,
+        PropertyFetch $stmt,
+        TNamedObject $lhs_type_part,
         string $prop_name,
         array $intersection_types,
-        bool &$class_exists,
-        bool &$interface_exists,
-        string &$fq_class_name,
-        bool &$override_property_visibility,
         Context $context,
         bool $intersected_with_class,
-        bool $property_was_found,
-    ): bool {
-        if ($codebase->interfaceExists($lhs_type_part->value)) {
-            $interface_exists = true;
-            $interface_storage = $codebase->classlike_storage_provider->get($lhs_type_part->value);
+        bool &$has_missing_class,
+    ): ?TNamedObject {
+        $declaring_class_type = self::findClassWithProperty($codebase, $intersection_types, $prop_name);
 
-            $override_property_visibility = $interface_storage->override_property_visibility;
+        if ($declaring_class_type !== null) {
+            return $declaring_class_type;
+        }
 
-            $intersects_with_enum = false;
-            $intersects_with_shape_property = false;
+        $first_class_type = null;
+        $intersects_with_final_class = false;
 
-            // of the classes the interface is intersected with, the one that declares the property wins,
-            // then an interface with a matching hook, then any other class
-            $property_name = $stmt->name instanceof PhpParser\Node\Identifier ? $stmt->name->name : null;
+        // In PHP Core enum interfaces have properties
+        $is_enum_interface = self::isEnumInterface($codebase, $lhs_type_part->value);
 
-            $class_type = $property_name !== null
-                ? self::findClassWithProperty($codebase, $intersection_types, $property_name)
-                : null;
-
-            if ($class_type !== null) {
-                $lhs_type_part = $class_type;
-                $fq_class_name = $class_type->value;
-                $class_exists = true;
-                return false;
+        foreach ($intersection_types as $intersection_type) {
+            if (!$intersection_type instanceof TNamedObject) {
+                continue;
             }
 
-            $first_class_type = null;
-            $intersects_with_final_class = false;
-
-            foreach ($intersection_types as $intersection_type) {
-                if ($intersection_type instanceof TObjectWithProperties
-                    && $stmt->name instanceof PhpParser\Node\Identifier
-                    && isset($intersection_type->properties[$stmt->name->name])
-                ) {
-                    $intersects_with_shape_property = true;
-                }
-
-                if ($intersection_type instanceof TNamedObject
-                    && $codebase->classExists($intersection_type->value)
-                ) {
-                    $first_class_type ??= $intersection_type;
-                    $intersects_with_final_class = $intersects_with_final_class
-                        || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
-                } elseif ($intersection_type instanceof TNamedObject
-                    && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
-                        || ($codebase->interfaceExists($intersection_type->value)
-                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value), true))
-                        || $codebase->classlikes->enumExists($intersection_type->value))
-                ) {
-                    $intersects_with_enum = true;
-                }
-            }
-
-            $hook_interface = $first_class_type !== null
-                && ($intersects_with_final_class || $intersects_with_shape_property)
-                ? null
-                : self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
-
-            // In PHP Core enum interfaces have properties
-            $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
-                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
-                || $intersects_with_enum;
-
-            $intersects_with_phantom_class = PropertyAccessAnalyzer::intersectsWithPhantomClass(
-                $context,
-                $intersection_types,
-            );
-
-            $pseudo_property_class = $intersects_with_phantom_class
-                ? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false)
-                : null;
-
-            $first_class_type = $pseudo_property_class ?? $first_class_type;
-
-            // the class `class_exists()` found may have the property
-            if ($hook_interface === null
-                && !$is_enum_interface
-                && !$intersects_with_shape_property
-                && $pseudo_property_class === null
-                && $intersects_with_phantom_class
-                && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
+            if ($codebase->classExists($intersection_type->value)) {
+                $first_class_type ??= $intersection_type;
+                $intersects_with_final_class = $intersects_with_final_class
+                    || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
+            } elseif ($codebase->interfaceExists($intersection_type->value)
+                ? self::isEnumInterface($codebase, $intersection_type->value)
+                : $codebase->classlikes->enumExists($intersection_type->value)
             ) {
-                $interface_exists = false;
-                self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
-
-                return false;
+                $is_enum_interface = true;
             }
+        }
 
-            if ($hook_interface === null && $first_class_type !== null) {
-                $lhs_type_part = $first_class_type;
-                $fq_class_name = $first_class_type->value;
-                $class_exists = true;
-                return false;
-            }
+        $intersects_with_shape_property = self::findShapeWithProperty($intersection_types, $prop_name) !== null;
+
+        if ($first_class_type === null || (!$intersects_with_final_class && !$intersects_with_shape_property)) {
+            $hook_interface = self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false);
 
             if ($hook_interface !== null) {
-                $lhs_type_part = $hook_interface;
-                $fq_class_name = $hook_interface->value;
-            } elseif (!$is_enum_interface
-                && !$intersects_with_shape_property
-                && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
-            ) {
-                // the class the interface is intersected with answers for a property the interface can't have
-                if ($intersected_with_class) {
-                    $interface_exists = false;
-
-                    return false;
-                }
-
-                $missing_class_type = $context->inside_isset
-                    ? null
-                    : self::findMissingClass($codebase, $intersection_types);
-
-                // the missing class may have the property
-                if ($missing_class_type !== null && PropertyAccessAnalyzer::reportUndefinedClass(
-                    $statements_analyzer,
-                    $stmt,
-                    $missing_class_type,
-                    false,
-                )) {
-                    $interface_exists = false;
-
-                    return true;
-                }
-
-                // isset() and ?? only test whether the property is there, one that property_exists() found is
-                if (!$context->inside_isset && !$property_was_found && IssueBuffer::accepts(
-                    new NoInterfaceProperties(
-                        'Interfaces cannot have properties',
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $lhs_type_part->value,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    return false;
-                }
-
-                if (!$codebase->methodExists($fq_class_name . '::__set')) {
-                    return false;
-                }
+                return $hook_interface;
             }
         }
 
-        if (!$class_exists && !$interface_exists) {
-            if (!$context->isPhantomClass($lhs_type_part->value)) {
-                return PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
-            }
+        $interface_may_have_property = $is_enum_interface
+            || $intersects_with_shape_property
+            || self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) !== null;
 
-            $declaring_class = self::findClassWithProperty($codebase, $intersection_types, $prop_name)
-                ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
+        if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
+            $pseudo_property_class = self::findClassWithPseudoProperty(
+                $codebase,
+                $intersection_types,
+                $prop_name,
+                false,
+            );
 
-            if ($declaring_class === null) {
+            // the class `class_exists()` found may have the property
+            if ($pseudo_property_class === null && !$interface_may_have_property) {
                 self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
 
-                return false;
+                return null;
             }
 
-            $lhs_type_part = $declaring_class;
-            $fq_class_name = $declaring_class->value;
-            $class_exists = true;
+            $first_class_type = $pseudo_property_class ?? $first_class_type;
         }
 
-        return false;
+        if ($first_class_type !== null) {
+            return $first_class_type;
+        }
+
+        if ($interface_may_have_property) {
+            return $lhs_type_part;
+        }
+
+        // the class the interface is intersected with answers for a property the interface can't have
+        if ($intersected_with_class) {
+            return null;
+        }
+
+        // isset() and ?? only test whether the property is there
+        if ($context->inside_isset) {
+            return $lhs_type_part;
+        }
+
+        $missing_class_type = self::findMissingClass($codebase, $intersection_types);
+
+        // the missing class may have the property
+        if ($missing_class_type !== null
+            && PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $missing_class_type, false)
+        ) {
+            $has_missing_class = true;
+
+            return null;
+        }
+
+        $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+        // a property that property_exists() found is there
+        if ($property_var_id === null || !$context->hasFoundProperty($property_var_id)) {
+            IssueBuffer::maybeAdd(
+                new NoInterfaceProperties(
+                    'Interfaces cannot have properties',
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $lhs_type_part->value,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $lhs_type_part;
+    }
+
+    /**
+     * The class whose property is read on an object of a class that doesn't exist: one it is intersected with, if
+     * `class_exists()` found the missing class. Null when nothing more is to be read.
+     *
+     * @param array<Atomic> $intersection_types
+     */
+    private static function findReceiverOfMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PropertyFetch $stmt,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+        array $intersection_types,
+        Context $context,
+        bool &$has_missing_class,
+    ): ?TNamedObject {
+        if (!$context->isPhantomClass($lhs_type_part->value)) {
+            $has_missing_class = PropertyAccessAnalyzer::reportUndefinedClass(
+                $statements_analyzer,
+                $stmt,
+                $lhs_type_part,
+                false,
+            );
+
+            return null;
+        }
+
+        $declaring_class_type = self::findClassWithProperty($codebase, $intersection_types, $prop_name)
+            ?? self::findClassWithPseudoProperty($codebase, $intersection_types, $prop_name, false);
+
+        if ($declaring_class_type === null) {
+            self::setTypeOfPhantomClassProperty($statements_analyzer, $stmt);
+        }
+
+        return $declaring_class_type;
     }
 
     /**
@@ -2143,15 +2074,14 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * @param array<Atomic> $types
      * @psalm-pure
      */
-    private static function findShapeWithProperty(
-        TNamedObject $lhs_type_part,
-        string $prop_name,
-    ): ?TObjectWithProperties {
-        foreach ($lhs_type_part->getIntersectionTypes() as $type_part) {
-            if ($type_part instanceof TObjectWithProperties && isset($type_part->properties[$prop_name])) {
-                return $type_part;
+    private static function findShapeWithProperty(array $types, string $prop_name): ?TObjectWithProperties
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TObjectWithProperties && isset($type->properties[$prop_name])) {
+                return $type;
             }
         }
 
@@ -2258,13 +2188,11 @@ final class AtomicPropertyFetchAnalyzer
         Codebase $codebase,
         Union $property_type,
         ClassLikeStorage $declaring_class_storage,
-        string $appearing_class,
-        TNamedObject $receiver_type,
+        string $property_id,
+        TNamedObject|string $receiver_type,
         bool $receiver_is_final,
     ): Union {
-        $self_class_storage = $declaring_class_storage->is_trait
-            ? $codebase->classlikes->getStorageFor($appearing_class) ?? $declaring_class_storage
-            : $declaring_class_storage;
+        $self_class_storage = $codebase->properties->getSelfStorage($declaring_class_storage, $property_id);
 
         return TypeExpander::expandUnion(
             $codebase,
@@ -2317,33 +2245,55 @@ final class AtomicPropertyFetchAnalyzer
 
             $class_property_type = Type::getMixed();
         } else {
-            $class_property_type = self::expandSelfAndStatic(
+            $class_property_type = self::localizeReadType(
                 $codebase,
                 $class_property_type,
-                $declaring_class_storage,
-                $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                 $lhs_type_part,
-                $class_storage->final,
+                $class_storage,
+                $declaring_class_storage,
+                $property_id,
             );
-
-            if (!$lhs_type_part instanceof TGenericObject
-                && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
-            ) {
-                $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
-            }
-
-            if ($lhs_type_part instanceof TGenericObject) {
-                $class_property_type = self::localizePropertyType(
-                    $codebase,
-                    $class_property_type,
-                    $lhs_type_part,
-                    $class_storage,
-                    $declaring_class_storage,
-                    false,
-                );
-            }
         }
 
         return $class_property_type;
+    }
+
+    /**
+     * What a read of a property of type $property_type gives on an object of $lhs_type_part: the type with `self` and
+     * `static` expanded and the type arguments of the object for the templates of its class and of the declaring one
+     */
+    public static function localizeReadType(
+        Codebase $codebase,
+        Union $property_type,
+        TNamedObject $lhs_type_part,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $declaring_class_storage,
+        string $property_id,
+    ): Union {
+        $property_type = self::expandSelfAndStatic(
+            $codebase,
+            $property_type,
+            $declaring_class_storage,
+            $property_id,
+            $lhs_type_part,
+            $class_storage->final,
+        );
+
+        if (!$lhs_type_part instanceof TGenericObject
+            && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
+        ) {
+            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+        }
+
+        return $lhs_type_part instanceof TGenericObject
+            ? self::localizePropertyType(
+                $codebase,
+                $property_type,
+                $lhs_type_part,
+                $class_storage,
+                $declaring_class_storage,
+                false,
+            )
+            : $property_type;
     }
 }

@@ -114,7 +114,7 @@ final class ReturnTypeVariables
             $atomic_types[] = $atomic_type;
         }
 
-        return $opened ? $return_type->getBuilder()->setTypes($atomic_types)->freeze() : $return_type;
+        return $opened ? $return_type->setTypes($atomic_types) : $return_type;
     }
 
     /**
@@ -327,7 +327,7 @@ final class ReturnTypeVariables
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $arg_type->getBuilder()->setTypes($declared_types)->freeze(),
+                $arg_type->setTypes($declared_types),
                 $offset,
                 replace: false,
             );

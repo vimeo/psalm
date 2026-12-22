@@ -10,6 +10,7 @@ use Psalm\Type\TaintKind;
 
 use function abs;
 use function array_keys;
+use function array_map;
 use function array_sum;
 use function count;
 use function ctype_digit;
@@ -373,20 +374,35 @@ abstract class DataFlowGraph
     }
 
     /**
-     * Whether a fetch of the key $fetched_key may take what was assigned under $assigned_key (see keysMayBeEqual()):
-     * a fetch of a key that is one of a few literals has them quoted and separated by '|' (see
-     * ArrayFetchAnalyzer::getFetchedKeys())
+     * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
+     * by '|' (see ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    public static function getFetchedKeys(string $fetched_key): array
+    {
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return [$fetched_key];
+        }
+
+        // without the first and the last quotes, as '|' is also the key |
+        return array_map(
+            static fn(string $key): string => "'" . $key . "'",
+            explode("'|'", substr($fetched_key, 1, -1)),
+        );
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key (see getFetchedKeys()) may take what was assigned under $assigned_key
+     * (see keysMayBeEqual())
      *
      * @psalm-pure
      */
     public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
     {
-        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
-            return self::keysMayBeEqual($assigned_key, $fetched_key);
-        }
-
-        foreach (explode("'|'", substr($fetched_key, 1, -1)) as $key) {
-            if (self::keysMayBeEqual($assigned_key, "'" . $key . "'")) {
+        foreach (self::getFetchedKeys($fetched_key) as $key) {
+            if (self::keysMayBeEqual($assigned_key, $key)) {
                 return true;
             }
         }

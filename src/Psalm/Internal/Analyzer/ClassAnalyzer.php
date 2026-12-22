@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
@@ -41,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -730,8 +732,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // the type arguments of a trait used by another trait are written in that one
             if ($using_traits === []) {
                 $this->checkTemplateParams(
-                    $codebase,
-                    $storage,
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
@@ -1691,7 +1691,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $property_name,
         string $property_class_name,
         string $fq_class_name,
-        ?string $parent_fq_class_name,
         Union $property_type,
         Union $fleshed_out_type,
         bool $appears_in_class,
@@ -1770,13 +1769,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$property_storage->inherited_type) {
             $union_comparison_result = new TypeComparisonResult();
 
-            // `self` of a property of a trait is the class that uses it, as in the type compared with
-            $signature_type = TypeExpander::expandUnion(
+            $signature_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $property_storage->signature_type,
+                $property_class_storage,
+                $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $fq_class_name,
-                $parent_fq_class_name,
+                $storage->final,
             );
 
             if (!UnionTypeComparator::isContainedBy(
@@ -1914,17 +1913,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fleshed_out_type = !$property_type->isMixed()
-                ? TypeExpander::expandUnion(
+                ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                     $codebase,
                     $property_type,
-                    $fq_class_name,
+                    $property_class_storage,
+                    $appearing_property_id,
                     // `static` has the templates of `$this`
                     $property_storage->is_static
                         ? $fq_class_name
                         : self::getThisObjectType($storage, $fq_class_name, true),
-                    $parent_fq_class_name,
-                    true,
-                    false,
                     $storage->final,
                 )
                 : $property_type;
@@ -1973,7 +1970,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_name,
                     $property_class_name,
                     $fq_class_name,
-                    $parent_fq_class_name,
                     $property_type,
                     $fleshed_out_type,
                     $appears_in_class,
@@ -3626,6 +3622,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
+        // the replacer below leaves the branches of a conditional type as they are
+        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+            $return_type = Methods::localizeType(
+                $codebase,
+                $return_type,
+                $original_fq_classlike_name,
+                $declaring_class_storage->name,
+            );
+        }
+
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
             $original_fq_classlike_name,
@@ -3976,8 +3982,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $interface_storage,
                 $code_location,
                 $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
@@ -4362,8 +4366,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $parent_class_storage,
                 $code_location,
                 $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,

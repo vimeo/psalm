@@ -527,7 +527,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            $statements_analyzer->setByRefUses($byref_uses);
+            $statements_analyzer->byref_uses = $byref_uses;
         } elseif ($this instanceof ClosureAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
@@ -2902,7 +2902,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $bound_type = TemplateStandinTypeReplacer::replace(
-            $narrowed_atomic_types === [] ? $type : $type->getBuilder()->setTypes($bound_atomic_types)->freeze(),
+            $narrowed_atomic_types === [] ? $type : $type->setTypes($bound_atomic_types),
             new TemplateResult($class_template_params, []),
             $codebase,
             null,
@@ -4305,7 +4305,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
-    /** @return non-empty-string */
+    /**
+     * @return non-empty-string
+     * @psalm-capabilities read-props
+     */
     public function getId(): string
     {
         if ($this instanceof MethodAnalyzer) {
