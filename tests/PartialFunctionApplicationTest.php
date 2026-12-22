@@ -688,6 +688,8 @@ final class PartialFunctionApplicationTest extends TestCase
                             public ?int $p = null;
                             /** @var array{k: ?int} */
                             public array $items = ['k' => null];
+                            /** @var array{k: ?int} */
+                            public static array $static_items = ['k' => null];
                             public function __construct() {
                                 $this->b = new B();
                             }
@@ -730,6 +732,41 @@ final class PartialFunctionApplicationTest extends TestCase
                             $closure = replace(A::$static, ?);
                             $closure(0);
                             if (Child::$static->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function inheritedStaticItem(): void {
+                            if (Child::$static_items['k'] === null) {
+                                return;
+                            }
+                            $closure = set(A::$static_items['k'], ?);
+                            $closure(0);
+                            if (Child::$static_items['k'] === null) {
+                                echo 'null';
+                            }
+                        }
+                        function possiblyTheSameObject(A $a, A $other): void {
+                            if ($other->p === null || $other->b->n === null) {
+                                return;
+                            }
+                            $set = set($a->p, ?);
+                            $set(0);
+                            $replace = replace($a->b, ?);
+                            $replace(0);
+                            if ($other->p === null) {
+                                echo 'null';
+                            }
+                            if ($other->b->n === null) {
+                                echo 'null';
+                            }
+                        }
+                        function clausesOfPossiblyTheSameObject(A $a, A $other, bool $b): void {
+                            if ($b && $other->p === null) {
+                                return;
+                            }
+                            $closure = set($a->p, ?);
+                            $closure(0);
+                            if ($b && $other->p === null) {
                                 echo 'null';
                             }
                         }
