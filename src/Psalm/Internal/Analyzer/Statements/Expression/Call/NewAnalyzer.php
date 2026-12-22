@@ -2535,7 +2535,7 @@ final class NewAnalyzer extends CallAnalyzer
         return self::mintTypeVariable(
             $statements_analyzer,
             $stmt,
-            TemplateStandinTypeReplacer::getMostSpecificBounds($lower_bounds, $codebase, true),
+            TemplateStandinTypeReplacer::getMostSpecificBounds($lower_bounds, true),
             $upper_bound,
             TemplateInferredTypeReplacer::replace(array_values($base_type)[0], $template_result, $codebase),
             $method_storage !== null

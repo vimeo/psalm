@@ -8,7 +8,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\Internal\Perf;
 
-use function array_any;
 use function array_key_last;
 use function array_pop;
 use function array_slice;
@@ -524,10 +523,7 @@ final class ClosureCallSearch
 
         return $innermost === '-'
             || $fetched_key === '-'
-            || array_any(
-                TaintFlowResolution::getFetchedKeys(substr($fetched_key, 1)),
-                static fn(string $key): bool => DataFlowGraph::keysMayBeEqual(substr($innermost, 1), $key),
-            )
+            || DataFlowGraph::fetchMayTake(substr($innermost, 1), substr($fetched_key, 1))
                 ? $outer_keys
                 : null;
     }
