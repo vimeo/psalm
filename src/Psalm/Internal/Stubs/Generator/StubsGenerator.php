@@ -325,7 +325,7 @@ final class StubsGenerator
     public static function resolveConstant(Codebase $codebase, UnresolvedConstantComponent $component): Union
     {
         try {
-            return new Union([ConstantTypeResolver::resolve($codebase->classlikes, $component)]);
+            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $component);
         } catch (CircularReferenceException) {
             return Type::getMixed();
         }
