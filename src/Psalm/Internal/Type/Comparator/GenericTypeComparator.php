@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -220,7 +221,11 @@ final class GenericTypeComparator
                 $param_comparison_result,
                 $allow_interface_equality,
                 $allow_float_int_equality,
-            )) {
+            ) && !($contravariant && UnionTypeComparator::isContainedBy(
+                $codebase,
+                self::narrowToBound($codebase, $container_type_part, $i),
+                $container_param,
+            ))) {
                 if ($contravariant) {
                     // what is mixed is the param the container asks for, not the value given
                     $param_comparison_result->type_coerced_from_mixed = false;
@@ -313,6 +318,7 @@ final class GenericTypeComparator
                             $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
                         }
 
+                        $forward_coerced = $param_comparison_result->type_coerced;
                         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
                         // Make sure types are basically the same
@@ -326,6 +332,24 @@ final class GenericTypeComparator
                             $allow_interface_equality,
                             $allow_float_int_equality,
                         );
+
+                        if (!$reverse_contained) {
+                            $narrowed_param = self::narrowToBound($codebase, $container_type_part, $i);
+
+                            if ($narrowed_param !== $container_type_part->type_params[$i]) {
+                                $param_comparison_result->type_coerced = $forward_coerced;
+                                $reverse_contained = UnionTypeComparator::isContainedBy(
+                                    $codebase,
+                                    $narrowed_param,
+                                    $input_param,
+                                    false,
+                                    false,
+                                    $param_comparison_result,
+                                    $allow_interface_equality,
+                                    $allow_float_int_equality,
+                                );
+                            }
+                        }
 
                         // lower bounds this reverse check recorded are mirrors
                         // of the container param, not values the variable holds
@@ -403,6 +427,33 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * The type argument at $offset, or the bound of its template if it is wider: no `ArrayObject` has other keys than
+     * `array-key`, so `ArrayObject<mixed, mixed>` is `ArrayObject<array-key, mixed>`
+     *
+     * @param TGenericObject|TIterable $type
+     * @param int<0, max> $offset
+     */
+    private static function narrowToBound(Codebase $codebase, Atomic $type, int $offset): Union
+    {
+        $type_params = $type->type_params;
+
+        if ($type instanceof TGenericObject && $codebase->classlike_storage_provider->has($type->value)) {
+            $storage = $codebase->classlike_storage_provider->get($type->value);
+
+            // the bound may name the templates before it, narrowed first
+            for ($i = 0; $i <= $offset; $i++) {
+                $bounds = StarProjection::boundStars($type, $type_params, $storage, $codebase, [$i]);
+
+                if (UnionTypeComparator::isContainedBy($codebase, $bounds[$i], $type_params[$i])) {
+                    $type_params[$i] = $bounds[$i];
+                }
+            }
+        }
+
+        return $type_params[$offset];
     }
 
     /**
