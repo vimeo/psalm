@@ -86,7 +86,6 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
-use function array_change_key_case;
 use function array_column;
 use function array_combine;
 use function array_intersect_key;
@@ -2470,12 +2469,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($context->collect_exceptions) {
             if ($context->possibly_thrown_exceptions) {
                 $config = $this->codebase->config;
-                $ignored_exceptions = array_change_key_case(
+                $ignored_exceptions = $this->resolveExceptionNames(
                     $context->is_global ?
                         $config->ignored_exceptions_in_global_scope :
                         $config->ignored_exceptions,
                 );
-                $ignored_exceptions_and_descendants = array_change_key_case(
+                $ignored_exceptions_and_descendants = $this->resolveExceptionNames(
                     $context->is_global ?
                         $config->ignored_exceptions_and_descendants_in_global_scope :
                         $config->ignored_exceptions_and_descendants,
@@ -2511,6 +2510,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         return $uncaught_throws;
+    }
+
+    /**
+     * The exceptions a config names, by the lowercase name of the class the name or its class_alias() stands for
+     *
+     * @param array<string, bool> $exceptions
+     * @return array<lowercase-string, bool>
+     * @psalm-mutation-free
+     */
+    private function resolveExceptionNames(array $exceptions): array
+    {
+        $resolved_exceptions = [];
+
+        foreach ($exceptions as $exception => $ignored) {
+            $resolved_exceptions[$this->codebase->classlikes->getUnAliasedNameLc($exception)] = $ignored;
+        }
+
+        return $resolved_exceptions;
     }
 
     /**

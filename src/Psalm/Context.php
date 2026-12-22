@@ -3397,7 +3397,9 @@ final class Context
                 continue;
             }
 
-            $this->possibly_thrown_exceptions[$possibly_thrown_exception][$hash] = $codelocation;
+            $thrown_class = $codebase?->classlikes->getUnAliasedName($possibly_thrown_exception)
+                ?? $possibly_thrown_exception;
+            $this->possibly_thrown_exceptions[$thrown_class][$hash] = $codelocation;
         }
     }
 
@@ -3406,6 +3408,8 @@ final class Context
      */
     private static function isThrowable(Codebase $codebase, string $fq_class_name): bool
     {
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
         return $codebase->classlike_storage_provider->has($fq_class_name)
             && (strtolower($fq_class_name) === 'throwable'
                 || $codebase->classExtendsOrImplements($fq_class_name, 'Throwable'));

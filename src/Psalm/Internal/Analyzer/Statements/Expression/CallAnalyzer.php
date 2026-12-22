@@ -946,6 +946,8 @@ abstract class CallAnalyzer
         }
 
         foreach ($throw_templates as $bound_class => $templates) {
+            $bound_class = $codebase->classlikes->getUnAliasedName($bound_class);
+
             if (!isset($context->possibly_thrown_exceptions[$bound_class][$hash])) {
                 continue;
             }
