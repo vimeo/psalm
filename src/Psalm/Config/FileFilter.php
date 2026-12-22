@@ -14,17 +14,16 @@ use Symfony\Component\Filesystem\Path;
 use function array_diff;
 use function array_filter;
 use function array_map;
-use function array_merge;
 use function array_shift;
 use function array_slice;
 use function array_values;
-use function assert;
 use function count;
 use function glob;
 use function implode;
 use function in_array;
 use function is_dir;
 use function is_iterable;
+use function ltrim;
 use function max;
 use function min;
 use function preg_match;
@@ -32,9 +31,7 @@ use function preg_quote;
 use function preg_replace;
 use function preg_split;
 use function realpath;
-use function restore_error_handler;
 use function rtrim;
-use function set_error_handler;
 use function str_contains;
 use function str_replace;
 use function stripos;
@@ -44,7 +41,6 @@ use function strtolower;
 use function substr;
 
 use const DIRECTORY_SEPARATOR;
-use const E_WARNING;
 use const GLOB_NOSORT;
 use const GLOB_ONLYDIR;
 use const PHP_INT_MAX;
@@ -68,6 +64,8 @@ class FileFilter
 
     /** What can't start a name is the delimiter of a regular expression */
     private const METHOD_ID_PATTERN = '/^[\w*\\\\\x80-\xff][^:]*::[^:]+$/';
+
+    private const FUNCTION_ID_PATTERN = '/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/';
 
     /**
      * Add to it with addDirectory(): allows() reads an index that method maintains
@@ -193,48 +191,7 @@ class FileFilter
         if (isset($config['directory']) && is_iterable($config['directory'])) {
             /** @var array $directory */
             foreach ($config['directory'] as $directory) {
-                $directory_path = (string) ($directory['name'] ?? '');
-                $ignore_type_stats = (bool) ($directory['ignoreTypeStats'] ?? false);
-                $resolve_symlinks = (bool) ($directory['resolveSymlinks'] ?? false);
-                $declare_strict_types = (bool) ($directory['useStrictTypes'] ?? false);
-
-                $directory_paths = $filter->resolvePaths($directory_path, $base_dir, true, $allow_missing_files);
-
-                foreach ($directory_paths as $directory_path) {
-                    if (!is_dir($directory_path)) {
-                        throw new ConfigException($directory_path . ' is not a directory');
-                    }
-
-                    if ($resolve_symlinks) {
-                        $iterator = new RecursiveIteratorIterator(
-                            new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
-                            RecursiveIteratorIterator::LEAVES_ONLY,
-                            RecursiveIteratorIterator::CATCH_GET_CHILD,
-                        );
-                        $iterator->rewind();
-
-                        while ($iterator->valid()) {
-                            if ($iterator->isLink()) {
-                                $linked_path = realpath($iterator->getPathname());
-
-                                if ($linked_path !== false
-                                    && stripos(self::slashify($linked_path), self::slashify($directory_path)) !== 0
-                                    && is_dir($linked_path)
-                                ) {
-                                    $filter->addConfiguredDirectory(
-                                        $linked_path,
-                                        $ignore_type_stats,
-                                        $declare_strict_types,
-                                    );
-                                }
-                            }
-
-                            $iterator->next();
-                        }
-                    }
-
-                    $filter->addConfiguredDirectory($directory_path, $ignore_type_stats, $declare_strict_types);
-                }
+                $filter->addDirectoriesFromConfig($directory, $base_dir, $allow_missing_files);
             }
         }
 
@@ -262,25 +219,11 @@ class FileFilter
         }
 
         foreach (self::getNames($config, 'referencedMethod') as $method_id) {
-            if (preg_match(self::METHOD_ID_PATTERN, $method_id)) {
-                $filter->method_ids[] = strtolower($method_id);
-            } elseif (self::isRegularExpression($method_id)) {
-                $filter->method_patterns[] = $method_id;
-            } else {
-                throw new ConfigException('Invalid referencedMethod ' . $method_id);
-            }
+            $filter->addMethodSelector($method_id, 'referencedMethod', false);
         }
 
         foreach (self::getNames($config, 'referencedFunction') as $function_id) {
-            if (preg_match('/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/', $function_id)
-                || preg_match(self::METHOD_ID_PATTERN, $function_id) // methods are also allowed
-            ) {
-                $filter->method_ids[] = strtolower($function_id);
-            } elseif (self::isRegularExpression($function_id)) {
-                $filter->method_patterns[] = $function_id;
-            } else {
-                throw new ConfigException('Invalid referencedFunction ' . $function_id);
-            }
+            $filter->addMethodSelector($function_id, 'referencedFunction', true);
         }
 
         foreach (self::getNames($config, 'referencedProperty') as $property_id) {
@@ -312,7 +255,12 @@ class FileFilter
                 $config['directory'][] = [
                     'name' => (string) $directory['name'],
                     'ignoreTypeStats' => strtolower((string) ($directory['ignoreTypeStats'] ?? '')) === 'true',
-                    'resolveSymlinks' => strtolower((string) ($directory['resolveSymlinks'] ?? '')) === 'true',
+                    // the only xs:boolean of these attributes in config.xsd
+                    'resolveSymlinks' => in_array(
+                        strtolower((string) ($directory['resolveSymlinks'] ?? '')),
+                        ['true', '1'],
+                        true,
+                    ),
                     'useStrictTypes' => strtolower((string) ($directory['useStrictTypes'] ?? '')) === 'true',
                 ];
             }
@@ -327,7 +275,78 @@ class FileFilter
         return self::loadFromArray($config, $base_dir, $inclusive);
     }
 
+    private function addDirectoriesFromConfig(array $directory, string $base_dir, bool $allow_missing_files): void
+    {
+        $name = (string) ($directory['name'] ?? '');
+        $ignore_type_stats = (bool) ($directory['ignoreTypeStats'] ?? false);
+        $resolve_symlinks = (bool) ($directory['resolveSymlinks'] ?? false);
+        $declare_strict_types = (bool) ($directory['useStrictTypes'] ?? false);
+
+        foreach ($this->resolvePaths($name, $base_dir, true, $allow_missing_files) as $directory_path) {
+            if (!is_dir($directory_path)) {
+                throw new ConfigException($directory_path . ' is not a directory');
+            }
+
+            if ($resolve_symlinks) {
+                foreach (self::getLinkedDirectories($directory_path) as $linked_path) {
+                    $this->addConfiguredDirectory($linked_path, $ignore_type_stats, $declare_strict_types);
+                }
+            }
+
+            $this->addConfiguredDirectory($directory_path, $ignore_type_stats, $declare_strict_types);
+        }
+    }
+
     /**
+     * The directories outside of $directory_path that a symlink inside it leads to
+     *
+     * @return list<string>
+     */
+    private static function getLinkedDirectories(string $directory_path): array
+    {
+        $linked_paths = [];
+
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::LEAVES_ONLY,
+            RecursiveIteratorIterator::CATCH_GET_CHILD,
+        );
+        $iterator->rewind();
+
+        while ($iterator->valid()) {
+            if ($iterator->isLink()) {
+                $linked_path = realpath($iterator->getPathname());
+
+                if ($linked_path !== false
+                    && stripos(self::slashify($linked_path), self::slashify($directory_path)) !== 0
+                    && is_dir($linked_path)
+                ) {
+                    $linked_paths[] = $linked_path;
+                }
+            }
+
+            $iterator->next();
+        }
+
+        return $linked_paths;
+    }
+
+    private function addMethodSelector(string $name, string $element_name, bool $allow_functions): void
+    {
+        if (preg_match(self::METHOD_ID_PATTERN, $name)
+            || ($allow_functions && preg_match(self::FUNCTION_ID_PATTERN, $name))
+        ) {
+            $this->method_ids[] = strtolower($name);
+        } elseif (self::isRegularExpression($name)) {
+            $this->method_patterns[] = $name;
+        } else {
+            throw new ConfigException('Invalid ' . $element_name . ' ' . $name);
+        }
+    }
+
+    /**
+     * The names without the leading backslash of a fully qualified one, which no regular expression can start with
+     *
      * @return list<string>
      */
     private static function getNames(array $config, string $element_name): array
@@ -337,7 +356,7 @@ class FileFilter
         if (isset($config[$element_name]) && is_iterable($config[$element_name])) {
             /** @var array $element */
             foreach ($config[$element_name] as $element) {
-                $names[] = (string) ($element['name'] ?? '');
+                $names[] = ltrim((string) ($element['name'] ?? ''), '\\');
             }
         }
 
@@ -351,14 +370,20 @@ class FileFilter
      */
     private function resolvePaths(string $name, string $base_dir, bool $only_dir, bool $allow_missing_files): array
     {
-        $path = Path::isAbsolute($name) ? $name : $base_dir . DIRECTORY_SEPARATOR . $name;
+        $is_absolute = Path::isAbsolute($name);
+        $path = $is_absolute ? $name : $base_dir . DIRECTORY_SEPARATOR . $name;
 
-        if (str_contains($path, '*')) {
-            // Strip meaningless trailing recursive wildcard like "path/**/" or "path/**"
-            $pattern = $only_dir ? (string) preg_replace('#(\/\*\*)+\/?$#', '/', $path) : $path;
+        if (str_contains($name, '*')) {
+            $pattern = $is_absolute ? $name : self::escapeGlob($base_dir) . DIRECTORY_SEPARATOR . $name;
+
+            if ($only_dir) {
+                // Strip meaningless trailing recursive wildcard like "path/**/" or "path/**"
+                $pattern = (string) preg_replace('#([/\\\\]\*\*)+[/\\\\]?$#', '/', $pattern);
+            }
+
             // Split by /**/, allow duplicated wildcards like "path/**/**/path" and any leading dir separator.
             /** @var non-empty-list<non-empty-string> $path_parts */
-            $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $pattern);
+            $path_parts = preg_split('#[/\\\\](\*\*[/\\\\])+#', $pattern);
             $resolved_paths = self::recursiveGlob($path_parts, $only_dir);
         } else {
             $resolved_paths = [realpath($path)];
@@ -384,77 +409,99 @@ class FileFilter
             return false;
         }
 
-        set_error_handler(
-            static fn(): bool => true,
-            E_WARNING,
-        );
-        $is_regexp = preg_match($string, '') !== false;
-        restore_error_handler();
-
-        return $is_regexp;
+        return @preg_match($string, '') !== false;
     }
 
     /**
-     * @param non-empty-list<non-empty-string> $parts
-     * @param array<string, true> $visited the real directories already searched for the rest of the pattern
-     * @return array<string|false>
+     * @param non-empty-list<string> $parts the parts of a pattern around each recursive wildcard
+     * @return list<string|false>
      */
-    private static function recursiveGlob(array $parts, bool $only_dir, array &$visited = []): array
+    private static function recursiveGlob(array $parts, bool $only_dir): array
     {
-        if (count($parts) < 2) {
-            if ($only_dir) {
-                $list = glob($parts[0], GLOB_ONLYDIR | GLOB_NOSORT) ?: [];
-            } else {
-                $list = array_filter(
-                    glob($parts[0], GLOB_NOSORT) ?: [],
-                    'file_exists',
-                );
-            }
-
-            return array_map('realpath', $list);
+        if (count($parts) === 1) {
+            return array_map('realpath', self::globPaths($parts[0], $only_dir));
         }
 
-        $first_dir = self::slashify($parts[0]);
+        $first_part = array_shift($parts);
+        $visited = [];
+        $result = [];
 
+        foreach (self::globPaths(self::slashify($first_part), true) as $directory) {
+            $result = [...$result, ...self::globBelow($directory, $parts, $only_dir, $visited)];
+        }
+
+        return $result;
+    }
+
+    /**
+     * What matches the parts of a pattern at any depth of a directory
+     *
+     * @param non-empty-list<string> $parts
+     * @param array<string, true> $visited the real directories already searched for the rest of the pattern
+     * @return list<string|false>
+     */
+    private static function globBelow(string $directory, array $parts, bool $only_dir, array &$visited): array
+    {
         // a directory reached again through a symlink (a cycle) is not searched again
-        $real_dir = realpath($first_dir);
-        if ($real_dir !== false) {
-            $visited_key = $real_dir . "\0" . implode("\0", array_slice($parts, 1));
+        $visited_key = realpath($directory) . "\0" . implode("\0", $parts);
 
-            if (isset($visited[$visited_key])) {
-                return [];
-            }
-
-            $visited[$visited_key] = true;
+        if (isset($visited[$visited_key])) {
+            return [];
         }
 
-        $paths = glob($first_dir . '*', GLOB_ONLYDIR | GLOB_NOSORT);
-        assert($paths !== false);
+        $visited[$visited_key] = true;
+
+        $prefix = self::slashify(self::escapeGlob($directory));
+        $next_parts = array_slice($parts, 1);
+        $match_only_dir = $only_dir || $next_parts !== [];
+
+        $matches = self::globPaths($prefix . $parts[0], $match_only_dir);
+        $subdirectories = self::globPaths($prefix . '*', true);
 
         // A directory that matches the next part is not searched for the whole pattern: what matches inside it
         // is found below by searching it for the rest of the pattern, or is inside a match. A matching file is
         // not a directory, so a directory may match the last part of a file pattern and still contain matches.
-        $next = [];
-        if ($only_dir || count($parts) > 2) {
-            $next = glob($first_dir . $parts[1], GLOB_ONLYDIR | GLOB_NOSORT);
-            assert($next !== false);
-            $paths = array_diff($paths, $next);
+        if ($match_only_dir) {
+            $subdirectories = array_diff($subdirectories, $matches);
         }
 
         $result = [];
-        foreach ($paths as $path) {
-            $parts[0] = $path;
-            $result = array_merge($result, self::recursiveGlob($parts, $only_dir, $visited));
+
+        foreach ($subdirectories as $subdirectory) {
+            $result = [...$result, ...self::globBelow($subdirectory, $parts, $only_dir, $visited)];
         }
 
-        if ($only_dir && count($parts) === 2) {
-            return array_merge($result, array_map('realpath', $next));
+        if ($next_parts === []) {
+            return [...$result, ...array_map('realpath', $matches)];
         }
 
-        array_shift($parts);
-        $parts[0] =  $first_dir . $parts[0];
+        foreach ($matches as $match) {
+            $result = [...$result, ...self::globBelow($match, $next_parts, $only_dir, $visited)];
+        }
 
-        return array_merge($result, self::recursiveGlob($parts, $only_dir, $visited));
+        return $result;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function globPaths(string $pattern, bool $only_dir): array
+    {
+        if ($only_dir) {
+            return glob($pattern, GLOB_ONLYDIR | GLOB_NOSORT) ?: [];
+        }
+
+        return array_values(array_filter(glob($pattern, GLOB_NOSORT) ?: [], 'file_exists'));
+    }
+
+    /**
+     * The glob() pattern that only matches this path
+     *
+     * @psalm-pure
+     */
+    private static function escapeGlob(string $path): string
+    {
+        return (string) preg_replace('/[*?[]/', '[$0]', $path);
     }
 
     /**
@@ -475,24 +522,20 @@ class FileFilter
         }
 
         if ($case_sensitive) {
-            $listed = isset($this->file_set[$file_name])
-                || self::isInDirectories(
-                    $file_name,
-                    $this->directory_set,
-                    $this->min_directory_length,
-                    $this->max_directory_length,
-                    false,
-                );
+            $files = $this->file_set;
+            $directories = $this->directory_set;
         } else {
-            $listed = ($this->file_set_lowercase && isset($this->file_set_lowercase[strtolower($file_name)]))
-                || self::isInDirectories(
-                    $file_name,
-                    $this->directory_set_lowercase,
-                    $this->min_directory_length,
-                    $this->max_directory_length,
-                    true,
-                );
+            $file_name = strtolower($file_name);
+            $files = $this->file_set_lowercase;
+            $directories = $this->directory_set_lowercase;
         }
+
+        $listed = isset($files[$file_name]) || self::isInDirectories(
+            $file_name,
+            $directories,
+            $this->min_directory_length,
+            $this->max_directory_length,
+        );
 
         return $listed === $this->inclusive;
     }
@@ -509,7 +552,6 @@ class FileFilter
         array $directories,
         int $min_length,
         int $max_length,
-        bool $lowercase,
     ): bool {
         if (!$directories) {
             return false;
@@ -525,9 +567,7 @@ class FileFilter
                 return false;
             }
 
-            $prefix = substr($file_name, 0, ++$offset);
-
-            if (isset($directories[$lowercase ? strtolower($prefix) : $prefix])) {
+            if (isset($directories[substr($file_name, 0, ++$offset)])) {
                 return true;
             }
         }
@@ -682,14 +722,12 @@ class FileFilter
     ): void {
         $dir_name = self::slashify($dir_name);
 
-        if ($this instanceof ProjectFileFilter) {
-            if ($ignore_type_stats) {
-                $this->ignore_type_stats[$dir_name] = true;
-            }
+        if ($ignore_type_stats) {
+            $this->ignore_type_stats[$dir_name] = true;
+        }
 
-            if ($declare_strict_types) {
-                $this->declare_strict_types[$dir_name] = true;
-            }
+        if ($declare_strict_types) {
+            $this->declare_strict_types[$dir_name] = true;
         }
 
         $this->addDirectory($dir_name);
