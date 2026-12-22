@@ -2221,6 +2221,30 @@ final class UnusedCodeTest extends TestCase
                         use T { hidden as public shown; }
                     }',
             ],
+            'classUsedByATraitMethodThatAnApiClassKeepsOnlyUnderAnotherName' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait One {
+                        public function run(): void {}
+                    }
+
+                    trait Two {
+                        public function run(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use One, Two {
+                            One::run insteadof Two;
+                            Two::run as other;
+                        }
+                    }',
+            ],
             'privateNameOfAPublicTraitMethodOfAnApiClass' => [
                 'code' => '<?php
                     trait T {
