@@ -1057,6 +1057,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $new_location,
             );
             $lower_bound->from_constraint_fallback = $arg_bound->from_constraint_fallback;
+            $lower_bound->suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
             $lower_bounds[] = $lower_bound;
         }
