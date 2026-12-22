@@ -188,6 +188,27 @@ final class ThisOutTest extends TestCase
                     '$reset===' => 'Connection',
                 ],
             ],
+            'staticSelfOutKeepsAnUndefinedMemberOfAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface A {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /**
+                     * @param A<int>&Missing $first
+                     * @param Missing&A<int> $last
+                     */
+                    function change($first, $last): void {
+                        $first->change();
+                        $last->change();
+                        /** @psalm-check-type-exact $first = A<string>&Missing */
+                        /** @psalm-check-type-exact $last = A<string>&Missing */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass', 'UndefinedClass'],
+            ],
             'everyMemberOfAnIntersectionWithASelfOutChanges' => [
                 'code' => '<?php
                     /** @template T */
