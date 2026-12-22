@@ -6,7 +6,6 @@ namespace Psalm\Internal\Overlay;
 
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Composer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
@@ -81,11 +80,10 @@ final class Engine
     public function validate(Request $request): void
     {
         $config = $this->project_analyzer->getConfig();
-        $snapshot_inputs = [...ReferenceIndex::getInputFiles($config), Composer::getLockFilePath($config->base_dir)];
-        if ($config->source_filename !== null) {
-            $snapshot_inputs[] = $config->source_filename;
-        }
-        $snapshot_inputs = array_map(self::canonical(...), $snapshot_inputs);
+        $snapshot_inputs = array_map(
+            self::canonical(...),
+            [...ReferenceIndex::getInputFiles($config), ...$this->state->loaded_files],
+        );
 
         foreach (array_keys($request->overlays) as $path) {
             if (in_array(self::canonical($path), $snapshot_inputs, true)) {
@@ -108,6 +106,7 @@ final class Engine
      * The overlay pass up to the choice of the files to analyse, in a process that is not usable afterwards
      *
      * @return array{Strategy::*, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
+     * @throws OverlayFailure
      */
     public function chooseFiles(Request $request): array
     {
@@ -128,6 +127,11 @@ final class Engine
         }
 
         [$strategy, $members] = Pass::classify($signatures, $registry_files);
+
+        if ($strategy === Strategy::FRESH) {
+            // another process loads the project as it is now, and would fail for a reason of its own
+            $this->requireUnchangedProject();
+        }
 
         if ($request->whole_project) {
             // every project file, in a fresh process too when the scan registered what changed
@@ -155,10 +159,18 @@ final class Engine
             return $files ? Pass::analyze($this->project_analyzer, $files, $whole_project, $this->taint) : [];
         } finally {
             // also when it failed: the analysis reads the files again
-            $change = $this->state->getChange($this->project_analyzer->findProjectFiles());
-            if ($change !== null) {
-                throw ProjectState::getFailure($change);
-            }
+            $this->requireUnchangedProject();
+        }
+    }
+
+    /**
+     * @throws OverlayFailure
+     */
+    private function requireUnchangedProject(): void
+    {
+        $change = $this->state->getChange($this->project_analyzer->findProjectFiles());
+        if ($change !== null) {
+            throw ProjectState::getFailure($change);
         }
     }
 

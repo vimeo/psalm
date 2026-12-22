@@ -10,6 +10,7 @@ use Psalm\Internal\Composer;
 use function array_diff_key;
 use function array_keys;
 use function clearstatcache;
+use function file_exists;
 use function filectime;
 use function hash;
 use function ksort;
@@ -29,12 +30,14 @@ final class ProjectState
      * @param array<string, ?string> $stamps see ReferenceIndex
      * @param array<string, int> $change_times of the files that changed last before they were verified
      * @param array<string, string> $project_files
+     * @param list<string> $loaded_files the config and composer.lock
      */
     private function __construct(
         public readonly string $identity,
         private readonly array $stamps,
         private readonly array $change_times,
         private readonly array $project_files,
+        public readonly array $loaded_files,
     ) {
     }
 
@@ -42,25 +45,22 @@ final class ProjectState
      * @param ReferenceIndex $index verified to describe the project as it is
      * @param array<string, string> $project_files
      * @param int $verified_at when the verification started
+     * @param array<string, ?string> $loaded_stamps of the config and composer.lock as Psalm loaded them
      */
     public static function take(
         Config $config,
         ReferenceIndex $index,
         array $project_files,
         int $verified_at,
+        array $loaded_stamps,
     ): self {
-        $covered_by_the_cache = [Composer::getLockFilePath($config->base_dir)];
-        if ($config->source_filename !== null) {
-            $covered_by_the_cache[] = $config->source_filename;
-        }
-
-        $stamps = $index->stamps + ReferenceIndex::stampFiles($covered_by_the_cache);
+        $stamps = $index->stamps + $loaded_stamps;
         ksort($stamps);
         ksort($project_files);
 
         $change_times = [];
-        // Windows has the time the file was created
-        foreach (DIRECTORY_SEPARATOR === '/' ? $stamps : [] as $file => $_) {
+        // Windows has the time the file was created. What was loaded before the verification can have changed since.
+        foreach (DIRECTORY_SEPARATOR === '/' ? $index->stamps : [] as $file => $_) {
             $change_time = @filectime($file);
             // times are whole seconds: another change within this one would not show
             if ($change_time !== false && $change_time < $verified_at) {
@@ -73,7 +73,21 @@ final class ProjectState
             $stamps,
             $change_times,
             $project_files,
+            array_keys($loaded_stamps),
         );
+    }
+
+    /**
+     * The stamp of composer.lock as Psalm read it, which can have waited for a cache since
+     *
+     * @return array<string, ?string>
+     */
+    public static function stampLockFile(string $root): array
+    {
+        $path = Composer::getLockFilePath($root);
+        $contents = Composer::getLockFile($root);
+
+        return [$path => $contents === '' && !file_exists($path) ? null : hash('xxh128', $contents)];
     }
 
     /**

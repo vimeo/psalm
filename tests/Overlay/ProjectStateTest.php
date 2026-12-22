@@ -85,6 +85,7 @@ final class ProjectStateTest extends TestCase
             $index,
             [$file => $file],
             $verified_at,
+            [Composer::getLockFilePath($this->dir) => null],
         );
     }
 }

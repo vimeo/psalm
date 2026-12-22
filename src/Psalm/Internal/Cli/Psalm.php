@@ -23,6 +23,8 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
+use Psalm\Internal\Overlay\ProjectState;
+use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -318,6 +320,11 @@ final class Psalm
             $options,
         );
 
+        // now: an edit while this process waits for a cache is a change
+        $loaded_stamps = $overlay_mode && $config->source_filename !== null
+            ? ReferenceIndex::stampFiles([$config->source_filename])
+            : [];
+
         if (isset($options['no-cache'])) {
             $config->cache_directory = null;
         }
@@ -491,6 +498,8 @@ final class Psalm
         $start_time = microtime(true);
 
         if ($overlay_mode) {
+            $loaded_stamps += ProjectState::stampLockFile($current_dir);
+
             InternalCallMapHandler::getCallMap();
 
             if (isset($options['overlay-server'])) {
@@ -500,6 +509,7 @@ final class Psalm
                     $project_analyzer,
                     $include_collector,
                     static fn(): array => ProjectBootstrap::readBaseline($options, $config),
+                    $loaded_stamps,
                     $threads,
                 );
             }
@@ -517,6 +527,7 @@ final class Psalm
                 $project_analyzer,
                 $include_collector,
                 $baseline,
+                $loaded_stamps,
             );
         }
 

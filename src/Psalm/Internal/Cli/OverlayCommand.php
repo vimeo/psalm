@@ -81,6 +81,7 @@ final class OverlayCommand
      * @param array<int, string> $argv the arguments of this process
      * @param string $cwd where this process started: relative overlay paths are relative to it
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @param array<string, ?string> $loaded_stamps see ProjectState
      */
     public static function run(
         array $options,
@@ -89,10 +90,11 @@ final class OverlayCommand
         ProjectAnalyzer $project_analyzer,
         IncludeCollector $include_collector,
         array $baseline,
+        array $loaded_stamps,
     ): never {
         try {
             if (getenv(OverlayExitGuard::PASS_ENV) === '1') {
-                self::runPass($project_analyzer, $include_collector, $baseline);
+                self::runPass($project_analyzer, $include_collector, $baseline, $loaded_stamps);
             }
 
             $request = self::readRequest($options, $cwd);
@@ -105,7 +107,7 @@ final class OverlayCommand
                 OverlayExitGuard::setDeadline($deadline);
             }
 
-            $engine = self::createEngine($project_analyzer, $include_collector, $baseline);
+            $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $loaded_stamps);
             $engine->validate($request);
 
             OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
@@ -149,19 +151,21 @@ final class OverlayCommand
      * start
      *
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @param array<string, ?string> $loaded_stamps see ProjectState
      * @throws OverlayFailure
      */
     private static function runPass(
         ProjectAnalyzer $project_analyzer,
         IncludeCollector $include_collector,
         array $baseline,
+        array $loaded_stamps,
     ): never {
         // the process that started this one wrote it: serialized, as contents and paths need not be UTF-8
         /** @psalm-taint-escape input */
         $input = (string) stream_get_contents(STDIN);
         /** @var SpawnedPass $pass */
         $pass = unserialize($input, ['allowed_classes' => false]);
-        $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $pass);
+        $engine = self::createEngine($project_analyzer, $include_collector, $baseline, $loaded_stamps, $pass);
 
         OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
         $issues = $engine->analyze($pass['files'] ?? $engine->getProjectFileList(), $pass['whole_project']);
@@ -179,6 +183,7 @@ final class OverlayCommand
      * @param array<int, string> $argv
      * @param string $cwd where the server started: relative overlay paths are relative to it
      * @param Closure(): array<string, array<string, array{o: int, s: array<int, string>}>> $read_baseline
+     * @param array<string, ?string> $loaded_stamps see ProjectState
      * @param positive-int $threads
      */
     public static function serve(
@@ -187,10 +192,16 @@ final class OverlayCommand
         ProjectAnalyzer $project_analyzer,
         IncludeCollector $include_collector,
         Closure $read_baseline,
+        array $loaded_stamps,
         int $threads,
     ): never {
         try {
-            $engine = self::createEngine($project_analyzer, $include_collector, $read_baseline());
+            $engine = self::createEngine(
+                $project_analyzer,
+                $include_collector,
+                $read_baseline(),
+                $loaded_stamps,
+            );
         } catch (ProjectBootstrapException $e) {
             OverlayExitGuard::fail(OverlayFailure::CONFIG, $e->getMessage());
         } catch (OverlayFailure $e) {
@@ -313,6 +324,7 @@ final class OverlayCommand
 
     /**
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
+     * @param array<string, ?string> $loaded_stamps see ProjectState
      * @param SpawnedPass|null $pass what this process runs for the process that started it
      * @throws OverlayFailure
      */
@@ -320,6 +332,7 @@ final class OverlayCommand
         ProjectAnalyzer $project_analyzer,
         IncludeCollector $include_collector,
         array $baseline,
+        array $loaded_stamps,
         ?array $pass = null,
     ): Engine {
         $codebase = $project_analyzer->getCodebase();
@@ -358,7 +371,7 @@ final class OverlayCommand
             );
         }
 
-        $state = ProjectState::take($config, $index, $project_files, $verified_at);
+        $state = ProjectState::take($config, $index, $project_files, $verified_at, $loaded_stamps);
         if ($pass !== null && $pass['identity'] !== $state->identity) {
             throw ProjectState::getFailure('another file, config or version of Psalm');
         }

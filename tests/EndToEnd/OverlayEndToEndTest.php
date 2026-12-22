@@ -28,6 +28,8 @@ use function extension_loaded;
 use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function flock;
+use function fopen;
 use function function_exists;
 use function getenv;
 use function glob;
@@ -67,6 +69,8 @@ use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
+use const LOCK_EX;
+use const LOCK_UN;
 use const PHP_BINARY;
 
 /**
@@ -1086,6 +1090,45 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('memory_limit', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
+    public function testAConfigEditedWhileTheServerWaitsForTheCacheIsAChange(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeSlowProject();
+        $functions = self::slowFunctions('int') . ' touch(dirname(__DIR__) . "/loaded.txt");';
+        $this->writeFiles(['functions.php' => $functions]);
+        $this->recordReferences();
+        unlink($this->project . '/loaded.txt');
+
+        $locks = glob($this->project . '/cache/*/php-parser/*/lock');
+        $this->assertNotFalse($locks);
+        $this->assertCount(1, $locks);
+        $lock = fopen($locks[0], 'r');
+        $this->assertNotFalse($lock);
+        flock($lock, LOCK_EX);
+
+        // without a restart, so that the project loads once
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server'], null, '1');
+        $deadline = microtime(true) + 30.0;
+        while (!is_file($this->project . '/loaded.txt') && microtime(true) < $deadline) {
+            $server->getIncrementalOutput();
+            usleep(10_000);
+        }
+        // the config comes right after the project's code: an edit before that would give another failure
+        usleep(1_000_000);
+        file_put_contents($this->project . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG));
+        // the server has a copy of the descriptor: closing this one would leave the lock
+        flock($lock, LOCK_UN);
+        fclose($lock);
+
+        $body = self::analyzeMessage(1, ['src/UseFn.php' => self::USE_FN]);
+        $fresh = self::analyzeMessage(2, ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', $functions)]);
+        foreach ([$body, $fresh] as $message) {
+            $answer = $this->ask($server, $input, $message);
+            $this->assertSame('project_changed', $answer['error']['data']['kind'] ?? $answer);
+        }
+        $this->stopServer($server, $input);
+    }
+
     public function testNotCheckedListsWhatTheConfigRuns(): void
     {
         file_put_contents($this->project . '/psalm.xml', str_replace(
@@ -1604,16 +1647,16 @@ final class OverlayEndToEndTest extends TestCase
     /**
      * @param list<string> $command
      * @param string|null $slow see writeSlowProject()
+     * @param string|false $allow_xdebug '1' for a snapshot that does not restart without Xdebug and with opcache
      * @return array{Process, InputStream}
      */
-    private function startServer(array $command, ?string $slow = null): array
+    private function startServer(array $command, ?string $slow = null, string|false $allow_xdebug = false): array
     {
         $input = new InputStream();
         $server = self::newProcess(
             [...$command, '--no-progress'],
             $this->project,
-            // the snapshot restarts, as it does for most users
-            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => $slow ?? false],
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => $allow_xdebug, 'PSALM_TEST_SLOW' => $slow ?? false],
         );
         $server->setInput($input);
         $server->start();
