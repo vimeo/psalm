@@ -417,7 +417,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $l = [];
                     $m = array_merge($l, $l);',
                 'assertions' => [
-                    '$m===' => 'list<array{a?: int, b?: string}>',
+                    '$m===' => 'list<array<never, never>|array{a: int, b: string}>',
                 ],
             ],
             'arraysOfAShapeBesideTheEmptyArrayAreAccepted' => [
@@ -1162,6 +1162,58 @@ final class DisjointArrayShapesTest extends TestCase
                         return "";
                     }',
             ],
+            'listWithThatManyItemsIsExcludedByAnotherCount' => [
+                'code' => '<?php
+                    /** @param list{"a", int}|list{"c", string, bool} $row */
+                    function f(array $row): int {
+                        if (count($row) === 3) {
+                            return 0;
+                        }
+
+                        return $row[1];
+                    }',
+            ],
+            'shapeWithThatManyKeysIsExcludedByAnotherCount' => [
+                'code' => '<?php
+                    /** @param array{a: int}|array{b: int, c: int} $x */
+                    function f(array $x): int {
+                        if (count($x) === 2) {
+                            return 0;
+                        }
+
+                        return $x["a"];
+                    }',
+            ],
+            'listWithThatManyItemsIsExcludedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array{}|list{"a", int}|list{"c", string, bool} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    if (count($x) === 3) {
+                        exit;
+                    }',
+                'assertions' => [
+                    '$x===' => 'array<never, never>|list{\'a\', int}',
+                ],
+            ],
+            'shapesThatAllHaveThatManyKeysAreKeptByAnotherCount' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    if (count($x) !== 1) {
+                        echo "never";
+                    }',
+                'assertions' => [
+                    '$x===' => 'array{a: int}|array{b: int}',
+                ],
+            ],
             'countedShapeWithOnlyOptionalKeysHasOneOfThem' => [
                 'code' => '<?php
                     /** @return array{a?: int, b?: string} */
@@ -1537,6 +1589,47 @@ final class DisjointArrayShapesTest extends TestCase
                     $x["a"] = 5;',
                 'assertions' => [
                     '$x===' => 'array{a: 5, b: string, t: \'b\'}|array{a: 5, t: \'a\'}',
+                ],
+            ],
+            'writeToAnIntOffsetOfShapesThatAreNoListsKeepsThemApart' => [
+                'code' => '<?php
+                    /** @return array{5: "x", 7: 1, 9: int}|array{5: "y", 7: 2, 9: int} */
+                    function f(): array {
+                        return random_int(0, 1) ? [5 => "x", 7 => 1, 9 => 1] : [5 => "y", 7 => 2, 9 => 1];
+                    }
+
+                    $a = f();
+                    $a[9] = "z";',
+                'assertions' => ['$a===' => "array{5: 'x', 7: 1, 9: 'z'}|array{5: 'y', 7: 2, 9: 'z'}"],
+            ],
+            'writeToAnIntOffsetOfEachListKeepsTheListsApart' => [
+                'code' => '<?php
+                    /** @return list{"x", int, 1}|list{"y", int, 2} */
+                    function f(): array {
+                        return random_int(0, 1) ? ["x", 1, 1] : ["y", 1, 2];
+                    }
+
+                    $a = f();
+                    $a[1] = "z";',
+                'assertions' => ['$a===' => "list{'x', 'z', 1}|list{'y', 'z', 2}"],
+            ],
+            'nestedWriteToALiteralOffsetKeepsTheOtherKeysOfTheShapes' => [
+                'code' => '<?php
+                    /** @return array{a: 1, b: "x", c: array{n: int}, d?: 1}|array{a: 2, b: "y", c: array{n: int}} */
+                    function f(): array {
+                        return random_int(0, 1)
+                            ? ["a" => 1, "b" => "x", "c" => ["n" => 1]]
+                            : ["a" => 2, "b" => "y", "c" => ["n" => 1]];
+                    }
+
+                    $x = f();
+                    $x["c"]["n"] = "z";
+                    $b = $x["b"];
+                    $d = $x["d"] ?? null;',
+                'assertions' => [
+                    '$x===' => "array{a: 1, b: 'x', c: array{n: 'z'}, d?: 1}|array{a: 2, b: 'y', c: array{n: 'z'}}",
+                    '$b===' => "'x'|'y'",
+                    '$d===' => '1|null',
                 ],
             ],
             'successiveWritesToLiteralOffsetsKeepTheShapesApart' => [
@@ -2575,6 +2668,20 @@ final class DisjointArrayShapesTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'nestedWriteToATemplateOfDisjointShapesIsNoLongerTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{k: "a", n: array{m: int}}|array{k: "b", n: array{m: int}, z: 1}
+                     * @param T $a
+                     * @return T
+                     */
+                    function f(array $a): array {
+                        $a["n"]["m"] = 3;
+
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'keysOfDifferentShapesAreNeverBothSet' => [
                 'code' => '<?php

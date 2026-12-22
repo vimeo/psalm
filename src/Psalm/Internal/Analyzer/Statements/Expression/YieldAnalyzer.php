@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -42,10 +43,10 @@ final class YieldAnalyzer
 
         $var_comment_type = null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
 
             foreach ($var_comments as $var_comment) {
                 if (!$var_comment->type) {
@@ -196,6 +197,8 @@ final class YieldAnalyzer
             }
         }
 
+        ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
+
         if ($yield_type) {
             $expression_type = $expression_type->getBuilder()->substitute($expression_type, $yield_type)->freeze();
         }
@@ -204,12 +207,17 @@ final class YieldAnalyzer
 
         $source = $statements_analyzer->getSource();
 
-        if ($source instanceof FunctionLikeAnalyzer
-            && !($source->getSource() instanceof TraitAnalyzer)
-        ) {
-            $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
+        if ($source instanceof FunctionLikeAnalyzer) {
+            if (!$source->getSource() instanceof TraitAnalyzer) {
+                $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
+            }
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
+
+            if (!$yield_type) {
+                // the value of `yield` is what the caller sends: unknown without a declared Generator
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            }
 
             if ($storage->return_type && !$yield_type) {
                 foreach ($storage->return_type->getAtomicTypes() as $atomic_return_type) {
@@ -217,19 +225,12 @@ final class YieldAnalyzer
                         && $atomic_return_type->value === 'Generator'
                     ) {
                         if ($atomic_return_type instanceof TGenericObject) {
-                            if (!$atomic_return_type->type_params[2]->isVoid()) {
-                                $statements_analyzer->node_data->setType(
-                                    $stmt,
-                                    $atomic_return_type->type_params[2],
-                                );
-                            }
-                        } else {
+                            // nothing is sent to a generator of a void send type: `yield` is null there
                             $statements_analyzer->node_data->setType(
                                 $stmt,
-                                Type::combineUnionTypes(
-                                    Type::getMixed(),
-                                    $expression_type,
-                                ),
+                                $atomic_return_type->type_params[2]->isVoid()
+                                    ? Type::getNull()
+                                    : $atomic_return_type->type_params[2],
                             );
                         }
                     }
@@ -352,6 +353,8 @@ final class YieldAnalyzer
     /**
      * The id of the function-like a generator is returned by: the body of a method of a trait is analyzed as one
      * of each class using it (see FunctionLikeAnalyzer::getBodyMethodId())
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getCasedGeneratorId(FunctionLikeAnalyzer $source, Context $context): string
     {

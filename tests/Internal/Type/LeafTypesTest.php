@@ -33,6 +33,7 @@ final class LeafTypesTest extends TestCase
         yield 'never' => ['never', true];
         yield 'mixed' => ['mixed', true];
         yield 'refined strings' => ['lowercase-string|non-empty-lowercase-string|numeric-string', true];
+        yield 'unspecified literals' => ['literal-string|literal-int', true];
         yield 'non-empty mixed' => ['non-empty-mixed', true];
         yield 'object' => ['object|resource', true];
         yield 'named object' => ['Foo|null', true];

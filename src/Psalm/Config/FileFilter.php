@@ -20,16 +20,15 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
-use function explode;
 use function glob;
 use function implode;
 use function in_array;
 use function is_dir;
 use function is_iterable;
-use function is_string;
 use function max;
 use function min;
 use function preg_match;
+use function preg_quote;
 use function preg_replace;
 use function preg_split;
 use function realpath;
@@ -56,6 +55,20 @@ use const PHP_INT_MAX;
  */
 class FileFilter
 {
+    /** The elements of the config that only have a `name` */
+    private const NAMED_ELEMENTS = [
+        'file',
+        'referencedClass',
+        'referencedMethod',
+        'referencedFunction',
+        'referencedProperty',
+        'referencedConstant',
+        'referencedVariable',
+    ];
+
+    /** What can't start a name is the delimiter of a regular expression */
+    private const METHOD_ID_PATTERN = '/^[\w*\\\\\x80-\xff][^:]*::[^:]+$/';
+
     /**
      * Add to it with addDirectory(): allows() reads an index that method maintains
      *
@@ -88,9 +101,16 @@ class FileFilter
     protected array $fq_classlike_pattern_names = [];
 
     /**
-     * @var array<non-empty-string>
+     * @var array<string>
      */
     protected array $method_ids = [];
+
+    /**
+     * The regular expressions that select methods and functions, as written in the config
+     *
+     * @var list<string>
+     */
+    private array $method_patterns = [];
 
     /**
      * @var array<string>
@@ -178,81 +198,14 @@ class FileFilter
                 $resolve_symlinks = (bool) ($directory['resolveSymlinks'] ?? false);
                 $declare_strict_types = (bool) ($directory['useStrictTypes'] ?? false);
 
-                if (Path::isAbsolute($directory_path)) {
-                    /** @var non-empty-string */
-                    $prospective_directory_path = $directory_path;
-                } else {
-                    $prospective_directory_path = $base_dir . DIRECTORY_SEPARATOR . $directory_path;
-                }
+                $directory_paths = $filter->resolvePaths($directory_path, $base_dir, true, $allow_missing_files);
 
-                if (str_contains($prospective_directory_path, '*')) {
-                    // Strip meaningless trailing recursive wildcard like "path/**/" or "path/**"
-                    $prospective_directory_path = (string) preg_replace(
-                        '#(\/\*\*)+\/?$#',
-                        '/',
-                        $prospective_directory_path,
-                    );
-                    // Split by /**/, allow duplicated wildcards like "path/**/**/path" and any leading dir separator.
-                    /** @var non-empty-list<non-empty-string> $path_parts */
-                    $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $prospective_directory_path);
-                    $globs = self::recursiveGlob($path_parts, true);
-
-                    if (empty($globs)) {
-                        if ($allow_missing_files) {
-                            $filter->has_missing_paths = true;
-
-                            continue;
-                        }
-
-                        throw new ConfigException(
-                            'Could not resolve config path to ' . $base_dir
-                            . DIRECTORY_SEPARATOR . $directory_path,
-                        );
-                    }
-
-                    $directory_paths = [];
-
-                    foreach ($globs as $glob_index => $glob_directory_path) {
-                        if (!$glob_directory_path) {
-                            if ($allow_missing_files) {
-                                $filter->has_missing_paths = true;
-
-                                continue;
-                            }
-
-                            throw new ConfigException(
-                                'Could not resolve config path to ' . $base_dir
-                                . DIRECTORY_SEPARATOR . $directory_path . ':' . $glob_index,
-                            );
-                        }
-
-                        $directory_paths[] = $glob_directory_path;
-                    }
-                } else {
-                    $directory_path = realpath($prospective_directory_path);
-
-                    if (!$directory_path) {
-                        if ($allow_missing_files) {
-                            $filter->has_missing_paths = true;
-
-                            continue;
-                        }
-
-                        throw new ConfigException(
-                            'Could not resolve config path to ' . $prospective_directory_path,
-                        );
-                    }
-
+                foreach ($directory_paths as $directory_path) {
                     if (!is_dir($directory_path)) {
                         throw new ConfigException($directory_path . ' is not a directory');
                     }
 
-                    $directory_paths = [$directory_path];
-                }
-
-                foreach ($directory_paths as $directory_path) {
                     if ($resolve_symlinks) {
-                        /** @var RecursiveDirectoryIterator */
                         $iterator = new RecursiveIteratorIterator(
                             new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
                             RecursiveIteratorIterator::LEAVES_ONLY,
@@ -290,142 +243,56 @@ class FileFilter
             foreach ($config['file'] as $file) {
                 $file_path = (string) ($file['name'] ?? '');
 
-                if (Path::isAbsolute($file_path)) {
-                    /** @var non-empty-string */
-                    $prospective_file_path = $file_path;
-                } else {
-                    $prospective_file_path = $base_dir . DIRECTORY_SEPARATOR . $file_path;
-                }
-
-                if (str_contains($prospective_file_path, '*')) {
-                    // Split by /**/, allow duplicated wildcards like "path/**/**/path" and any leading dir separator.
-                    /** @var non-empty-list<non-empty-string> $path_parts */
-                    $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $prospective_file_path);
-                    $globs = self::recursiveGlob($path_parts, false);
-
-                    if (empty($globs)) {
-                        if ($allow_missing_files) {
-                            $filter->has_missing_paths = true;
-
-                            continue;
-                        }
-
-                        throw new ConfigException(
-                            'Could not resolve config path to ' . $base_dir . DIRECTORY_SEPARATOR .
-                            $file_path,
-                        );
-                    }
-
-                    foreach ($globs as $glob_index => $glob_file_path) {
-                        if (!$glob_file_path) {
-                            if ($allow_missing_files) {
-                                $filter->has_missing_paths = true;
-
-                                continue;
-                            }
-
-                            throw new ConfigException(
-                                'Could not resolve config path to ' . $base_dir . DIRECTORY_SEPARATOR .
-                                $file_path . ':' . $glob_index,
-                            );
-                        }
-                        $filter->addFile($glob_file_path);
-                    }
-                    continue;
-                }
-
-                $file_path = (string) realpath($prospective_file_path);
-
-                if (!$file_path) {
-                    if ($allow_missing_files) {
-                        $filter->has_missing_paths = true;
-
-                        continue;
-                    }
-
-                    throw new ConfigException(
-                        'Could not resolve config path to ' . $prospective_file_path,
-                    );
-                }
-
-                $filter->addFile($file_path);
-            }
-        }
-
-        if (isset($config['referencedClass']) && is_iterable($config['referencedClass'])) {
-            /** @var array $referenced_class */
-            foreach ($config['referencedClass'] as $referenced_class) {
-                $class_name = strtolower((string) ($referenced_class['name'] ?? ''));
-
-                if (str_contains($class_name, '*')) {
-                    $regex = '/' . str_replace('*', '.*', str_replace('\\', '\\\\', $class_name)) . '/i';
-                    $filter->fq_classlike_patterns[] = $regex;
-                    $filter->fq_classlike_pattern_names[] = $class_name;
-                } else {
-                    $filter->fq_classlike_names[] = $class_name;
+                foreach ($filter->resolvePaths($file_path, $base_dir, false, $allow_missing_files) as $resolved_path) {
+                    $filter->addFile($resolved_path);
                 }
             }
         }
 
-        if (isset($config['referencedMethod']) && is_iterable($config['referencedMethod'])) {
-            /** @var array $referenced_method */
-            foreach ($config['referencedMethod'] as $referenced_method) {
-                $method_id = $referenced_method['name'] ?? '';
-                if (!is_string($method_id)
-                    || (!preg_match('/^[^:]+::[^:]+$/', $method_id) && !static::isRegularExpression($method_id))) {
-                    throw new ConfigException(
-                        'Invalid referencedMethod ' . ((string) $method_id),
-                    );
-                }
+        foreach (self::getNames($config, 'referencedClass') as $class_name) {
+            $class_name = strtolower($class_name);
 
-                if ($method_id === '') {
-                    continue;
-                }
+            if (str_contains($class_name, '*')) {
+                $filter->fq_classlike_patterns[]
+                    = '/^' . str_replace('\*', '.*', preg_quote($class_name, '/')) . '$/i';
+                $filter->fq_classlike_pattern_names[] = $class_name;
+            } else {
+                $filter->fq_classlike_names[] = $class_name;
+            }
+        }
 
+        foreach (self::getNames($config, 'referencedMethod') as $method_id) {
+            if (preg_match(self::METHOD_ID_PATTERN, $method_id)) {
                 $filter->method_ids[] = strtolower($method_id);
+            } elseif (self::isRegularExpression($method_id)) {
+                $filter->method_patterns[] = $method_id;
+            } else {
+                throw new ConfigException('Invalid referencedMethod ' . $method_id);
             }
         }
 
-        if (isset($config['referencedFunction']) && is_iterable($config['referencedFunction'])) {
-            /** @var array $referenced_function */
-            foreach ($config['referencedFunction'] as $referenced_function) {
-                $function_id = $referenced_function['name'] ?? '';
-                if (!is_string($function_id)
-                    || (!preg_match('/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/', $function_id)
-                        && !preg_match('/^[^:]+::[^:]+$/', $function_id) // methods are also allowed
-                        && !static::isRegularExpression($function_id))) {
-                    throw new ConfigException(
-                        'Invalid referencedFunction ' . ((string) $function_id),
-                    );
-                }
-
-                if ($function_id === '') {
-                    continue;
-                }
-
+        foreach (self::getNames($config, 'referencedFunction') as $function_id) {
+            if (preg_match('/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/', $function_id)
+                || preg_match(self::METHOD_ID_PATTERN, $function_id) // methods are also allowed
+            ) {
                 $filter->method_ids[] = strtolower($function_id);
+            } elseif (self::isRegularExpression($function_id)) {
+                $filter->method_patterns[] = $function_id;
+            } else {
+                throw new ConfigException('Invalid referencedFunction ' . $function_id);
             }
         }
 
-        if (isset($config['referencedProperty']) && is_iterable($config['referencedProperty'])) {
-            /** @var array $referenced_property */
-            foreach ($config['referencedProperty'] as $referenced_property) {
-                $filter->property_ids[] = strtolower((string) ($referenced_property['name'] ?? ''));
-            }
+        foreach (self::getNames($config, 'referencedProperty') as $property_id) {
+            $filter->property_ids[] = strtolower($property_id);
         }
 
-        if (isset($config['referencedConstant']) && is_iterable($config['referencedConstant'])) {
-            /** @var array $referenced_constant */
-            foreach ($config['referencedConstant'] as $referenced_constant) {
-                $filter->class_constant_ids[] = strtolower((string) ($referenced_constant['name'] ?? ''));
-            }
+        foreach (self::getNames($config, 'referencedConstant') as $constant_id) {
+            $filter->class_constant_ids[] = strtolower($constant_id);
         }
 
-        if (isset($config['referencedVariable']) && is_iterable($config['referencedVariable'])) {
-            /** @var array $referenced_variable */
-            foreach ($config['referencedVariable'] as $referenced_variable) {
-                $filter->var_names[] = strtolower((string) ($referenced_variable['name'] ?? ''));
-            }
+        foreach (self::getNames($config, 'referencedVariable') as $var_name) {
+            $filter->var_names[] = strtolower($var_name);
         }
 
         return $filter;
@@ -451,52 +318,9 @@ class FileFilter
             }
         }
 
-        if ($e->file) {
-            $config['file'] = [];
-            foreach ($e->file as $file) {
-                $config['file'][]['name'] = (string) $file['name'];
-            }
-        }
-
-        if ($e->referencedClass) {
-            $config['referencedClass'] = [];
-            foreach ($e->referencedClass as $referenced_class) {
-                $config['referencedClass'][]['name'] = strtolower((string)$referenced_class['name']);
-            }
-        }
-
-        if ($e->referencedMethod) {
-            $config['referencedMethod'] = [];
-            foreach ($e->referencedMethod as $referenced_method) {
-                $config['referencedMethod'][]['name'] = (string)$referenced_method['name'];
-            }
-        }
-
-        if ($e->referencedFunction) {
-            $config['referencedFunction'] = [];
-            foreach ($e->referencedFunction as $referenced_function) {
-                $config['referencedFunction'][]['name'] = strtolower((string)$referenced_function['name']);
-            }
-        }
-
-        if ($e->referencedProperty) {
-            $config['referencedProperty'] = [];
-            foreach ($e->referencedProperty as $referenced_property) {
-                $config['referencedProperty'][]['name'] = strtolower((string)$referenced_property['name']);
-            }
-        }
-
-        if ($e->referencedConstant) {
-            $config['referencedConstant'] = [];
-            foreach ($e->referencedConstant as $referenced_constant) {
-                $config['referencedConstant'][]['name'] = strtolower((string)$referenced_constant['name']);
-            }
-        }
-
-        if ($e->referencedVariable) {
-            $config['referencedVariable'] = [];
-            foreach ($e->referencedVariable as $referenced_variable) {
-                $config['referencedVariable'][]['name'] = strtolower((string)$referenced_variable['name']);
+        foreach (self::NAMED_ELEMENTS as $element_name) {
+            foreach ($e->{$element_name} ?? [] as $element) {
+                $config[$element_name][] = ['name' => (string) $element['name']];
             }
         }
 
@@ -504,11 +328,59 @@ class FileFilter
     }
 
     /**
-     * @psalm-assert-if-true non-empty-string $string
+     * @return list<string>
      */
+    private static function getNames(array $config, string $element_name): array
+    {
+        $names = [];
+
+        if (isset($config[$element_name]) && is_iterable($config[$element_name])) {
+            /** @var array $element */
+            foreach ($config[$element_name] as $element) {
+                $names[] = (string) ($element['name'] ?? '');
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The existing paths a `name` of the config gives, wildcards expanded
+     *
+     * @return array<non-empty-string>
+     */
+    private function resolvePaths(string $name, string $base_dir, bool $only_dir, bool $allow_missing_files): array
+    {
+        $path = Path::isAbsolute($name) ? $name : $base_dir . DIRECTORY_SEPARATOR . $name;
+
+        if (str_contains($path, '*')) {
+            // Strip meaningless trailing recursive wildcard like "path/**/" or "path/**"
+            $pattern = $only_dir ? (string) preg_replace('#(\/\*\*)+\/?$#', '/', $path) : $path;
+            // Split by /**/, allow duplicated wildcards like "path/**/**/path" and any leading dir separator.
+            /** @var non-empty-list<non-empty-string> $path_parts */
+            $path_parts = preg_split('#(\/|\\\)(\*\*\/)+#', $pattern);
+            $resolved_paths = self::recursiveGlob($path_parts, $only_dir);
+        } else {
+            $resolved_paths = [realpath($path)];
+        }
+
+        $existing_paths = array_filter($resolved_paths);
+
+        if ($existing_paths === [] || count($existing_paths) < count($resolved_paths)) {
+            if (!$allow_missing_files) {
+                throw new ConfigException('Could not resolve config path to ' . $path);
+            }
+
+            $this->has_missing_paths = true;
+        }
+
+        return $existing_paths;
+    }
+
     private static function isRegularExpression(string $string): bool
     {
-        if ($string === '') {
+        // "_foo_" and "*foo*" are valid regular expressions, but meant as names
+        if ($string === '' || preg_match('/^[\w*\x80-\xff]/', $string)) {
             return false;
         }
 
@@ -562,6 +434,7 @@ class FileFilter
         // A directory that matches the next part is not searched for the whole pattern: what matches inside it
         // is found below by searching it for the rest of the pattern, or is inside a match. A matching file is
         // not a directory, so a directory may match the last part of a file pattern and still contain matches.
+        $next = [];
         if ($only_dir || count($parts) > 2) {
             $next = glob($first_dir . $parts[1], GLOB_ONLYDIR | GLOB_NOSORT);
             assert($next !== false);
@@ -573,6 +446,11 @@ class FileFilter
             $parts[0] = $path;
             $result = array_merge($result, self::recursiveGlob($parts, $only_dir, $visited));
         }
+
+        if ($only_dir && count($parts) === 2) {
+            return array_merge($result, array_map('realpath', $next));
+        }
+
         array_shift($parts);
         $parts[0] =  $first_dir . $parts[0];
 
@@ -662,11 +540,9 @@ class FileFilter
      */
     public function allowsClass(string $fq_classlike_name): bool
     {
-        if ($this->fq_classlike_patterns) {
-            foreach ($this->fq_classlike_patterns as $pattern) {
-                if (preg_match($pattern, $fq_classlike_name)) {
-                    return true;
-                }
+        foreach ($this->fq_classlike_patterns as $pattern) {
+            if (preg_match($pattern, $fq_classlike_name)) {
+                return true;
             }
         }
 
@@ -678,31 +554,25 @@ class FileFilter
      */
     public function allowsMethod(string $method_id): bool
     {
-        if (!$this->method_ids) {
-            return false;
+        if (in_array($method_id, $this->method_ids, true)) {
+            return true;
         }
 
-        if (preg_match('/^[^:]+::[^:]+$/', $method_id)) {
-            $method_stub = '*::' . explode('::', $method_id)[1];
+        if ($this->method_ids
+            && preg_match('/^[^:]+::([^:]+)$/', $method_id, $matches)
+            && in_array('*::' . $matches[1], $this->method_ids, true)
+        ) {
+            return true;
+        }
 
-            foreach ($this->method_ids as $config_method_id) {
-                if ($config_method_id === $method_id) {
-                    return true;
-                }
-
-                if ($config_method_id === $method_stub) {
-                    return true;
-                }
-
-                if ($config_method_id[0] === '/' && preg_match($config_method_id, $method_id)) {
-                    return true;
-                }
+        foreach ($this->method_patterns as $pattern) {
+            // names are case-insensitive
+            if (preg_match($pattern . 'i', $method_id)) {
+                return true;
             }
-
-            return false;
         }
 
-        return in_array($method_id, $this->method_ids, true);
+        return false;
     }
 
     /**
@@ -747,7 +617,7 @@ class FileFilter
 
     /**
      * What the filter selects by: the resolved files and directories, and the lowercased names of the classes,
-     * methods, properties, class constants and variables
+     * methods, properties, class constants and variables (a regular expression is given as written)
      *
      * @return array<string>
      * @psalm-mutation-free
@@ -761,6 +631,7 @@ class FileFilter
                 ...$this->fq_classlike_names,
                 ...$this->fq_classlike_pattern_names,
                 ...$this->method_ids,
+                ...$this->method_patterns,
                 ...$this->property_ids,
                 ...$this->class_constant_ids,
                 ...$this->var_names,

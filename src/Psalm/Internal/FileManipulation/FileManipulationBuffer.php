@@ -10,6 +10,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\FileProvider;
 
+use function array_diff_key;
 use function array_merge;
 use function preg_match;
 use function strlen;
@@ -20,29 +21,117 @@ use function substr_replace;
 
 /**
  * @internal
- * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+ * @psalm-type Edits = array{
+ *     array<string, FileManipulation[]>,
+ *     array<string, array<int, FunctionDocblockManipulator>>,
+ * }
+ * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
  */
 final class FileManipulationBuffer
 {
     /** @var array<string, FileManipulation[]> */
     private static array $file_manipulations = [];
 
+    /**
+     * By file path, the FileManipulation::getKey() of the manipulations some analysis of their code refused
+     *
+     * @var array<string, array<string, true>>
+     */
+    private static array $vetoes = [];
+
     /** @var CodeMigration[] */
     private static array $code_migrations = [];
 
     /**
      * @param FileManipulation[] $file_manipulations
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function add(string $file_path, array $file_manipulations): void
     {
-        if (!isset(self::$file_manipulations[$file_path])) {
-            self::$file_manipulations[$file_path] = [];
+        if ($file_manipulations === []) {
+            return;
         }
 
+        self::$file_manipulations[$file_path] ??= [];
+
         foreach ($file_manipulations as $file_manipulation) {
-            self::$file_manipulations[$file_path][$file_manipulation->getKey()] = $file_manipulation;
+            $key = $file_manipulation->getKey();
+
+            if (!isset(self::$vetoes[$file_path][$key])) {
+                self::$file_manipulations[$file_path][$key] = $file_manipulation;
+            }
         }
+    }
+
+    /**
+     * Drops the manipulation, whichever analysis of its code adds it, before or after this one, in this process or
+     * another: code analysed several times (a loop body, a trait method) is only changed when the change holds for
+     * each analysis. The veto is keyed by the range the manipulation replaces, whichever fixer adds it.
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function veto(string $file_path, FileManipulation $file_manipulation): void
+    {
+        $key = $file_manipulation->getKey();
+
+        self::$vetoes[$file_path][$key] = true;
+        unset(self::$file_manipulations[$file_path][$key]);
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     * @psalm-capabilities read-globals
+     */
+    public static function getVetoes(): array
+    {
+        return self::$vetoes;
+    }
+
+    /**
+     * @param array<string, array<string, true>> $vetoes
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function addVetoes(array $vetoes): void
+    {
+        foreach ($vetoes as $file_path => $file_vetoes) {
+            foreach ($file_vetoes as $key => $_) {
+                self::$vetoes[$file_path][$key] = true;
+                unset(self::$file_manipulations[$file_path][$key]);
+            }
+        }
+    }
+
+    /**
+     * The edits made so far, for restoreEdits()
+     *
+     * @return Edits
+     * @psalm-capabilities read-globals
+     */
+    public static function getEdits(): array
+    {
+        return [self::$file_manipulations, FunctionDocblockManipulator::getManipulators()];
+    }
+
+    /**
+     * Drops the edits made since getEdits(), by an analysis whose issues are dropped. The vetoes stay.
+     *
+     * @param Edits $edits
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function restoreEdits(array $edits): void
+    {
+        [self::$file_manipulations, $function_manipulators] = $edits;
+
+        foreach (self::$vetoes as $file_path => $file_vetoes) {
+            if (isset(self::$file_manipulations[$file_path])) {
+                self::$file_manipulations[$file_path] = array_diff_key(
+                    self::$file_manipulations[$file_path],
+                    $file_vetoes,
+                );
+            }
+        }
+
+        FunctionDocblockManipulator::setManipulators($function_manipulators);
     }
 
     /**
@@ -89,7 +178,7 @@ final class FileManipulationBuffer
     /**
      * Removes the code at $code_location, and the blank line before it if there is one
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public static function removeCodeLocation(CodeLocation $code_location): void
     {
@@ -117,7 +206,7 @@ final class FileManipulationBuffer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public static function addVarAnnotationToRemove(DocblockTypeLocation $code_location): void
     {
@@ -248,11 +337,12 @@ final class FileManipulationBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
         self::$file_manipulations = [];
+        self::$vetoes = [];
         self::$code_migrations = [];
     }
 }

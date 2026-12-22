@@ -38,6 +38,18 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$max' => 'string',
             ],
         ];
+        yield 'templatedArray' => [
+            'code' => '<?php
+                /**
+                 * @template T of non-empty-list<int>
+                 * @param T $numbers
+                 */
+                function largest(array $numbers): int {
+                    return max($numbers);
+                }
+            ',
+            'assertions' => [],
+        ];
         yield 'maxIntRange' => [
             'code' => '<?php
                 $headers = fgetcsv(fopen("test.txt", "r"));
@@ -84,6 +96,17 @@ final class MinMaxReturnTypeProviderTest extends TestCase
             'assertions' => [
                 '$r===' => 'int<1, 5>',
                 '$s===' => 'int<5, 10>',
+            ],
+        ];
+        yield 'nonspecificLiteralInt' => [
+            'code' => '<?php
+                /** @var literal-int $a */
+                $r = min($a, 5);
+                $s = max($a, 5);
+            ',
+            'assertions' => [
+                '$r===' => 'int<min, 5>',
+                '$s===' => 'int<5, max>',
             ],
         ];
         yield 'unpackedPossiblyEmptyListAndTernary' => [

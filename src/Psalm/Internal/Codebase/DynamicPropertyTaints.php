@@ -22,7 +22,6 @@ use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
@@ -33,7 +32,9 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_pop;
+use function array_unique;
 use function array_values;
+use function count;
 use function str_starts_with;
 
 /**
@@ -61,36 +62,34 @@ final class DynamicPropertyTaints
             return Type::getMixed();
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $names = TaintStore::getNames($statements_analyzer, $name);
         $fetch_node = DataFlowNode::getForAssignment(
             ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->$property',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
         $graph->addNode($fetch_node);
         $parent_nodes = [$fetch_node->id => $fetch_node];
         $name_args = [new VirtualArg($name)];
         $is_unset_target = $context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+
+        $object_path_types = [];
+        $property_nodes = [];
 
         foreach (self::getObjectTypes($object_type) as $atomic) {
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
-                foreach ($object_type->parent_nodes as $parent_node) {
-                    foreach (self::getElementPathTypes('fetch', $names) as $path_type) {
-                        $graph->addPath($parent_node, $fetch_node, $path_type, $added_taints, $removed_taints);
-                    }
-                }
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getKeyPathTypes('fetch', $names),
+                ];
 
                 if ($atomic instanceof TObjectWithProperties) {
                     foreach ($atomic->properties as $property_type) {
-                        foreach ($property_type->parent_nodes as $parent_node) {
-                            $graph->addPath($parent_node, $fetch_node, '=', $added_taints, $removed_taints);
-                        }
+                        $property_nodes += $property_type->parent_nodes;
                     }
                 }
 
@@ -102,36 +101,23 @@ final class DynamicPropertyTaints
             }
 
             if ($class_storage->specialize_instance) {
-                foreach ($names as [$is_exact, $known]) {
-                    foreach ($object_type->parent_nodes as $parent_node) {
-                        $graph->addPath(
-                            $parent_node,
-                            $fetch_node,
-                            $is_exact ? 'property-fetch-' . $known : 'property-fetch',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
-                }
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getNamePathTypes('fetch', $names),
+                ];
             } else {
                 $properties_node = $fetch_node;
 
                 if ($added_taints !== 0 || $removed_taints !== 0) {
                     $properties_node = DataFlowNode::getForAssignment(
                         $class_storage->name . '::$property fetch',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     );
                     $graph->addNode($properties_node);
                     $graph->addPath($properties_node, $fetch_node, '=', $added_taints, $removed_taints);
                 }
 
-                ReceiverPropertyTaints::addReadUnderNames(
-                    $codebase,
-                    $graph,
-                    $class_storage,
-                    $names,
-                    $properties_node,
-                );
+                ReceiverPropertyTaints::addRead($codebase, $graph, $class_storage, $names, $properties_node);
 
                 foreach (self::getPrivatePropertiesOfBody($statements_analyzer, $stmt, $context, $names) as $property) {
                     $graph->addNode($property);
@@ -161,6 +147,14 @@ final class DynamicPropertyTaints
             }
         }
 
+        foreach ($object_type->parent_nodes as $parent_node) {
+            self::addPaths($graph, $parent_node, $fetch_node, $object_path_types, $added_taints, $removed_taints);
+        }
+
+        foreach ($property_nodes as $parent_node) {
+            $graph->addPath($parent_node, $fetch_node, '=', $added_taints, $removed_taints);
+        }
+
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
             $graph->addSource($fetch_node->setTaints($taints));
@@ -188,7 +182,7 @@ final class DynamicPropertyTaints
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $object_types = self::getObjectTypes($object_type);
 
         if ($value !== null) {
@@ -203,17 +197,15 @@ final class DynamicPropertyTaints
             }
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $write_node = DataFlowNode::getForAssignment(
             ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->$property',
             $location,
         );
         $graph->addNode($write_node);
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event)
-            | $value_type->getTaintsToRemove($codebase->getInputTaints());
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
+        $removed_taints |= $value_type->getTaintsToRemove($codebase->getInputTaints());
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
@@ -231,13 +223,17 @@ final class DynamicPropertyTaints
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
-                $object_path_types = [...$object_path_types, ...self::getElementPathTypes('assignment', $names)];
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getKeyPathTypes('assignment', $names),
+                ];
             } elseif ($class_storage->is_enum) {
                 continue;
             } elseif ($class_storage->specialize_instance) {
-                foreach ($names as [$is_exact, $known]) {
-                    $object_path_types[] = $is_exact ? 'property-assignment-' . $known : 'property-assignment';
-                }
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getNamePathTypes('assignment', $names),
+                ];
             } else {
                 ReceiverPropertyTaints::addWriteUnderNames(
                     $statements_analyzer,
@@ -276,13 +272,40 @@ final class DynamicPropertyTaints
             $graph->addPath($parent_node, $object_node, '=');
         }
 
-        foreach ($object_path_types as $path_type) {
-            $graph->addPath($write_node, $object_node, $path_type);
-        }
+        self::addPaths($graph, $write_node, $object_node, $object_path_types);
 
         $context->vars_in_scope[$object_var_id] = $context->vars_in_scope[$object_var_id]->setParentNodes(
             [$object_node->id => $object_node],
         );
+    }
+
+    /**
+     * Adds a path of each type. Two nodes have one path: with several types, each path leads to a node of its own.
+     *
+     * @param list<string> $path_types
+     */
+    private static function addPaths(
+        TaintFlowGraph $graph,
+        DataFlowNode $from,
+        DataFlowNode $to,
+        array $path_types,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
+        $path_types = array_values(array_unique($path_types));
+
+        if (count($path_types) === 1) {
+            $graph->addPath($from, $to, $path_types[0], $added_taints, $removed_taints);
+
+            return;
+        }
+
+        foreach ($path_types as $path_type) {
+            $variant_node = DataFlowNode::getForPathVariant($from->id, $from, $path_type);
+            $graph->addNode($variant_node);
+            $graph->addPath($from, $variant_node, $path_type);
+            $graph->addPath($variant_node, $to, '=', $added_taints, $removed_taints);
+        }
     }
 
     /**
@@ -356,7 +379,7 @@ final class DynamicPropertyTaints
         StatementsAnalyzer $statements_analyzer,
         TMixed|TObject|TNamedObject $atomic,
     ): ?ClassLikeStorage {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$atomic instanceof TNamedObject
             || !$codebase->classlike_storage_provider->has($atomic->value)
@@ -381,7 +404,7 @@ final class DynamicPropertyTaints
         Context $context,
         array $names,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (DataFlowNode::$body_suffix === null
             || $context->self === null
@@ -414,29 +437,6 @@ final class DynamicPropertyTaints
     }
 
     /**
-     * The paths into ($kind `assignment`) or out of ($kind `fetch`) an object holding its properties under their
-     * names as an array does
-     *
-     * @param 'assignment'|'fetch' $kind
-     * @param list<array{bool, string}> $names
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function getElementPathTypes(string $kind, array $names): array
-    {
-        $path_types = [];
-        foreach ($names as [$is_exact, $known]) {
-            $path_types[] = 'arrayvalue-' . $kind . match (true) {
-                $is_exact => '-\'' . $known . '\'',
-                $known !== '' => '-\'' . $known . '\'*',
-                default => '',
-            };
-        }
-
-        return $path_types;
-    }
-
-    /**
      * What a call of the magic method on the object of $stmt returns
      *
      * @param '__get'|'__set'|'__isset'|'__unset' $method
@@ -466,10 +466,10 @@ final class DynamicPropertyTaints
         );
 
         // the call is only one of those the name makes: what is wrong with it isn't reported
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         // the user's code was counted already
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $analyzer = $statements_analyzer->codebase->analyzer;
         $file_path = $statements_analyzer->getFilePath();
         $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
@@ -478,8 +478,7 @@ final class DynamicPropertyTaints
             $return_type = $statements_analyzer->node_data->getType($call);
         } finally {
             $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $node_data->rollbackTrial();
         }
 

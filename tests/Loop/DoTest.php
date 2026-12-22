@@ -30,6 +30,153 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'doWhileOnlyLeftByABreakAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '2',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 2;
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '2|3',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionLeavesTheNegatedConditionOnTheConditionExit' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a >= 10) {
+                            return 1;
+                        }
+
+                        return $a;
+                    }
+
+                    function g(int $a): bool {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a === 0) {
+                            return true;
+                        }
+
+                        return $a >= 10;
+                    }',
+            ],
+            'doWhileLeftByABreakOrItsConditionExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int $a */
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 0;
+                            break;
+                        }
+                        $a++;
+                    } while ($a < 10);',
+                'assertions' => [
+                    '$a===' => '0|int<10, max>',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionOfANullableExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int|null $n */
+                    $n = null;
+                    do {
+                        if ($n === null) {
+                            $n = 0;
+                            break;
+                        }
+                        $n = $n + 1;
+                    } while ($n < 10);',
+                'assertions' => [
+                    '$n===' => '0|int<10, max>',
+                ],
+            ],
+            'doWhileLeftByABreakBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 2;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2|3',
+                ],
+            ],
+            'doWhileLeftByABreakOfAnInnerLoopBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                        }
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'doWhileContinuedBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $a = 2;
+                        break;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'whileLeftByABreakAfterAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    while (rand(0, 1)) {
+                        $a = 2;
+                        break;
+                    }',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
             'arrayAnItemIsWrittenToInADoWhileIsDefinedAfterIt' => [
                 'code' => '<?php
                     do {
@@ -285,6 +432,20 @@ final class DoTest extends TestCase
                         return $i;
                     }',
             ],
+            'doWhileListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $l = [1, 2];
+                        do {
+                            $l = array_merge($l, [3, 4]);
+                        } while ($n-- > 0);
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
             'doWhileTrueVariableIsWhatTheBreaksLeave' => [
                 'code' => '<?php
                     function f(): void {
@@ -383,7 +544,7 @@ final class DoTest extends TestCase
                     '$a' => 'bool',
                 ],
             ],
-            'SKIPPED-doWhileVarWithPossibleBreakThatSetsToTrue' => [ // #13757
+            'doWhileVarWithPossibleBreakThatSetsToTrue' => [
                 'code' => '<?php
                     $a = false;
                     $b = false;
@@ -872,7 +1033,7 @@ final class DoTest extends TestCase
                         echo (string) $b;
                     } while ($b !== null && $b > 5);',
                 'assertions' => [
-                    '$a===' => 'int',
+                    '$a===' => 'int<0, max>',
                     '$b===' => 'int<0, 5>|null',
                 ],
             ],
@@ -891,8 +1052,8 @@ final class DoTest extends TestCase
                         $b = $b;
                     } while ($b !== null && $n["x"]);',
                 'assertions' => [
-                    '$a===' => 'int|null',
-                    '$b===' => 'int|null',
+                    '$a===' => 'int<0, max>|null',
+                    '$b===' => 'int<0, max>|null',
                 ],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],
@@ -923,9 +1084,22 @@ final class DoTest extends TestCase
                         $b = null;
                     } while ($b === null);',
                 'assertions' => [
-                    '$a===' => 'int',
+                    '$a===' => 'int<0, max>',
                     '$b===' => '5',
                 ],
+            ],
+            'doWhileConditionAfterAContinueIsNotSettledByWhatTheEndOfTheBodySays' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if ($a === null && $b === null) {
+                                throw new Exception();
+                            }
+                        } while ($a === null && $b === null);
+                    }',
             ],
             'doWhileVarAssignedBeforeContinueIsDefinedAfterTheLoop' => [
                 'code' => '<?php
@@ -949,6 +1123,20 @@ final class DoTest extends TestCase
                 'assertions' => [
                     '$z===' => '1|2',
                 ],
+            ],
+            'doWhileVarAssignedBeforeTheContinueOfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        do {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            throw new Exception();
+                        } while (rand(0, 1));
+
+                        return $z;
+                    }',
             ],
             'doWhileVarAssignedBeforeContinue2OfANestedLoop' => [
                 'code' => '<?php
@@ -1495,19 +1683,15 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [50, 'PossiblyUndefinedVariable', 'Possibly undefined variable $w, first seen on line 52'],
                 [70, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [84, 'NullPropertyFetch', 'Cannot get property on null variable $x'],
-                [84, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $x->n of type C|null'],
-                [
-                    84,
-                    'PossiblyNullPropertyFetch',
-                    'Cannot get property on possibly null variable $x->n->n of type C|null',
-                ],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n'],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n->n'],
                 [93, 'PossiblyInvalidCast', 'stdClass cannot be cast to string'],
                 [103, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [114, 'InvalidCast', 'stdClass cannot be cast to string'],
@@ -1551,19 +1735,15 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [50, 'PossiblyUndefinedVariable', 'Possibly undefined variable $w, first seen on line 52'],
                 [70, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [84, 'NullPropertyFetch', 'Cannot get property on null variable $x'],
-                [84, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $x->n of type C|null'],
-                [
-                    84,
-                    'PossiblyNullPropertyFetch',
-                    'Cannot get property on possibly null variable $x->n->n of type C|null',
-                ],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n'],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n->n'],
                 [103, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [114, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [130, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $last of type Row|null'],
@@ -1687,6 +1867,19 @@ final class DoTest extends TestCase
                                 continue;
                             }
                         } while ($x < 5);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'doWhileConditionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            $y = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($y);
+                        } while (print $y);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
@@ -1899,6 +2092,24 @@ final class DoTest extends TestCase
                                 return;
                             }
                         } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'doWhileConditionAfterAContinueThatSkippedAClauseOfSeveralVarsIsPossiblyNull' => [
+                'code' => '<?php
+                    function takesObject(stdClass $o): bool {
+                        return $o === new stdClass();
+                    }
+
+                    function f(?stdClass $a, ?stdClass $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (!$a && !$b) {
+                                return;
+                            }
+                        } while (!$a && takesObject($b));
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
