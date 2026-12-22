@@ -1832,54 +1832,11 @@ final class TypeExpander
         bool &$is_receiver = false,
     ): TNamedObject|TTemplateParam {
         // a static type is resolved to the called class below, with its own type arguments
-        if ($expand_generic
-            && $return_type::class === TNamedObject::class
-            && !$return_type->extra_types
-            && !($return_type->is_static && !$return_type->is_static_resolved)
-            && $codebase->classOrInterfaceExists($return_type->value)
-        ) {
-            // null for a class that exists but is not scanned yet
-            $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
+        if ($expand_generic && !($return_type->is_static && !$return_type->is_static_resolved)) {
+            $generic_type = self::getTypeWithOmittedArguments($codebase, $return_type);
 
-            if ($container_class_storage !== null
-                && $container_class_storage->template_types !== null
-                && $container_class_storage->template_types !== []
-                && array_any(
-                    $container_class_storage->template_types,
-                    static fn($type_map): bool => !reset($type_map)->hasMixed(),
-                )
-            ) {
-                $omitted_arguments = [];
-
-                foreach ($container_class_storage->template_types as $template_name => $type_map) {
-                    $omitted_arguments[$template_name][array_key_first($type_map)]
-                        = PurityArguments::getOmittedArgument(reset($type_map));
-                }
-
-                $type_params = [];
-
-                // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
-                // holds what they are left to
-                foreach ($omitted_arguments as $template_name => $omitted_argument) {
-                    $other_arguments = $omitted_arguments;
-                    unset($other_arguments[$template_name]);
-
-                    $type_params[] = TemplateDefaults::resolve(
-                        reset($omitted_argument),
-                        new TemplateResult([], $other_arguments),
-                        null,
-                    );
-                }
-
-                $return_type = (new TGenericObject(
-                    $return_type->value,
-                    $type_params,
-                ))->setProjections(array_fill(
-                    0,
-                    PurityArguments::countTypeTemplates($container_class_storage),
-                    TypeArgumentProjection::Omitted,
-                ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
-
+            if ($generic_type !== null) {
+                $return_type = $generic_type;
                 // we don't want to expand generic types recursively
                 $expand_generic = false;
             }
@@ -1943,14 +1900,12 @@ final class TypeExpander
                         $generic_receiver->extra_types,
                         $static_class_type->extra_types,
                     ));
-                } elseif ($static_class_type instanceof TNamedObject) {
-                    $return_type = $static_class_type->setIsStatic(
-                        $is_static,
-                        $is_static_resolved,
-                    );
-                    $is_receiver = true;
                 } else {
-                    $return_type = $static_class_type;
+                    $receiver = $static_class_type instanceof TNamedObject
+                        ? $static_class_type->setIsStatic($is_static, $is_static_resolved)
+                        : $static_class_type;
+
+                    $return_type = self::intersectReceiver($codebase, $receiver, $return_type->extra_types);
                     $is_receiver = true;
                 }
             }
@@ -1961,9 +1916,8 @@ final class TypeExpander
             && self::isOrExtends($codebase, $static_class_type->value, $return_type->value)
         ) {
             // The called class already includes the declaring class's constraints.
-            $return_type = $static_class_type->setIntersectionTypes(
-                array_merge($return_type->extra_types, $static_class_type->extra_types),
-            )->setIsStatic(!$final, true);
+            $return_type = self::intersectReceiver($codebase, $static_class_type, $return_type->extra_types)
+                ->setIsStatic(!$final, true);
             $is_receiver = true;
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
@@ -1972,9 +1926,7 @@ final class TypeExpander
             && self::templateExtends($codebase, $static_class_type, $return_type->value)
         ) {
             // the template is the called class, which already includes the declaring class's constraints
-            $return_type = $static_class_type->setIntersectionTypes(
-                array_merge($return_type->extra_types, $static_class_type->extra_types),
-            );
+            $return_type = self::intersectReceiver($codebase, $static_class_type, $return_type->extra_types);
             $is_receiver = true;
         } elseif ($return_type->is_static && !$return_type->is_static_resolved
             && ($static_class_type instanceof TNamedObject
@@ -2053,6 +2005,100 @@ final class TypeExpander
         }
 
         return $return_type;
+    }
+
+    /**
+     * A class named without the type arguments its templates have a bound for, with what they are left to
+     */
+    private static function getTypeWithOmittedArguments(Codebase $codebase, TNamedObject $return_type): ?TGenericObject
+    {
+        if ($return_type::class !== TNamedObject::class
+            || $return_type->extra_types
+            || !$codebase->classOrInterfaceExists($return_type->value)
+        ) {
+            return null;
+        }
+
+        // null for a class that exists but is not scanned yet
+        $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
+
+        if ($container_class_storage !== null
+            && $container_class_storage->template_types !== null
+            && $container_class_storage->template_types !== []
+            && array_any(
+                $container_class_storage->template_types,
+                static fn($type_map): bool => !reset($type_map)->hasMixed(),
+            )
+        ) {
+            $omitted_arguments = [];
+
+            foreach ($container_class_storage->template_types as $template_name => $type_map) {
+                $omitted_arguments[$template_name][array_key_first($type_map)]
+                    = PurityArguments::getOmittedArgument(reset($type_map));
+            }
+
+            $type_params = [];
+
+            // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
+            // holds what they are left to
+            foreach ($omitted_arguments as $template_name => $omitted_argument) {
+                $other_arguments = $omitted_arguments;
+                unset($other_arguments[$template_name]);
+
+                $type_params[] = TemplateDefaults::resolve(
+                    reset($omitted_argument),
+                    new TemplateResult([], $other_arguments),
+                    null,
+                );
+            }
+
+            return (new TGenericObject(
+                $return_type->value,
+                $type_params,
+            ))->setProjections(array_fill(
+                0,
+                PurityArguments::countTypeTemplates($container_class_storage),
+                TypeArgumentProjection::Omitted,
+            ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
+        }
+
+        return null;
+    }
+
+    /**
+     * The called class with the types a declared `static` is intersected with, as in `static&object{id: int}`
+     *
+     * @template T of TNamedObject|TTemplateParam
+     * @param T $receiver
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
+     * @return T
+     */
+    private static function intersectReceiver(
+        Codebase $codebase,
+        TNamedObject|TTemplateParam $receiver,
+        array $types,
+    ): TNamedObject|TTemplateParam {
+        $receiver_types = $receiver->extra_types;
+
+        foreach ($types as $key => $type) {
+            if ($type->getKey(false) === $receiver->getKey(false)) {
+                unset($types[$key]);
+            }
+
+            $receiver_type = $receiver_types[$key] ?? null;
+
+            // every object shape has the same key
+            if ($type instanceof TObjectWithProperties && $receiver_type instanceof TObjectWithProperties) {
+                try {
+                    $receiver_types[$key] = TypeParser::mergeObjectShapes($codebase, $receiver_type, $type);
+                } catch (TypeParseTreeException) {
+                    // no value has both types of a property: the declared type is the one returned
+                    $receiver_types[$key] = $type;
+                }
+            }
+        }
+
+        return $receiver->setIntersectionTypes([...$types, ...$receiver_types]);
     }
 
     /**
