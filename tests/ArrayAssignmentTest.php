@@ -8044,6 +8044,151 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'writeAfterATryToTheItemWrittenInItKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{k: string, j: string}> */
+                    function getRows(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    // `t` stays required after the try although its write may have thrown: that is the existing
+                    // behaviour for a literal key (`$a["t"] = ...` in a try), not the precise shape of #17280
+                    $deep = [];
+                    foreach (getRows() as $row) {
+                        try {
+                            $deep[$row["k"]][$row["j"]]["t"] = random_int(0, 9);
+                        } catch (Exception $_) {
+                            echo "failed";
+                        }
+                        $deep[$row["k"]][$row["j"]]["y"] = 2;
+                    }
+
+                    $nested = [];
+                    try {
+                        $nested[$k][$j]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    }
+                    $nested[$k][$j]["y"] = 2;
+
+                    $single = [];
+                    try {
+                        $single[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    }
+                    $single[$k]["y"] = 2;
+
+                    $catch_writes = [];
+                    try {
+                        $catch_writes[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $catch_writes[$k]["u"] = 1;
+                    }
+                    $catch_writes[$k]["y"] = 2;
+
+                    $with_finally = [];
+                    try {
+                        $with_finally[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    } finally {
+                        echo "done";
+                    }
+                    $with_finally[$k]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$deep===' => 'array<string, non-empty-array<string, array{t: int<0, 9>, y: 2}>>',
+                    '$nested===' => 'non-empty-array<string, non-empty-array<string, array{t: 1, y: 2}>>',
+                    '$single===' => 'non-empty-array<string, array{t: 1, y: 2}>',
+                    '$catch_writes===' => 'non-empty-array<string, array{t: 1, u?: 1, y: 2}>',
+                    '$with_finally===' => 'non-empty-array<string, array{t: 1, y: 2}>',
+                ],
+            ],
+            'writeAfterATryToAnItemOnlyTheCatchWroteKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $only_catch = [];
+                    try {
+                        echo "try";
+                    } catch (Exception $_) {
+                        $only_catch[$k]["u"] = 1;
+                    }
+                    $only_catch[$k]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$only_catch===' => 'non-empty-array<string, array{u: 1, y: 2}>',
+                ],
+            ],
+            'writeAfterATryToAnItemTheCatchReplacedKeepsTheWrittenKeyOptional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+                    /** @var string $l */
+                    $l = 'c';
+
+                    $replaced = [];
+                    try {
+                        $replaced[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $replaced = ["o" => ["q" => 1]];
+                    }
+                    $replaced[$k]["y"] = 2;
+
+                    $key_changed = [];
+                    try {
+                        $key_changed[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $k = $l;
+                    }
+                    $key_changed[$k]["y"] = 2;
+
+                    $thrown = [];
+                    try {
+                        $thrown[$k][$l]["x"] = 1;
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                        $thrown[$k][$j]["t"] = 1;
+                    } catch (Exception $_) {
+                    }
+                    $thrown[$k][$j]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$replaced===' => 'non-empty-array<string, array{q: 1, y?: 2}|array{t: 1, y: 2}>',
+                    '$key_changed===' => 'non-empty-array<string, array{t: 1, y?: 2}>',
+                    '$thrown===' => 'non-empty-array<string, non-empty-array<string, array{t?: 1, x: 1, y?: 2}>>',
+                ],
+            ],
+            'writeAfterAnIfToTheNestedItemWrittenInItKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $items = [];
+                    if (rand(0, 1)) {
+                        $items[$k][$j]["t"] = 1;
+                    }
+                    $items[$k][$j]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$items===' => 'non-empty-array<string, non-empty-array<string, array{t: 1, y: 2}>>',
+                ],
+            ],
             'nestedWriteInALoopToAnItemCheckedUnderACallKeepsTheOtherKeysDefined' => [
                 'code' => <<<'PHP'
                     <?php
