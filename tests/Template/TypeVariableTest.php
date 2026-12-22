@@ -658,6 +658,77 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'conflictOfOneOfTheTemplatesOfTheParentReportedOnce' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /**
+                 * @template A
+                 * @template B
+                 */
+                class Three {
+                    /**
+                     * @param Box<A> $a
+                     * @param Box<A> $a2
+                     * @param Box<B> $b
+                     */
+                    public function __construct(public Box $a, public Box $a2, public Box $b) {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Three<T, T>
+                 */
+                final class Trip extends Three {
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /**
+                 * @param Box<int> $a
+                 * @param Box<string> $b
+                 */
+                function f(Box $a, Box $b): void {
+                    new Trip($a, $b, $a);
+                }',
+            'expected_issues' => [
+                'InvalidArgument 38: Incompatible types found for A (must have only one of int, string)',
+            ],
+        ];
+
+        yield 'suppressionWhereTheOuterObjectIsBuiltAndIssueWhereTheInnerOneIs' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @param Box<Box<int>> $_box */
+                function takesBoxOfBoxOfInt(Box $_box): void {}
+
+                function f(): void {
+                    $inner = new Box("a");
+                    /** @psalm-suppress IncompatibleTypeParameters */
+                    $outer = new Box($inner);
+                    takesBoxOfBoxOfInt($outer);
+                }',
+            'expected_issues' => [
+                "IncompatibleTypeParameters 15: Type 'a' should be a subtype of int",
+                'UnusedPsalmSuppress 16: This suppression is never used',
+            ],
+        ];
+
         yield 'exactTypeConflictSuppressedWhereItIsReported' => [
             'code' => '<?php
                 /** @template-covariant T */
