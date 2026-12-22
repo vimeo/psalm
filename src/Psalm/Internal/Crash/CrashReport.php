@@ -9,6 +9,7 @@ use Amp\Parallel\Worker\TaskFailureThrowable;
 use Closure;
 use Psalm\Config;
 use Psalm\Exception\ConfigException;
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\Fork\TaskCrashedException;
@@ -416,6 +417,8 @@ final class CrashReport
         $directory = is_string($setting) && $setting !== ''
             ? $setting
             : ($config !== null && $config->cache_directory !== null && $config->global_cache_directory !== null
+                // overlay analysis leaves the cache as it is
+                && !OverlayExitGuard::isInstalled()
                 ? $config->global_cache_directory
                 : sys_get_temp_dir());
 

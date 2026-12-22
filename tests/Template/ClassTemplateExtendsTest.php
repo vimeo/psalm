@@ -9196,6 +9196,24 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(BType $_value): void {}',
                 'error_message' => 'expects type AType<string>, type AType<int> given',
             ],
+            'intersectionIsNoCoercionWhenOneOfItsPartsIsNone' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @param Countable&iterable[pure]&Box<Dog> $x */
+                    function takesPure(object $x): void {}
+
+                    /** @param Countable&iterable[impure]&Box<*> $x */
+                    function f(object $x): void {
+                        takesPure($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'inheritedIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
                 'code' => '<?php
                     class Foo {}

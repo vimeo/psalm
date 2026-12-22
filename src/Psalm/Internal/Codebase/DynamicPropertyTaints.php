@@ -85,7 +85,10 @@ final class DynamicPropertyTaints
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
-                $object_path_types = [...$object_path_types, ...self::getElementPathTypes('fetch', $names)];
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getKeyPathTypes('fetch', $names),
+                ];
 
                 if ($atomic instanceof TObjectWithProperties) {
                     foreach ($atomic->properties as $property_type) {
@@ -101,9 +104,10 @@ final class DynamicPropertyTaints
             }
 
             if ($class_storage->specialize_instance) {
-                foreach ($names as [$is_exact, $known]) {
-                    $object_path_types[] = $is_exact ? 'property-fetch-' . $known : 'property-fetch';
-                }
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getNamePathTypes('fetch', $names),
+                ];
             } else {
                 $properties_node = $fetch_node;
 
@@ -116,13 +120,7 @@ final class DynamicPropertyTaints
                     $graph->addPath($properties_node, $fetch_node, '=', $added_taints, $removed_taints);
                 }
 
-                ReceiverPropertyTaints::addReadUnderNames(
-                    $codebase,
-                    $graph,
-                    $class_storage,
-                    $names,
-                    $properties_node,
-                );
+                ReceiverPropertyTaints::addRead($codebase, $graph, $class_storage, $names, $properties_node);
 
                 foreach (self::getPrivatePropertiesOfBody($statements_analyzer, $stmt, $context, $names) as $property) {
                     $graph->addNode($property);
@@ -230,13 +228,17 @@ final class DynamicPropertyTaints
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
-                $object_path_types = [...$object_path_types, ...self::getElementPathTypes('assignment', $names)];
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getKeyPathTypes('assignment', $names),
+                ];
             } elseif ($class_storage->is_enum) {
                 continue;
             } elseif ($class_storage->specialize_instance) {
-                foreach ($names as [$is_exact, $known]) {
-                    $object_path_types[] = $is_exact ? 'property-assignment-' . $known : 'property-assignment';
-                }
+                $object_path_types = [
+                    ...$object_path_types,
+                    ...ReceiverPropertyTaints::getNamePathTypes('assignment', $names),
+                ];
             } else {
                 ReceiverPropertyTaints::addWriteUnderNames(
                     $statements_analyzer,
@@ -437,29 +439,6 @@ final class DynamicPropertyTaints
         }
 
         return $nodes;
-    }
-
-    /**
-     * The paths into ($kind `assignment`) or out of ($kind `fetch`) an object holding its properties under their
-     * names as an array does
-     *
-     * @param 'assignment'|'fetch' $kind
-     * @param list<array{bool, string}> $names
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function getElementPathTypes(string $kind, array $names): array
-    {
-        $path_types = [];
-        foreach ($names as [$is_exact, $known]) {
-            $path_types[] = 'arrayvalue-' . $kind . match (true) {
-                $is_exact => '-\'' . $known . '\'',
-                $known !== '' => '-\'' . $known . '\'*',
-                default => '',
-            };
-        }
-
-        return $path_types;
     }
 
     /**

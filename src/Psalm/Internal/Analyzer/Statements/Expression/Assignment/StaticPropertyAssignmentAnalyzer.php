@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -19,7 +20,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -231,14 +231,12 @@ final class StaticPropertyAssignmentAnalyzer
                 continue;
             }
 
-            $class_property_type = TypeExpander::expandUnion(
+            $class_property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $class_property_type,
+                $class_storage,
+                $property_id,
                 $fq_class_name,
-                $fq_class_name,
-                $class_storage->parent_class,
-                true,
-                false,
                 $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_class_name),
                 )->final,
