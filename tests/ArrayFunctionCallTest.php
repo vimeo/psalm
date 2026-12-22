@@ -7998,7 +7998,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $replaced_numeric = array_replace(["1.5" => 1, 5 => 2], $numeric);',
                 'assertions' => [
                     '$merged===' => 'array{a: 1|string, b: int, ...<string, string>}',
-                    '$replaced===' => 'array{5: 2, a: 1|string, b?: int, ...<string, string>}',
+                    '$replaced===' => 'array{5: 2|string, a: 1|string, b?: int, ...<string, string>}',
                     '$merged_ints===' => 'array{0: 2, a: 1, b: int, ...<int, string>}',
                     '$replaced_ints===' => 'array{5: 2|string, a: 1, b: int, ...<int, string>}',
                     '$replaced_keys===' => 'array{5: 2|string, a: 1|string, b: int, ...<array-key, string>}',
@@ -8067,7 +8067,28 @@ final class ArrayFunctionCallTest extends TestCase
                         $replaced_ints = array_replace(["id" => 1, 5 => 2], $ints);
                         /** @psalm-check-type-exact $replaced_ints = array{5: 2|string, id: 1, ...<int, string>} */;
                         $replaced_strings = array_replace(["id" => 1, 5 => 2], $strings);
-                        /** @psalm-check-type-exact $replaced_strings = array{5: 2, id: 1|string, ...<string, string>} */;
+                        /** @psalm-check-type-exact $replaced_strings = array{5: 2|string, id: 1|string, ...<string, string>} */;
+                    }
+
+                    function hiddenIntKey(string $key): void {
+                        $replaced = array_replace([5 => 2], [$key => "x"]);
+                        if ($replaced[5] === "x") {
+                        }
+                    }
+
+                    /**
+                     * @template TKey as int
+                     * @param array<TKey, string> $ints
+                     */
+                    function template(array $ints): void {
+                        $merged = array_merge(["id" => 1], $ints);
+                        /** @psalm-check-type-exact $merged = array{id: 1, ...<TKey, string>} */;
+                    }
+
+                    /** @param array<int, string> $ints */
+                    function recursive(array $ints): void {
+                        $replaced = array_replace_recursive(["id" => 1, 5 => 2], $ints);
+                        /** @psalm-check-type-exact $replaced = array{5: 2|string, id: 1, ...<int, string>} */;
                     }',
             ],
             'arrayMergeOfAGenericArrayRenumbersItsIntKeys' => [
