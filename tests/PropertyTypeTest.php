@@ -7979,6 +7979,28 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() { }
                     }',
             ],
+            'perPropertySuppressAmongOtherIssues' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress MissingPropertyType, PropertyNotSetInConstructor */
+                        public int $a;
+
+                        /**
+                         * @psalm-suppress MissingPropertyType
+                         * @psalm-suppress PropertyNotSetInConstructor
+                         */
+                        public int $b;
+
+                        public function __construct() { }
+                    }',
+            ],
+            'propertyTagNamedInTheDescriptionOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** Replaces the @property tag of the class */
+                        public int $a = 0;
+                    }',
+            ],
             'analyzePropertyMappedClass' => [
                 'code' => '<?php
                     namespace PhpParser\Node\Stmt;
@@ -13980,6 +14002,14 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
                 'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'redeclaredPropertyOfABuiltInClassWithoutAConstructorIsNotInitializedByItsConstructor' => [
+                'code' => '<?php
+                    final class X extends \\Exception {
+                        /** @var string */
+                        public $message;
+                    }',
+                'error_message' => 'MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - X has an uninitialized property X::$message',
             ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php

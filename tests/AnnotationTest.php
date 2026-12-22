@@ -584,6 +584,32 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testParamDefaultAllowedInConfigLeavesTheTemplateOfAClassStringBound(): void
+    {
+        Config::getInstance()->add_param_default_to_docblock_type = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A {}
+
+                /**
+                 * @template T of object
+                 * @param class-string<T>|scalar $_x
+                 * @return T|null
+                 */
+                function make($_x = []) {
+                    return null;
+                }
+
+                $_a = make(A::class);
+                /** @psalm-check-type-exact $_a = A|null */;
+                make([]);',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testInvalidTypehintParamDefaultButAllowedInConfig(): void
     {
         $this->expectException(CodeException::class);
@@ -3439,6 +3465,33 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'promotedPropertyStaysNullableWhenItsDocblockLeavesNullOut' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var positive-int */
+                            public ?int $a,
+                            /** @var int */
+                            public ?int $b = null,
+                        ) {
+                        }
+                    }
+
+                    $a = new A(null);
+                    $_a = $a->a;
+                    $_b = $a->b;
+
+                    if ($a->b === null) {
+                        echo "null";
+                    }',
+                'assertions' => [
+                    '$_a===' => 'int<1, max>|null',
+                    '$_b===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'globalDocBlock' => [
                 'code' => '<?php
                     function f(): string {
@@ -5784,6 +5837,61 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'promotedPropertyDocblockTypeRepeatingItsNativeType' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var int */
+                            public int $a,
+                        ) {
+                        }
+                    }
+
+                    function isInt(A $a): bool {
+                        return is_int($a->a);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'listOfAPromotedNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var list<int> */
+                            public array $l,
+                        ) {
+                        }
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfADeclaredNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'promotedPropertyDuplicateDoc' => [
                 'code' => '<?php

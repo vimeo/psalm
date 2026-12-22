@@ -1584,19 +1584,9 @@ final class AssignmentAnalyzer
             'by_ref' => $by_ref,
         ]);
 
-        $type_location = null;
+        $type_location = $var_comment->getTypeLocation($statements_analyzer);
 
-        if ($var_comment->type_start
-            && $var_comment->type_end
-            && $var_comment->line_number
-        ) {
-            $type_location = new DocblockTypeLocation(
-                $statements_analyzer,
-                $var_comment->type_start,
-                $var_comment->type_end,
-                $var_comment->line_number,
-            );
-
+        if ($type_location !== null) {
             if ($codebase->alter_code) {
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,
@@ -2172,6 +2162,16 @@ final class AssignmentAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+
+        if ($lhs_var_id === '$this' && IssueBuffer::acceptsOrRecords(
+            new InvalidScope(
+                'Cannot re-assign ' . $lhs_var_id,
+                new CodeLocation($statements_analyzer, $stmt->var),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        )) {
+            return true;
+        }
 
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
