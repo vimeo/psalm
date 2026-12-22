@@ -1040,6 +1040,23 @@ final class OverlayEndToEndTest extends TestCase
             $invalid_return,
         ];
 
+        yield 'int-mask in place of the ints it stands for' => [
+            [],
+            [
+                'src/M.php' => '<?php namespace App; final class M {
+                    /** @return 0|1|2|3|4|5|6|7 */
+                    public static function f(): int { return 1; }
+                }',
+                'src/U.php' => '<?php namespace App;
+                    final class U { public function f(): bool { return M::f() === 3; } }',
+            ],
+            ['src/M.php' => '<?php namespace App; final class M {
+                    /** @return int-mask<1, 2, 4> */
+                    public static function f(): int { return 1; }
+                }'],
+            ['IntMaskComparison'],
+        ];
+
         $aliased = [
             'src/Original.php' => '<?php namespace App;
                 abstract class Original { public function one(): int { return 1; } }',

@@ -4,12 +4,26 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
+use Closure;
 use InvalidArgumentException;
+use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\CodeIssue;
+use Psalm\Storage\AttributeArg;
+use Psalm\Storage\AttributeStorage;
+use Psalm\Storage\ClassConstantStorage;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\EnumCaseStorage;
+use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyHookStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
@@ -18,6 +32,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function is_a;
 use function is_array;
 use function is_object;
 use function is_scalar;
@@ -32,40 +47,109 @@ use function substr;
  * What other files can observe of a file: the storages the scanner makes of it, without positions. Comparing
  * them before and after an overlay is rescanned tells what the overlay changes for other files.
  *
- * Fields are compared unless they are known positions, so a field added later makes storages differ: the
- * failure direction is that more files are analysed than needed.
+ * Properties are compared unless they are known to say nothing of the kind, so a property added later makes
+ * storages differ: the failure direction is that more files are analysed than needed.
  *
  * @psalm-import-type GeneratedNames from IssueDiff
  * @internal
  */
 final class StorageFingerprint
 {
-    /** Positions and position-keyed data, by property name */
-    private const POSITION_FIELDS = [
-        'hash' => true,
-        'offset_start' => true,
-        'offset_end' => true,
-        'line_number' => true,
-        'start_offset' => true,
-        'end_offset' => true,
-        'uses_start' => true,
-        'uses_end' => true,
-        'namespace_first_stmt_start' => true,
-        'docblock_line_number' => true,
-        // the issues the scanner found in the file, which no other file observes, and which a storage taken from
-        // the cache and one scanned again do not hold alike
-        'scan_issues' => true,
+    private const POSITION = 'where something is in the file';
+    private const CACHE = 'a cache of what other properties give, computed when it is first asked for';
+
+    /** The properties that are not compared, by the class declaring them, and why */
+    public const IGNORED_PROPERTIES = [
+        Aliases::class => [
+            'uses_start' => self::POSITION,
+            'uses_end' => self::POSITION,
+            'namespace_first_stmt_start' => self::POSITION,
+        ],
+        LinkableTypeAlias::class => [
+            'line_number' => self::POSITION,
+            'start_offset' => self::POSITION,
+            'end_offset' => self::POSITION,
+        ],
+        FileStorage::class => [
+            'scan_issues' => 'the issues of the file itself, which a cached storage and one scanned again do not hold'
+                . ' alike',
+        ],
+        ClassLikeStorage::class => [
+            'location' => self::POSITION,
+            'stmt_location' => self::POSITION,
+            'namespace_name_location' => self::POSITION,
+            'template_default_locations' => self::POSITION,
+        ],
+        FunctionLikeStorage::class => [
+            'location' => self::POSITION,
+            'stmt_location' => self::POSITION,
+            'return_type_location' => self::POSITION,
+            'signature_return_type_location' => self::POSITION,
+            'template_default_locations' => self::POSITION,
+            'global_type_locations' => self::POSITION,
+            'throw_locations' => self::POSITION,
+            'unused_docblock_parameters' => self::POSITION,
+        ],
+        MethodStorage::class => [
+            'self_out_type_location' => self::POSITION,
+        ],
+        PropertyStorage::class => [
+            'location' => self::POSITION,
+            'stmt_location' => self::POSITION,
+            'type_location' => self::POSITION,
+            'signature_type_location' => self::POSITION,
+        ],
+        PropertyHookStorage::class => [
+            'location' => self::POSITION,
+        ],
+        FunctionLikeParameter::class => [
+            'location' => self::POSITION,
+            'type_location' => self::POSITION,
+            'signature_type_location' => self::POSITION,
+        ],
+        ClassConstantStorage::class => [
+            'location' => self::POSITION,
+            'type_location' => self::POSITION,
+            'stmt_location' => self::POSITION,
+        ],
+        EnumCaseStorage::class => [
+            'stmt_location' => self::POSITION,
+        ],
+        AttributeStorage::class => [
+            'location' => self::POSITION,
+            'name_location' => self::POSITION,
+        ],
+        AttributeArg::class => [
+            'location' => self::POSITION,
+        ],
+        Union::class => [
+            'id' => self::CACHE,
+            'exact_id' => self::CACHE,
+            'literal_string_types' => 'those of $types that are literal strings',
+            'typed_class_strings' => 'those of $types that are class strings of a type',
+            'literal_int_types' => 'those of $types that are literal ints',
+            'literal_float_types' => 'those of $types that are literal floats',
+            'parent_nodes' => 'the data flow of the analysis, which the scan has none of',
+        ],
+        Atomic::class => [
+            'offset_start' => self::POSITION,
+            'offset_end' => self::POSITION,
+        ],
     ];
 
     /** Arrays keyed by an offset in the file */
     private const OFFSET_KEYED_FIELDS = [
         'suppressed_issues' => true,
+        'docblock_suppressed_issues' => true,
         'namespace_aliases' => true,
     ];
 
-    private const MAX_DEPTH = 60;
+    private const MAX_DEPTH = 200;
 
     private static int $too_deep = 0;
+
+    /** @var array<class-string, array<string, string>> */
+    private static array $ignored_properties = [];
 
     /**
      * @return array{file: mixed, classlikes: mixed}|null null if the file is not scanned
@@ -133,23 +217,8 @@ final class StorageFingerprint
         mixed $value,
         int $depth = 0,
     ): string|int|float|bool|array|null {
-        if ($value instanceof CodeLocation) {
+        if ($value instanceof CodeLocation || $value instanceof Closure) {
             return null;
-        }
-
-        if ($value instanceof Union) {
-            return [
-                self::normalizeString($value->getId(true), $generated),
-                $value->from_docblock,
-                $value->possibly_undefined,
-                $value->by_ref,
-                $value->ignore_nullable_issues,
-                $value->ignore_falsable_issues,
-            ];
-        }
-
-        if ($value instanceof Atomic) {
-            return self::normalizeString($value->getId(true), $generated);
         }
 
         if ($value instanceof CodeIssue) {
@@ -177,13 +246,15 @@ final class StorageFingerprint
         }
 
         if (is_object($value)) {
+            $ignored_properties = self::$ignored_properties[$value::class]
+                ??= self::getIgnoredProperties($value::class);
             $data = ['#' => $value::class];
             $properties = (array) $value;
             foreach (array_keys($properties) as $key) {
                 $nul = strrpos((string) $key, "\0");
                 $name = $nul === false ? (string) $key : substr((string) $key, $nul + 1);
 
-                if (isset(self::POSITION_FIELDS[$name])) {
+                if (isset($ignored_properties[$name])) {
                     continue;
                 }
 
@@ -214,6 +285,23 @@ final class StorageFingerprint
 
         // resources and closed resources are not part of a storage
         return is_scalar($value) ? $value : null;
+    }
+
+    /**
+     * @param class-string $class
+     * @return array<string, string> property => why it is not compared
+     * @psalm-pure
+     */
+    private static function getIgnoredProperties(string $class): array
+    {
+        $ignored = [];
+        foreach (self::IGNORED_PROPERTIES as $declaring_class => $properties) {
+            if (is_a($class, $declaring_class, true)) {
+                $ignored += $properties;
+            }
+        }
+
+        return $ignored;
     }
 
     /**

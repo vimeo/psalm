@@ -45,9 +45,13 @@ final class Pass
         $scanned_files = $codebase->scanner->getScannedFiles();
 
         $autoloaded_files = [];
+        // before any is gone: a constant can depend on a class of another overlaid file
         $signatures = [];
-        foreach ($overlays as $path => $contents) {
+        foreach ($overlays as $path => $_) {
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
+        }
+
+        foreach ($overlays as $path => $contents) {
             $codebase->addTemporaryFileChanges($path, $contents);
 
             if (!isset($scanned_files[$path])) {
