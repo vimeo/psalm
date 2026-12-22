@@ -195,6 +195,7 @@ final class IfElseAnalyzer
         // this has to go on a separate line because the phar compactor messes with precedence
         $scope_to_clone = $if_scope->post_leaving_if_context ?? $post_if_context;
         $else_context = clone $scope_to_clone;
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->cond, false);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1);
@@ -258,6 +259,7 @@ final class IfElseAnalyzer
 
         if ($conditional_blocks_leave && !$stmt->elseifs) {
             $context->clauses = $else_context->clauses;
+            $context->phantom_functions += $else_context->phantom_functions;
             foreach ($else_context->vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
             }

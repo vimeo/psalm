@@ -1040,8 +1040,88 @@ final class AssignmentInConditionalTest extends TestCase
 
                         return "";
                     }',
+            ],
+            'arrayItemWrittenByReferenceRightOfAnOrIsEitherValueAfterIt' => [
+                'code' => '<?php
+                    /** @param-out string $s */
+                    function set(mixed &$s): bool {
+                        $s = "a";
+                        return true;
+                    }
+
+                    function f(bool $b): void {
+                        $a = ["k" => 1];
+                        $_ok = $b || set($a["k"]);
+                        /** @psalm-check-type-exact $a = array{k: 1|string} */
+                        echo 1;
+                    }
+
+                    function g(bool $b): void {
+                        $a = ["k" => 1];
+                        $_ok = $b && set($a["k"]);
+                        /** @psalm-check-type-exact $a = array{k: 1|string} */
+                        echo 1;
+                    }
+
+                    function h(bool $b): void {
+                        $a = ["k" => 1];
+                        if ($b || set($a["k"])) {
+                            /** @psalm-check-type-exact $a = array{k: 1|string} */
+                            echo 1;
+                        }
+                    }',
                 'assertions' => [],
-                'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayItemPushedToRightOfAnOperatorMayHaveOneMoreValueAfterIt' => [
+                'code' => '<?php
+                    function f(bool $b): bool {
+                        $a = ["l" => [1]];
+                        $_ok = $b && array_push($a["l"], 2) > 5;
+                        return isset($a["l"][1]);
+                    }
+
+                    function g(bool $b): bool {
+                        $a = ["l" => [1]];
+                        $_ok = $b || array_push($a["l"], 2) > 5;
+                        return isset($a["l"][1]);
+                    }',
+            ],
+            'variableAnOperandOfAnOrCopiesIsNotNarrowedInTheBody' => [
+                'code' => '<?php
+                    function get(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $s): void {
+                        if (($p = $s) !== null || ($p = get()) !== null) {
+                            /**
+                             * @psalm-check-type-exact $p = string
+                             * @psalm-check-type-exact $s = null|string
+                             */
+                            echo $p;
+                        }
+                    }',
+            ],
+            'whatWasKnownOfAVariableTheLeftOfAnOrWritesDoesNotHoldAfterIt' => [
+                'code' => '<?php
+                    /** @param-out null $a */
+                    function nullify(?int &$a): bool {
+                        $a = null;
+                        return true;
+                    }
+
+                    function f(?int $a, bool $x): void {
+                        if ($x || $a !== null) {
+                            $_ok = (nullify($a) && !$x) || throw new Exception();
+                            /** @psalm-check-type-exact $a = null */
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arrayPoppedLeftOfAnOrMayBeEmptyInTheBody' => [
                 'code' => '<?php
@@ -2551,7 +2631,27 @@ final class AssignmentInConditionalTest extends TestCase
                     }',
                 'error_message' => 'UndefinedFunction',
             ],
-            'variableAssignedInSkippedPartOfOrOperandOfElseIfIsUndefinedAfterIt' => [
+            'functionMissingRightOfAnOrIsUndefinedInTheLoopBody' => [
+                'code' => '<?php
+                    function f(bool $a): void {
+                        while ($a || !function_exists("maybe_a")) {
+                            maybe_a();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'functionMissingRightOfAnOrIsUndefinedAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $a): void {
+                        if ($a || !function_exists("maybe_a")) {
+                            echo 1;
+                        }
+
+                        maybe_a();
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'variableAssignedInSkippedPartOfOrOperandOfElseIfIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     function find(string $k): ?string {
                         return $k === "" ? null : $k;
@@ -2566,7 +2666,7 @@ final class AssignmentInConditionalTest extends TestCase
 
                         return $v;
                     }',
-                'error_message' => 'UndefinedVariable',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'variableAssignedInSkippedOperandOfOrInMiddleAndOperandIsPossiblyUndefinedInNextOne' => [
                 'code' => '<?php
