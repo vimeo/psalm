@@ -620,11 +620,11 @@ final class SimpleAssertionReconciler extends Reconciler
                             $codebase,
                             $atomic_type->as,
                             null,
-                            $inside_loop,
+                            $negated,
                             null,
                             $suppressed_issues,
                             $bound_failed_reconciliation,
-                            $negated,
+                            $inside_loop,
                         );
                         unset($types[$k]);
                         $atomic_type = $atomic_type->replaceAs(
