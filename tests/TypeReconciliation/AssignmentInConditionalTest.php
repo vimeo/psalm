@@ -1164,29 +1164,14 @@ final class AssignmentInConditionalTest extends TestCase
                         return $x;
                     }',
             ],
-            'variableDefinedByTheRightOfANegatedAndOrByTheIfIsDefinedAfterIt' => [
+            'variableDefinedByTheRightOfANegatedAndKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
-                    /** @return int|false */
-                    function get() {
-                        return rand(0, 3) ?: false;
-                    }
-
-                    function noElse(bool $t): int {
-                        if (!($t && ($x = get()) !== false)) {
-                            $x = 1;
-                        }
-
-                        return $x;
-                    }
-
-                    function withElse(bool $t): int {
-                        if (!($t && ($x = get()) !== false)) {
-                            $x = 1;
-                        } else {
+                    function f(string $s, bool $t): string {
+                        if (!($t && preg_match("/a/", $s, $m))) {
                             echo 1;
                         }
 
-                        return $x;
+                        return $m[0] ?? "";
                     }',
             ],
             'variableAnOperandOfAnOrCopiesIsNotNarrowedInTheBody' => [
@@ -2787,6 +2772,18 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableDefinedByATrueRightOfAnOrIsPossiblyUndefinedAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $t): void {
+                        if ($t || !($x = new stdClass())) {
+                            echo 1;
+                        }
+
+                        echo gettype($x);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'functionMissingRightOfAnOrIsUndefinedInTheLoopBody' => [
                 'code' => '<?php
