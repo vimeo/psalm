@@ -501,6 +501,17 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyExistsWithAConstantOfTheCalledClassOfAKnownValue' => [
+                'code' => '<?php
+                    final class A {
+                        public const K = "key";
+
+                        /** @param array{key?: string, other?: int} $a */
+                        public function f(array $a): string {
+                            return array_key_exists(static::K, $a) ? $a["key"] . $a[static::K] : "";
+                        }
+                    }',
+            ],
             'assertTypeNarrowedByNestedIsset' => [
                 'code' => '<?php
                     /**
