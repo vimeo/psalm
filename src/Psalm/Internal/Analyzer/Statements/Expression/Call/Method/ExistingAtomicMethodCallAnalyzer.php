@@ -16,7 +16,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -222,12 +221,24 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         $method_template_params = [];
+        $if_this_is_type = null;
 
         if ($method_storage && $method_storage->if_this_is_type) {
+            // in a trait, `self` is the class using it
+            $self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $fq_class_name;
+            $if_this_is_type = TypeExpander::expandUnion(
+                $codebase,
+                $method_storage->if_this_is_type,
+                $self_class,
+                $fq_class_name,
+                $codebase->classlike_storage_provider->get($self_class)->parent_class,
+                final: true,
+            );
+
             $method_template_result = new TemplateResult($method_storage->template_types ?: [], []);
 
             TemplateStandinTypeReplacer::fillTemplateResult(
-                $method_storage->if_this_is_type,
+                $if_this_is_type,
                 $method_template_result,
                 $codebase,
                 null,
@@ -411,7 +422,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($is_first_class_callable) {
-            MethodCallPurityAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
+            ReturnsThisAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
 
             return $return_type_candidate;
         }
@@ -436,18 +447,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($method_storage) {
-            if ($method_storage->if_this_is_type) {
+            if ($if_this_is_type) {
                 $class_type = new Union([$lhs_type_part]);
-                $if_this_is_type = TemplateInferredTypeReplacer::replace(
-                    $method_storage->if_this_is_type,
+                $expected_type = TemplateInferredTypeReplacer::replace(
+                    $if_this_is_type,
                     $template_result,
                     $codebase,
                 );
 
-                if (!UnionTypeComparator::isContainedBy($codebase, $class_type, $if_this_is_type)) {
+                if (!UnionTypeComparator::isContainedBy($codebase, $class_type, $expected_type)) {
                     IssueBuffer::maybeAdd(
                         new IfThisIsMismatch(
-                            'Class type must be ' . $method_storage->if_this_is_type->getId()
+                            'Class type must be ' . $if_this_is_type->getId()
                             . ' current type ' . $class_type->getId(),
                             $name_location,
                         ),
@@ -616,7 +627,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $fq_class_name,
                 $lhs_var_id,
-                ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer),
                 $assertion_static_class,
                 $assertion_static_type,
                 $assertion_static_type ?? $fq_class_name,
@@ -887,7 +897,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             $receiver_capabilities = MethodCallPurityAnalyzer::getCapabilitiesForReceiver(
                 $closure_capabilities & (Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_PROPS),
-                MethodCallPurityAnalyzer::isReceiverThis($new_this),
+                ReturnsThisAnalyzer::isReceiverThis($new_this),
                 MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $new_this),
             ) & ~$closure_capabilities;
 

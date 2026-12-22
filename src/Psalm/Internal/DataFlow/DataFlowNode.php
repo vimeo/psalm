@@ -16,9 +16,11 @@ use Stringable;
 
 use function array_any;
 use function count;
+use function hash;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_replace;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -68,6 +70,11 @@ final class DataFlowNode implements Stringable
     public const CLOSURE_USE = 'closure-use';
 
     /**
+     * The label of what the call of a closure gives, when the analysis doesn't know which closure it calls
+     */
+    public const CLOSURE_RESULT = 'closure result';
+
+    /**
      * The prefix of the ids of the nodes of getForNarrowingToScalar()
      */
     private const NARROWED_TO_SCALAR = 'narrowed to a scalar: ';
@@ -103,6 +110,11 @@ final class DataFlowNode implements Stringable
     private const STACK_TRACE = 'stack trace of ';
 
     /**
+     * The start of the suffixes of getTraitUserSuffix()
+     */
+    private const TRAIT_USER = ' used by ';
+
+    /**
      * @psalm-mutation-free
      */
     private function __construct(
@@ -127,9 +139,15 @@ final class DataFlowNode implements Stringable
 
     /**
      * Taint analysis of the body of an inherited method for a class inheriting it (see InheritedMethodTaints): the
-     * suffix of the ids of the nodes at its locations, null elsewhere
+     * suffix of the ids of its nodes, null elsewhere
      */
     public static ?string $body_suffix = null;
+
+    /**
+     * Taint analysis of a body analyzed for several classes, that of an inherited method or of a trait (see
+     * InheritedMethodTaints): the suffix of the ids of the nodes at its locations, empty elsewhere
+     */
+    public static string $location_suffix = '';
 
     /**
      * Method id (lowercase) => the suffix of the ids of the nodes of its parameters and return value: those of
@@ -173,7 +191,7 @@ final class DataFlowNode implements Stringable
     public static function getSpecializationKey(CodeLocation $specialization_location): string
     {
         return strtolower($specialization_location->file_name) . ':' . $specialization_location->raw_file_start
-            . (self::$body_suffix ?? '');
+            . self::$location_suffix;
     }
 
     /**
@@ -656,6 +674,27 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The declared parameter index the flows and the body of $storage key the callables given to $param by: unlike
+     * its arguments (see getParameterOffset()), every callable a variadic parameter takes is called as the parameter.
+     * Falls back to $fallback (the call offset) when $param cannot be located.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getCallableParameterOffset(
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $param,
+        int $fallback,
+    ): int {
+        foreach ($storage->params as $i => $candidate) {
+            if ($candidate->name === $param->name) {
+                return $i;
+            }
+        }
+
+        return $fallback;
+    }
+
+    /**
      * The declared parameter index that identifies $param within $storage. Argument nodes are keyed
      * by this rather than by the parameter's position in a given call, so a named argument resolves
      * to the same node as the equivalent positional one -- and as the method body's own parameter
@@ -946,7 +985,43 @@ final class DataFlowNode implements Stringable
             }
         }
 
-        return self::$body_suffix ?? '';
+        return self::$location_suffix;
+    }
+
+    /**
+     * The suffix of the ids of the nodes at the locations of the body of a trait analyzed for $class, which uses it:
+     * short, as there are many
+     *
+     * @psalm-pure
+     */
+    public static function getTraitUserSuffix(string $class): string
+    {
+        return self::TRAIT_USER . hash('crc32b', $class);
+    }
+
+    /**
+     * $id without the suffixes of getTraitUserSuffix(): the same for all the classes using a trait
+     *
+     * @psalm-pure
+     */
+    public static function withoutTraitUser(string $id): string
+    {
+        return str_contains($id, self::TRAIT_USER)
+            ? (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id)
+            : $id;
+    }
+
+    /**
+     * What the id $id of a node of getForAssignment(), or of a specialized one, has after its location (see
+     * $location_suffix), '' if it has nothing
+     *
+     * @psalm-pure
+     */
+    public static function getLocationSuffix(string $id): string
+    {
+        return preg_match('/:\d+(?:-\d+)?((?: for [^ ]+|' . self::TRAIT_USER . '[0-9a-f]{8})+)/', $id, $matches) === 1
+            ? $matches[1]
+            : '';
     }
 
     /**

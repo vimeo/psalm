@@ -307,8 +307,23 @@ final class TypeParseTest extends TestCase
     public static function trailingCommaProvider(): iterable
     {
         yield 'generic' => ['array<int, string,>', 'array<int, string>'];
-        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
         yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+        yield 'nullable callable' => ['?callable(int,): string', 'callable[impure](int):string|null'];
+        yield 'callable without a return type in a generic' => [
+            'array<int, callable(int,)>',
+            'array<int, callable[impure](int)>',
+        ];
+        yield 'callable in a shape' => ['array{a: callable(int,): string}', 'array{a: callable[impure](int):string}'];
+        yield 'callable in parentheses' => ['(callable(int,): string)|int', 'callable[impure](int):string|int'];
+        yield 'callable parameter of a callable' => [
+            'callable(callable(int,): string $x,): int',
+            'callable[impure](callable[impure](int):string):int',
+        ];
+        yield 'callable returned by a callable' => [
+            'callable(int,): callable(string,): int',
+            'callable[impure](int):callable[impure](string):int',
+        ];
+        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
     }
 
     /**
@@ -647,6 +662,79 @@ final class TypeParseTest extends TestCase
     public function testIntersectionOfTwoDifferentArraysReversed(): void
     {
         $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array<string, int>&array{a: int}')->getId());
+    }
+
+    #[DataProvider('providerIntersectionOfArrays')]
+    public function testIntersectionOfArrays(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerIntersectionOfArrays(): iterable
+    {
+        yield 'lists' => ['list<int>&non-empty-list<int>', 'non-empty-list<int>'];
+        yield 'same lists' => ['list<int>&list<int>', 'list<int>'];
+        yield 'lists of different values' => ['list<int|string>&list<int>', 'list<int>'];
+        yield 'list and non-empty array' => ['list<int>&non-empty-array<int>', 'non-empty-list<int>'];
+        yield 'non-empty array and list' => ['non-empty-array<int>&list<int>', 'non-empty-list<int>'];
+        yield 'list and non-empty array of narrower values' => [
+            'list<int|string>&non-empty-array<int>',
+            'non-empty-list<int>',
+        ];
+        yield 'mixed list and non-empty array' => ['list<mixed>&non-empty-array<int>', 'non-empty-list<int>'];
+        yield 'array and list of wider values' => ['array<int>&list<int|string>', 'list<int>'];
+        yield 'list and array of other values' => ['list<int>&array<string>', 'array<never, never>'];
+        yield 'list shapes' => ['list{int, int}&list{0: int, 1: int, 2?: int}', 'list{0: int, 1: int, 2?: int}'];
+        yield 'list and shape of its first item' => ['list<int>&array{0: int}', 'non-empty-list<int>'];
+        yield 'list and shape without its first item' => [
+            'list<int>&array{1: int}',
+            'array{0?: int, 1: int, ...<int<0, max>, int>}',
+        ];
+        yield 'open shape and sealed shape' => [
+            'array{a: int, ...<string, string>}&array{b: int}',
+            'array{a: int, b: int, ...<string, string>}',
+        ];
+        yield 'open shapes' => [
+            'array{a: int, ...<string, int|string>}&array{b: int, ...<array-key, string>}',
+            'array{a: int, b: int, ...<string, string>}',
+        ];
+        yield 'open shapes without a common other key' => [
+            'array{a: int, ...<string, int>}&array{b: int, ...<string, string>}&array{c: int, ...<string, string>}',
+            'array{a: int, b: int, c: int}',
+        ];
+        yield 'open shapes whose other values have no known intersection' => [
+            'array{a: int, ...<string, int>}&array{b: int, ...<string, A::B>}',
+            'array{a: int, b: int, ...<string, int>}',
+        ];
+        yield 'shapes around a generic array' => [
+            'array{a: int}&array<string, int>&array{b: int}',
+            'array{a: int, b: int, ...<string, int>}',
+        ];
+        yield 'shape between generic arrays' => [
+            'array<string, int|string>&array{a: int}&array<array-key, int>',
+            'array{a: int, ...<string, int>}',
+        ];
+        yield 'class-string key' => ['array{A::class: int}&array{b: int}', 'array{A::class: int, b: int}'];
+    }
+
+    public function testIntersectionOfAListAndANonEmptyArrayWithOtherKeys(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&non-empty-array<string, int>');
+    }
+
+    public function testIntersectionOfObjects(): void
+    {
+        $this->assertSame('object', Type::parseString('object&object')->getId());
+        $this->assertSame('static', Type::parseString('object&static')->getId());
+        $this->assertSame('static&object{a:int}', Type::parseString('object{a: int}&static')->getId());
+        $this->assertSame('static&object{a:int}', Type::parseString('static&object{a: int}')->getId());
+        $this->assertSame('static&callable-object', Type::parseString('callable-object&static')->getId());
     }
 
     public function testIntersectionOfAGenericArrayAndAShapeWithAKeyItDoesNotAllow(): void
@@ -1338,6 +1426,29 @@ final class TypeParseTest extends TestCase
         yield 'union without a right side' => ['int|', 'Missing type after |'];
         yield 'intersection without a right side' => ['A&', 'Missing type after &'];
         yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
+        yield 'shape closed by the bracket of a generic' => ['list<array{a: int>', 'Cannot parse generic type'];
+        yield 'parenthesis closed by the bracket of a generic' => ['list<(int>', 'Cannot parse generic type'];
+        yield 'generic closed by the brace of a shape' => ['array{a: list<int}', 'Cannot parse array type'];
+        yield 'generic closed by the bracket of an offset' => ["array{a: int}[list<'a']", 'Unexpected token ]'];
+        yield 'comma in parentheses' => ['array<(int, string)>', 'Cannot parse comma in non-generic/array type'];
+        yield 'unterminated purity in a union' => ['int|Closure[pure', 'Unterminated bracket'];
+        yield 'variance without its argument' => ['Foo<int, covariant>', 'Cannot parse generic type'];
+        yield 'type after parentheses' => ['(int)string', 'Unexpected string after a type, an operator is missing'];
+        yield 'parentheses after parentheses' => ['(int)(string)', 'Unrecognised token ('];
+        yield 'array suffix after an operator' => ['int|[]', 'Unexpected token ['];
+        yield 'ellipsis after a shape' => ['array{a: int}...', 'Unexpected token ...'];
+        yield 'generic ellipsis after a shape' => ['array{a: int}...<int>', 'Unexpected token ...'];
+        yield 'ellipsis after a callable' => ['callable(int)...', 'Unexpected token ...'];
+        yield 'ellipsis in an open generic' => ['callable(array<int...)', 'Unexpected token ...'];
+        yield 'return type of an open callable' => ['callable(int,: string', 'Unexpected token :'];
+        yield 'union after an open shape' => ['array{a: array{b: int,|string}', 'Unexpected token |'];
+        yield 'intersection after an open shape' => ['array{a: array{b: int,&Foo}', 'Unexpected token &'];
+        yield 'conditional in the condition of another' => [
+            '(T is U is int ? true : bool ? float : string)',
+            'Unexpected token ? after a type',
+        ];
+        yield 'condition on a shape' => ['array<int, array{a: int} is string>', 'Unexpected token is'];
+        yield 'condition without its types' => ['T is int', 'Invalid conditional, expected ? after is'];
         yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
         yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
         yield 'offset after an operator' => ["int|['a']", 'Unexpected token ['];
@@ -2594,6 +2705,14 @@ final class TypeParseTest extends TestCase
         Type::parseString('string...');
     }
 
+    public function testVariadicShapeOfACallable(): void
+    {
+        $this->assertSame(
+            'callable[impure](array{a: int}...):void',
+            (string) Type::parseString('callable(array{a: int}...): void'),
+        );
+    }
+
     public function testBadFullStop(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -2610,6 +2729,29 @@ final class TypeParseTest extends TestCase
             $this->fail('The type should not parse');
         } catch (TypeParseTreeException) {
         }
+
+        $this->assertSame(0, gc_collect_cycles());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function typeWithNodesOutsideOfTheChildrenProvider(): iterable
+    {
+        yield 'conditional' => ['(T is array<int, string> ? int : string)'];
+        yield 'conditional on a generic' => ['(value-of<T> is string ? int : string)'];
+        yield 'purity of a callable' => ['list<Closure[pure](int): string>'];
+        yield 'purity and templates of a callable' => ['list<Closure[pure]<T>(T): T>'];
+    }
+
+    #[DataProvider('typeWithNodesOutsideOfTheChildrenProvider')]
+    public function testParsedTypeLeavesNoReferenceCycles(string $type): void
+    {
+        $tokens = TypeTokenizer::tokenize($type);
+        gc_collect_cycles();
+
+        (new ParseTreeCreator($tokens))->create();
 
         $this->assertSame(0, gc_collect_cycles());
     }
@@ -3678,6 +3820,32 @@ final class TypeParseTest extends TestCase
         /** @var Union $unserialized */
         $unserialized = unserialize(serialize($type));
         self::assertTrue($type->equals($unserialized), 'serialize() round trip');
+    }
+
+    public function testUnserializedRecursiveUnionIsStillUnfolded(): void
+    {
+        $type = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+        $unserialized = unserialize(serialize($type));
+
+        self::assertInstanceOf(Union::class, $unserialized);
+        self::assertCount(2, $unserialized->getRecursiveParts() ?? []);
+        self::assertSame($type->getId(), $unserialized->getId());
+        self::assertTrue($unserialized->from_docblock);
+        self::assertCount(1, $unserialized->getLiteralStrings());
+        self::assertCount(2, $unserialized->getAtomicTypes());
+    }
+
+    public function testSetFromDocblockOfRecursiveUnions(): void
+    {
+        $recursive = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+
+        $type = $recursive->setFromDocblock(false);
+        self::assertFalse($type->from_docblock);
+        self::assertCount(2, $type->getRecursiveParts() ?? []);
+
+        $list = (new Union([Type::getListAtomic($recursive)]))->setFromDocblock(false)->getArray();
+        self::assertInstanceOf(TKeyedArray::class, $list);
+        self::assertFalse($list->getGenericValueType()->from_docblock);
     }
 
     public function testStarProjectionNextToTemplate(): void

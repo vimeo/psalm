@@ -7,6 +7,7 @@ namespace Psalm\Internal;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\InArray;
@@ -494,6 +495,15 @@ final class Clause implements Stringable
             $impossibility = [];
 
             foreach ($possibility as $type) {
+                $negation = $type->getNegation();
+
+                // an assertion that holds one way has no negation
+                if ($negation instanceof Any && !$type instanceof Any) {
+                    $partial_negation = true;
+
+                    continue;
+                }
+
                 // `$a !== $b` being false makes the two identical, so `$a` has the type of `$b`: this is so for a
                 // comparison with an operand, not for `$a === $b` being false, nor for an assertion of a docblock
                 if (!$type->hasEquality()
@@ -513,7 +523,7 @@ final class Clause implements Stringable
                                 && ($type instanceof IsLooselyEqual || $type instanceof IsNotLooselyEqual))
                             || ($inner_type instanceof TNamedObject && $inner_type->is_static)))
                 ) {
-                    $impossibility[] = $type->getNegation();
+                    $impossibility[] = $negation;
                 } else {
                     $partial_negation = true;
                 }

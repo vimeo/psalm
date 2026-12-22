@@ -22,6 +22,7 @@ use LanguageServerProtocol\TextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -689,6 +690,25 @@ final class DiagnosticTest extends AsyncTestCase
             "\ntrait M { use T; }\nclass B { use M; public function f(): int { return \$this->p; } }",
             [],
         ];
+        $trait = "\ntrait T { public function m(): void {} }";
+        yield 'trait added to the class' => [
+            $trait . "\nclass A {}",
+            $trait . "\nclass A { use T; }",
+            "\nclass B { public function f(): void { (new A())->m(); } }",
+            [],
+        ];
+        yield 'trait added to the parent' => [
+            $trait . "\nclass A {}",
+            $trait . "\nclass A { use T; }",
+            "\nclass B extends A { public function f(): void { \$this->m(); } }",
+            [],
+        ];
+        yield 'trait method alias removed' => [
+            $trait . "\nclass A { use T { m as n; } }",
+            $trait . "\nclass A { use T; }",
+            "\nclass B { public function f(): void { (new A())->n(); } }",
+            ['UndefinedMethod'],
+        ];
         yield 'protected constant made public' => [
             "\nclass A { protected const C = 1; }",
             "\nclass A { public const C = 1; }",
@@ -980,19 +1000,27 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
-     * @return iterable<string, array{bool}>
+     * @return iterable<string, array{0: bool, 1?: string}>
      * @psalm-pure
      */
     public static function providerAnalysisDuringAChangeOfComposerLock(): iterable
     {
         yield 'no analysis runs' => [false];
         yield 'an analysis runs' => [true];
+        yield 'the config is in a subdirectory' => [false, 'build'];
     }
 
     #[DataProvider('providerAnalysisDuringAChangeOfComposerLock')]
-    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(bool $during_analysis): void
-    {
+    public function testAChangeOfComposerLockAnalyzesTheMethodsAgain(
+        bool $during_analysis,
+        ?string $config_dir = null,
+    ): void {
         $lock_file = $this->createComposerLock();
+        if ($config_dir !== null) {
+            file_put_contents(dirname($lock_file) . DIRECTORY_SEPARATOR . 'composer.json', '{}');
+            $this->codebase->config->base_dir = dirname($lock_file) . DIRECTORY_SEPARATOR . $config_dir;
+            mkdir($this->codebase->config->base_dir);
+        }
         $installed = dirname($lock_file) . DIRECTORY_SEPARATOR . 'installed.php';
         $require = "require_once '" . str_replace('\\', '/', $installed) . "';";
 
@@ -1020,9 +1048,7 @@ final class DiagnosticTest extends AsyncTestCase
                 disk_writes: [$installed => '<?php'],
             );
         } finally {
-            unlink($lock_file);
-            @unlink($installed);
-            rmdir(dirname($lock_file));
+            Config::removeCacheDirectory(dirname($lock_file));
         }
 
         $this->assertSame([], $issue_types['b.php'] ?? null);
@@ -2086,7 +2112,6 @@ final class DiagnosticTest extends AsyncTestCase
         $this->file_reference_cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => [], 'mutation_info' => []]);
         $this->file_reference_cache->setCachedFileReferences([]);
         $this->file_reference_cache->setCachedMethodDependencies([]);
-        $this->file_reference_cache->setCachedMixedMemberNameReferences([]);
         $this->file_reference_cache->setAnalyzedMethodCache([$file_path => ['a::f' => 1]]);
         $this->file_reference_cache->setCachedIssues($cached_unused_variable ? [$file_path => [new IssueData(
             IssueData::SEVERITY_ERROR,

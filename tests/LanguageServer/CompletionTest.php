@@ -24,7 +24,9 @@ use Psalm\Type;
 use function array_keys;
 use function explode;
 use function in_array;
+use function str_replace;
 use function strlen;
+use function strpos;
 use function substr;
 
 final class CompletionTest extends TestCase
@@ -746,6 +748,109 @@ final class CompletionTest extends TestCase
 
         $this->assertSame('bar($0)', $completion_items[0]->insertText);
         $this->assertSame('baz()', $completion_items[1]->insertText);
+    }
+
+    public function testCompletionAfterANullsafeOperator(): void
+    {
+        $this->assertCompletions(
+            'final class A {
+                public ?A $next = null;
+                public function foo(): void {}
+            }
+            function f(?A $a): void {
+                $a?->next?->|
+            }',
+            ['foo()', 'next'],
+        );
+        $this->assertCompletions(
+            'final class A {
+                public function foo(): void {}
+            }
+            function f(?A $a): void {
+                $a?->fo|o();
+            }',
+            ['foo()'],
+        );
+    }
+
+    public function testCompletionOnAValueOfATemplateType(): void
+    {
+        $this->assertCompletions(
+            'class A {
+                const C = 1;
+                public function foo(): void {}
+            }
+            /**
+             * @template T of A
+             * @param T $a
+             */
+            function f($a): void {
+                $a->|
+            }',
+            // a constant is not a member of an object
+            ['foo()'],
+        );
+    }
+
+    public function testCompletionOfArrayKeysKeepsWhatQuotesHold(): void
+    {
+        $items = $this->codebase->getCompletionItemsForArrayKeys(
+            'array{\'x:y as z\': int, \'enum(A::B)\': int, "a\nb:c as d": int, sql: \'id::text as name\', case: enum(E::A)}',
+        );
+
+        $texts = [];
+        foreach ($items as $item) {
+            $texts[] = $item->label;
+        }
+
+        $this->assertSame(['x:y as z', 'enum(A::B)', "a\nb:c as d", 'sql', 'case'], $texts);
+    }
+
+    public function testCompletionOfTheCasesOfAnEnum(): void
+    {
+        $enum = 'enum Suit {
+                const Wild = self::Spades;
+                case Hearts;
+                case Spades;
+                public function color(): string { return ""; }
+            }';
+
+        $this->assertCompletions($enum . ' Suit::|', ['cases()', 'Hearts', 'Spades', 'Wild']);
+        $this->assertCompletions(
+            $enum . ' function f(): void { $suit = Suit::Hearts; $suit->| }',
+            ['cases()', 'color()'],
+        );
+    }
+
+    /**
+     * @param list<string> $expected the texts inserted at the `|` of the code
+     */
+    private function assertCompletions(string $code, array $expected): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $offset = (int) strpos('<?php ' . $code, '|');
+        $code = str_replace('|', '', '<?php ' . $code);
+
+        $this->addFile('somefile.php', $code);
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $completion_data = $this->codebase->getCompletionDataAtPosition(
+            'somefile.php',
+            PositionConverter::fromOffset($offset, $code),
+        );
+        $this->assertNotNull($completion_data);
+
+        $items = $this->codebase->getCompletionItemsForClassishThing($completion_data[0], $completion_data[1]);
+        $texts = [];
+        foreach ($items as $item) {
+            $texts[] = $item->insertText;
+        }
+
+        $this->assertEqualsCanonicalizing($expected, $texts);
     }
 
     public function testCompletionOnNewExceptionWithoutNamespace(): void

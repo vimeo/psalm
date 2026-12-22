@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BitwiseNotAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BooleanNotAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
@@ -210,12 +211,11 @@ final class ExpressionAnalyzer
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
 
+        // the checks that are reported when they always or never hold
         if (!$context->inside_conditional
-            && ($stmt instanceof PhpParser\Node\Expr\BinaryOp
+            && (AssertionFinder::isComparison($stmt)
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
                 || $stmt instanceof PhpParser\Node\Expr\BooleanNot
-                || $stmt instanceof PhpParser\Node\Expr\Empty_
-                || $stmt instanceof PhpParser\Node\Expr\Isset_
                 || $stmt instanceof PhpParser\Node\Expr\FuncCall)
         ) {
             $assertions = $statements_analyzer->node_data->getAssertions($stmt);
@@ -474,6 +474,10 @@ final class ExpressionAnalyzer
                 !== null
         ) {
             return $short_circuited;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\StaticCall) {
+            ReturnsThisAnalyzer::resetReturnsThis($stmt);
         }
 
         if ((($stmt instanceof PhpParser\Node\Expr\MethodCall || $stmt instanceof PhpParser\Node\Expr\StaticCall)

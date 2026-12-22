@@ -91,6 +91,12 @@ class ParserCacheProvider
         $this->stmtCache->consolidate();
     }
 
+    /** @see Cache::isCold() */
+    public function isCold(): bool
+    {
+        return $this->stmtCache->isCold();
+    }
+
     /**
      * @return array{list<PhpParser\Node\Stmt>|null, list<PhpParser\Error>}|null the statements are null if they
      *     nest too deep for the cache to keep them

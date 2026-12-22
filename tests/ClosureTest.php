@@ -2459,6 +2459,55 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'byRefCaptureTheBodyOnlyWritesKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure():T $f
+                     * @return T
+                     */
+                    function run(Closure $f): mixed {
+                        return $f();
+                    }
+
+                    /** @return array{traits: list<string>} */
+                    function read(): array {
+                        return ["traits" => []];
+                    }
+
+                    $last = 0;
+                    $destructured = run(static function () use (&$last): array {
+                        [$last] = [1];
+                        return read();
+                    });
+                    $iterated = run(static function () use (&$last): array {
+                        foreach ([1, 2] as $last) {
+                        }
+                        return read();
+                    });
+                    $nested = run(static function () use (&$last): array {
+                        $last = 1;
+                        (function (): void {
+                            $last = 2;
+                            echo $last;
+                        })();
+                        return read();
+                    });
+                    $compacted = run(static function () use (&$last): array {
+                        $last = 1;
+                        $other = 2;
+                        print_r(compact("other"));
+                        return read();
+                    });',
+                'assertions' => [
+                    '$destructured===' => 'array{traits: list<string>}',
+                    '$iterated===' => 'array{traits: list<string>}',
+                    '$nested===' => 'array{traits: list<string>}',
+                    '$compacted===' => 'array{traits: list<string>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'byRefCaptureTheBodyAppendsToGivesTheDeclaredTypeToEveryConsumer' => [
                 'code' => '<?php
                     /**
@@ -3142,6 +3191,29 @@ final class ClosureTest extends TestCase
                     '$total===' => 'int',
                     '$seen===' => 'list{0?: int, 1?: int, ...<int>}',
                 ],
+            ],
+            'calledClosureOrNamedFunctionWritesAByRefCapture' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): int {
+                        $x = 1;
+                        $written = false;
+                        $c = function (string $s) use (&$x, &$written): int {
+                            $x = 2;
+                            $written = true;
+                            return strlen($s);
+                        };
+                        $f = $b ? $c : "strlen";
+                        if ($x === 1 && !$written) {
+                            echo $f("abc");
+                            if ($written) {
+                                return 3;
+                            }
+                            return $x === 1 ? 1 : 2;
+                        }
+                        return 0;
+                    }
+                    PHP,
             ],
             'calledClosureLeavesAByRefCaptureItOnlyReadsAsAssigned' => [
                 'code' => '<?php
