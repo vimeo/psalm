@@ -96,7 +96,7 @@ final class ExitAnalyzer
                     $context,
                     null,
                     $exit_param,
-                    false,
+                    null,
                     null,
                     true,
                     true,
