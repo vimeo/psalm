@@ -138,7 +138,6 @@ final class CacheIdentityTest extends TestCase
 
         $config->level = 5;
         $config->hide_external_errors = true;
-        $config->addStubFile('stub.phpstub');
 
         $this->assertSame(['config.level'], CacheIdentity::getChangedSettings($components, $config));
         // a cache in memory has no components

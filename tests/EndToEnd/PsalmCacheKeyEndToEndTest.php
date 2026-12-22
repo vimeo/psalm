@@ -267,7 +267,18 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertWarmIsCold([]);
     }
 
-    public function testDebugOutputNamesTheSettingsAPluginChanges(): void
+    /**
+     * What the entry point of the plugin sets is there before the first scan of every run: only its hook is named
+     *
+     * @param list<string> $args
+     */
+    #[TestWith([[], 'config.issue_handlers, config.find_unused_variables, config.max_string_length'])]
+    #[TestWith([
+        ['--no-reflection-cache'],
+        'config.issue_handlers, config.find_unused_variables, config.max_string_length',
+    ])]
+    #[TestWith([['--no-reference-cache'], 'config.issue_handlers, config.max_string_length'])]
+    public function testDebugOutputNamesTheSettingsAPluginChanges(array $args, string $names): void
     {
         $this->writeConfig('<plugins><plugin filename="tools/SettingChanger.php"/></plugins>');
         file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
@@ -283,21 +294,25 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
                 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 
                 Config::getInstance()->addStubFile(__DIR__ . '/stub.phpstub');
+                Config::getInstance()->setCustomErrorLevel('UnusedClass', Config::REPORT_INFO);
+                Config::getInstance()->addUniversalObjectCrate(ArrayObject::class);
 
                 final class SettingChanger implements AfterClassLikeVisitInterface
                 {
                     public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
                     {
                         $event->getCodebase()->config->max_string_length = 5;
+                        $event->getCodebase()->config->find_unused_variables = true;
+                        $event->getCodebase()->config->setCustomErrorLevel('UnusedClass', Config::REPORT_ERROR);
                     }
                 }
                 PHP,
         );
 
-        $output = $this->runScript($this->psalm, ['--debug', '--threads=1'])->getErrorOutput();
+        $output = $this->runScript($this->psalm, ['--debug', '--threads=1', ...$args])->getErrorOutput();
 
         $this->assertStringContainsString(
-            "Changed after the caches were opened: config.max_string_length\n",
+            "Changed after the caches were opened: $names\n",
             str_replace("\r\n", "\n", $output),
         );
     }

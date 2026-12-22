@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Closure;
 use InvalidArgumentException;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\Namespace_;
@@ -13,6 +14,7 @@ use Psalm\Context;
 use Psalm\Exception\RefactorException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
@@ -66,6 +68,7 @@ use UnexpectedValueException;
 
 use function array_combine;
 use function array_diff;
+use function array_diff_assoc;
 use function array_fill_keys;
 use function array_filter;
 use function array_key_first;
@@ -126,6 +129,14 @@ final class ProjectAnalyzer
     private readonly ClassLikeStorageProvider $classlike_storage_provider;
 
     private ?ParserCacheProvider $parser_cache_provider = null;
+
+    /**
+     * The settings the plugins changed while they were loaded, as CacheIdentity describes them. The caches, which are
+     * open by then, are keyed on the files of the plugins, so these belong to what they were opened with.
+     *
+     * @var array<string, string>
+     */
+    public array $plugin_settings = [];
 
     public ?ProjectCacheProvider $project_cache_provider = null;
 
@@ -271,7 +282,7 @@ final class ProjectAnalyzer
 
         $this->codebase->registerConfigTaints();
 
-        $this->config->processPluginFileExtensions($this);
+        $this->loadPlugins($this->config->processPluginFileExtensions(...));
 
         if ($this->config->initProjectFilesNow()) {
             $this->initExtraFiles();
@@ -398,6 +409,25 @@ final class ProjectAnalyzer
     }
 
     /**
+     * @param Closure(ProjectAnalyzer): void $load
+     */
+    private function loadPlugins(Closure $load): void
+    {
+        if ($this->config->plugin_paths === [] && $this->config->getPluginClasses() === []) {
+            $load($this);
+
+            return;
+        }
+
+        $before = CacheIdentity::ofConfig($this->config);
+        $load($this);
+        $this->plugin_settings = [
+            ...$this->plugin_settings,
+            ...array_diff_assoc(CacheIdentity::ofConfig($this->config), $before),
+        ];
+    }
+
+    /**
      * Loads what every run needs before it scans the files to analyse, which may use what this declares
      */
     private function loadSetup(): void
@@ -405,7 +435,7 @@ final class ProjectAnalyzer
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
         Perf\Collector::step('plugins.init');
-        $this->config->initializePlugins($this);
+        $this->loadPlugins($this->config->initializePlugins(...));
         Perf\Collector::step('autoload');
         $this->visitAutoloadFiles();
 

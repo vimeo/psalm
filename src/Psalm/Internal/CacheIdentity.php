@@ -100,8 +100,6 @@ final class CacheIdentity
     private const CHANGED_BY_A_RUN = [
         'config.hide_external_errors' => 'ProjectAnalyzer::checkPaths() sets it for the files it is given',
         'config.php_extensions' => 'Config::visitStubFiles() enables random from the PHP version, a component',
-        'config.stub_files' => 'plugins register stubs, and their files are a component',
-        'config.file_extensions' => 'plugins register file extensions, and their files are a component',
     ];
 
     /** The settings that the scan doesn't read */
@@ -216,13 +214,17 @@ final class CacheIdentity
 
     /**
      * The settings that are not what they were when the components were taken, without those a run may change: with
-     * any of them the caches hold what another config gives
+     * any of them the caches hold what another config gives. None without components.
      *
      * @param array<string, string> $components
      * @return list<string>
      */
     public static function getChangedSettings(array $components, Config $config): array
     {
+        if ($components === []) {
+            return [];
+        }
+
         $changed = [];
         foreach (self::ofConfig($config) as $name => $value) {
             if (isset($components[$name])

@@ -446,8 +446,13 @@ final class Analyzer
         );
 
         // a setting that changed while the caches were open puts what one config gives where another one reads it
+        // (the storages are keyed on fewer settings than the references)
+        $components = $codebase->file_reference_provider->cache?->getComponents() ?? [];
+        if ($components === []) {
+            $components = $codebase->file_storage_provider->cache?->getComponents() ?? [];
+        }
         $changed_settings = CacheIdentity::getChangedSettings(
-            $codebase->file_storage_provider->cache?->getComponents() ?? [],
+            $components === [] ? [] : [...$components, ...$project_analyzer->plugin_settings],
             $this->config,
         );
         if ($changed_settings !== []) {
