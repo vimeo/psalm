@@ -66,7 +66,6 @@ use const PHP_BINARY;
 use const PHP_EOL;
 use const STDERR;
 use const STDIN;
-use const STDOUT;
 
 /**
  * `psalm --overlay=ORIGINAL=REPLACEMENT` and `psalm --overlays-from=FILE`: the issues the overlays introduce
@@ -143,17 +142,6 @@ final class OverlayCommand
             ]) . PHP_EOL);
         }
 
-        // nothing interrupts the answer, and until it is out, a failure is not one
-        OverlayExitGuard::disarm();
-
-        if ($project_analyzer->stdout_report_options?->format === Report::TYPE_JSON) {
-            if (fwrite(STDOUT, Protocol::encode($envelope) . "\n") === false) {
-                OverlayExitGuard::fail(OverlayFailure::WORKER_FAILED, 'The answer could not be written');
-            }
-        } else {
-            self::render($project_analyzer, $envelope['new_issues']);
-        }
-
         $exit_code = 0;
         foreach ($envelope['new_issues'] as $issue) {
             if ($issue['severity'] === IssueData::SEVERITY_ERROR) {
@@ -162,9 +150,12 @@ final class OverlayCommand
             }
         }
 
-        OverlayExitGuard::answered($exit_code);
-
-        exit($exit_code);
+        OverlayExitGuard::answer(
+            $project_analyzer->stdout_report_options?->format === Report::TYPE_JSON
+                ? Protocol::encode($envelope) . "\n"
+                : self::render($project_analyzer, $envelope['new_issues']),
+            $exit_code,
+        );
     }
 
     /**
@@ -538,11 +529,11 @@ final class OverlayCommand
     /**
      * @param list<IssueArray> $new_issues
      */
-    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): void
+    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): string
     {
         $report_options = $project_analyzer->stdout_report_options;
         if ($report_options === null) {
-            return;
+            return '';
         }
 
         $issues_data = [];
@@ -576,7 +567,7 @@ final class OverlayCommand
             );
         }
 
-        fwrite(STDOUT, IssueBuffer::getOutput($issues_data, $report_options));
+        return IssueBuffer::getOutput($issues_data, $report_options);
     }
 
     /**
