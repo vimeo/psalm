@@ -31,7 +31,6 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
-use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_key_first;
@@ -352,13 +351,11 @@ final class AttributesAnalyzer
                 $first_arg_type = $first_arg->type;
 
                 if ($first_arg_type instanceof UnresolvedConstantComponent) {
-                    $first_arg_type = new Union([
-                        ConstantTypeResolver::resolve(
-                            $source->getCodebase()->classlikes,
-                            $first_arg_type,
-                            $source instanceof StatementsAnalyzer ? $source : null,
-                        ),
-                    ]);
+                    $first_arg_type = ConstantTypeResolver::resolveUnion(
+                        $source->getCodebase()->classlikes,
+                        $first_arg_type,
+                        $source instanceof StatementsAnalyzer ? $source : null,
+                    );
                 }
 
                 if (!$first_arg_type->isSingleIntLiteral()) {

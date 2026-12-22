@@ -60,11 +60,11 @@ final class EnumCaseStorage implements HasAttributesInterface
      */
     public function getValueType(ClassLikes $classlikes): TLiteralInt|TLiteralString|TInt|TString|TMixed
     {
-        return $this->getValue($classlikes) ?? match ($this->non_literal_value_type) {
-            'int' => new TInt(),
-            'string' => new TString(),
-            default => new TMixed(),
-        };
+        try {
+            return $this->resolveValueType($classlikes) ?? new TMixed();
+        } catch (CircularReferenceException) {
+            return new TMixed();
+        }
     }
 
     /**
@@ -72,23 +72,40 @@ final class EnumCaseStorage implements HasAttributesInterface
      */
     public function resolveValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
     {
-        $case_value = $this->value;
+        $value_type = $this->resolveValueType($classlikes);
 
-        if ($case_value instanceof UnresolvedConstantComponent) {
-            $case_value = ConstantTypeResolver::resolve(
-                $classlikes,
-                $case_value,
-            );
+        return $value_type instanceof TLiteralInt || $value_type instanceof TLiteralString ? $value_type : null;
+    }
 
-            // a constant that is undefined, from a file that is not scanned, or not an int or a string has no value
-            if (!$case_value instanceof TLiteralString
-                && !$case_value instanceof TLiteralInt
-            ) {
-                return null;
-            }
+    /**
+     * The type of the value, null when it has none: a constant that is undefined, from a file that is not scanned, or
+     * not an int or a string
+     *
+     * @throws CircularReferenceException when the value refers back to this case
+     */
+    public function resolveValueType(ClassLikes $classlikes): TLiteralInt|TLiteralString|TInt|TString|null
+    {
+        if (!$this->value instanceof UnresolvedConstantComponent) {
+            return $this->value ?? match ($this->non_literal_value_type) {
+                'int' => new TInt(),
+                'string' => new TString(),
+                default => null,
+            };
         }
 
-        return $case_value;
+        $type = ConstantTypeResolver::resolveUnion($classlikes, $this->value);
+
+        if ($type->isSingleAtomic()) {
+            $atomic = $type->getSingleAtomic();
+
+            return $atomic instanceof TInt || $atomic instanceof TString ? $atomic : null;
+        }
+
+        return match (true) {
+            $type->isInt() => new TInt(),
+            $type->isString() => new TString(),
+            default => null,
+        };
     }
 
     /**
