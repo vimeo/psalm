@@ -983,7 +983,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     /**
      * Whether an expression only reads a variable, a property or an item, so that analysing it again changes nothing
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isReadOfVariable(PhpParser\Node\Expr $expr): bool
     {
@@ -1097,7 +1097,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     /**
      * The type of the elements of an array or iterator, mixed if it may be something else that can be one
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function getElementType(Union $iterable_type, Codebase $codebase): Union
     {
