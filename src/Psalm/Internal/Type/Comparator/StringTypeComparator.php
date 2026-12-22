@@ -73,7 +73,7 @@ final class StringTypeComparator
             $container = new TClassString('object', $class_type instanceof TNamedObject ? $class_type : null);
         }
 
-        // a class name is taken not to be lowercase: `trim()` of a lowercase-string, which could name a class, stays one
+        // a class name is taken not to be lowercase: `trim()` of a lowercase-string would no longer be one otherwise
         if ($input instanceof TClassString
             && ($container instanceof TLowercaseString || $container instanceof TNonEmptyLowercaseString)
         ) {
