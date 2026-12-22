@@ -266,7 +266,7 @@ final class ArgumentsAnalyzer
 
         // assert() reconciles its own argument, not the arguments of another call inside it
         $was_inside_assert = $context->inside_assert;
-        $context->inside_assert = $was_inside_assert && $method_id === 'assert';
+        $context->inside_assert = $was_inside_assert && $method_id !== null && strtolower($method_id) === 'assert';
 
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);

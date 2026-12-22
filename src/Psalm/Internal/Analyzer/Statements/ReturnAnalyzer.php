@@ -64,7 +64,9 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function explode;
@@ -247,7 +249,7 @@ final class ReturnAnalyzer
                     $stmt_type = $stmt_type->setParentNodes($stmt_expr_type->parent_nodes);
                 }
             } elseif ($stmt_expr_type) {
-                $stmt_type = $stmt_expr_type;
+                $stmt_type = self::getTypeWithSelfOut($statements_analyzer, $stmt->expr, $stmt_expr_type);
 
                 if ($stmt_type->isNever()) {
                     IssueBuffer::maybeAdd(
@@ -564,6 +566,94 @@ final class ReturnAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The returned type where `$this`, whose templates are still those of the class, has the type arguments that
+     * `@psalm-self-out` gives it once the method has returned
+     */
+    private static function getTypeWithSelfOut(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $type,
+    ): Union {
+        $source = $statements_analyzer->getSource();
+        $storage = $source instanceof FunctionLikeAnalyzer
+            ? $source->getFunctionLikeStorage($statements_analyzer)
+            : null;
+
+        if (!$storage instanceof MethodStorage
+            || $storage->self_out_type === null
+            || !self::isOnlyObjectThis($statements_analyzer, $expr)
+        ) {
+            return $type;
+        }
+
+        $self_out_type = TypeExpander::expandUnion(
+            $statements_analyzer->codebase,
+            $storage->self_out_type,
+            $source->getFQCLN(),
+            $source->getFQCLN(),
+            $source->getParentFQCLN(),
+        );
+        $self_out_object = $self_out_type->isSingleAtomic() ? $self_out_type->getSingleAtomic() : null;
+
+        if (!$self_out_object instanceof TGenericObject) {
+            return $type;
+        }
+
+        $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($self_out_object->value);
+        $template_names = array_keys($class_storage->template_types ?? []);
+
+        return $type->setTypes(array_map(
+            static fn(Atomic $atomic): Atomic => $atomic instanceof TGenericObject
+                && $atomic->value === $self_out_object->value
+                && array_all(
+                    $atomic->type_params,
+                    static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
+                        && $param->getSingleAtomic() instanceof TTemplateParam
+                        && $param->getSingleAtomic()->defining_class === $atomic->value
+                        && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
+                )
+                ? $atomic->setTypeParams($self_out_object->type_params)
+                : $atomic,
+            $type->getAtomicTypes(),
+        ));
+    }
+
+    /**
+     * Whether `$this` is the only object the expression may give
+     */
+    private static function isOnlyObjectThis(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        $branches = self::getBranches($expr);
+
+        if ($branches !== null) {
+            return array_all(
+                $branches,
+                static fn(PhpParser\Node\Expr $branch): bool => self::isOnlyObjectThis($statements_analyzer, $branch),
+            );
+        }
+
+        return MethodCallPurityAnalyzer::isReceiverThis($expr)
+            || $expr instanceof PhpParser\Node\Expr\Throw_
+            || $statements_analyzer->node_data->getType($expr)?->hasObjectType() === false;
+    }
+
+    /**
+     * The expressions a ternary, `??` or `match` gives the value of
+     *
+     * @return array<PhpParser\Node\Expr>|null
+     * @psalm-mutation-free
+     */
+    private static function getBranches(PhpParser\Node\Expr $expr): ?array
+    {
+        return match (true) {
+            $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
+            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
+            default => null,
+        };
     }
 
     /**
@@ -1122,12 +1212,7 @@ final class ReturnAnalyzer
             return false;
         }
 
-        $branches = match (true) {
-            $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
-            $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
-            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
-            default => null,
-        };
+        $branches = self::getBranches($expr);
 
         if ($branches !== null) {
             return array_any(
