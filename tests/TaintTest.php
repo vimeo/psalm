@@ -19389,6 +19389,17 @@ final class TaintTest extends TestCase
                         echo (string) $bag->__get("1");
                     }',
             ],
+            'magicGetterOfAnAnnotatedIntPropertyCalledDirectlyReturnsNoTaint' => [
+                'code' => '<?php
+                    /** @property int $id */
+                    final class Request {
+                        public function __get(string $key): mixed {
+                            return $_GET["id"];
+                        }
+                    }
+
+                    echo (new Request())->__get("id");',
+            ],
             'propertiesSetByKeyAreNotThoseOfOtherIntegerLikeNames' => [
                 'code' => '<?php
                     abstract class Bag {

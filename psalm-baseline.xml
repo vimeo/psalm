@@ -623,11 +623,6 @@
     </ComplexMethod>
     <ImplicitToStringCast>
       <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$pseudo_set_type]]></code>
-      <code><![CDATA[$pseudo_set_type]]></code>
-      <code><![CDATA[$second_arg_type]]></code>
-      <code><![CDATA[$second_arg_type]]></code>
-      <code><![CDATA[$second_arg_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$class_template_params]]></code>
