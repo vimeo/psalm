@@ -12,6 +12,7 @@ use Psalm\Internal\PluginInputSet;
 use Psalm\Plugin\PluginInputs;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
+use Symfony\Component\Process\Process;
 
 use function array_slice;
 use function chmod;
@@ -248,6 +249,68 @@ final class PluginInputSetTest extends BaseTestCase
             (new PluginInputSet($this->project, [['acme/plugin', PluginInputs::only(['c', 'a'], 'b')]]))
                 ->getCacheDependencies(),
         );
+    }
+
+    public function testTheInputsAreOutdatedWhileTheirFilesAreNotThoseOfTheStart(): void
+    {
+        $this->write('facts/a.txt', 'a');
+        $declarations = [['acme/plugin', PluginInputs::only(['facts/*.txt'])]];
+        $inputs = new PluginInputSet($this->project, $declarations);
+        $inputs->getCacheDependencies();
+        $file = $this->project . '/facts/a.txt';
+        $modified = (int) filemtime($file);
+
+        $this->write('other.txt', 'a');
+        touch($file, $modified - 60);
+        $this->assertFalse($inputs->isOutdated($declarations), 'nothing it reads changed');
+
+        // the size and the modification time stay
+        $this->write('facts/a.txt', 'b');
+        touch($file, $modified - 60);
+        $this->assertTrue($inputs->isOutdated($declarations), 'a file changed');
+        $this->assertTrue($inputs->isOutdated($declarations), 'the answer stays');
+
+        $this->write('facts/a.txt', 'a');
+        $this->assertFalse($inputs->isOutdated($declarations), 'the file is back');
+
+        $this->write('facts/b.txt', '');
+        $this->assertTrue($inputs->isOutdated($declarations), 'a file appeared');
+
+        unlink($this->project . '/facts/b.txt');
+        $this->assertFalse($inputs->isOutdated($declarations), 'the new file is gone');
+
+        unlink($file);
+        $this->assertTrue($inputs->isOutdated($declarations), 'a file disappeared');
+    }
+
+    public function testTheInputsAreOutdatedOnceALinkLeadsElsewhere(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $this->markTestSkipped('Needs ln');
+        }
+
+        $this->write('views/a.twig', '');
+        $this->write('other/b.twig', '');
+        // back to views: nothing more to list
+        $this->link('.', 'views/more');
+        $declarations = [['acme/plugin', PluginInputs::only(['views'])]];
+        $inputs = new PluginInputSet($this->project, $declarations);
+        $this->assertCount(2, $inputs->getCacheDependencies());
+
+        // in another process: PHP forgets the real path of a link that it changes itself
+        (new Process(['ln', '-sfn', '../other', $this->project . '/views/more']))->mustRun();
+
+        $this->assertTrue($inputs->isOutdated($declarations));
+    }
+
+    public function testTheInputsAreOutdatedOnceAPluginDeclaresSomethingElse(): void
+    {
+        $inputs = new PluginInputSet($this->project, [['acme/plugin', PluginInputs::only(['a'], 'key')]]);
+        $inputs->getCacheDependencies();
+
+        $this->assertFalse($inputs->isOutdated([['acme/plugin', PluginInputs::only(['a'], 'key')]]));
+        $this->assertTrue($inputs->isOutdated([['acme/plugin', PluginInputs::only(['a'], 'other key')]]));
+        $this->assertTrue($inputs->isOutdated([['acme/plugin', PluginInputs::only(['a', 'b'], 'key')]]));
     }
 
     public function testPluginsWithoutInputsAddNoDependency(): void

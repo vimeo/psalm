@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Psalm\Internal\Mcp\FileStates;
 use Psalm\Plugin\PluginInputs;
 use Symfony\Component\Filesystem\Path;
 
@@ -11,8 +12,8 @@ use function array_reverse;
 use function array_shift;
 use function array_unique;
 use function array_values;
+use function clearstatcache;
 use function explode;
-use function hash_file;
 use function in_array;
 use function is_dir;
 use function is_file;
@@ -56,8 +57,11 @@ final class PluginInputSet
      * @param list<array{string, ?PluginInputs}> $declarations the name of each plugin and what it declares. Two can
      *     have the same name.
      */
-    public function __construct(string $base_dir, private readonly array $declarations)
-    {
+    public function __construct(
+        private readonly string $base_dir,
+        private readonly array $declarations,
+        private readonly FileStates $file_states = new FileStates(),
+    ) {
         $root = realpath($base_dir);
         foreach ($declarations as $i => [, $inputs]) {
             foreach ($inputs->files ?? [] as $file) {
@@ -136,11 +140,29 @@ final class PluginInputSet
 
             $dependencies[] = serialize([$plugin, $inputs->key, $inputs->files]);
             foreach ($this->getFiles()[$i] ?? [] as $file => $_) {
-                $dependencies[] = $file . "\0" . (string) @hash_file('xxh128', $file);
+                $this->file_states->record($file);
+                $dependencies[] = $file . "\0" . $this->file_states->getHash($file);
             }
         }
 
         return $this->cache_dependencies = $dependencies;
+    }
+
+    /**
+     * Whether the caches would get another key now than from the first call of getCacheDependencies(): a file changed,
+     * appeared or disappeared, or a plugin declares something else
+     *
+     * @param list<array{string, ?PluginInputs}> $declarations what the plugins declare now
+     */
+    public function isOutdated(array $declarations): bool
+    {
+        // the real paths too
+        clearstatcache(true);
+
+        // with the states, so that only the files with another time or size are read again
+        $current = new self($this->base_dir, $declarations, $this->file_states);
+
+        return $current->getCacheDependencies() !== $this->getCacheDependencies();
     }
 
     /**

@@ -2522,10 +2522,26 @@ final class Config
      */
     public function getPluginInputs(): PluginInputSet
     {
-        if ($this->plugin_inputs !== null) {
-            return $this->plugin_inputs;
-        }
+        return $this->plugin_inputs ??= new PluginInputSet($this->base_dir, $this->askPluginInputs());
+    }
 
+    /**
+     * Whether a process that starts now would get other inputs than this one had when it first asked for their contents
+     *
+     * @internal
+     * @throws ConfigException if a plugin fails to answer
+     */
+    public function arePluginInputsOutdated(): bool
+    {
+        return $this->getPluginInputs()->isOutdated($this->askPluginInputs());
+    }
+
+    /**
+     * @return list<array{string, ?PluginInputs}>
+     * @throws ConfigException if a plugin fails to answer
+     */
+    private function askPluginInputs(): array
+    {
         $names = $this->getPluginNamesByKey();
         $declarations = [];
         foreach ($this->plugin_classes as ['class' => $class, 'config' => $plugin_config]) {
@@ -2556,7 +2572,7 @@ final class Config
             $declarations[] = [$names['file:' . self::resolvePath($path)], null];
         }
 
-        return $this->plugin_inputs = new PluginInputSet($this->base_dir, $declarations);
+        return $declarations;
     }
 
     /**

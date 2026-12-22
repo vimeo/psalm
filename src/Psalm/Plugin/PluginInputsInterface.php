@@ -22,7 +22,7 @@ interface PluginInputsInterface extends PluginInterface
     /**
      * Called on every start, before every other method of the plugin and before Psalm opens the caches that depend on
      * the answer, possibly more than once in a process. There is no Codebase yet, and the inputs cannot depend on what
-     * `__invoke()` does. It should name the files, not read them.
+     * `__invoke()` does. It should name the files, not read them: psalm-mcp asks again before each of its answers.
      */
     public function getInputs(?SimpleXMLElement $config = null): PluginInputs;
 }

@@ -340,6 +340,8 @@ $event->getStorage();                          // not an input
 
 Psalm calls `getInputs()` on every start, before `__invoke()`, and hashes the files it names. `**/*.twig` lists the whole project, `vendor` included: write `templates/**/*.twig`.
 
+`psalm-mcp` calls `getInputs()` again before each answer, and loads the project again if an input changed. The language server does not: restart it after a change to an input.
+
 Each change to a named file makes the next run scan the project again. Name the files the plugin takes its facts from, not the whole directory around them. Do not name a file that the plugin or a run of Psalm writes: the caches would start again on the next run, and a recording for overlays would be lost.
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare inputs. They require `psalm/psalm-plugin-api` `^0.5.9`.
