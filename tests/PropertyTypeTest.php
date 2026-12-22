@@ -1875,6 +1875,31 @@ final class PropertyTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
             ],
+            'nameOfAStaticPropertyOfAnObjectIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $total = 0;
+                    }
+
+                    final class B {
+                        public static int $total = 0;
+                    }
+
+                    $object = rand(0, 1) ? new A() : new B();
+                    $names = ["total", "total", "total"];
+                    $i = 0;
+                    $total = $object::${$names[$i++]};
+                    $j = 0;
+                    $object::${$names[$j++]} = 1;
+                    $k = 0;
+                    A::${$names[$k++]} = 1;',
+                'assertions' => [
+                    '$total===' => 'int',
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                ],
+            ],
             'keyOfAnIncrementedPropertyItemIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Box {
@@ -9767,6 +9792,106 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyFetchUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                        public static ?string $bar = null;
+                    }
+
+                    $name = "bar";
+                    $foo = A::${"foo"};
+                    $bar = A::$$name;
+                    $bar_of_object = (new A())::$$name;',
+                'assertions' => [
+                    '$foo===' => 'int',
+                    '$bar===' => 'null|string',
+                    '$bar_of_object===' => 'null|string',
+                ],
+            ],
+            'staticPropertyCheckedOrAssignedUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?DateTime $a = null;
+                        /** @var list<DateTime>|null */
+                        public static ?array $list = null;
+
+                        public static function assigned(): DateTime {
+                            $name = "a";
+                            if (self::$$name === null) {
+                                self::$$name = new DateTime();
+                            }
+
+                            return self::$$name;
+                        }
+
+                        public static function coalesced(): DateTime {
+                            self::${"a"} ??= new DateTime();
+
+                            return self::$a;
+                        }
+
+                        public static function checked(): string {
+                            return self::${"a"} !== null ? self::$a->format("c") : "";
+                        }
+
+                        public static function isSet(): string {
+                            return isset(self::${"a"}) ? self::${"a"}->format("c") : "";
+                        }
+
+                        /** @return non-empty-list<DateTime> */
+                        public static function pushed(): array {
+                            self::${"list"} = [];
+                            self::${"list"}[] = new DateTime();
+
+                            return self::$list;
+                        }
+
+                        public static function known(): string {
+                            self::$a = null;
+                            self::${"a"} = new DateTime();
+
+                            return self::$a->format("c");
+                        }
+
+                        public static function assignedInALoop(): DateTime {
+                            self::${"a"} = null;
+                            for (;;) {
+                                if (self::${"a"} !== null) {
+                                    break;
+                                }
+                                self::${"a"} = self::find();
+                            }
+
+                            return self::${"a"};
+                        }
+
+                        public static function assignedInACondition(): string {
+                            if (!self::${"a"} && (self::${"a"} = self::find()) && self::${"a"}->format("Y") > 2000) {
+                                return self::${"a"}->format("c");
+                            }
+
+                            return "";
+                        }
+
+                        private static function find(): ?DateTime {
+                            return rand(0, 1) ? new DateTime() : null;
+                        }
+                    }',
+            ],
+            'staticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): int {
+                        extract($values);
+
+                        return A::$foo;
+                    }',
+            ],
             'staticPropertyFetchViaClassStringOfUnknownClass' => [
                 'code' => '<?php
                     /** @param class-string $class */
@@ -13158,6 +13283,22 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InaccessibleProperty',
             ],
+            'staticPropertyAssignmentUnderALiteralNameWithWrongType' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedStaticPropertyAssignmentUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {}
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
+            ],
             'staticPropertyAssignmentViaClassStringWithWrongType' => [
                 'code' => '<?php
                     final class A {
@@ -16487,6 +16628,28 @@ final class PropertyTypeTest extends TestCase
                         public $prop = 1;
                     }
                     echo A::$prop;
+                ',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'undefinedStaticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): void {
+                        extract($values);
+
+                        echo A::$prop;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'staticReadOfNonStaticPropertyUnderALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        public $prop = 1;
+                    }
+                    echo A::${"prop"};
                 ',
                 'error_message' => 'UndefinedPropertyFetch',
             ],
