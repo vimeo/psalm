@@ -424,12 +424,26 @@ final class Clause implements Stringable
             return $this;
         }
 
+        $creating_conditional_id = $this->creating_conditional_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_conditional_id;
+        $creating_object_id = $this->creating_object_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_object_id;
+
+        // the hash of the other clauses doesn't depend on the ids
+        if (!$this->wedge && $this->reconcilable) {
+            $clause = clone $this;
+            $clause->creating_conditional_id = $creating_conditional_id;
+            $clause->creating_object_id = $creating_object_id;
+
+            return $clause;
+        }
+
         return new self(
             $this->possibilities,
-            $this->creating_conditional_id === $from_conditional_id
-                ? $to_conditional_id
-                : $this->creating_conditional_id,
-            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $creating_conditional_id,
+            $creating_object_id,
             $this->wedge,
             $this->reconcilable,
             $this->generated,
