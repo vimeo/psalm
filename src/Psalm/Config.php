@@ -2394,8 +2394,8 @@ final class Config
 
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
-     * - each plugin file, and the files under its directory when that directory is inside the project, where the
-     *   code it requires usually is;
+     * - each plugin file, custom file scanner and checker, and the files under its directory when that directory is
+     *   inside the project, where the code it requires usually is;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
@@ -2415,8 +2415,10 @@ final class Config
         }
 
         $plugin_entries = [];
-        foreach ($this->plugin_paths as $path) {
-            $plugin_entries[] = [$path, false];
+        foreach ([$this->plugin_paths, $this->filetype_scanner_paths, $this->filetype_analyzer_paths] as $paths) {
+            foreach ($paths as $path) {
+                $plugin_entries[] = [$path, false];
+            }
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {

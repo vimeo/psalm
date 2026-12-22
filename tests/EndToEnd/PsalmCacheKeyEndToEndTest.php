@@ -94,6 +94,27 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertWarmIsCold([]);
     }
 
+    public function testAChangedFileScannerIsSeen(): void
+    {
+        $this->writeConfig(
+            '<fileExtensions>'
+                . '<extension name=".php"/><extension name=".tpl" scanner="tools/TemplateScanner.php"/>'
+                . '</fileExtensions>',
+        );
+        file_put_contents($this->project . '/src/A.tpl', "<?php\n\nfinal class A {}\n");
+        file_put_contents(
+            $this->project . '/src/b.php',
+            "<?php\n\nfunction value(): int\n{\n    return \\N\\TPL;\n}\n",
+        );
+        mkdir($this->project . '/tools');
+        $this->writeTemplateScanner('getInt');
+
+        $this->psalm([]);
+        $this->writeTemplateScanner('getString');
+
+        $this->assertWarmIsCold([]);
+    }
+
     /**
      * @param list<string> $args
      * @param list<string> $php_options
@@ -109,6 +130,39 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         file_put_contents(
             $this->project . '/tools/Deprecation.php',
             "<?php\n\nfinal class Deprecation\n{\n    public const DEPRECATED = $deprecated;\n}\n",
+        );
+    }
+
+    /** A scanner that declares the constant N\TPL, whose type is what the method of Psalm\Type gives */
+    private function writeTemplateScanner(string $type_method): void
+    {
+        file_put_contents(
+            $this->project . '/tools/TemplateScanner.php',
+            <<<PHP
+                <?php
+
+                use Psalm\\Codebase;
+                use Psalm\\Internal\\Scanner\\FileScanner;
+                use Psalm\\Progress\\Progress;
+                use Psalm\\Storage\\FileStorage;
+                use Psalm\\Type;
+
+                final class TemplateScanner extends FileScanner
+                {
+                    public function scan(
+                        Codebase \$codebase,
+                        FileStorage \$file_storage,
+                        bool \$storage_from_cache = false,
+                        ?Progress \$progress = null,
+                    ): void {
+                        parent::scan(\$codebase, \$file_storage, \$storage_from_cache, \$progress);
+                        if (!\$storage_from_cache) {
+                            \$file_storage->constants['N\\\\TPL'] = Type::$type_method();
+                            \$codebase->addGlobalConstantType('N\\\\TPL', Type::$type_method());
+                        }
+                    }
+                }
+                PHP,
         );
     }
 
