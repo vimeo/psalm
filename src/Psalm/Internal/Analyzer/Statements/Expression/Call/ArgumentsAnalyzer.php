@@ -3186,22 +3186,16 @@ final class ArgumentsAnalyzer
                 }
 
                 $lower_bound_type = reset($lower_bounds)->type;
+
+                // an argument holding a template of the function has the caller's (a recursive call) or a leaked one:
+                // in the types of the parameters it would be taken for the template to infer, so it is inferred again
+                if (str_starts_with($class, 'fn-') && self::namesATemplateOf($lower_bound_type, $class)) {
+                    continue;
+                }
+
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
-
-                // a bound of a template of the function that names that template comes from an argument holding the
-                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
-                if (str_starts_with($class, 'fn-')
-                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
-                ) {
-                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
-                        $lower_bound_type,
-                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
-                        $codebase,
-                    );
-                }
-
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
@@ -3952,17 +3946,18 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * Whether the type holds a template of the given class or function-like (`fn-` and its id)
+     *
      * @psalm-pure
      */
-    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    private static function namesATemplateOf(Union $type, string $defining_class): bool
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($bound->getAtomicTypes());
+        $collector->traverseArray($type->getAtomicTypes());
 
         return array_any(
             $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
-                && $template_type->defining_class === $defining_class,
+            static fn(TTemplateParam $template_type): bool => $template_type->defining_class === $defining_class,
         );
     }
 
