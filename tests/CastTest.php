@@ -826,13 +826,29 @@ final class CastTest extends TestCase
                     }
                 }
 
+                /** @template T of array<string, mixed> */
+                final class Keys {
+                    /** @param key-of<T> $key */
+                    public function __construct(private string $key) {}
+
+                    /** @return key-of<T> */
+                    public function __toString(): string {
+                        return $this->key;
+                    }
+                }
+
                 /** @param "a"|"low"|"high" $value */
                 function take(string $value): void {
                     echo $value;
                 }
 
-                /** @param Box<"a"> $box */
-                function f(Box $box, Level $level, SubLevel $sub): void {
+                /**
+                 * @param Box<"a"> $box
+                 * @param Keys<array{k: int}> $keys
+                 */
+                function f(Box $box, Level $level, SubLevel $sub, Keys $keys): void {
+                    $keys_cast = (string) $keys;
+                    /** @psalm-check-type-exact $keys_cast = \'k\' */
                     $box_cast = (string) $box;
                     $box_strval = strval($box);
                     $level_cast = (string) $level;
@@ -875,34 +891,69 @@ final class CastTest extends TestCase
             'code' => '<?php
                 /**
                  * @template TShape of array{a: int}
-                 * @template TScalar of int
                  * @template TEither of string|list<string>
                  * @template TNull of null
                  * @template TMixed
                  * @param TShape $shape
-                 * @param TScalar $scalar
                  * @param TEither $either
                  * @param TNull $null
                  * @param TMixed $mixed
                  * @param key-of<TShape> $key
                  */
-                function f($shape, $scalar, $either, $null, $mixed, $key): void {
-                    $shape_array = (array) $shape;
+                function f($shape, $either, $null, $mixed, $key): void {
+                    $shape_item = ((array) $shape)["a"];
                     $shape_object = (object) $shape;
-                    $scalar_array = (array) $scalar;
                     $either_array = (array) $either;
                     $null_array = (array) $null;
                     $mixed_array = (array) $mixed;
                     $mixed_object = (object) $mixed;
                     $key_strval = strval($key);
-                    /** @psalm-check-type-exact $shape_array = array{a: int} */
+                    /** @psalm-check-type-exact $shape_item = int */
                     /** @psalm-check-type-exact $shape_object = object{a: int}&stdClass */
-                    /** @psalm-check-type-exact $scalar_array = list{int} */
                     /** @psalm-check-type-exact $either_array = list<string> */
                     /** @psalm-check-type-exact $null_array = array<never, never> */
                     /** @psalm-check-type-exact $mixed_array = array<array-key, mixed> */
                     /** @psalm-check-type-exact $mixed_object = object */
                     /** @psalm-check-type-exact $key_strval = \'a\' */
+                }
+            ',
+        ];
+        yield 'arrayCastKeepsATemplateThatIsAlwaysAnArrayOrAScalar' => [
+            'code' => '<?php
+                /**
+                 * @template T of array<string, int>
+                 * @param T $value
+                 * @return T
+                 */
+                function same($value) {
+                    return (array) $value;
+                }
+
+                /**
+                 * @template T of int|string
+                 * @param T $value
+                 * @return list<T>
+                 */
+                function wrap($value) {
+                    return (array) $value;
+                }
+
+                /**
+                 * @template T of int
+                 * @template U of T
+                 * @param U $value
+                 * @return list<U>
+                 */
+                function wrapNested($value) {
+                    return (array) $value;
+                }
+            ',
+        ];
+        yield 'classStringMapCastToAnObjectIsAnStdClass' => [
+            'code' => '<?php
+                /** @param class-string-map<T as Exception, T> $map */
+                function f(array $map): stdClass {
+                    return (object) $map;
                 }
             ',
         ];
