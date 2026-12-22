@@ -101,7 +101,7 @@ final class ConditionalTaintSources
      * @return array<int, Union|null>|null
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getTypesByParam(
+    public static function getTypesByParam(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
         array $args,

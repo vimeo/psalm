@@ -9,6 +9,7 @@ use Override;
 use Psalm\Internal\SerializedProperties;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\RecursiveUnionCollector;
+use Psalm\Type\Atomic\TTypeAlias;
 
 use function array_all;
 use function array_keys;
@@ -61,6 +62,27 @@ final class RecursiveUnion extends Union
     public function getRecursiveParts(): array
     {
         return $this->recursive_parts;
+    }
+
+    /**
+     * Sets the flag of the aliases too: a union built from them again is from a docblock if one of them is
+     *
+     * @return static
+     * @psalm-mutation-free
+     */
+    public function setFromDocblockWithAliases(bool $from_docblock): self
+    {
+        $parts = [];
+
+        foreach ($this->recursive_parts as $part) {
+            $parts[] = $part instanceof TTypeAlias ? $part->setFromDocblock($from_docblock) : $part;
+        }
+
+        $cloned = clone $this;
+        $cloned->from_docblock = $from_docblock;
+        $cloned->recursive_parts = $parts;
+
+        return $cloned;
     }
 
     /**

@@ -8044,6 +8044,151 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'writeAfterATryToTheItemWrittenInItKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{k: string, j: string}> */
+                    function getRows(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    // `t` stays required after the try although its write may have thrown: that is the existing
+                    // behaviour for a literal key (`$a["t"] = ...` in a try), not the precise shape of #17280
+                    $deep = [];
+                    foreach (getRows() as $row) {
+                        try {
+                            $deep[$row["k"]][$row["j"]]["t"] = random_int(0, 9);
+                        } catch (Exception $_) {
+                            echo "failed";
+                        }
+                        $deep[$row["k"]][$row["j"]]["y"] = 2;
+                    }
+
+                    $nested = [];
+                    try {
+                        $nested[$k][$j]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    }
+                    $nested[$k][$j]["y"] = 2;
+
+                    $single = [];
+                    try {
+                        $single[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    }
+                    $single[$k]["y"] = 2;
+
+                    $catch_writes = [];
+                    try {
+                        $catch_writes[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $catch_writes[$k]["u"] = 1;
+                    }
+                    $catch_writes[$k]["y"] = 2;
+
+                    $with_finally = [];
+                    try {
+                        $with_finally[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        echo "failed";
+                    } finally {
+                        echo "done";
+                    }
+                    $with_finally[$k]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$deep===' => 'array<string, non-empty-array<string, array{t: int<0, 9>, y: 2}>>',
+                    '$nested===' => 'non-empty-array<string, non-empty-array<string, array{t: 1, y: 2}>>',
+                    '$single===' => 'non-empty-array<string, array{t: 1, y: 2}>',
+                    '$catch_writes===' => 'non-empty-array<string, array{t: 1, u?: 1, y: 2}>',
+                    '$with_finally===' => 'non-empty-array<string, array{t: 1, y: 2}>',
+                ],
+            ],
+            'writeAfterATryToAnItemOnlyTheCatchWroteKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $only_catch = [];
+                    try {
+                        echo "try";
+                    } catch (Exception $_) {
+                        $only_catch[$k]["u"] = 1;
+                    }
+                    $only_catch[$k]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$only_catch===' => 'non-empty-array<string, array{u: 1, y: 2}>',
+                ],
+            ],
+            'writeAfterATryToAnItemTheCatchReplacedKeepsTheWrittenKeyOptional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+                    /** @var string $l */
+                    $l = 'c';
+
+                    $replaced = [];
+                    try {
+                        $replaced[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $replaced = ["o" => ["q" => 1]];
+                    }
+                    $replaced[$k]["y"] = 2;
+
+                    $key_changed = [];
+                    try {
+                        $key_changed[$k]["t"] = 1;
+                    } catch (Exception $_) {
+                        $k = $l;
+                    }
+                    $key_changed[$k]["y"] = 2;
+
+                    $thrown = [];
+                    try {
+                        $thrown[$k][$l]["x"] = 1;
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                        $thrown[$k][$j]["t"] = 1;
+                    } catch (Exception $_) {
+                    }
+                    $thrown[$k][$j]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$replaced===' => 'non-empty-array<string, array{q: 1, y?: 2}|array{t: 1, y: 2}>',
+                    '$key_changed===' => 'non-empty-array<string, array{t: 1, y?: 2}>',
+                    '$thrown===' => 'non-empty-array<string, non-empty-array<string, array{t?: 1, x: 1, y?: 2}>>',
+                ],
+            ],
+            'writeAfterAnIfToTheNestedItemWrittenInItKeepsTheWrittenKeyDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $items = [];
+                    if (rand(0, 1)) {
+                        $items[$k][$j]["t"] = 1;
+                    }
+                    $items[$k][$j]["y"] = 2;
+                PHP,
+                'assertions' => [
+                    '$items===' => 'non-empty-array<string, non-empty-array<string, array{t: 1, y: 2}>>',
+                ],
+            ],
             'nestedWriteInALoopToAnItemCheckedUnderACallKeepsTheOtherKeysDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8086,6 +8231,152 @@ final class ArrayAssignmentTest extends TestCase
                     '$isset===' => 'array<string, array{first: string, lengths: list{0: int<0, max>, 1?: int<0, max>, ...<int<0, max>>}}>',
                     '$not_empty===' => 'array<string, array{first: string, last: string}>',
                     '$key_exists===' => 'array<string, array{first: string, last: string}>',
+                ],
+            ],
+            'nestedWriteInALoopUnderTheLastKeyKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $sections = [];
+                    foreach (getLines() as $line) {
+                        if ($line === "---") {
+                            $last = array_key_last($sections);
+                            if ($last !== null) {
+                                $sections[$last]["closed"] = true;
+                            }
+                            continue;
+                        }
+                        $sections[] = ["title" => $line, "closed" => false];
+                    }
+                    PHP,
+                'assertions' => [
+                    '$sections===' => 'list<array{closed: bool, title: string}>',
+                ],
+            ],
+            'nestedWriteInALoopUnderAKeyCheckedInAnotherWayKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $call = [];
+                    foreach (getLines() as $line) {
+                        if ($line !== "---") {
+                            $call[] = ["title" => $line, "closed" => false];
+                        } elseif (array_key_last($call) !== null) {
+                            $call[array_key_last($call)]["closed"] = true;
+                        }
+                    }
+
+                    $is_int = [];
+                    foreach (getLines() as $line) {
+                        $first = array_key_first($is_int);
+                        if ($line !== "---") {
+                            $is_int[] = ["title" => $line, "closed" => false];
+                        } elseif (is_int($first)) {
+                            $is_int[$first]["closed"] = true;
+                        }
+                    }
+
+                    $map = [];
+                    $previous = null;
+                    foreach (getLines() as $line) {
+                        if ($line !== "---") {
+                            $map[$line] = ["title" => $line, "closed" => false];
+                            $previous = $line;
+                        } elseif ($previous !== null) {
+                            $map[$previous]["closed"] = true;
+                        }
+                    }
+
+                    $nested = ["rows" => []];
+                    foreach (getLines() as $line) {
+                        $last = array_key_last($nested["rows"]);
+                        if ($line !== "---") {
+                            $nested["rows"][] = ["title" => $line, "closed" => false];
+                        } elseif ($last !== null) {
+                            $nested["rows"][$last]["closed"] = true;
+                        }
+                    }
+                    PHP,
+                'assertions' => [
+                    '$call===' => 'list<array{closed: bool, title: string}>',
+                    '$is_int===' => 'list<array{closed: bool, title: string}>',
+                    '$map===' => 'array<string, array{closed: bool, title: string}>',
+                    '$nested===' => 'array{rows: list<array{closed: bool, title: string}>}',
+                ],
+            ],
+            'nestedWriteInALoopUnderTheLastKeyOfAPropertyKeepsTheOtherKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Sections {
+                        /** @var list<array{closed: bool, title: string}> */
+                        public array $rows = [];
+
+                        /** @param list<string> $lines */
+                        public function read(array $lines): void {
+                            $this->rows = [];
+                            foreach ($lines as $line) {
+                                if ($line === "---") {
+                                    $last = array_key_last($this->rows);
+                                    if ($last !== null) {
+                                        $this->rows[$last]["closed"] = true;
+                                    }
+                                    continue;
+                                }
+                                $this->rows[] = ["title" => $line, "closed" => false];
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'writeUnderAKeyThatCannotBeLeavesTheArrayAsItIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array<string, int>> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $shape = ["a" => 1];
+                    $rows = getRows();
+                    $key = array_key_last([]);
+                    if ($key !== null) {
+                        $shape[$key] = "x";
+                        $rows["a"][$key] = 1;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$shape===' => 'array{a: 1}',
+                    '$rows===' => 'array<string, array<string, int>>',
+                ],
+                'ignored_issues' => ['DocblockTypeContradiction', 'InvalidArrayOffset'],
+            ],
+            'nestedWriteInALoopUnderAKeyTheArrayMayLackMakesTheOtherKeysOptional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<string> */
+                    function getLines(): array {
+                        return [];
+                    }
+
+                    $sections = [];
+                    foreach (getLines() as $line) {
+                        if ($line === "---") {
+                            $sections[array_key_last($sections) ?? 0]["closed"] = true;
+                            continue;
+                        }
+                        $sections[] = ["title" => $line, "closed" => false];
+                    }
+                    PHP,
+                'assertions' => [
+                    '$sections===' => 'array<int, array{closed: false, title: string}|array{closed: true, title?: string}>',
                 ],
             ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
