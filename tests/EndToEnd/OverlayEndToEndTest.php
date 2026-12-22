@@ -769,6 +769,7 @@ final class OverlayEndToEndTest extends TestCase
         assert(is_resource($process));
         fclose($pipes[0]);
         unset($pipes[0]);
+        /** @var array<int, resource> $pipes */
 
         return [$process, $pipes];
     }

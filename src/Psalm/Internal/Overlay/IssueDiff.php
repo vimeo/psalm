@@ -42,7 +42,6 @@ use function usort;
  *     selected_text: string,
  *     from: int,
  *     line_from: int,
- *     group?: string,
  *     ...
  * }
  * @psalm-type GeneratedNames = array<string, true>
@@ -300,6 +299,7 @@ final class IssueDiff
      */
     private static function getRecordedKey(array $issue, array $contents, array $recorded): ?string
     {
+        /** @var ?string $group see Pass::analyze() */
         $group = $issue['group'] ?? null;
         if (!$recorded || ($group === null && isset($contents[$issue['file_path']]))) {
             return null;

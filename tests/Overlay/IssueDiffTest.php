@@ -74,7 +74,7 @@ final class IssueDiffTest extends TestCase
                 $issue['message'],
                 $issue['file_path'],
                 $issue['from'],
-                $issue['group'] ?? null,
+                isset($issue['group']) ? '/project/vendor/V.php:10' : null,
             )] = true;
         }
         $old = str_repeat('x', 100);
@@ -104,15 +104,9 @@ final class IssueDiffTest extends TestCase
      */
     public static function provideRecordedCases(): iterable
     {
-        $in_trait = static fn(int $from): array => [
-            ...self::issue('InvalidArgument', 'bad', $from),
-            'file_name' => 'src/T.php',
-            'file_path' => '/project/src/T.php',
-        ];
+        $in_trait = static fn(int $from): array => self::issue('InvalidArgument', 'bad', $from, 'x', 'src/T.php');
         $grouped = static fn(string $file): array => [
-            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50),
-            'file_name' => 'src/' . $file,
-            'file_path' => '/project/src/' . $file,
+            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50, 'x', 'src/' . $file),
             'group' => '/project/vendor/V.php:10',
         ];
         $direct = self::issue('UndefinedDocblockClass', 'Missing does not exist', 70);
@@ -844,14 +838,19 @@ final class IssueDiffTest extends TestCase
      * @return IssueArray
      * @psalm-pure
      */
-    private static function issue(string $type, string $message, int $from, string $selected_text = 'x'): array
-    {
+    private static function issue(
+        string $type,
+        string $message,
+        int $from,
+        string $selected_text = 'x',
+        string $file_name = 'src/A.php',
+    ): array {
         return [
             'severity' => 'error',
             'type' => $type,
             'message' => $message,
-            'file_name' => 'src/A.php',
-            'file_path' => self::FILE,
+            'file_name' => $file_name,
+            'file_path' => '/project/' . $file_name,
             'selected_text' => $selected_text,
             'from' => $from,
             'line_from' => 1,
