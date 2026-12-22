@@ -2529,7 +2529,11 @@ final class Context
             }
 
             foreach ($this->vars_in_scope as $var_id => $type) {
-                if ($var_id !== $changed_var_id && !BranchWrites::isItemOf($var_id, $changed_var_id)) {
+                // a write to an item changes the array or object that holds it too
+                if ($var_id !== $changed_var_id
+                    && !BranchWrites::isItemOf($var_id, $changed_var_id)
+                    && !BranchWrites::isItemOf($changed_var_id, $var_id)
+                ) {
                     continue;
                 }
 

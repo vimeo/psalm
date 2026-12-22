@@ -652,6 +652,8 @@ final class ArrayFunctionArgumentsAnalyzer
                 $node_data->unmarkEvaluated($evaluated_operands);
             }
 
+            AssignmentAnalyzer::forgetClausesOfWrittenItem($statements_analyzer, $array_arg, $context);
+
             // the arguments are checked with the array the call was given
             if ($array_arg_type_before_call) {
                 $node_data->setType($array_arg, $array_arg_type_before_call);

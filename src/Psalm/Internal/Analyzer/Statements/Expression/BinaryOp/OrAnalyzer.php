@@ -229,6 +229,8 @@ final class OrAnalyzer
             ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
         ];
 
+        $right_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->left, false);
+
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
 
@@ -387,85 +389,25 @@ final class OrAnalyzer
 
         if ($context->inside_conditional) {
             $context->updateChecks($right_context);
-
-            // where the expression is false, so is the right side: what it checks in a negation exists
-            $context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->right, false);
-            $negated_phantom_files = array_diff_key(
-                $right_context->negated_phantom_files,
-                $context->negated_phantom_files,
-            );
-            $context->phantom_files += $negated_phantom_files;
-            $context->negated_phantom_files += $negated_phantom_files;
         }
 
         $context->cond_referenced_var_ids = [...$context->cond_referenced_var_ids, ...$right_referenced_var_ids];
         $context->assigned_var_ids = [...$context->assigned_var_ids, ...$right_assigned_var_ids];
 
         if ($context->if_body_context) {
-            $if_body_context = $context->if_body_context;
-
-            $right_changed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
-
-            if ($right_changed_vars) {
-                self::applyClauses(
-                    $statements_analyzer,
-                    $right_context,
-                    self::getLastingClauses($right_clauses, $right_changed_vars, $right_assigned_var_ids),
-                    $right_changed_vars,
-                );
-            }
-
-            $if_body_context->mergeChangesOfPossiblySkippedBranch($left_context, $pre_left_remove_vars, $codebase);
-
-            foreach ($left_context->vars_in_scope as $var_id => $type) {
-                $right_type = $right_context->vars_in_scope[$var_id] ?? null;
-
-                // the left operand always runs: the body sees what the operands assigned, not what was before
-                if (isset($left_assigned_var_ids[$var_id])
-                    || ($right_type && !isset($if_body_context->vars_in_scope[$var_id]))
-                ) {
-                    $if_body_context->vars_in_scope[$var_id] = $right_type && !$right_context->has_returned
-                        ? Type::combineUnionTypes($right_type, $type, $codebase)
-                        : $type;
-                }
-            }
-
-            $if_body_context->null_array_offsets_read = $left_context->null_array_offsets_read;
-            $if_body_context->released_references = $left_context->released_references;
-
-            // the body runs where the left side held, or where the right one ran and held
-            if (!$right_context->has_returned) {
-                if ($right_changed_vars) {
-                    self::applyClauses(
-                        $statements_analyzer,
-                        $if_body_context,
-                        $lasting_left_clauses,
-                        $right_changed_vars,
-                    );
-                }
-
-                $if_body_context->mergeChangesOfPossiblySkippedBranch(
-                    $right_context,
-                    $pre_right_remove_vars,
-                    $codebase,
-                );
-                $if_body_context->intersectNullArrayOffsets($right_context);
-                $if_body_context->intersectReleasedReferences($right_context);
-            } elseif (!$context->has_returned) {
-                self::applyClauses($statements_analyzer, $if_body_context, $lasting_left_clauses);
-            }
-
-            $if_body_context->cond_referenced_var_ids = [
-                ...$context->cond_referenced_var_ids,
-                ...$if_body_context->cond_referenced_var_ids,
-            ];
-
-            $if_body_context->assigned_var_ids = [
-                ...$context->assigned_var_ids,
-                ...$if_body_context->assigned_var_ids,
-            ];
-
-            $if_body_context->updateChecks($context);
+            self::mergeIntoIfBody(
+                $statements_analyzer,
+                $context->if_body_context,
+                $context,
+                $left_context,
+                $right_context,
+                $lasting_left_clauses,
+                $right_clauses,
+                $left_assigned_var_ids,
+                $right_assigned_var_ids,
+                $pre_left_remove_vars,
+                $pre_right_remove_vars,
+            );
         }
 
         $context->vars_possibly_in_scope = [
@@ -474,6 +416,94 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    /**
+     * Gives the context of the body of an if what the operands of its condition changed: the body runs where the left
+     * side held, or where the right one ran and held
+     *
+     * @param list<Clause> $lasting_left_clauses
+     * @param list<Clause> $right_clauses
+     * @param array<string, int> $left_assigned_var_ids
+     * @param array<string, int> $right_assigned_var_ids
+     * @param array<string, int> $pre_left_remove_vars
+     * @param array<string, int> $pre_right_remove_vars
+     */
+    private static function mergeIntoIfBody(
+        StatementsAnalyzer $statements_analyzer,
+        Context $if_body_context,
+        Context $context,
+        Context $left_context,
+        Context $right_context,
+        array $lasting_left_clauses,
+        array $right_clauses,
+        array $left_assigned_var_ids,
+        array $right_assigned_var_ids,
+        array $pre_left_remove_vars,
+        array $pre_right_remove_vars,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $right_changed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
+
+        if ($right_changed_vars) {
+            self::applyClauses(
+                $statements_analyzer,
+                $right_context,
+                self::getLastingClauses($right_clauses, $right_changed_vars, $right_assigned_var_ids),
+                $right_changed_vars,
+            );
+        }
+
+        $if_body_context->mergeChangesOfPossiblySkippedBranch($left_context, $pre_left_remove_vars, $codebase);
+
+        foreach ($left_context->vars_in_scope as $var_id => $type) {
+            $right_type = $right_context->vars_in_scope[$var_id] ?? null;
+
+            // the left operand always runs: the body sees what the operands assigned, not what was before
+            if (isset($left_assigned_var_ids[$var_id])
+                || ($right_type !== null && !isset($if_body_context->vars_in_scope[$var_id]))
+            ) {
+                $if_body_context->vars_in_scope[$var_id] = $right_type !== null && !$right_context->has_returned
+                    ? Type::combineUnionTypes($right_type, $type, $codebase)
+                    : $type;
+            }
+        }
+
+        $if_body_context->null_array_offsets_read = $left_context->null_array_offsets_read;
+        $if_body_context->released_references = $left_context->released_references;
+
+        if (!$right_context->has_returned) {
+            if ($right_changed_vars) {
+                self::applyClauses(
+                    $statements_analyzer,
+                    $if_body_context,
+                    $lasting_left_clauses,
+                    $right_changed_vars,
+                );
+            }
+
+            $if_body_context->mergeChangesOfPossiblySkippedBranch(
+                $right_context,
+                $pre_right_remove_vars,
+                $codebase,
+            );
+            $if_body_context->intersectNullArrayOffsets($right_context);
+            $if_body_context->intersectReleasedReferences($right_context);
+        } elseif (!$context->has_returned) {
+            self::applyClauses($statements_analyzer, $if_body_context, $lasting_left_clauses);
+        }
+
+        $if_body_context->cond_referenced_var_ids = [
+            ...$context->cond_referenced_var_ids,
+            ...$if_body_context->cond_referenced_var_ids,
+        ];
+
+        $if_body_context->assigned_var_ids = [
+            ...$context->assigned_var_ids,
+            ...$if_body_context->assigned_var_ids,
+        ];
+
+        $if_body_context->updateChecks($context);
     }
 
     /**
@@ -689,6 +719,7 @@ final class OrAnalyzer
     /**
      * @param array<string, list<list<Assertion>>> $new_types
      * @param array<string, array<int, array<int, Assertion>>> $active_new_types
+     * @psalm-capabilities write-refs
      */
     private static function dropFirstAssertions(
         array &$new_types,
@@ -817,6 +848,7 @@ final class OrAnalyzer
      * @param array<string, int> $changed_vars
      * @param array<string, int> $assigned_var_ids 0 marks what isn't written
      * @return list<Clause>
+     * @psalm-pure
      */
     private static function getLastingClauses(array $clauses, array $changed_vars, array $assigned_var_ids): array
     {
@@ -846,7 +878,7 @@ final class OrAnalyzer
         array $clauses,
         ?array $var_ids = null,
     ): array {
-        $truths = Algebra::getTruthsFromFormula(Algebra::simplifyCNF([...$context->clauses, ...$clauses]));
+        $truths = Algebra::getTruthsFromFormula(Algebra::simplifyCNF($clauses));
 
         if ($var_ids !== null) {
             $truths = array_intersect_key($truths, $var_ids);
@@ -854,7 +886,7 @@ final class OrAnalyzer
 
         $changed_var_ids = [];
 
-        [$context->vars_in_scope, $context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+        [$vars_in_scope, $references_in_scope] = Reconciler::reconcileKeyedTypes(
             $truths,
             [],
             $context->vars_in_scope,
@@ -862,11 +894,25 @@ final class OrAnalyzer
             $changed_var_ids,
             [],
             $statements_analyzer,
-            $statements_analyzer->getTemplateTypeMap() ?: [],
+            $statements_analyzer->getTemplateTypeMap() ?? [],
             $context->inside_loop,
             null,
             $context->inside_negation,
         );
+
+        if ($var_ids === null) {
+            $context->vars_in_scope = $vars_in_scope;
+            $context->references_in_scope = $references_in_scope;
+
+            return $changed_var_ids;
+        }
+
+        // an assertion on a variable can narrow others (`$is_int = is_int($a)`), and those are not asked for
+        foreach ($truths as $var_id => $_) {
+            if (isset($vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = $vars_in_scope[$var_id];
+            }
+        }
 
         return $changed_var_ids;
     }
