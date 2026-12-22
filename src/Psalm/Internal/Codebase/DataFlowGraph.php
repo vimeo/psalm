@@ -373,20 +373,29 @@ abstract class DataFlowGraph
     }
 
     /**
-     * Whether a fetch of the key $fetched_key may take what was assigned under $assigned_key (see keysMayBeEqual()):
-     * a fetch of a key that is one of a few literals has them quoted and separated by '|' (see
-     * ArrayFetchAnalyzer::getFetchedKeys())
+     * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
+     * by '|', which none of them has (see ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    public static function getFetchedKeys(string $fetched_key): array
+    {
+        return str_starts_with($fetched_key, "'") && str_contains($fetched_key, "'|'")
+            ? explode('|', $fetched_key)
+            : [$fetched_key];
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key (see getFetchedKeys()) may take what was assigned under $assigned_key
+     * (see keysMayBeEqual())
      *
      * @psalm-pure
      */
     public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
     {
-        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
-            return self::keysMayBeEqual($assigned_key, $fetched_key);
-        }
-
-        foreach (explode("'|'", substr($fetched_key, 1, -1)) as $key) {
-            if (self::keysMayBeEqual($assigned_key, "'" . $key . "'")) {
+        foreach (self::getFetchedKeys($fetched_key) as $key) {
+            if (self::keysMayBeEqual($assigned_key, $key)) {
                 return true;
             }
         }

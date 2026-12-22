@@ -1012,6 +1012,18 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * What the id $id of a node at a location has after it (see $location_suffix), '' if it has nothing
+     *
+     * @psalm-pure
+     */
+    public static function getLocationSuffix(string $id): string
+    {
+        return preg_match('/:\d+(?:-\d+)?((?: for [^ ]+|' . self::TRAIT_USER . '[0-9a-f]{8})+)/', $id, $matches) === 1
+            ? $matches[1]
+            : '';
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public static function getForMethodReturn(
