@@ -141,17 +141,23 @@ use function strtolower;
 final class ArrayFetchAnalyzer
 {
     /**
-     * What a message names as the array: the variable or, as an expression with no variable id,
-     * its constant, else a placeholder
-     *
-     * @psalm-capabilities read-props
+     * What a message names as the array: the variable, an item by its offsets or, as an expression with no
+     * variable id, its constant, else a placeholder
      */
     private static function describeArrayVar(
+        StatementsAnalyzer $statements_analyzer,
         ?string $extended_var_id,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
     ): string {
         if ($extended_var_id !== null) {
             return $extended_var_id;
+        }
+
+        // an item under a computed offset, named as a write names it (`$a[int]`)
+        if ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ($array_var_id = self::getItemVarId($statements_analyzer, $stmt->var)) !== null
+        ) {
+            return $array_var_id;
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -166,6 +172,59 @@ final class ArrayFetchAnalyzer
         }
 
         return '(expression)';
+    }
+
+    /**
+     * The id of an item from its root variable and its offsets, as a write names them: one under an append has none
+     */
+    private static function getItemVarId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+    ): ?string {
+        $var_id_additions = '';
+
+        while ($item instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($item->dim === null || !($dim_type = $statements_analyzer->node_data->getType($item->dim))) {
+                return null;
+            }
+
+            $var_id_additions = ArrayAssignmentAnalyzer::getArrayAssignmentOffsetType(
+                $statements_analyzer,
+                $item,
+                $dim_type,
+            )[1] . $var_id_additions;
+            $item = $item->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $item,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        return $root_var_id === null ? null : $root_var_id . $var_id_additions;
+    }
+
+    /**
+     * What the messages say of the offset after the word "offset": the expression of the offset when it has a name,
+     * then the type given, if any
+     */
+    private static function describeOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?string $type = null,
+    ): string {
+        $offset_id = $stmt->dim === null ? null : ExpressionIdentifier::getExtendedVarId(
+            $stmt->dim,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($offset_id === null) {
+            return $type === null ? '' : ' ' . $type;
+        }
+
+        return ' ' . $offset_id . ($type === null ? '' : ' of type ' . $type);
     }
 
     /**
@@ -338,7 +397,7 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new NullArrayAccess(
                             'Cannot access array value on null variable ' .
-                                self::describeArrayVar($extended_var_id, $stmt),
+                                self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -1044,7 +1103,8 @@ final class ArrayFetchAnalyzer
             IssueBuffer::maybeAdd(
                 new NullArrayOffset(
                     'Cannot access value on variable ' .
-                        self::describeArrayVar($extended_var_id, $stmt) . ' using null offset',
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) . ' using null offset'
+                        . self::describeOffset($statements_analyzer, $stmt),
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1068,8 +1128,10 @@ final class ArrayFetchAnalyzer
             if (!$offset_type->ignore_nullable_issues && !$only_array_access_objects) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using possibly null offset ' . $offset_type,
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using possibly null offset'
+                            . self::describeOffset($statements_analyzer, $stmt, $offset_type->getId()),
                         new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1232,7 +1294,7 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new PossiblyNullArrayAssignment(
                                 'Cannot access array value on possibly null variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) .
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
@@ -1249,7 +1311,7 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new PossiblyNullArrayAccess(
                                 'Cannot access array value on possibly null variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) .
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
@@ -1395,7 +1457,8 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -1404,7 +1467,7 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type '
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) . ' of type '
                                 . ($context->inside_isset ? $non_indexable_object_types[0] : $non_array_types[0]),
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
@@ -1416,7 +1479,8 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -1425,7 +1489,8 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidArrayAccess(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -1449,7 +1514,8 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArrayOffset(
                         'Cannot access value on variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' using mixed offset',
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using mixed offset' . self::describeOffset($statements_analyzer, $stmt),
                         new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1461,11 +1527,12 @@ final class ArrayFetchAnalyzer
             if ($expected_offset_types) {
                 $invalid_offset_type = $expected_offset_types[0];
 
-                $used_offset = 'using a ' . $offset_type->getId() . ' offset';
+                $offset_name = self::describeOffset($statements_analyzer, $stmt);
+                $used_offset = 'using a ' . $offset_type->getId() . ' offset' . $offset_name;
 
                 if ($key_values) {
-                    $used_offset = "using offset value of '" .
-                        implode('|', array_map(static fn(Atomic $atomic_type)
+                    $used_offset = 'using offset' . ($offset_name === '' ? ' value of ' : $offset_name . ' of value ')
+                        . "'" . implode('|', array_map(static fn(Atomic $atomic_type)
                             => $atomic_type->value, $key_values)) . "'";
                 }
 
@@ -1476,7 +1543,8 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new PossiblyInvalidArrayOffset(
                                 'Cannot access value on variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                                    . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
@@ -1499,7 +1567,8 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new InvalidArrayOffset(
                                 'Cannot access value on variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                                    . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
@@ -1518,8 +1587,10 @@ final class ArrayFetchAnalyzer
 
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using possibly false offset ' . $offset_type->getId() . ', which is 0',
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using possibly false offset'
+                            . self::describeOffset($statements_analyzer, $stmt, $offset_type->getId()) . ', which is 0',
                         new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1546,8 +1617,10 @@ final class ArrayFetchAnalyzer
 
                 IssueBuffer::maybeAdd(
                     new MixedArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using an offset of type ' . $offset_type->getId() . ', which may be anything',
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using an offset' . self::describeOffset($statements_analyzer, $stmt)
+                            . ' of type ' . $offset_type->getId() . ', which may be anything',
                         new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1840,7 +1913,7 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArrayAssignment(
                         'Cannot access array value on mixed variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
                         new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -1849,7 +1922,7 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArrayAccess(
                         'Cannot access array value on mixed variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
                         new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2272,7 +2345,8 @@ final class ArrayFetchAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
-                    'Cannot access value on empty array variable ' . self::describeArrayVar($extended_var_id, $stmt),
+                    'Cannot access value on empty array variable ' .
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -3634,7 +3708,9 @@ final class ArrayFetchAnalyzer
         IssueBuffer::maybeAdd(
             new PossiblyUndefinedStringOffset(
                 'Possibly undefined string offset ' . $offset_type->getId() . ': '
-                    . self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $type->getId()
+                    .
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                        . ' of type ' . $type->getId()
                     . ' may be empty. Consider using isset beforehand.',
                 new CodeLocation($statements_analyzer, $stmt),
             ),

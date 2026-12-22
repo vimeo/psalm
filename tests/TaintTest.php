@@ -8343,6 +8343,17 @@ final class TaintTest extends TestCase
                 shell_exec($invoke()); // TaintedShell
                 $safe = Closure::fromCallable([new Holder("a"), "get"]);
                 shell_exec($safe());',
+            // a callable array keeps its own type after it is passed to a callable param, so calling it stays a sink
+            'callableArrayKeepsItsTypeThroughCallableParam' => '<?php
+                function takesCallable(callable $c): void {}
+                function run(): void {
+                    $arr = [(string) $_GET["a"], "trim"];
+                    takesCallable($arr);
+                    call_user_func($arr); // TaintedCallable
+                    $s = (string) $_GET["b"];
+                    takesCallable($s);
+                    call_user_func($s); // TaintedCallable
+                }',
             'closuresOfSinks' => '<?php
                 /** @return list<string> */
                 function strings(): array { return $_GET["a"]; }
@@ -11684,6 +11695,28 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     function run(PDO $pdo, int $id): void {
                         $pdo->exec("UPDATE users SET bio = " . $pdo->quote($_GET["bio"]) . " WHERE id = " . $id);
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
+                    }',
+            ],
+            'columnsTheQueryDoesNotNameAreReadUnderTheirNames' => [
+                'code' => '<?php
+                    /** @param list<string> $columns */
+                    function run(PDO $pdo, array $columns): void {
+                        $pdo->prepare("INSERT INTO users (name, bio) VALUES (?, ?)")->execute(["admin", $_GET["bio"]]);
+                        echo (string) $pdo->query("SELECT " . implode(", ", $columns) . " FROM users LIMIT 1")->fetch()["name"];
+                    }',
+            ],
+            'columnOfATableWithAPrefixDoesNotReadTheOthers' => [
+                'code' => '<?php
+                    function run(PDO $pdo, string $prefix): void {
+                        $pdo->prepare("INSERT INTO users (name, bio) VALUES (?, ?)")->execute(["admin", $_GET["bio"]]);
+                        echo (string) $pdo->query("SELECT {$prefix}users.name AS n FROM {$prefix}users LIMIT 1")->fetch()["n"];
+                    }',
+            ],
+            'updateJoinedOnAColumnNamedAsAClauseStoresInItsColumn' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->prepare("UPDATE posts p JOIN types t ON t.format = p.format SET p.body = ?")->execute([$_GET["body"]]);
                         echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
             ],
@@ -17390,6 +17423,22 @@ final class TaintTest extends TestCase
 
                     $closure = fn(): string => (string) $_GET["value"];
                     $closure();',
+            ],
+            'dontReportCallingATemplateNarrowedToAClosureFromInput' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function callIt($value): void {
+                        if ($value instanceof Closure) {
+                            $value();
+                        }
+                    }
+
+                    /** @var mixed $value */
+                    $value = $_GET["value"];
+                    callIt($value);',
             ],
             'dontTaintMethodCallOnNewSpecializedInstanceWithOtherInstances' => [
                 'code' => '<?php
@@ -26067,6 +26116,23 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
+            'taintCallingATemplateNarrowedToAStringOrAClosureFromInput' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function callIt($value): void {
+                        if ($value instanceof Closure || is_string($value)) {
+                            $value();
+                        }
+                    }
+
+                    /** @var mixed $value */
+                    $value = $_GET["value"];
+                    callIt($value);',
+                'error_message' => 'TaintedCallable',
+            ],
             'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -29066,6 +29132,32 @@ final class TaintTest extends TestCase
 
                     function show(PDO $pdo): void {
                         echo (string) $pdo->query("SELECT body FROM archive")->fetch()["body"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsOfATableTheQueryDoesNotNameAreReadUnderItsAlias' => [
+                'code' => '<?php
+                    function run(PDO $pdo, string $table): void {
+                        $pdo->prepare("INSERT INTO users (name) VALUES (?)")->execute([$_GET["name"]]);
+                        echo (string) $pdo->query("SELECT u.name FROM $table u LIMIT 1")->fetch()["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsTheQueryDoesNotNameAreRead' => [
+                'code' => '<?php
+                    /** @param list<string> $columns */
+                    function run(PDO $pdo, array $columns): void {
+                        $pdo->prepare("INSERT INTO users (name) VALUES (?)")->execute([$_GET["name"]]);
+                        echo (string) $pdo->query("SELECT " . implode(", ", $columns) . " FROM users")->fetch()["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesTheAnalysisDoesNotKnowTheNumberOfAreStoredInEachColumn' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $values = implode(", ", [$pdo->quote("admin"), $pdo->quote($_GET["bio"])]);
+                        $pdo->exec("INSERT INTO users (name, bio) VALUES (" . $values . ")");
+                        echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
