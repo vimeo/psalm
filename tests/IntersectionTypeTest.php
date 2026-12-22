@@ -638,6 +638,96 @@ final class IntersectionTypeTest extends TestCase
                         /** @psalm-check-type-exact $c = object{a: int} */;
                     }',
             ],
+            'staticIntersectedWithATypeThatIsNotAClassKeepsTheMethodsOfTheClass' => [
+                'code' => '<?php
+                    interface Marker {
+                        public function mark(): int;
+                    }
+
+                    /** @template T of Marker */
+                    abstract class Base {
+                        /** @return T&static */
+                        abstract public function template();
+
+                        /** @return static&T */
+                        abstract public function templateLast();
+
+                        /** @return object{x: int}&static */
+                        abstract public function shape();
+
+                        /** @return callable-object&static */
+                        abstract public function callableObject();
+
+                        public function own(): int {
+                            return $this->template()->own() + $this->template()->mark();
+                        }
+                    }
+
+                    /** @extends Base<Marker> */
+                    abstract class Child extends Base {
+                        abstract public function childOnly(): int;
+                    }
+
+                    /** @param Base<Marker> $base */
+                    function base(Base $base): int {
+                        return $base->template()->own()
+                            + $base->template()->mark()
+                            + $base->templateLast()->own()
+                            + $base->shape()->own()
+                            + $base->shape()->x
+                            + $base->callableObject()->own();
+                    }
+
+                    function child(Child $child): int {
+                        return $child->template()->childOnly()
+                            + $child->template()->mark()
+                            + $child->shape()->childOnly();
+                    }',
+            ],
+            'intersectionOfListsIsAList' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function takesList(array $list): void {}
+
+                    /** @param non-empty-list<int> $list */
+                    function takesNonEmptyList(array $list): void {}
+
+                    /**
+                     * @param non-empty-list<int>&list<int> $lists
+                     * @param list<int>&non-empty-array<int> $listAndArray
+                     * @param list{int, int}&list{0: int, 1: int, 2?: int} $shapes
+                     */
+                    function f(array $lists, array $listAndArray, array $shapes): void {
+                        takesNonEmptyList($lists);
+                        takesNonEmptyList($listAndArray);
+                        takesList($shapes);
+                    }',
+            ],
+            'intersectionOfShapesKeepsTheOtherKeysAndTheClassStringKeys' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<string, int|string> $values */
+                    function takesStrings(array $values): void {}
+
+                    /**
+                     * @param array{a: int, ...<string, string>}&array{b: int} $open
+                     * @param array{Foo::class: int}&array{b: int} $classes
+                     */
+                    function f(array $open, array $classes): void {
+                        takesStrings($open);
+                        foreach ($classes as $key => $_) {
+                            /** @psalm-check-type-exact $key = "b"|Foo::class */;
+                        }
+                    }',
+            ],
+            'intersectionOfObjects' => [
+                'code' => '<?php
+                    /** @param object&object $o */
+                    function f(object $o): void {
+                        /** @psalm-check-type-exact $o = object */;
+                    }',
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}

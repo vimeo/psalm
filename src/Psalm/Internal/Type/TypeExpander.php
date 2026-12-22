@@ -1908,14 +1908,15 @@ final class TypeExpander
                         $generic_receiver->extra_types,
                         $static_class_type->extra_types,
                     ));
-                } elseif ($static_class_type instanceof TNamedObject) {
-                    $return_type = $static_class_type->setIsStatic(
-                        $is_static,
-                        $is_static_resolved,
-                    );
-                    $is_receiver = true;
                 } else {
-                    $return_type = $static_class_type;
+                    $receiver = $static_class_type instanceof TNamedObject
+                        ? $static_class_type->setIsStatic($is_static, $is_static_resolved)
+                        : $static_class_type;
+
+                    // the types `static` is intersected with, as in `static&object{id: int}`
+                    $return_type = $return_type->extra_types === []
+                        ? $receiver
+                        : $receiver->setIntersectionTypes([...$return_type->extra_types, ...$receiver->extra_types]);
                     $is_receiver = true;
                 }
             }
