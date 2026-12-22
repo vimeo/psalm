@@ -106,7 +106,7 @@ final class StorageFingerprintTest extends TestCase
 
         yield 'a removed class' => [
             str_replace("class B\n{\n    public const Y = 1;\n}\n", '', self::ORIGINAL),
-            Strategy::DECLARATIONS,
+            Strategy::FRESH,
         ];
 
         yield 'the value of a class constant' => [

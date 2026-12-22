@@ -1503,6 +1503,18 @@ final class OverlayEndToEndTest extends TestCase
             [],
         ];
 
+        $x = 'final class X { public function f(): int { return 1; } }';
+        yield 'removed class that another file declares too' => [
+            [
+                'A.php' => '<?php namespace App; final class A {} ' . $x,
+                'B.php' => '<?php namespace App; ' . $x,
+                'C.php' => '<?php namespace App;
+                    final class C { public function g(X $x): int { return $x->f(); } }',
+            ],
+            ['src/A.php' => '<?php namespace App; final class A {}'],
+            [],
+        ];
+
         yield 'constant expression of another class' => [
             [
                 'A.php' => $a,
@@ -1541,6 +1553,21 @@ final class OverlayEndToEndTest extends TestCase
                 [['InvalidReturnStatement', 'src/B.php', 'error'], ['InvalidReturnType', 'src/B.php', 'error']],
             ];
         }
+
+        yield 'removed type of a property of a class the file only gets from another one' => [
+            [
+                'B.php' => '<?php namespace App; final class B { /** @return object{p: int} */
+                    public function f(): object { return D::make(); } }',
+                'D.php' => $d,
+                'E.php' => '<?php namespace App; final class E { public int $p = 1; }',
+            ],
+            ['src/E.php' => '<?php namespace App; final class E { public $p = 1; }'],
+            [
+                ['LessSpecificReturnStatement', 'src/B.php', 'error'],
+                ['MissingPropertyType', 'src/E.php', 'error'],
+                ['MoreSpecificReturnType', 'src/B.php', 'error'],
+            ],
+        ];
 
         yield 'imported type alias' => [
             [
