@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Type\Union;
 
 /**
@@ -37,6 +38,6 @@ final class TernaryBranch
         StatementsAnalyzer $statements_analyzer,
     ) {
         $this->nodes = $expr ? [$expr] : [];
-        $this->writes = new BranchWrites($this->nodes, $statements_analyzer);
+        $this->writes = new BranchWrites($expr ? [new VirtualExpression($expr)] : [], $statements_analyzer);
     }
 }
