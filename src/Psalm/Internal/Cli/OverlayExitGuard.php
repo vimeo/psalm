@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use Closure;
+use Psalm\Internal\ErrorHandler;
 
 use function ceil;
 use function error_get_last;
@@ -30,6 +31,7 @@ use function register_shutdown_function;
 use function set_time_limit;
 use function str_contains;
 use function str_starts_with;
+use function stream_get_meta_data;
 use function stream_set_blocking;
 use function strlen;
 use function substr;
@@ -40,6 +42,7 @@ use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 use const PHP_EOL;
+use const SIG_IGN;
 use const SIGALRM;
 use const SIGINT;
 use const SIGKILL;
@@ -134,8 +137,8 @@ final class OverlayExitGuard
     /** Seconds between two looks of the watchdog at the processes it follows */
     private const WATCH_INTERVAL = 0.1;
 
-    /** Seconds after the deadline when the watchdog kills a process that waits in PHP itself: for its input, a lock */
-    private const KILL_DELAY = 1.0;
+    /** Seconds after the deadline, or a signal, when a process that waits where PHP handles none is killed */
+    public const KILL_DELAY = 1.0;
 
     private static ?int $pid = null;
 
@@ -159,6 +162,8 @@ final class OverlayExitGuard
 
     /** The process that started this one, which stops it with what it started */
     private static ?int $owner = null;
+
+    private static bool $leads_group = false;
 
     /** @var (Closure(): void)|null */
     private static ?Closure $teardown = null;
@@ -227,7 +232,7 @@ final class OverlayExitGuard
         self::$pid = $pid === false ? null : $pid;
         register_shutdown_function(self::onShutdown(...));
 
-        if (self::canWatch()) {
+        if (self::canHandleSignals()) {
             // proc_close() returns the number of the signal that ended a process: Ctrl-C would read as new errors
             pcntl_async_signals(true);
             foreach ([SIGINT, SIGTERM, SIGALRM] as $signal) {
@@ -240,7 +245,8 @@ final class OverlayExitGuard
             // with the process Psalm restarts into and its workers, so that the process that started it can stop
             // them all at once; they stay in it
             putenv(self::GROUP_ENV);
-            if (!posix_setpgid(0, 0)) {
+            self::$leads_group = posix_setpgid(0, 0);
+            if (!self::$leads_group) {
                 @fwrite(STDERR, 'The overlay process could not start a process group of its own' . PHP_EOL);
             }
         }
@@ -395,20 +401,29 @@ final class OverlayExitGuard
      */
     private static function canWatch(): bool
     {
-        return function_exists('pcntl_fork') && function_exists('pcntl_async_signals') && function_exists('posix_kill');
+        return function_exists('pcntl_fork') && self::canHandleSignals();
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function canHandleSignals(): bool
+    {
+        return function_exists('pcntl_async_signals') && function_exists('posix_kill');
     }
 
     /**
      * A process of its own, as alarms count whole seconds, that holds none of the output. It interrupts this process
      * at the deadline, and kills it if that does not end it. Once the process that started this one is gone, it kills
-     * this one, with the process group it leads. The workers of a process stop when it is gone.
+     * this one, with the process group it started: a shell may have made it the leader of a pipeline, too. The workers
+     * of a process stop when it is gone.
      */
     private static function startWatchdog(): void
     {
         self::stopWatchdog();
 
         $parent = (int) getmypid();
-        $group = posix_getpgid(0) === $parent ? $parent : null;
+        $group = self::$leads_group ? $parent : null;
         $deadline = self::$deadline;
         $owner = self::$owner;
 
@@ -417,6 +432,9 @@ final class OverlayExitGuard
             fclose(STDIN);
             fclose(STDOUT);
             fclose(STDERR);
+            // Ctrl-C goes to it as well: it is needed until this process ends
+            pcntl_signal(SIGINT, SIG_IGN);
+            pcntl_signal(SIGTERM, SIG_IGN);
             $interrupted = false;
 
             while (posix_getppid() === $parent) {
@@ -500,6 +518,8 @@ final class OverlayExitGuard
         }
 
         self::report($kind, $message);
+        // which would add that the code of the project ended the process, and wait until that is read
+        ErrorHandler::forgetProjectCode();
 
         exit(255);
     }
@@ -560,9 +580,10 @@ final class OverlayExitGuard
      */
     private static function writeWithoutWaiting(mixed $stream, string $text): void
     {
+        $is_blocking = stream_get_meta_data($stream)['blocked'] ?? true;
         stream_set_blocking($stream, false);
         @fwrite($stream, $text);
         // other processes may have it too, like the shell its terminal
-        stream_set_blocking($stream, true);
+        stream_set_blocking($stream, $is_blocking);
     }
 }

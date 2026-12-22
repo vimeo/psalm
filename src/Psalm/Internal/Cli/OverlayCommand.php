@@ -34,8 +34,10 @@ use function count;
 use function defined;
 use function extension_loaded;
 use function fclose;
+use function feof;
 use function file_get_contents;
 use function fmod;
+use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
@@ -166,7 +168,7 @@ final class OverlayCommand
         if (getenv(self::FRESH_ENV) === '1') {
             // the process that started this one wrote it, see startFreshProcess()
             /** @psalm-taint-escape input */
-            $input = (string) stream_get_contents(STDIN);
+            $input = self::readStandardInput();
 
             return Protocol::parseAnalyzeParams(unserialize($input, ['allowed_classes' => false]), $cwd);
         }
@@ -177,7 +179,9 @@ final class OverlayCommand
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, '--overlays-from takes one file');
             }
 
-            $json = $source === '-' ? stream_get_contents(STDIN) : @file_get_contents(self::absolute($source, $cwd));
+            $json = $source === '-'
+                ? self::readStandardInput()
+                : @file_get_contents(self::absolute($source, $cwd));
             if ($json === false) {
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'Cannot read ' . $source);
             }
@@ -223,6 +227,23 @@ final class OverlayCommand
         }
 
         return $request;
+    }
+
+    /**
+     * A signal does not end a read, and PHP only handles it after that. It ends the wait for the input.
+     */
+    private static function readStandardInput(): string
+    {
+        $input = '';
+        while (!feof(STDIN)) {
+            $read = [STDIN];
+            $write = null;
+            $except = null;
+            @stream_select($read, $write, $except, null);
+            $input .= (string) fread(STDIN, 65_536);
+        }
+
+        return $input;
     }
 
     /**

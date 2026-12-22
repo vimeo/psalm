@@ -583,6 +583,7 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+        $this->assertStringNotContainsString('Psalm stopped while', $process->getErrorOutput());
     }
 
     /**
@@ -776,10 +777,16 @@ final class OverlayEndToEndTest extends TestCase
 
     /**
      * The caller stops the process it started, which may only wait for the one it restarted into
+     *
+     * @param list<string> $php_options
      */
     #[DataProvider('provideSignalsToTheCommand')]
-    public function testASignalStopsTheCommandWithWhatItStarted(int $signal, bool $restarts): void
-    {
+    public function testASignalStopsTheCommandWithWhatItStarted(
+        int $signal,
+        bool $restarts,
+        string $slow = 'hangs',
+        array $php_options = [],
+    ): void {
         if (!self::hasWatchdog()) {
             $this->markTestSkipped('Needs signals');
         }
@@ -789,13 +796,13 @@ final class OverlayEndToEndTest extends TestCase
 
         $process = self::newProcess(
             // without opcache for the command line, Psalm restarts with it
-            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlay=src/UseFn.php=src/UseFn.php',
-                '--output-format=json', '--no-progress', '--threads=1'],
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', ...$php_options, $this->psalm,
+                '--overlay=src/UseFn.php=src/UseFn.php', '--output-format=json', '--no-progress', '--threads=1'],
             $this->project,
             [
                 ...self::agentEnvVarsToUnset(),
                 'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1',
-                'PSALM_TEST_SLOW' => 'hangs',
+                'PSALM_TEST_SLOW' => $slow,
             ],
         );
         $process->start();
@@ -821,7 +828,7 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{int, bool}>
+     * @return iterable<string, array{0: int, 1: bool, 2?: string, 3?: list<string>}>
      * @psalm-pure
      */
     public static function provideSignalsToTheCommand(): iterable
@@ -832,11 +839,81 @@ final class OverlayEndToEndTest extends TestCase
         yield 'SIGINT, restarted' => [2, true];
         yield 'SIGTERM, restarted' => [15, true];
         yield 'SIGKILL, restarted' => [9, true];
+        yield 'SIGTERM that the project ignores, restarted' => [15, true, 'ignores-signals'];
+        yield 'SIGINT, without pcntl_fork()' => [2, false, 'hangs', ['-d', 'disable_functions=pcntl_fork']];
+        yield 'SIGTERM, restarted without pcntl_fork()' => [
+            15, true, 'hangs', ['-d', 'disable_functions=pcntl_fork'],
+        ];
+    }
+
+    #[DataProvider('provideWhetherPsalmRestarts')]
+    public function testASignalStopsAProcessThatWaitsForItsInput(bool $restarts): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1'],
+        );
+        // which nobody closes
+        $process->setInput(new InputStream());
+        $process->setTimeout(15.0);
+        $process->start();
+        // it reads the request after it loaded the project
+        usleep(2_000_000);
+        $process->signal(15);
+        $process->wait();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
     /**
-     * PHP handles no signal while it waits in a function of its own
+     * A shell with job control makes the first command of a pipeline the leader of its process group
      */
+    public function testTheDeadlineDoesNotStopTheOtherCommandsOfAPipeline(): void
+    {
+        if (!self::hasWatchdog() || !function_exists('pcntl_exec')) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-r', 'posix_setpgid(0, 0);
+                if (pcntl_fork() === 0) {
+                    fclose(STDOUT);
+                    fclose(STDERR);
+                    sleep(4);
+                    file_put_contents("other.txt", "ended");
+                    exit;
+                }
+                pcntl_exec(PHP_BINARY, array_slice($argv, 1));', $this->psalm,
+                '--overlay=src/UseFn.php=src/UseFn.php', '--overlay-timeout=1', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => '1', 'PSALM_TEST_SLOW' => 'ignores-signals'],
+        );
+        $process->start();
+        while ($process->isRunning()) {
+            usleep(20_000);
+        }
+        $this->assertNotContains($process->getExitCode(), [0, 2]);
+
+        $give_up = microtime(true) + 6.0;
+        while (!file_exists($this->project . '/other.txt') && microtime(true) < $give_up) {
+            usleep(50_000);
+        }
+        $this->assertFileExists($this->project . '/other.txt');
+    }
+
     #[DataProvider('provideWhetherPsalmRestarts')]
     public function testTheDeadlineStopsAProcessThatWaitsForItsInput(bool $restarts): void
     {
@@ -864,12 +941,8 @@ final class OverlayEndToEndTest extends TestCase
         }
 
         $this->assertLessThan(4.0, microtime(true) - $start);
-        if ($restarts) {
-            $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
-            $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
-        } else {
-            $this->assertNotContains($process->getExitCode(), [0, 2]);
-        }
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
     /**
@@ -1250,7 +1323,14 @@ final class OverlayEndToEndTest extends TestCase
                 );
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
-            if ($slow === "hangs" && ($restarted || getenv("PSALM_ALLOW_XDEBUG") === "1")) {
+            if (in_array($slow, ["hangs", "ignores-signals"], true)
+                && ($restarted || getenv("PSALM_ALLOW_XDEBUG") === "1")
+            ) {
+                if ($slow === "ignores-signals") {
+                    foreach ([SIGINT, SIGALRM, SIGTERM] as $signal) {
+                        pcntl_signal($signal, SIG_IGN);
+                    }
+                }
                 file_put_contents(dirname(__DIR__) . "/running.tmp", (string) getmypid());
                 rename(dirname(__DIR__) . "/running.tmp", dirname(__DIR__) . "/running.txt");
                 sleep(30);

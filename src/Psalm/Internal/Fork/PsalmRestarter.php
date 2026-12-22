@@ -29,6 +29,7 @@ use function is_int;
 use function is_resource;
 use function is_writable;
 use function max;
+use function microtime;
 use function mkdir;
 use function pcntl_signal;
 use function preg_quote;
@@ -54,6 +55,7 @@ use const PHP_BINARY;
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
 use const SIGINT;
+use const SIGKILL;
 use const SIGTERM;
 
 /**
@@ -350,13 +352,16 @@ final class PsalmRestarter extends XdebugHandler
         // The restarted process answers a signal, and this one passes on what it gets. It would inherit SIG_IGN, but
         // no handler
         $process = null;
-        if (function_exists('pcntl_signal')) {
-            $forward = static function (int $signal) use (&$process): void {
+        /** @var ?float $kill_at */
+        $kill_at = null;
+        if (OverlayExitGuard::canHandleSignals()) {
+            $forward = static function (int $signal) use (&$process, &$kill_at): void {
                 if (!is_resource($process)) {
                     OverlayExitGuard::failBySignal($signal);
                 }
 
                 proc_terminate($process, $signal);
+                $kill_at ??= microtime(true) + OverlayExitGuard::KILL_DELAY;
             };
             pcntl_signal(SIGINT, $forward);
             pcntl_signal(SIGTERM, $forward);
@@ -376,6 +381,9 @@ final class PsalmRestarter extends XdebugHandler
         // before PHP 8.3, only the first status after the end has the exit code
         do {
             usleep(10_000);
+            if ($kill_at !== null && microtime(true) >= $kill_at) {
+                proc_terminate($process, SIGKILL);
+            }
             $status = proc_get_status($process);
         } while ($status['running']);
 
