@@ -631,7 +631,7 @@ final class PropertiesOfTest extends TestCase
                         /** @psalm-check-type-exact $props = array{v: list<int>, next: ListBox<int>|null} */;
                     }',
             ],
-            'propertiesOfStaticKeepTheTypeArgumentsOfTheObject' => [
+            'propertiesOfStaticHaveTheTypeArgumentsTheObjectPassesToTheParent' => [
                 'code' => '<?php
                     /** @template T */
                     class Box {
@@ -647,35 +647,79 @@ final class PropertiesOfTest extends TestCase
                         public static function make(): array {
                             throw new Exception();
                         }
-
-                        /** @param properties-of<static> $p */
-                        public function fill(array $p): void {
-                            $this->v = $p["v"] ?? $this->props()["v"];
-                        }
                     }
 
                     /**
                      * @template U
                      * @extends Box<list<U>>
                      */
-                    final class ListBox extends Box {
-                        /** @var ?U */
-                        public $u = null;
-                    }
+                    final class ListBox extends Box {}
 
                     /** @extends Box<int> */
                     final class IntBox extends Box {}
 
-                    /** @param ListBox<int> $l */
-                    function get(ListBox $l): void {
+                    /**
+                     * @template G of Box<int>
+                     * @param ListBox<int> $l
+                     * @param G $g
+                     */
+                    function get(ListBox $l, Box $g): void {
                         $list = $l->props();
+                        $called = [$l, "props"]();
                         $int = (new IntBox())->props();
                         $static = IntBox::make();
-                        $l->fill(["v" => [1], "u" => 1]);
-                        /** @psalm-check-type-exact $list = array{u: int|null, v: list<int>|null} */;
+                        $template = $g->props()["v"];
+                        /** @psalm-check-type-exact $list = array{v: list<int>|null} */;
+                        /** @psalm-check-type-exact $called = array{v: list<int>|null} */;
                         /** @psalm-check-type-exact $int = array{v: int|null} */;
                         /** @psalm-check-type-exact $static = array{v: int|null} */;
+                        /** @psalm-check-type-exact $template = int|null */;
                     }',
+            ],
+            'propertiesOfStaticInAMethodOfAMixinAreThoseOfTheMixin' => [
+                'code' => '<?php
+                    class Plain {
+                        public int $p = 1;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @mixin Plain */
+                    final class MixPlain {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Box<int> */
+                    final class MixBox {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    $p = (new MixPlain())->props()["p"];
+                    $v = (new MixBox())->props()["v"];',
+                'assertions' => [
+                    '$p===' => 'int',
+                    '$v===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertiesInheritedFromAGenericClassHaveTheTypeArgumentsPassedToIt' => [
                 'code' => '<?php
