@@ -7695,6 +7695,17 @@ final class TaintTest extends TestCase
                     public function getSuffix(): string {
                         return "";
                     }
+                    public function getKeyOrDefault(): string {
+                        return environmentKey() ?: "default";
+                    }
+                    /** @psalm-taint-escape hardcoded_secret */
+                    public function getTraitNamespace(): string {
+                        return "cache";
+                    }
+                }
+                /** @psalm-impure */
+                function environmentKey(): string {
+                    return (string) getenv("K");
                 }
                 function same(string $key): string {
                     return $key;
@@ -7735,7 +7746,9 @@ final class TaintTest extends TestCase
                 (new Environment())->sign();
                 (new Inheriting())->sign("key");
                 (new Inheriting())->signWithTheEnvironment((string) getenv("K"));
-                hash_hmac("sha256", "data", (new Inheriting())->getNamespace());',
+                hash_hmac("sha256", "data", (new Inheriting())->getNamespace());
+                hash_hmac("sha256", "data", (new Literal())->getTraitNamespace());
+                hash_hmac("sha256", "data", (new Literal())->getKeyOrDefault()); // TaintedHardcodedSecret',
             // the key is one of a few: what is under each of them may be fetched
             'oneOfAFewKeys' => '
                 final class Keys {
