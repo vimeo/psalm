@@ -103,6 +103,14 @@ final class ErrorHandler
     }
 
     /**
+     * For a process that ends with a message of its own while the project's code runs
+     */
+    public static function forgetProjectCode(): void
+    {
+        self::$project_code = null;
+    }
+
+    /**
      * Uses no class: loading one could run the autoloader that ended the process again
      */
     private static function reportProjectCodeThatEndedTheProcess(): void

@@ -542,34 +542,34 @@ final class CallableTypeComparator
     }
 
     /**
-     * The callable of a method of an object (`[$box, 'set']`, an invokable `Box<int>`) with the class templates
-     * bound by the object: by its type arguments, and by the arguments it gives the generic classes it extends
-     * (`@extends Box<int>`). A class extending a generic class without saying so binds them to `mixed`. A bare
-     * class with templates of its own leaves them to the callable, where no argument binds them.
+     * The type of a method of an object, as what it returns or its callable (`[$box, 'set']`, an invokable `Box<int>`),
+     * with the class templates bound by the object: by its type arguments, and by the arguments it gives the generic
+     * classes it extends (`@extends Box<int>`). A class extending a generic class without saying so binds them to
+     * `mixed`. A bare class with templates of its own leaves them in the type, where no argument binds them.
      */
-    private static function bindReceiverTemplates(
+    public static function bindReceiverTemplates(
         Codebase $codebase,
-        TCallable $callable,
+        Union $type,
         TNamedObject $receiver,
-        MethodIdentifier $declaring_method_id,
-    ): TCallable {
+        MethodIdentifier $method_id,
+    ): Union {
         if (!$codebase->classOrInterfaceExists($receiver->value)) {
-            return $callable;
+            return $type;
         }
 
         $receiver_storage = $codebase->classlike_storage_provider->get($receiver->value);
 
         $receiver_template_types = ClassTemplateParamCollector::collect(
             $codebase,
-            $codebase->methods->getClassLikeStorageForMethod($declaring_method_id),
+            $codebase->methods->getClassLikeStorageForMethod($method_id),
             $receiver_storage,
-            $declaring_method_id->method_name,
+            $method_id->method_name,
             $receiver,
             !$receiver instanceof TGenericObject && ($receiver_storage->template_types ?? []) !== [],
         );
 
         if ($receiver_template_types === null) {
-            return $callable;
+            return $type;
         }
 
         // what the method returns from a `Box<*>` is as unknown as the receiver, and the parameters of the callable,
@@ -583,10 +583,20 @@ final class CallableTypeComparator
             $receiver_template_types,
         );
 
-        $bound_callable = TemplateInferredTypeReplacer::replace(
-            new Union([$callable]),
-            $receiver_template_result,
+        return TemplateInferredTypeReplacer::replace($type, $receiver_template_result, $codebase);
+    }
+
+    private static function bindReceiverTemplatesOfCallable(
+        Codebase $codebase,
+        TCallable $callable,
+        TNamedObject $receiver,
+        MethodIdentifier $declaring_method_id,
+    ): TCallable {
+        $bound_callable = self::bindReceiverTemplates(
             $codebase,
+            new Union([$callable]),
+            $receiver,
+            $declaring_method_id,
         )->getSingleAtomic();
 
         return $bound_callable instanceof TCallable ? $bound_callable : $callable;
@@ -668,7 +678,12 @@ final class CallableTypeComparator
                 }
 
                 if ($receiver !== null) {
-                    $callable = self::bindReceiverTemplates($codebase, $callable, $receiver, $declaring_method_id);
+                    $callable = self::bindReceiverTemplatesOfCallable(
+                        $codebase,
+                        $callable,
+                        $receiver,
+                        $declaring_method_id,
+                    );
                 }
             }
 
@@ -1112,7 +1127,7 @@ final class CallableTypeComparator
                         callable_id: strtolower((string) $declaring_method_id),
                     );
 
-                    $callable = self::bindReceiverTemplates(
+                    $callable = self::bindReceiverTemplatesOfCallable(
                         $codebase,
                         $callable,
                         $invokable,

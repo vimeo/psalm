@@ -7277,6 +7277,59 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafePropertyOfAnAssignedVarNotIdenticalToNull' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function get(): ?A { return rand(0, 1) ? new A() : null; }
+
+                    function f(): bool {
+                        return (($a = get())?->s !== null) && $a->ok();
+                    }
+
+                    function reversed(): bool {
+                        if (null !== ($a = get())?->s) {
+                            /** @psalm-check-type-exact $a = A */
+                            return $a->ok();
+                        }
+
+                        return false;
+                    }
+
+                    function nested(): bool {
+                        if (($a = get())?->a?->s !== null) {
+                            return $a->a->ok();
+                        }
+
+                        return false;
+                    }
+
+                    function destructured(): bool {
+                        return ([$x] = [get()])[0]?->s !== null && $x !== null;
+                    }
+
+                    final class L { /** @var list<A> */ public array $l = []; }
+
+                    function getList(): ?L { return rand(0, 1) ? new L() : null; }
+
+                    function item(): bool {
+                        if (($l = getList())?->l[0]?->s !== null) {
+                            return $l->l[0]->ok();
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafePropertyIdenticalToNull' => [
                 'code' => '<?php
                     final class Box {
@@ -7323,6 +7376,154 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'nullsafeChainComparedWithAValueNullIsNotEqualTo' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function equal(?A $a): bool { return $a?->s == "ok" && $a->ok(); }
+                    function notEmptyString(?A $a): bool { return $a?->s != "" && $a->ok(); }
+                    function greater(?A $a): bool { return $a?->n > 0 && $a->ok(); }
+                    function reversed(?A $a): bool { return 0 < $a?->n && $a->ok(); }
+                    function negated(?A $a): bool { return !($a?->n <= 0) && $a->ok(); }
+                    function greaterOrEqual(?A $a): bool { return $a?->n >= 1 && $a->ok(); }
+                    function negatedSmaller(?A $a): bool { return !($a?->n < 1) && $a->ok(); }
+                    function smallerThanZero(?A $a): bool { return $a?->n < 0 && $a->ok(); }',
+                'assertions' => [],
+                'ignored_issues' => ['LooseEqualityComparison'],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryNarrowsAsAnOr' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function needsScalar(string|int $x): void {}
+
+                    function types(string|int|null $x): void {
+                        if (is_string($x) ?: is_int($x)) {
+                            needsScalar($x);
+                        }
+                    }
+
+                    function falseElse(?A $a): bool {
+                        return (($a !== null) ?: false) && $a->ok();
+                    }
+
+                    function negated(?A $a, ?A $b): bool {
+                        if (!($a ?: $b)) {
+                            return false;
+                        }
+
+                        return $a === null ? $b->ok() : $a->ok();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryOrComparisonIdenticalToABoolNarrowsAsItself' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a !== null ? $a->ok : false) === true && $a->ok();
+                    }
+
+                    function negated(?A $a): bool {
+                        return ($a === null ? true : $a->ok) === false && $a->ok();
+                    }
+
+                    function match_(?A $a): bool {
+                        return (match (true) { $a === null => false, default => $a->ok }) === true && $a->ok();
+                    }
+
+                    function greater(?A $a): bool {
+                        return ($a?->n > 5) === true && $a->ok();
+                    }
+
+                    function arm(?A $a): int {
+                        return match (true) {
+                            $a?->n > 5 => $a->n,
+                            default => 0,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodChainWithAFalsyDefault' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a?->me()->ok() ?? false) && $a->ok();
+                    }
+
+                    function property(?A $a): bool {
+                        return ($a?->me()->ok ?? false) && $a->ok();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedComparisonWithAPropertyBoundsTheVar' => [
+                'code' => '<?php
+                    final class R {
+                        /** @var int<0, 10> */
+                        public int $max = 5;
+
+                        /** @var int<0, 10> */
+                        public static int $static_max = 5;
+
+                        /** @return int<min, 9> */
+                        public function staticProperty(int $a): int {
+                            return $a >= self::$static_max ? 0 : $a;
+                        }
+
+                        /** @return int<min, 10> */
+                        public function f(int $a): int {
+                            if ($a > $this->max) {
+                                return 0;
+                            }
+
+                            return $a;
+                        }
+
+                        /**
+                         * @param array{max: int<0, 10>} $options
+                         * @return int<min, 10>
+                         */
+                        public function item(int $a, array $options): int {
+                            return $options["max"] < $a ? 0 : $a;
+                        }
+                    }',
             ],
             'looseNullComparisonKeepsZeroString' => [
                 'code' => '<?php
@@ -9527,6 +9728,57 @@ final class ConditionalTest extends TestCase
                     '$get_class_if===' => 'stdClass',
                     '$not_final_else===' => 'B|stdClass',
                 ],
+            ],
+            'classNotEqualToAFinalClassUsingATraitDoesNotExcludeItInTheTrait' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    trait T {
+                        public function compare(self|Other $o): bool {
+                            if (get_class($o) !== self::class && !$o instanceof Other) {
+                                return false;
+                            }
+
+                            return true;
+                        }
+
+                        public function viaClosure(self|Other $o): bool {
+                            $f = function () use ($o): bool {
+                                if (get_class($o) !== self::class && !$o instanceof Other) {
+                                    return false;
+                                }
+
+                                return true;
+                            };
+
+                            return $f();
+                        }
+
+                        public function selfOnly(): int {
+                            return 1;
+                        }
+
+                        public function callSelf(self|Other $o): int {
+                            if (get_class($o) !== Other::class) {
+                                return $o->selfOnly();
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    /** @api */
+                    final class UsesTFinal {
+                        use T;
+                    }
+
+                    /** @api */
+                    class UsesTOpen {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'classEqualToTheClassOfAnotherClassStillNarrows' => [
                 'code' => '<?php
@@ -12514,6 +12766,124 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'nullsafeChainLooselyEqualToZeroKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a?->n == 0) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['LooseEqualityComparison'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainNotLooselyEqualToZeroStringKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a?->s != "0") && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['LooseEqualityComparison'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainGreaterOrEqualToZeroKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a?->n >= 0) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainSmallerThanOneKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return ($a?->n < 1) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedNullsafeChainGreaterThanZeroKeepsTheReceiverNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return (!($a?->n > 0)) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryWithAnotherConditionKeepsTheVarNullable' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ok = true;
+                        public int $n = 0;
+                        public ?string $s = null;
+                        public ?A $a = null;
+                        public function ok(): bool { return $this->ok; }
+                        public function me(): A { return $this; }
+                    }
+
+                    function f(?A $a): bool {
+                        return (($a !== null) ?: rand(0, 1) === 1) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'shortTernaryWhoseElseAssignsTheVarKeepsItNullable' => [
+                'code' => '<?php
+                    final class A { public function ok(): bool { return true; } }
+
+                    /** @psalm-assert-if-true !null $x */
+                    function check(?A $x): bool { return $x !== null; }
+
+                    function f(?A $a): bool {
+                        return (check($a) ?: ($a = rand(0, 1) ? new A() : null) === null) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
             ],
             'lateStaticNarrowedToAChildWithOtherTypeArgumentsIsAContradiction' => [
                 'code' => '<?php

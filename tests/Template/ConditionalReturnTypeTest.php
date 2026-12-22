@@ -2351,6 +2351,38 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'conditionalWithTheSameVoidOrNeverInBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? void : void)
+                     */
+                    function note($t) {
+                        if ($t) {
+                            return;
+                        }
+
+                        echo "empty";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is int ? never : never)
+                     */
+                    function stop($t) {
+                        exit;
+                    }
+
+                    function fail(int|string $t): never {
+                        note($t);
+                        stop($t);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'emptyConditionalSubjectMatchesFalsyValues' => [
                 'code' => '<?php
                     /**
@@ -4903,6 +4935,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     PHP,
                 'assertions' => ['$value===' => "'no'|'yes'"],
             ],
+            'arrayOfIntsIsNoIterableOfFloatsInAConditional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is iterable<string, float> ? 'yes' : 'no')
+                     */
+                    function describe($value) { throw new Exception(); }
+                    /**
+                     * @param array<string, int> $ints
+                     * @param array<string, float> $floats
+                     */
+                    function f(array $ints, array $floats): void {
+                        $of_ints = describe($ints);
+                        /** @psalm-check-type-exact $of_ints = 'no' */;
+                        $of_floats = describe($floats);
+                        /** @psalm-check-type-exact $of_floats = 'yes' */;
+                    }
+                    PHP,
+            ],
             'conditionalElsePreservesContainedIterableTemplate' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6096,6 +6149,24 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_message' => 'InvalidTemplateParam',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'subclassOfABranchDoesNotFitAnInvariantConditionalTypeArgument' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar extends Foo {}
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @param Box<Bar> $box
+                     * @return Box<($key is null ? Foo : int)>
+                     */
+                    function choose(Box $box, ?int $key = null): Box {
+                        return $box;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'conditionalReturnTypeOnClosureMayTakeAnObjectBoundedTemplate' => [
                 'code' => '<?php

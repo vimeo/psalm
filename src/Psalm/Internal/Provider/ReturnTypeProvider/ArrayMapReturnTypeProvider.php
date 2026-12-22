@@ -588,7 +588,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $statements_analyzer,
             $graph,
             'array_map',
-            new Union($callables),
+            (new Union($callables))->setParentNodes($callable_type->parent_nodes),
             $elements_node,
             $location,
         );

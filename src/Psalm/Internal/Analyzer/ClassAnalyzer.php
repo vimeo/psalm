@@ -20,6 +20,7 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
@@ -116,6 +117,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1689,7 +1691,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $property_name,
         string $property_class_name,
         string $fq_class_name,
-        ?string $parent_fq_class_name,
         Union $property_type,
         Union $fleshed_out_type,
         bool $appears_in_class,
@@ -1768,13 +1769,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$property_storage->inherited_type) {
             $union_comparison_result = new TypeComparisonResult();
 
-            // `self` of a property of a trait is the class that uses it, as in the type compared with
-            $signature_type = TypeExpander::expandUnion(
+            $signature_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $property_storage->signature_type,
+                $property_class_storage,
+                $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $fq_class_name,
-                $parent_fq_class_name,
+                $storage->final,
             );
 
             if (!UnionTypeComparator::isContainedBy(
@@ -1912,14 +1913,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fleshed_out_type = !$property_type->isMixed()
-                ? TypeExpander::expandUnion(
+                ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                     $codebase,
                     $property_type,
-                    $fq_class_name,
-                    $fq_class_name,
-                    $parent_fq_class_name,
-                    true,
-                    false,
+                    $property_class_storage,
+                    $appearing_property_id,
+                    // `static` has the templates of `$this`
+                    $property_storage->is_static
+                        ? $fq_class_name
+                        : self::getThisObjectType($storage, $fq_class_name, true),
                     $storage->final,
                 )
                 : $property_type;
@@ -1968,7 +1970,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $property_name,
                     $property_class_name,
                     $fq_class_name,
-                    $parent_fq_class_name,
                     $property_type,
                     $fleshed_out_type,
                     $appears_in_class,
@@ -2168,7 +2169,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_private_properties = false;
         $has_untyped_property = false;
 
+        $constructor_class_storage = isset($storage->declaring_method_ids['__construct'])
+            ? $classlike_storage_provider->get($storage->declaring_method_ids['__construct']->fq_class_name)
+            : null;
+        // the stub of a built-in class describes the real constructor, which may leave properties unset
+        $initialized_by_stubbed_constructor = $constructor_class_storage !== null
+            && self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+            ? self::getPropertiesInitializedByStubbedConstructor($codebase, $storage, $constructor_class_storage)
+            : [];
+
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
+            if (isset($initialized_by_stubbed_constructor[$property_name])) {
+                continue;
+            }
+
             $property_class_name = $codebase->properties->getDeclaringClassForProperty(
                 $appearing_property_id,
                 true,
@@ -2517,6 +2531,71 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * The body of a stubbed constructor isn't what runs: the properties of its class-like, and of the stubbed classes
+     * it extends, the traits they use included, are taken as initialized by it
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertiesInitializedByStubbedConstructor(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        ClassLikeStorage $constructor_class_storage,
+    ): array {
+        $initialized = [];
+
+        $stubbed_class_storage = $constructor_class_storage;
+        while ($stubbed_class_storage->stubbed) {
+            $declaring_storages = self::getWithUsedTraits($codebase, $stubbed_class_storage);
+            foreach ($declaring_storages as $declaring_storage) {
+                foreach ($declaring_storage->properties as $property_name => $property_storage) {
+                    if (!$property_storage->is_static
+                        && StaticCallAnalyzer::isPropertyOf($storage, $property_name, $declaring_storage)
+                    ) {
+                        $initialized[$property_name] = true;
+                    }
+                }
+            }
+
+            if ($stubbed_class_storage->parent_class === null) {
+                break;
+            }
+
+            $stubbed_class_storage = $codebase->classlike_storage_provider->get($stubbed_class_storage->parent_class);
+        }
+
+        return $initialized;
+    }
+
+    /**
+     * The class-like and the traits it uses, theirs included, which declare the properties it gets
+     *
+     * @return non-empty-array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
+     * @internal
+     */
+    public static function getWithUsedTraits(Codebase $codebase, ClassLikeStorage $storage): array
+    {
+        $storages = [strtolower($storage->name) => $storage];
+        $traits = $storage->used_traits;
+
+        while ($traits) {
+            $trait_lc = array_key_first($traits);
+            unset($traits[$trait_lc]);
+
+            if (isset($storages[$trait_lc]) || !$codebase->classlike_storage_provider->has($trait_lc)) {
+                continue;
+            }
+
+            $trait_storage = $codebase->classlike_storage_provider->get($trait_lc);
+            $storages[$trait_lc] = $trait_storage;
+            $traits += $trait_storage->used_traits;
+        }
+
+        return $storages;
+    }
+
+    /**
      * A constructor that only calls the inherited one with its own parameters, for a class that doesn't declare any
      *
      * @param list<FunctionLikeParameter> $inherited_params
@@ -2829,7 +2908,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             foreach ($trait_storage->implementation_requirements as $declared_requirement) {
                 $implementation_requirement = $codebase->classlikes->getUnAliasedName($declared_requirement);
-                $implementationRequirementMet = in_array($implementation_requirement, $storage->class_implements, true)
+                $implementationRequirementMet
+                    = $codebase->classlikes->classImplements($storage->name, $implementation_requirement)
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -2917,8 +2997,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {
-                        // the class doesn't have this one when it has another constructor
-                        $constructor_analyzer = $trait_method_analyzer ?? $constructor_analyzer;
+                        // the class doesn't have this one when it has another constructor, and a constructor it has
+                        // under an alias is not its constructor
+                        if ($trait_method_analyzer !== null && $trait_method_analyzer->name_in_class === null) {
+                            $constructor_analyzer = $trait_method_analyzer;
+                        }
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                     $this->analyzeTraitUse(
@@ -3263,7 +3346,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
-            if ((string) $actual_method_id !== (string) $declaring_method_id) {
+            $alias = (string) $actual_method_id !== (string) $declaring_method_id
+                ? FunctionLikeAnalyzer::getAliasOfTraitMethod($class_storage, $actual_method_id)
+                : null;
+
+            if ($alias !== null) {
+                // the class has the method only under an alias: analyse it as that method of the class
+                $method_analyzer->name_in_class = $alias;
+                $analyzed_method_id = $method_analyzer->getMethodId($class_context->self);
+            } elseif ((string) $actual_method_id !== (string) $declaring_method_id) {
                 // the method is an abstract trait method
 
                 $declaring_method_storage = $method_analyzer->getFunctionLikeStorage();
@@ -3310,6 +3401,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 return null;
             }
+        }
+
+        // the body of a stubbed trait method is not what runs
+        $method_storage = $method_analyzer->getFunctionLikeStorage();
+        if ($method_storage instanceof MethodStorage && $method_storage->stubbed) {
+            return $method_analyzer;
         }
 
         $trait_safe_method_id = strtolower((string) $analyzed_method_id);
@@ -3495,6 +3592,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * Whether the type arguments of an object are the templates of its class, as those of `$this`
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasOwnTemplates(ClassLikeStorage $class_storage, TGenericObject $type): bool
+    {
+        $template_names = array_keys($class_storage->template_types ?? []);
+
+        return array_all(
+            $type->type_params,
+            static fn(Union $param, int $offset): bool => $param->isSingleAtomic()
+                && $param->getSingleAtomic() instanceof TTemplateParam
+                && $param->getSingleAtomic()->defining_class === $type->value
+                && $param->getSingleAtomic()->param_name === ($template_names[$offset] ?? null),
+        );
+    }
+
+    /**
      * Replaces the templates of the class-like that declares a method (or a closure within it) with what
      * the analyzed class gives them
      *
@@ -3623,7 +3738,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $return_type,
                 $class_storage,
                 $original_fq_classlike_name,
-                strtolower($stmt->name->name),
+                $analyzed_method_id->method_name,
             );
 
             // the body of a method of a trait is shared by the classes using the trait, so it returns in either
@@ -3634,7 +3749,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 : $localized_return_type;
         }
 
-        $overridden_method_ids = $class_storage->overridden_method_ids[strtolower($stmt->name->name)] ?? [];
+        $overridden_method_ids = $class_storage->overridden_method_ids[$analyzed_method_id->method_name] ?? [];
 
         if (!$return_type
             && !$class_storage->is_interface

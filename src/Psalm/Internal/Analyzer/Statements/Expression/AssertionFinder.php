@@ -1990,11 +1990,17 @@ final class AssertionFinder
         $exploded_id = explode('->', $assertion_var_id);
 
         if (is_numeric($exploded_id[0]) && isset($exploded_id[1]) && !str_ends_with($assertion_var_id, '()')) {
-            return self::getAssertedArgumentPropertyVarId($expr, $args, $source, $assertion_var_id);
+            return self::getAssertedArgumentPropertyVarId(
+                $expr,
+                $args,
+                $this_class_name,
+                $source,
+                $assertion_var_id,
+            );
         }
 
         if (self::splitArgumentOffsetVarId($assertion_var_id) !== null) {
-            return self::getArgumentOffsetVarId($assertion_var_id, $args, $source);
+            return self::getArgumentOffsetVarId($assertion_var_id, $args, $this_class_name, $source);
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\FuncCall) {
@@ -2057,6 +2063,7 @@ final class AssertionFinder
     public static function getAssertedArgumentPropertyVarId(
         PhpParser\NodeAbstract $expr,
         array $args,
+        ?string $this_class_name,
         StatementsAnalyzer $source,
         string $assertion_id,
     ): ?string {
@@ -2084,7 +2091,7 @@ final class AssertionFinder
 
         $arg_value = $args[(int) $var_id]->value;
 
-        $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg_value, null, $source);
+        $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg_value, $this_class_name, $source);
 
         if (null === $arg_var_id) {
             return null;
@@ -2162,8 +2169,12 @@ final class AssertionFinder
     /**
      * @param list<PhpParser\Node\Arg> $args
      */
-    public static function getArgumentOffsetVarId(string $var_id, array $args, FileSource $source): ?string
-    {
+    public static function getArgumentOffsetVarId(
+        string $var_id,
+        array $args,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?string {
         $parts = self::splitArgumentOffsetVarId($var_id);
 
         if ($parts === null) {
@@ -2176,7 +2187,7 @@ final class AssertionFinder
             return null;
         }
 
-        $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg->value, null, $source);
+        $arg_var_id = ExpressionIdentifier::getExtendedVarId($arg->value, $this_class_name, $source);
 
         return $arg_var_id === null ? null : $arg_var_id . $parts[2];
     }
