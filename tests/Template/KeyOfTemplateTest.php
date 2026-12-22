@@ -463,6 +463,27 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }',
             ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsAKeyOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("c");
+                ',
+            ],
             'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstant' => [
                 'code' => '<?php
                     final class Services {
@@ -1108,6 +1129,28 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsOneOfTheKeysOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("a");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:39 - Argument 1 of More::get expects \'c\', but \'a\' provided',
             ],
             'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstantIsOneOfItsKeys' => [
                 'code' => '<?php
