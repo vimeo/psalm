@@ -775,7 +775,7 @@ final class ArgumentsAnalyzer
                 $template_result = new TemplateResult([], []);
             }
 
-            $template_result->addMissingLowerBounds($replace_template_result->lower_bounds);
+            $template_result->lower_bounds += $replace_template_result->lower_bounds;
         }
     }
 
