@@ -3200,6 +3200,23 @@ final class FunctionCallTest extends TestCase
                         takesInt($a ?? 0);
                     }',
             ],
+            'extractKeepsConstants' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $vars */
+                    function f(array $vars): int {
+                        define("STEP", 3);
+                        extract($vars);
+                        return STEP;
+                    }',
+            ],
+            'extractDefinesAVariableWithANonAsciiName' => [
+                'code' => '<?php
+                    extract(["été" => 1, "2nd" => 2, "a-b" => 3, 4 => 5]);
+                    $summer = $été;',
+                'assertions' => [
+                    '$summer===' => '1',
+                ],
+            ],
             'extractSkipExtr' => [
                 'code' => '<?php
                     $a = 1;
@@ -7341,6 +7358,61 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
                 'php_version' => '8.0',
+            ],
+            'getDebugTypeOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|int $x
+                     */
+                    function any(mixed $x): void {
+                        $type = get_debug_type(id($x));
+                        if ($type !== "int") {
+                            echo "not an int";
+                        }
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T|string $x
+                     */
+                    function intOrString(int|string $x): void {
+                        $type = get_debug_type(id($x));
+                        if ($type === "int") {
+                            echo "int";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return non-falsy-string
+                     */
+                    function nonFalsy(mixed $x): string {
+                        return get_debug_type(id($x));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ksortOfAListWithFlags' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        ksort($list, SORT_STRING);
+                        foreach ($list as $key => $value) {
+                            echo $key, $value;
+                        }
+                    }',
             ],
             'getTypeAndGetDebugTypeAreNonFalsy' => [
                 'code' => '<?php

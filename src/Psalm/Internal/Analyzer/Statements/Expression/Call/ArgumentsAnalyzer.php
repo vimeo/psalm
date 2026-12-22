@@ -1492,12 +1492,7 @@ final class ArgumentsAnalyzer
         );
 
         if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
-            return ConstFetchAnalyzer::getConstType(
-                $statements_analyzer,
-                $expr->name->toString(),
-                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
-                $context,
-            );
+            return ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $expr, $context);
         }
 
         return $type;
@@ -2348,7 +2343,7 @@ final class ArgumentsAnalyzer
      * @param Union $untyped_replaced_type the type expected, for the parameters that declare no type
      * @param Union $typed_replaced_type the type expected, for those that declare one
      */
-    private static function typeClosureParams(
+    public static function typeClosureParams(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?string $method_id,
@@ -2410,9 +2405,14 @@ final class ArgumentsAnalyzer
                             || $replaced_type_part instanceof TClosure)
                         && $replaced_type_part->templates === null
                     ) {
-                        if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
-                            $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
+                        $replaced_param_type = self::getTypePassedToParam(
+                            $codebase,
+                            $replaced_type_part->params ?? [],
+                            $closure_param_offset,
+                            $param_storage->is_variadic,
+                        );
 
+                        if ($replaced_param_type !== null) {
                             // A class template inferred at a construction site is
                             // carried as a type variable (e.g. `` `_0 ``). When it
                             // reaches an untyped closure parameter, resolve it to
@@ -2562,6 +2562,36 @@ final class ArgumentsAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * What a callable called with arguments of `$params` passes to its parameter at `$offset`: a variadic one takes
+     * all the arguments left
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getTypePassedToParam(
+        Codebase $codebase,
+        array $params,
+        int $offset,
+        bool $is_variadic,
+    ): ?Union {
+        $type = CallableTemplates::getParamAt($params, $offset)?->type;
+
+        if ($type === null || !$is_variadic) {
+            return $type;
+        }
+
+        foreach (array_slice($params, $offset + 1) as $param) {
+            if ($param->type === null) {
+                return null;
+            }
+
+            $type = Type::combineUnionTypes($type, $param->type, $codebase);
+        }
+
+        return $type;
     }
 
     /**

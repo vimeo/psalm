@@ -2170,6 +2170,10 @@ final class TypeParser
      */
     public static function narrowIntersectedTemplates(Union $type, Codebase $codebase): Union
     {
+        if (LeafTypes::isLeafUnion($type)) {
+            return $type;
+        }
+
         (new IntersectedTemplateNarrower($codebase))->traverse($type);
 
         return $type;

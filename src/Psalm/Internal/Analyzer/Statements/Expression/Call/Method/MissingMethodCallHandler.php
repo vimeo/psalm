@@ -204,17 +204,13 @@ final class MissingMethodCallHandler
         $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
         $return_type_candidate = $return_type_provider_asked
             ? $provided_return_type
-            : ($return_type_provider->has($fq_class_name)
-                ? $return_type_provider->getReturnType(
-                    $statements_analyzer,
-                    $fq_class_name,
-                    $method_name_lc,
-                    $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer, $stmt->name),
-                    $type_params,
-                )
-                : null);
+            : MethodCallReturnTypeFetcher::getReturnTypeOfProvider(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $type_params,
+            );
 
         // as for a method the class inherits, the provider of the class declaring the `@method` comes next; the
         // storage found can hold a copy of the `@method` of a parent interface
@@ -977,12 +973,15 @@ final class MissingMethodCallHandler
                 return;
             }
 
-            $result->return_type = Type::getMixed();
+            $result->return_type = Type::combineUnionTypes(
+                $all_intersection_return_type ?? Type::getMixed(),
+                $result->return_type,
+            );
 
             return;
         }
 
-        if ($stmt->isFirstClassCallable()) {
+        if ($stmt->isFirstClassCallable() && !$all_intersection_existent_method_ids) {
             $result->non_existent_class_method_ids[] = $method_id->__toString();
             $result->return_type = Type::getClosure();
             return;

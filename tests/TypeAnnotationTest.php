@@ -2354,6 +2354,27 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'recursiveTypeAliasGivenToATemplateInAListOrAnOptionalItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    interface Box {
+                        /** @return list<T> */
+                        public function all(): array;
+                        /** @return array{a?: T} */
+                        public function shape(): array;
+                    }
+                    /** @psalm-type Nested = null|Box<Nested> */
+                    final class Run {
+                        /** @param Nested $box */
+                        public static function f(?Box $box): void {
+                            if ($box === null) { return; }
+                            if ($box->all() === []) { echo 'empty'; }
+                            if (!array_key_exists('a', $box->shape())) { echo 'no a'; }
+                        }
+                    }
+                    PHP,
+            ],
             'typeAliasResolvesForwardReferenceWithinSameDocblock' => [
                 'code' => <<<'PHP'
                     <?php

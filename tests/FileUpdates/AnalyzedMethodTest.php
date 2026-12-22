@@ -490,6 +490,61 @@ final class AnalyzedMethodTest extends TestCase
                     ],
                 ],
             ],
+            'invalidateAfterTheImportOfTheClassOfAConstantChanges' => [
+                'start_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                        namespace Foo;
+
+                        class A {
+                            public const FOO = "bar";
+                        }
+
+                        class A2 {
+                            public const FOO = 5;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Bar;
+
+                        use Foo\A as Imported;
+
+                        class B {
+                            public function foo() : string {
+                                return Imported::FOO;
+                            }
+
+                            public function bar() : void {
+                                echo "bar";
+                            }
+                        }',
+                ],
+                'end_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Bar;
+
+                        use Foo\A2 as Imported;
+
+                        class B {
+                            public function foo() : string {
+                                return Imported::FOO;
+                            }
+
+                            public function bar() : void {
+                                echo "bar";
+                            }
+                        }',
+                ],
+                'initial_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'bar\b::foo' => 1,
+                        'bar\b::bar' => 1,
+                    ],
+                ],
+                'unaffected_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'bar\b::bar' => 1,
+                    ],
+                ],
+            ],
             'dontInvalidateTraitMethods' => [
                 'start_files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php

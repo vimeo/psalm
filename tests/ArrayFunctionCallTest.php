@@ -7973,6 +7973,15 @@ final class ArrayFunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'countShapeWithOnlyNeverItems' => [
+                'code' => '<?php
+                    /** @var array{a?: never, b?: never} */
+                    $shape = [];
+                    $count = count($shape);',
+                'assertions' => [
+                    '$count===' => '0',
+                ],
+            ],
             'arrayColumnwithKeyedArrayWithoutRedundantUnion' => [
                 'code' => '<?php
                     /**

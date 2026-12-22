@@ -1072,6 +1072,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testNativeEnumMethodCallUsesTheInterfaceMethod(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface HasCases {
+                    /** @return list<static> */
+                    public static function cases(): array;
+                }
+
+                interface Finder {
+                    public static function from(int|string $value): static;
+                }
+
+                enum Status: string implements HasCases, Finder {
+                    case Open = "open";
+                    case Closed = "closed";
+                }
+
+                echo count(Status::cases());
+                echo Status::from("open")->name;',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
     public function testClassReferencedFromExternalInterfaceOverrideIsUsed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

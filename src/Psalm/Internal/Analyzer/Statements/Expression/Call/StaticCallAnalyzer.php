@@ -431,17 +431,47 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $expanded = [];
 
         foreach ($lhs_type_parts as $lhs_type_part) {
-            $bound = match (true) {
-                $lhs_type_part instanceof TTemplateParam && $lhs_type_part->extra_types === []
-                    => $lhs_type_part->as,
-                $lhs_type_part instanceof TTemplateParamClass
-                    => $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
-                default => null,
-            };
+            if ($lhs_type_part instanceof TTemplateParamClass) {
+                $bound_classes = $lhs_type_part->getBoundClasses(
+                    $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
+                );
+
+                if ($bound_classes === null) {
+                    $expanded[] = $lhs_type_part;
+
+                    continue;
+                }
+
+                // what the call returns of the object stays linked to the template, as for a call of an instance
+                // method
+                foreach ($bound_classes as $bound_class) {
+                    $expanded[] = new TTemplateParamClass(
+                        $lhs_type_part->param_name,
+                        $bound_class->value,
+                        $bound_class,
+                        $lhs_type_part->defining_class,
+                        $lhs_type_part->from_docblock,
+                        $lhs_type_part->is_interface,
+                        $lhs_type_part->is_enum,
+                        narrowed_bounds: [$bound_class],
+                    );
+                }
+
+                continue;
+            }
+
+            if (!$lhs_type_part instanceof TTemplateParam
+                || $lhs_type_part->extra_types !== []
+                || $lhs_type_part->as->isSingleAtomic()
+            ) {
+                $expanded[] = $lhs_type_part;
+
+                continue;
+            }
 
             $bound_objects = [];
 
-            foreach ($bound === null || $bound->isSingleAtomic() ? [] : $bound->getAtomicTypes() as $bound_atomic) {
+            foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic) {
                 if (!$bound_atomic instanceof TNamedObject) {
                     $bound_objects = [];
 
@@ -458,21 +488,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
 
             foreach ($bound_objects as $bound_object) {
-                // what the call returns of the object stays linked to the template, as for a call of an instance
-                // method
-                if ($lhs_type_part instanceof TTemplateParamClass) {
-                    $expanded[] = new TTemplateParamClass(
-                        $lhs_type_part->param_name,
-                        $bound_object->value,
-                        $bound_object,
-                        $lhs_type_part->defining_class,
-                        $lhs_type_part->from_docblock,
-                        $lhs_type_part->is_interface,
-                        $lhs_type_part->is_enum,
-                    );
-                } elseif ($lhs_type_part instanceof TTemplateParam) {
-                    $expanded[] = $bound_object->addIntersectionType($lhs_type_part);
-                }
+                $expanded[] = $bound_object->addIntersectionType($lhs_type_part);
             }
         }
 
@@ -951,11 +967,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
             && (!$stmt->class instanceof PhpParser\Node\Name || $stmt->class->toLowerString() === 'static')
         ) {
             $dispatch_node = MethodCallReturnTypeFetcher::getReturnDispatchNode(
-                $codebase,
+                $statements_analyzer,
                 $taint_flow_graph,
                 $method_id,
                 $method_storage,
                 $node_location,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
             if ($dispatch_node) {

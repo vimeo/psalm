@@ -261,6 +261,19 @@ final class Job
     }
 
     /**
+     * The failure of another process
+     *
+     * @psalm-pure
+     */
+    private static function getFailure(mixed $kind, mixed $message): OverlayFailure
+    {
+        return new OverlayFailure(
+            in_array($kind, OverlayFailure::KINDS, true) ? $kind : OverlayFailure::WORKER_FAILED,
+            is_string($message) ? $message : 'A process failed without a message',
+        );
+    }
+
+    /**
      * @return list<IssueArray>|null
      */
     private function readIssues(Worker $worker): ?array
@@ -329,19 +342,6 @@ final class Job
          *     not_checked: list<string>, not_modelled: list<string>} $answer */
         $this->envelope = $answer;
         $this->stop();
-    }
-
-    /**
-     * The failure another process sent
-     *
-     * @psalm-pure
-     */
-    private static function getFailure(mixed $kind, mixed $message): OverlayFailure
-    {
-        return new OverlayFailure(
-            in_array($kind, OverlayFailure::KINDS, true) ? $kind : OverlayFailure::WORKER_FAILED,
-            is_string($message) ? $message : 'A process failed without a message',
-        );
     }
 
     private function stop(): void

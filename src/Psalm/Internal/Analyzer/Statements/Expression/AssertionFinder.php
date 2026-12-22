@@ -25,7 +25,6 @@ use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -40,6 +39,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -1573,8 +1573,13 @@ final class AssertionFinder
         ) {
             $guarded_const_name = ltrim($args[0]->value->value, '\\');
 
-            if (!ConstFetchAnalyzer::isDeclaredInCode($codebase, $guarded_const_name)) {
-                $since_php_version_id = ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $guarded_const_name);
+            $since_php_version_id = ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $guarded_const_name);
+
+            // last: it goes through all the scanned files
+            if ($since_php_version_id !== null
+                && ConstFetchAnalyzer::isDeclaredInCode($codebase, $guarded_const_name)
+            ) {
+                $since_php_version_id = null;
             }
         } elseif ($function_id === 'method_exists'
             && isset($args[0], $args[1])
@@ -4273,17 +4278,8 @@ final class AssertionFinder
                 $var_type = self::getParentClassName($this_class_name, $source);
             }
 
-            if ($var_type
-                && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                    $source,
-                    $var_type,
-                    new CodeLocation($source, $whichclass_expr),
-                    null,
-                    $source->getSuppressedIssues(),
-                    new ClassLikeNameOptions(true),
-                ) !== false
-                && $var_name
-            ) {
+            // a missing class is reported where the class constant is analyzed
+            if ($var_type && $var_name) {
                 $if_types[$var_name] = [[self::withPolarity(new IsClassEqual($var_type), $negated)]];
             }
         } else {
@@ -4560,16 +4556,11 @@ final class AssertionFinder
                 $source instanceof StatementsAnalyzer ? $source->node_data : null,
             );
 
-            while ($operand instanceof PhpParser\Node\Expr\Assign
-                || $operand instanceof PhpParser\Node\Expr\AssignRef
-                || $operand instanceof PhpParser\Node\Expr\AssignOp
-                || $operand instanceof PhpParser\Node\Expr\PreInc
-                || $operand instanceof PhpParser\Node\Expr\PreDec
-            ) {
-                $operand = $operand->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getRootVarId($operand, $this_class_name, $source);
+            $root_var_id = ExpressionIdentifier::getRootVarId(
+                ExpressionIdentifier::getVariableHoldingValue($operand),
+                $this_class_name,
+                $source,
+            );
 
             if ($root_var_id === null ? $written_var_ids !== [] : isset($written_var_ids[$root_var_id])) {
                 return null;
@@ -6007,10 +5998,16 @@ final class AssertionFinder
             return;
         }
 
+        $template_type_map = $source->getTemplateTypeMap() ?? [];
+
         if (UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
-            ArrayAnalyzer::addHiddenIntKey($other_type),
-            ArrayAnalyzer::addHiddenIntKey($var_type),
+            ArrayAnalyzer::addHiddenIntKey(
+                AssertionReconciler::withEveryTemplateBoundClass($other_type, $template_type_map),
+            ),
+            ArrayAnalyzer::addHiddenIntKey(
+                AssertionReconciler::withEveryTemplateBoundClass($var_type, $template_type_map),
+            ),
         )) {
             return;
         }
