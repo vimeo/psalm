@@ -6,6 +6,7 @@ namespace Psalm\Internal\Overlay;
 
 use Psalm\Config;
 use Psalm\Internal\Composer;
+use Symfony\Component\Filesystem\Path;
 
 use function array_diff_key;
 use function array_keys;
@@ -13,6 +14,7 @@ use function clearstatcache;
 use function file_exists;
 use function filectime;
 use function hash;
+use function is_string;
 use function ksort;
 use function serialize;
 
@@ -76,6 +78,34 @@ final class ProjectState
             $project_files,
             array_keys($loaded_stamps),
         );
+    }
+
+    /**
+     * Before Psalm reads the config: an edit while it loads, or while Psalm waits for a cache, is a change
+     *
+     * @return array<string, ?string>
+     */
+    public static function stampConfigFile(?string $path_to_config, string $current_dir): array
+    {
+        $path = $path_to_config ?? Config::locateConfigFile($current_dir);
+
+        return $path !== null ? ReferenceIndex::stampFiles([$path]) : [];
+    }
+
+    /**
+     * Before Psalm reads the baseline, under the path the reference index has it
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, ?string>
+     */
+    public static function stampBaseline(array $options, Config $config): array
+    {
+        /** @var mixed $path */
+        $path = $options['use-baseline'] ?? $config->error_baseline;
+
+        return is_string($path) && $path !== ''
+            ? ReferenceIndex::stampFiles([Path::makeAbsolute($path, $config->base_dir)])
+            : [];
     }
 
     /**

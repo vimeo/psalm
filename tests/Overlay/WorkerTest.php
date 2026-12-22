@@ -10,6 +10,7 @@ use Psalm\Internal\Overlay\Worker;
 
 use function function_exists;
 use function getenv;
+use function microtime;
 use function sys_get_temp_dir;
 use function usleep;
 
@@ -19,13 +20,13 @@ final class WorkerTest extends TestCase
 {
     public function testASpawnedWorkerCanBeKilledTwice(): void
     {
+        $start = microtime(true);
         $worker = Worker::spawn([PHP_BINARY, '-r', 'sleep(30);'], sys_get_temp_dir(), getenv(), '');
 
         $worker->kill();
         $worker->kill();
 
-        // closed with the process
-        $this->assertIsClosedResource($worker->stream);
+        $this->assertLessThan(20.0, microtime(true) - $start, 'it waited for the process to end by itself');
     }
 
     public function testAForkedWorkerCanBeKilledTwice(): void

@@ -24,7 +24,6 @@ use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Overlay\ProjectState;
-use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -309,12 +308,7 @@ final class Psalm
 
         Perf\Collector::step('config');
 
-        $loaded_stamps = [];
-        if ($overlay_mode) {
-            // before it is read: an edit while it loads, or while this process waits for a cache, is a change
-            $config_file = $path_to_config ?? Config::locateConfigFile($current_dir);
-            $loaded_stamps = $config_file !== null ? ReferenceIndex::stampFiles([$config_file]) : [];
-        }
+        $loaded_stamps = $overlay_mode ? ProjectState::stampConfigFile($path_to_config, $current_dir) : [];
 
         [$config, $init_source_dir] = self::initConfig(
             $current_dir,
@@ -447,19 +441,8 @@ final class Psalm
         }
 
         if ($overlay_mode) {
-            $baseline_file = $options['use-baseline'] ?? $config->error_baseline;
-            if (is_string($baseline_file) && $baseline_file !== '') {
-                // the path the reference index has it under
-                $loaded_stamps += ReferenceIndex::stampFiles([
-                    Path::makeAbsolute($baseline_file, $config->base_dir),
-                ]);
-            }
-
-            try {
-                $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
-            } catch (ProjectBootstrapException $exception) {
-                OverlayExitGuard::fail('config', $exception->getMessage());
-            }
+            $loaded_stamps += ProjectState::stampBaseline($options, $config);
+            $issue_baseline = self::readBaselineForOverlays($options, $config);
         } else {
             $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
         }
@@ -1388,6 +1371,18 @@ final class Psalm
             $config->run_taint_analysis = false;
         }
         return [$config, $init_source_dir];
+    }
+
+    /**
+     * @return array<string,array<string,array{o:int, s: list<string>}>>
+     */
+    private static function readBaselineForOverlays(array $options, Config $config): array
+    {
+        try {
+            return ProjectBootstrap::readBaseline($options, $config);
+        } catch (ProjectBootstrapException $exception) {
+            OverlayExitGuard::fail('config', $exception->getMessage());
+        }
     }
 
     /**
