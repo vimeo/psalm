@@ -164,7 +164,8 @@ final class Reflection
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-                } elseif ($reflected_property->isProtectedSet()) {
+                } elseif ($reflected_property->isProtectedSet() && !$property->native_readonly) {
+                    // PHP says so of every public readonly property too
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
                 }
             }

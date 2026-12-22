@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Countable;
+use DOMElement;
 use Directory;
 use ErrorException;
 use Exception;
 use Override;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Reflection;
@@ -18,6 +20,8 @@ use ReflectionClass;
 
 use function array_values;
 
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 
 final class ReflectionTest extends TestCase
@@ -75,6 +79,18 @@ final class ReflectionTest extends TestCase
         self::assertTrue($property->readonly);
         self::assertTrue($property->native_readonly);
         self::assertFalse($property->is_static);
+        // a write is reported once, as for a readonly property of the project
+        self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $property->set_visibility);
+    }
+
+    public function testReflectedPropertyInheritsTheDocblockTypeOfTheStubbedParent(): void
+    {
+        $this->project_analyzer->setPhpVersion(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tests');
+        $this->addFile('somefile.php', '<?php function f(DOMElement $element): void { echo $element->tagName; }');
+        $this->analyzeFile('somefile.php', new Context());
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get(DOMElement::class);
+
+        self::assertSame('DOMNodeList<DOMNode>', $storage->properties['childNodes']->type?->getId());
     }
 
     public function testReflectedConstantsHaveTheTypeOfTheirValue(): void
@@ -98,6 +114,7 @@ final class ReflectionTest extends TestCase
         $class = new ReflectionClass(new class extends ErrorException implements Countable {
             public const OWN = 1;
 
+            /** @psalm-pure */
             #[Override]
             public function count(): int
             {
@@ -113,6 +130,7 @@ final class ReflectionTest extends TestCase
             ['errorexception' => 'ErrorException', 'exception' => 'Exception'],
             $storage->parent_classes,
         );
+        self::assertSame('1', $storage->constants['OWN']->type?->getId());
         self::assertEqualsCanonicalizing(
             ['Countable', 'Stringable', 'Throwable'],
             array_values($storage->class_implements),
