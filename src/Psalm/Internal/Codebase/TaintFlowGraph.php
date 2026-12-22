@@ -57,7 +57,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function abs;
-use function array_any;
 use function array_column;
 use function array_diff_key;
 use function array_fill_keys;
@@ -149,6 +148,13 @@ final class TaintFlowGraph extends DataFlowGraph
      * unspecialized base id and specialization key (see DataFlowNode::make()).
      */
     public const SPECIALIZATION_SEPARATOR = ' specialized in ';
+
+    /**
+     * How many closures an argument may go to at most, not counting those known to be given to the call it is in. Past
+     * them, as for the callback every collection is mapped with, it goes to none: a closure hardly ever gets what is
+     * passed to the hundreds of others.
+     */
+    private const MAX_CLOSURES_OF_ARGUMENT = 32;
 
     /**
      * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
@@ -1762,12 +1768,18 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ($links as $argument_id => $params) {
             $argument_node = $this->table->decode($argument_id, $this->nodes[$argument_id]);
             // a node with a path of its own isn't left through its specializations (see TaintFlowResolution::walk())
-            $in_any_call = array_any($params, static fn(array $calls): bool => isset($calls['']));
+            $params_in_any_call = array_filter($params, static fn(array $calls): bool => isset($calls['']));
+
+            if (count($params_in_any_call) > self::MAX_CLOSURES_OF_ARGUMENT) {
+                Perf\Collector::cap('taint.closures_of_argument');
+                $params = array_diff_key($params, $params_in_any_call);
+                $params_in_any_call = [];
+            }
 
             foreach ($params as $param_id => $calls) {
                 $param_node = $this->table->decode($param_id, $this->nodes[$param_id]);
 
-                foreach ($in_any_call ? [null] : array_keys($calls) as $call) {
+                foreach ($params_in_any_call !== [] ? [null] : array_keys($calls) as $call) {
                     $from_node = $call === null ? $argument_node : $argument_node->withSpecialization(
                         $argument_id . self::SPECIALIZATION_SEPARATOR . $call,
                         $argument_id,

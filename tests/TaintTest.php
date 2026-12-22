@@ -872,6 +872,55 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{int, int}>
+     */
+    public static function providerNumbersOfClosures(): iterable
+    {
+        yield 'as many as an argument is followed into' => [32, 32];
+        yield 'more' => [33, 0];
+    }
+
+    #[DataProvider('providerNumbersOfClosures')]
+    public function testTaintPassedToAnyOfTheClosuresKeptInAProperty(int $closures, int $reported): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class Handlers {
+                /** @var list<Closure(string): void> */
+                private array $handlers = [];
+
+                public function register(): void {'
+            . str_repeat('
+                    $this->handlers[] = function (string $data): void {
+                        exec($data);
+                    };', $closures) . '
+                }
+
+                public function handle(string $data): void {
+                    foreach ($this->handlers as $handler) {
+                        $handler($data);
+                    }
+                }
+            }
+
+            (new Handlers())->handle((string) $_GET["x"]);');
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedShell') {
+                $lines[$issue->line_from] = true;
+            }
+        }
+
+        $this->assertCount($reported, $lines);
+    }
+
+    /**
      * Every level of this chain of specialized functions calls the next level
      * twice, the second time with what the first call stored in a static
      * property, and every call site of the outermost function is a distinct
