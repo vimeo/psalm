@@ -3021,13 +3021,18 @@ final class ConstantTest extends TestCase
                     class A {
                         /** @var mixed */
                         public const UNKNOWN = ["k" => 1];
+                        /** @var array<string, int>|null */
+                        public const NULLABLE = ["k" => 1];
                         public const COPY = [...self::UNKNOWN, "a"];
+                        public const NULLABLE_COPY = [...self::NULLABLE, "l" => 1];
                     }
 
                     $copy = A::COPY;
+                    $nullable_copy = A::NULLABLE_COPY;
                 ',
                 'assertions' => [
-                    '$copy===' => 'array<array-key, mixed>',
+                    '$copy===' => 'array{0: \'a\', k: 1}',
+                    '$nullable_copy===' => 'non-empty-array<string, int>',
                 ],
                 'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
                 'php_version' => '8.1',
@@ -3040,19 +3045,39 @@ final class ConstantTest extends TestCase
                         public const KNOWN = [Foo::class => 1];
                         public const LATE = [Foo::class => self::LATER];
                         public const LATE_COPY = [...self::LATE, "z" => 1];
+                        public const LATE_SUM = [Foo::class => self::LATER] + ["q" => 1];
                         public const LATER = 2;
                     }
 
                     $known = A::KNOWN;
                     $late = A::LATE;
                     $late_copy = A::LATE_COPY;
+                    $late_sum = A::LATE_SUM;
                 ',
                 'assertions' => [
                     '$known===' => 'array{Foo::class: 1}',
                     '$late===' => 'array{Foo::class: 2}',
                     '$late_copy===' => 'array{Foo::class: 2, z: 1}',
+                    '$late_sum===' => 'array{Foo::class: 2, q: 1}',
                 ],
                 'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantSumOfAListOfUnknownLength' => [
+                'code' => '<?php
+                    class A {
+                        public const ITEMS = [...self::OPTIONAL, "b"];
+                        public const SUM = self::ITEMS + ["k" => self::LATER];
+                        public const OPTIONAL = \PHP_OS_FAMILY === "Windows" ? ["x"] : [];
+                        public const LATER = "z";
+                    }
+
+                    $sum = A::SUM;
+                ',
+                'assertions' => [
+                    '$sum===' => 'array{0: \'b\'|\'x\', k: \'z\', ...<int<0, max>, \'b\'|\'x\'>}',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
                 'php_version' => '8.1',
             ],
             'classConstantArrayNegativeKeyBeforePhp8' => [
@@ -5137,7 +5162,7 @@ final class ConstantTest extends TestCase
                     $items = B::ITEMS;
                 ',
                 'assertions' => [
-                    '$items===' => 'non-empty-array<int|string, \'b\'|1>',
+                    '$items===' => 'non-empty-array<int<0, max>|string, \'b\'|1>',
                 ],
                 'ignored_issues' => ['UndefinedConstant'],
             ],
