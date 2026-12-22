@@ -279,6 +279,96 @@ final class ReadonlyPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'readonlyPropertySetOnceOnEveryPathOfTheConstructor' => [
+                'code' => '<?php
+                    final class Branches {
+                        public readonly int $p;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->p = 1;
+                                return;
+                            }
+
+                            try {
+                                $this->p = self::make();
+                            } catch (RuntimeException) {
+                                $this->p = 0;
+                            }
+                        }
+
+                        private static function make(): int {
+                            return random_int(0, 1) ? 1 : throw new RuntimeException();
+                        }
+                    }
+
+                    final class Guards {
+                        public readonly int $p;
+                        public readonly int $q;
+                        public readonly ?int $r;
+
+                        public function __construct() {
+                            if (!isset($this->p)) {
+                                $this->p = 1;
+                            }
+
+                            if (empty($this->q)) {
+                                $this->q = 1;
+                            }
+
+                            $this->r ??= 1;
+                        }
+                    }
+
+                    abstract class Base {
+                        private readonly int $shadowed;
+
+                        public function __construct() {
+                            $this->shadowed = 1;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        private readonly int $shadowed;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->shadowed = 2;
+                        }
+
+                        public function get(): int {
+                            return $this->shadowed;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mixedReadonlyPropertySetInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly mixed $value;
+
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final readonly class B {
+                        private mixed $value;
+
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'docblockReadonlyWithPrivateMutationsAllowedPropertySetInAnotherMethod' => [
                 'code' => '<?php
                     class A {
@@ -829,6 +919,111 @@ final class ReadonlyPropertyTest extends TestCase
                     . ' - A::$s is readonly and already initialised by its default',
                 'error_levels' => [],
                 'php_version' => '8.6',
+            ],
+            'readonlyPropertySetTwiceInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                            $this->p = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'promotedReadonlyPropertySetInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $p) {
+                            if ($p < 0) {
+                                $this->p = 0;
+                            }
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'promotedReadonlyPropertyOfTheParentSetAfterItsConstructor' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $p) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct() {
+                            parent::__construct(1);
+                            $this->p = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29'
+                    . ' - B::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyNamedLikeAPrivateOneOfTheParentSetTwiceInConstructor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        private readonly int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        private readonly int $p;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->p = 2;
+                            $this->p = 3;
+                        }
+
+                        public function get(): int {
+                            return $this->p;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29'
+                    . ' - Child::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyArrayPropertyAppendedToInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int> */
+                        public readonly array $p;
+
+                        public function __construct() {
+                            $this->p = [];
+                            $this->p[] = 1;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullableReadonlyPropertyCoalesceAssignedInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public readonly ?int $p;
+
+                        public function __construct(?int $i) {
+                            $this->p = $i;
+                            $this->p ??= 0;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'readonlyPropertyWithDefaultSetInMethodOnPhp86' => [
                 'code' => '<?php
