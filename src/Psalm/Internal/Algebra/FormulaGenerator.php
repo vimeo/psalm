@@ -660,35 +660,15 @@ final class FormulaGenerator
                         $source,
                     );
 
-                    foreach ($custom_assertions as $assertions) {
-                        // the receiver is not null where the call is truthy: said first, so that an assertion on the
-                        // receiver (`@psalm-assert-if-true =self<T> $this`) doesn't make that a redundant check
-                        if (isset($assertions[$receiver_id])) {
-                            $clauses[] = new Clause(
-                                [$receiver_id => [(string) $not_null => $not_null]],
-                                $conditional_object_id,
-                                $creating_object_id,
-                            );
-                        }
-
-                        foreach ($assertions as $var => $anded_types) {
-                            foreach ($anded_types as $orred_types) {
-                                $mapped_orred_types = [];
-                                foreach ($orred_types as $orred_type) {
-                                    $mapped_orred_types[(string) $orred_type] = $orred_type;
-                                }
-
-                                $clauses[] = new Clause(
-                                    [$var => $mapped_orred_types],
-                                    $conditional_object_id,
-                                    $creating_object_id,
-                                    false,
-                                    true,
-                                    $orred_types[0]->hasEquality(),
-                                );
-                            }
-                        }
-                    }
+                    $clauses = [
+                        ...$clauses,
+                        ...self::getNullsafeCallAssertionClauses(
+                            $custom_assertions,
+                            $receiver_id,
+                            $conditional_object_id,
+                            $creating_object_id,
+                        ),
+                    ];
                 }
 
                 return $clauses;
@@ -2243,6 +2223,36 @@ final class FormulaGenerator
                 return [new Clause([], $conditional_object_id, $creating_object_id, true)];
             }
 
+            // `!== true` is the negation of `=== true`, which also gives the assertions of the method
+            $custom_assertions = $literal_is_true
+                ? AssertionFinder::getCustomAssertions($nullsafe_call, $this_class_name, $source)
+                : [];
+
+            if ($custom_assertions) {
+                $truthy = new Truthy();
+                $falsy = new Falsy();
+                $not_null = new IsNotType(new TNull());
+
+                return Algebra::negateFormula([
+                    new Clause(
+                        [$result_id => [(string) $truthy => $truthy]],
+                        $conditional_object_id,
+                        $creating_object_id,
+                    ),
+                    new Clause(
+                        [$result_id => [(string) $falsy => $falsy], $receiver_id => [(string) $not_null => $not_null]],
+                        $conditional_object_id,
+                        $creating_object_id,
+                    ),
+                    ...self::getNullsafeCallAssertionClauses(
+                        $custom_assertions,
+                        $receiver_id,
+                        $conditional_object_id,
+                        $creating_object_id,
+                    ),
+                ]);
+            }
+
             // the result has the asserted character, or the receiver is null (which makes the call null,
             // and null is not identical to either bool)
             $null = new IsType(new TNull());
@@ -2271,6 +2281,11 @@ final class FormulaGenerator
             return [$asserted_clause];
         }
 
+        // where the call is identical to true, the method was called and returned true
+        $custom_assertions = $asserted_truthy
+            ? AssertionFinder::getCustomAssertions($nullsafe_call, $this_class_name, $source)
+            : [];
+
         return [
             $asserted_clause,
             new Clause(
@@ -2278,7 +2293,61 @@ final class FormulaGenerator
                 $conditional_object_id,
                 $creating_object_id,
             ),
+            ...self::getNullsafeCallAssertionClauses(
+                $custom_assertions,
+                $receiver_id,
+                $conditional_object_id,
+                $creating_object_id,
+            ),
         ];
+    }
+
+    /**
+     * The clauses of the assertions of a nullsafe call for where it was called
+     *
+     * @param list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>> $custom_assertions
+     * @return list<Clause>
+     */
+    private static function getNullsafeCallAssertionClauses(
+        array $custom_assertions,
+        string $receiver_id,
+        int $conditional_object_id,
+        int $creating_object_id,
+    ): array {
+        $not_null = new IsNotType(new TNull());
+        $clauses = [];
+
+        foreach ($custom_assertions as $assertions) {
+            // the receiver is not null where the call was made: said first, so that an assertion on the receiver
+            // (`@psalm-assert-if-true =self<T> $this`) doesn't make that a redundant check
+            if (isset($assertions[$receiver_id])) {
+                $clauses[] = new Clause(
+                    [$receiver_id => [(string) $not_null => $not_null]],
+                    $conditional_object_id,
+                    $creating_object_id,
+                );
+            }
+
+            foreach ($assertions as $var => $anded_types) {
+                foreach ($anded_types as $orred_types) {
+                    $mapped_orred_types = [];
+                    foreach ($orred_types as $orred_type) {
+                        $mapped_orred_types[(string) $orred_type] = $orred_type;
+                    }
+
+                    $clauses[] = new Clause(
+                        [$var => $mapped_orred_types],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        true,
+                        $orred_types[0]->hasEquality(),
+                    );
+                }
+            }
+        }
+
+        return $clauses;
     }
 
     /**
