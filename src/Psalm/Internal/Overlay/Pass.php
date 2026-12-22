@@ -16,12 +16,15 @@ use function array_fill_keys;
 use function array_intersect_key;
 use function array_keys;
 use function array_values;
+use function class_exists;
 use function in_array;
+use function interface_exists;
 use function json_decode;
 use function ksort;
 use function preg_match;
 use function str_starts_with;
 use function strtolower;
+use function trait_exists;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -141,8 +144,14 @@ final class Pass
             return Strategy::FRESH;
         }
 
-        // the scan skipped the declaration another file may have of it too
-        if ($kind === 'removed' && preg_match('#^/classlikes/[^/]+$#', $leaf)) {
+        // the scan skipped the declaration another file may have of it too. A fresh process would load a class of an
+        // autoload file again, as it is on disk
+        if ($kind === 'removed'
+            && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
+            && !class_exists($matches[1], false)
+            && !interface_exists($matches[1], false)
+            && !trait_exists($matches[1], false)
+        ) {
             return Strategy::FRESH;
         }
 
