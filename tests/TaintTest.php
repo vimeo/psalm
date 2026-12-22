@@ -1444,6 +1444,12 @@ final class TaintTest extends TestCase
                 echo "<a id=\"" . $id . "\"" . ($c ? ">" : "") . " href=\"" . $url . "\">";
                 echo "<p>" . $id . ($c ? "<a " : "<b ") . "href=\"" . $url . "\">";
                 echo "<a id=\"" . $id . "\" " . ($c ? "href" : "title") . "=" . $url . ">";
+                echo "<iframe id=\"" . $id . "\" data-" . ($c ? "lazy-" : "cfg-") . "src=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\" " . ($c ? "data-" : "") . "href=\"" . $url . "\">";
+                echo "<a id=\"" . $id . "\" " . ($c ? "class=\"a" : "title=\"b") . $id . "\" href=\"" . $url . "\">";
+                echo "<b id=\"" . $id . "\" " . ($c ? "class=" : "title=") . $id . $url . ">";
+                $origin = "https://example.com/" . $url;
+                echo sprintf("<a href=\"%1\$s\" data-id=%2\$s-%1\$s>", $origin, "x");
             }
         ');
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -1475,6 +1481,10 @@ final class TaintTest extends TestCase
                 [24, 'TaintedHtmlAttribute'],
                 [25, 'TaintedHtmlAttribute'],
                 [29, 'TaintedHtmlAttribute'],
+                [31, 'TaintedUrlScheme'],
+                [32, 'TaintedUrlScheme'],
+                [33, 'TaintedHtmlAttribute'],
+                [35, 'TaintedHtmlAttribute'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );

@@ -70,6 +70,9 @@ final class StringContext
         self::HTML_UNQUOTED_VALUE => true,
     ];
 
+    /** The attribute after branches naming different ones, and the start of its name when more text can follow */
+    private const UNKNOWN_ATTRIBUTE = '?';
+
     /**
      * the scheme of a URL value: decided (a path, a query, or a scheme of SAFE_SCHEMES), not started, started by the
      * characters known so far, in a character reference (`&#106;`), which an attribute value decodes to a character
@@ -351,13 +354,12 @@ final class StringContext
      */
     public function merge(self $other): self
     {
-        $same_html = $this->html === $other->html
-            && $this->tag === $other->tag
-            && $this->attribute === $other->attribute;
-        $between_attributes = !$same_html
+        $same_tag = $this->tag === $other->tag;
+        $same_html = $same_tag && $this->html === $other->html;
+        $between_attributes = $same_tag
+            && !$same_html
             && $this->html !== null
             && $other->html !== null
-            && $this->tag === $other->tag
             && isset(self::HTML_BETWEEN_ATTRIBUTES[$this->html], self::HTML_BETWEEN_ATTRIBUTES[$other->html]);
         $same_scheme = $this->scheme === $other->scheme && $this->scheme_start === $other->scheme_start;
 
@@ -369,7 +371,11 @@ final class StringContext
                 default => null,
             },
             $same_html || $between_attributes ? $this->tag : '',
-            $same_html ? $this->attribute : '',
+            match (true) {
+                !$same_html && !$between_attributes => '',
+                $this->attribute === $other->attribute => $this->attribute,
+                default => self::UNKNOWN_ATTRIBUTE,
+            },
             match (true) {
                 !$same_html => self::SCHEME_DECIDED,
                 $same_scheme => $this->scheme,
