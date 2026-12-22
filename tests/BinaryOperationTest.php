@@ -4574,7 +4574,7 @@ final class BinaryOperationTest extends TestCase
                     '$j===' => '1',
                     '$b===' => 'list{2, 2, 3}',
                     '$k===' => '1',
-                    '$c===' => "list{int, '2', '3'}",
+                    '$c===' => "list{0, '2', '3'}",
                 ],
             ],
             'incrementInLoop' => [
@@ -6162,6 +6162,42 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'NoValue',
                 'error_levels' => ['PossiblyInvalidOperand'],
                 'php_version' => '8.0',
+            ],
+            'castOfABitwiseOperationOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a | $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAShiftIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        return (int) ($a >> 3);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloOfIntsIsRedundant' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAModuloByAnUnboundedRangeIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<1, max> $b */
+                    function f(int $a, int $b): int {
+                        return (int) ($a % $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'divisionByALiteralZeroStringIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n / "0";
+                    }',
+                'error_message' => 'NoValue',
             ],
             'moduloOfANumericStringByZeroIsNever' => [
                 'code' => '<?php

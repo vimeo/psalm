@@ -551,6 +551,7 @@ final class ArithmeticOpAnalyzer
         }
 
         foreach ($divisor->getAtomicTypes() as $atomic) {
+            $atomic = self::getLiteralNumber($atomic) ?? $atomic;
             $is_zero = match (true) {
                 $atomic instanceof TLiteralInt => $atomic->value === 0,
                 $atomic instanceof TIntRange => $atomic->min_bound === 0 && $atomic->max_bound === 0,
@@ -582,6 +583,7 @@ final class ArithmeticOpAnalyzer
         }
 
         foreach ($shift->getAtomicTypes() as $atomic) {
+            $atomic = self::getLiteralNumber($atomic) ?? $atomic;
             $max = match (true) {
                 $atomic instanceof TLiteralInt => $atomic->value,
                 $atomic instanceof TIntRange => $atomic->max_bound,
@@ -685,7 +687,7 @@ final class ArithmeticOpAnalyzer
         ) {
             // get_class is fine here because both classes are final.
             if ($left_number::class !== $right_number::class) {
-                self::reportStrictOperands($statements_source, $config, $parent);
+                self::reportStrictOperands($statements_source, $config, $parent, 'ints and floats');
             }
 
             // time for some arithmetic!
@@ -997,7 +999,14 @@ final class ArithmeticOpAnalyzer
                 $has_float = $left_type_part instanceof TFloat || $right_type_part instanceof TFloat;
 
                 if (!$left_type_part instanceof TFloat || !$right_type_part instanceof TFloat) {
-                    self::reportStrictOperands($statements_source, $config, $parent);
+                    self::reportStrictOperands(
+                        $statements_source,
+                        $config,
+                        $parent,
+                        $has_float && ($left_type_part instanceof TInt || $right_type_part instanceof TInt)
+                            ? 'ints and floats'
+                            : 'numeric types',
+                    );
                 }
 
                 $new_result_type = match (true) {
@@ -1131,6 +1140,9 @@ final class ArithmeticOpAnalyzer
         return TypeCombiner::combine([$left, $right], $codebase, true);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function combineValues(
         ?Codebase $codebase,
         Union $left_type,
@@ -1472,6 +1484,7 @@ final class ArithmeticOpAnalyzer
         ?StatementsSource $statements_source,
         Config $config,
         PhpParser\Node $operation,
+        string $operand_types,
     ): void {
         if ($statements_source
             && $config->strict_binary_operands
@@ -1479,7 +1492,8 @@ final class ArithmeticOpAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidOperand(
-                    'Cannot process numeric types together in strict binary operands mode, please cast explicitly',
+                    'Cannot process ' . $operand_types . ' together in strict binary operands mode, '
+                        . 'please cast explicitly',
                     new CodeLocation($statements_source, $operation),
                 ),
                 $statements_source->getSuppressedIssues(),
@@ -1934,7 +1948,7 @@ final class ArithmeticOpAnalyzer
             // adding 1 first: PHP_INT_MIN has no opposite
             $max = $divisor->min_bound === null ? null : -($divisor->min_bound + 1);
         } else {
-            return Type::getInt(true);
+            return Type::getInt();
         }
 
         $min = $max === null ? null : -$max;
@@ -1942,7 +1956,7 @@ final class ArithmeticOpAnalyzer
         return match (true) {
             $dividend->isPositiveOrZero() => Type::getIntRange(0, $max),
             $dividend->isNegativeOrZero() => Type::getIntRange($min, 0),
-            default => $max === null ? Type::getInt(true) : Type::getIntRange($min, $max),
+            default => Type::getIntRange($min, $max),
         };
     }
 
