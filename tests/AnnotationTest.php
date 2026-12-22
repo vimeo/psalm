@@ -264,6 +264,7 @@ final class AnnotationTest extends TestCase
     public function testVarDocblockIssuesAreReportedOnce(string $code, array $expected): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
 
         $file_path = self::$src_dir_path . 'somefile.php';
 
@@ -347,6 +348,63 @@ final class AnnotationTest extends TestCase
             }
             (new A())->p = 2;',
             ['InaccessibleProperty: A::$p is marked readonly', 'InvalidDocblock: Invalid string array<int]>'],
+        ];
+        yield 'malformedTypeOfAReadonlyPromotedProperty' => [
+            'final class A {
+                public function __construct(
+                    /**
+                     * @readonly
+                     * @var array<int]>
+                     */
+                    public int $p,
+                ) {}
+            }
+            (new A(1))->p = 2;',
+            [
+                'InaccessibleProperty: A::$p is marked readonly',
+                'InvalidDocblock: Invalid string array<int]> in docblock for A::__construct',
+            ],
+        ];
+        yield 'malformedTypeAndAnotherAboveForeach' => [
+            '/** @param list<mixed> $values */
+            function f(array $values): void {
+                /**
+                 * @var array<int]> $key
+                 * @var int $value
+                 */
+                foreach ($values as $value) {
+                    /** @psalm-trace $value */
+                    echo $value;
+                }
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $key', 'Trace: $value: int'],
+        ];
+        yield 'unknownTagOfAConstant' => [
+            'class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public const P = [];
+            }
+            /** @param class-string<A> $class */
+            function f(string $class): void {
+                $p = $class::P;
+                /** @psalm-trace $p */
+                echo count($p);
+            }',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+        yield 'unknownTagOfADeprecatedEnumCase' => [
+            'enum E {
+                /**
+                 * @psalm-foo
+                 * @deprecated
+                 */
+                case A;
+            }
+            echo E::A->name;',
+            ['DeprecatedConstant: Constant E::A is deprecated', 'InvalidDocblock: Unrecognised annotation @psalm-foo'],
         ];
         yield 'unknownTagOfAProperty' => [
             'final class A {

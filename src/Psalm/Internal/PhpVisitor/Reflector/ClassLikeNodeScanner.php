@@ -2061,18 +2061,16 @@ final class ClassLikeNodeScanner
             if ($comment) {
                 try {
                     $comments = DocComment::parsePreservingLength($comment);
-
-                    if (isset($comments->tags['deprecated'])) {
-                        $deprecated = true;
-                    }
-
-                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
                 } catch (DocblockParseException $e) {
-                    $storage->docblock_issues[] = new InvalidDocblock(
-                        $e->getMessage(),
-                        $case_location,
-                    );
+                    $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $case_location);
+                    $comments = DocComment::parsePreservingLength($comment, true);
                 }
+
+                if (isset($comments->tags['deprecated'])) {
+                    $deprecated = true;
+                }
+
+                $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
                 $enum_value,
@@ -2175,7 +2173,7 @@ final class ClassLikeNodeScanner
 
             // a static property is one slot for a class and its children, so no binding of a class template
             // holds for it
-            if ($stmt->isStatic() && $var_comment?->type && $this->class_template_types) {
+            if ($stmt->isStatic() && $var_comment->type && $this->class_template_types) {
                 $bound_type = TemplateInferredTypeReplacer::replace(
                     $var_comment->type,
                     new TemplateResult([], $this->class_template_types),

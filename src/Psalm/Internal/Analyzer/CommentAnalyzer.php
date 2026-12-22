@@ -104,8 +104,6 @@ final class CommentAnalyzer
 
     /**
      * For a scan that does not report what is wrong with the docblock
-     *
-     * @psalm-pure
      */
     public static function ignoreError(DocblockParseException $_): void
     {
@@ -224,9 +222,11 @@ final class CommentAnalyzer
                 continue;
             }
 
-            if (str_starts_with($line_parts[1] ?? '', '$')) {
+            $name = $line_parts[1] ?? '';
+
+            if (str_starts_with($name, '$')) {
                 // `@var int $a, the count`
-                $var_comment->var_id = rtrim($line_parts[1], ',;');
+                $var_comment->var_id = rtrim($name, ',;');
             }
 
             $var_comment->line_number = DocblockParser::getTagLineNumber($comment, $offset);
