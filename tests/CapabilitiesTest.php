@@ -3038,6 +3038,44 @@ final class CapabilitiesTest extends TestCase
                         return new $c();
                     }',
             ],
+            'dynamicNewOfAFinalClassAssigningItsPropertiesIsPure' => [
+                'code' => '<?php
+                    final class Point {
+                        public function __construct(public int $x) {}
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param class-string<Point> $c
+                     */
+                    function make(string $c): Point {
+                        return new $c(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnObjectOrOneOfSeveralClassesWithPureConstructors' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                    }
+                    final class B {}
+
+                    /** @psalm-pure */
+                    function ofObject(A $a): A {
+                        return new $a();
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param A::class|B::class $c
+                     */
+                    function ofEither(string $c): object {
+                        return new $c();
+                    }',
+            ],
             'throwingExceptionWithPureConstructor' => [
                 'code' => '<?php
                     final class MyException extends Exception {
@@ -11143,6 +11181,46 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'newOfAnObjectChecksConstructor' => [
+                'code' => '<?php
+                    final class Noisy {
+                        public function __construct() {
+                            echo "created";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function make(Noisy $noisy): Noisy {
+                        return new $noisy();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'newOfOneOfSeveralClassesChecksTheConstructorOfEach' => [
+                'code' => '<?php
+                    final class Noisy {
+                        public function __construct() {
+                            echo "created";
+                        }
+                    }
+                    final class Quiet {}
+
+                    /**
+                     * @psalm-pure
+                     * @param Noisy::class|Quiet::class $c
+                     */
+                    function make(string $c): object {
+                        return new $c();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'newOfAnUnknownObjectIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(object $o): object {
+                        return new $o();
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'dynamicNewOfUnknownClassIsImpure' => [
                 'code' => '<?php
                     /**
@@ -15025,6 +15103,37 @@ final class CapabilitiesTest extends TestCase
                     }
                     touchCaches($a);
                     return $a->x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNewOfOneOfSeveralClassesForgetsWhatAnyConstructorWrites(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public static ?int $x = null; }
+                final class Writer {
+                    public function __construct() { A::$x = null; }
+                }
+                final class Quiet {
+                    /** @psalm-pure */
+                    public function __construct() {}
+                }
+
+                /** @param class-string<Writer>|class-string<Quiet> $class */
+                function forget(string $class): int {
+                    if (A::$x === null) {
+                        return 0;
+                    }
+                    new $class();
+                    return A::$x;
                 }',
         );
 
