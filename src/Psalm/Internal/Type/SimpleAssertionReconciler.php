@@ -1180,7 +1180,9 @@ final class SimpleAssertionReconciler extends Reconciler
                 && $codebase->classOrInterfaceOrEnumExists($type->value)
             ) {
                 if (!$codebase->methodExists($type->value . '::' . $method_name)) {
-                    if ($codebase->classlikes->enumExists($type->value)) {
+                    if ($codebase->classlikes->enumExists($type->value)
+                        && !($assertion->callable && $codebase->methodExists($type->value . '::__call'))
+                    ) {
                         // an enum has no child that could have the method
                         $redundant = false;
                         continue;
@@ -3306,9 +3308,11 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function getObjectImplementing(TObject $type, string $interface): Atomic
     {
+        $object = new TNamedObject($interface);
+
         return $type instanceof TObjectWithProperties
-            ? $type->addIntersectionType(new TNamedObject($interface))
-            : (new TNamedObject($interface))->setFromMixed(true);
+            ? $object->addIntersectionType($type)
+            : $object->setFromMixed(true);
     }
 
     /**

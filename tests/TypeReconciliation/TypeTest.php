@@ -373,8 +373,78 @@ final class TypeTest extends TestCase
                         }
 
                         return is_countable($shape) ? $shape->a + count($shape) : 0;
+                    }
+
+                    /** @param iterable<mixed, mixed> $iterable */
+                    function takesIterable(iterable $iterable): void {}
+
+                    /** @param object{a: int} $shape */
+                    function checkIterable(object $shape): void {
+                        if (is_iterable($shape)) {
+                            takesIterable($shape);
+                        }
                     }',
                 'assertions' => [],
+            ],
+            'assertedShapeOfAFinalClassWithMagicMembersIsPossible' => [
+                'code' => '<?php
+                    final class Magic {
+                        private int $id = 1;
+
+                        public function __get(string $name): int { return $this->id; }
+                        public function __call(string $name, array $arguments): int { return 1; }
+                    }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertId(mixed $value): void {}
+
+                    function check(Magic $magic): void {
+                        assertId($magic);
+                    }
+
+                    function checkCallable(object $object): void {
+                        if (is_callable([$object, "run"]) && $object instanceof Magic) {
+                            $object->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedMethodExistsOfAnEnumThatDeclaresTheMethod' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string { return "x"; }
+                    }
+                    final class Other {}
+
+                    function check(Suit|Other $value): void {
+                        if (!method_exists($value, "label")) {
+                            /** @psalm-check-type-exact $value = Other */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'isCallableOfAMagicMethodOfAnEnum' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function __call(string $name, array $arguments): string { return $name; }
+                    }
+
+                    function check(Suit $suit): void {
+                        if (is_callable([$suit, "label"])) {
+                            echo "callable";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callableMayBeATraversableObject' => [
                 'code' => '<?php
@@ -2096,6 +2166,72 @@ final class TypeTest extends TestCase
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'assertedObjectShapeOfAFinalClassWithAPrivateProperty' => [
+                'code' => '<?php
+                    final class Subject { private int $id = 1; }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assertedObjectShapeOfAFinalClassWithAProtectedProperty' => [
+                'code' => '<?php
+                    final class Subject { protected int $id = 1; }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectAssertedOfAFinalClassWithoutToString' => [
+                'code' => '<?php
+                    final class Subject {}
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectAssertedOfAnEnum' => [
+                'code' => '<?php
+                    enum Subject { case A; }
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofAFinalClassWithAPrivatePropertyOnAnObjectShape' => [
+                'code' => '<?php
+                    final class Subject { private int $id = 1; }
+
+                    /** @param object{id: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof Subject) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'methodExistsOfAnEnumWithoutTheMethod' => [
                 'code' => '<?php

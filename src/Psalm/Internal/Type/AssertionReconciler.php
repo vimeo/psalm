@@ -2681,9 +2681,17 @@ final class AssertionReconciler extends Reconciler
 
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
-        // a final class has the properties it declares, unless it reads others through __get() or takes dynamic ones
-        $has_only_declared_properties = $storage->final
-            && !isset($storage->declaring_method_ids['__get'])
+        // a final class has the public members it declares, unless it takes others through __call(), __get() or
+        // dynamic properties
+        if ($storage->final
+            && !isset($storage->declaring_method_ids['__call'])
+            && array_diff_key($shape->methods, $storage->declaring_method_ids)
+        ) {
+            return null;
+        }
+
+        $has_only_public_properties = $storage->final && !isset($storage->declaring_method_ids['__get']);
+        $has_only_declared_properties = $has_only_public_properties
             && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
 
         foreach ($shape->properties as $name => $property_type) {
@@ -2698,6 +2706,13 @@ final class AssertionReconciler extends Reconciler
             }
 
             $property_storage = $codebase->properties->getStorage($declaring_class . '::$' . $name);
+
+            if ($has_only_public_properties
+                && !$property_type->possibly_undefined
+                && $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            ) {
+                return null;
+            }
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && $property_storage->signature_type !== null

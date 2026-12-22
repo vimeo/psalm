@@ -1768,14 +1768,7 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/SimpleAssertionReconciler.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$array_atomic_type->properties[0]]]></code>
-      <code><![CDATA[$properties[0]]]></code>
-      <code><![CDATA[$properties[0]]]></code>
-      <code><![CDATA[$properties[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
