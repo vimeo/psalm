@@ -6918,6 +6918,20 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $wrapped = list<int> */;
                     }',
             ],
+            'templateOrListOfItOrNullGivenTheSameTemplateBindsItToo' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param T|list<T>|null $value */
+                        public function __construct($value) {}
+
+                        /** @param T|list<int>|null $value */
+                        public function with($value): void {
+                            $box = new self($value);
+                            /** @psalm-check-type-exact $box = Box<T|int> */;
+                        }
+                    }',
+            ],
             'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
                 'code' => '<?php
                     /**
@@ -8212,6 +8226,12 @@ final class FunctionTemplateTest extends TestCase
                     class AnyBox implements Box {}
 
                     /**
+                     * @template V of DateTimeInterface
+                     * @implements Box<V>
+                     */
+                    class DateBox implements Box {}
+
+                    /**
                      * @template T
                      * @param class-string<Box<T>> $class
                      * @return T
@@ -8222,11 +8242,13 @@ final class FunctionTemplateTest extends TestCase
 
                     $int = make(IntBox::class);
                     $any = make(AnyBox::class);
-                    $box = make(Box::class);',
+                    $box = make(Box::class);
+                    $date = make(DateBox::class);',
                 'assertions' => [
                     '$int===' => 'int',
                     '$any===' => 'mixed',
                     '$box===' => 'mixed',
+                    '$date===' => 'DateTimeInterface',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
