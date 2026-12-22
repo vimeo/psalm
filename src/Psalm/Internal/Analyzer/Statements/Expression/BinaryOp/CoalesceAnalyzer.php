@@ -88,6 +88,8 @@ final class CoalesceAnalyzer
 
     /**
      * In the code of a trait, `self` is the class using it: names the trait instead for the members it declares
+     *
+     * @psalm-capabilities read-props
      */
     private static function nameTraitOfMembers(string $name, CodeLocation $code_location): string
     {
