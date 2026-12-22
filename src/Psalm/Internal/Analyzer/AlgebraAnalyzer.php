@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -239,7 +240,7 @@ final class AlgebraAnalyzer
             }
 
             foreach ($var_ids as $var_id => $_) {
-                if (preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $key)) {
+                if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
                     return true;
                 }
             }

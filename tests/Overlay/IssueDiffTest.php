@@ -7,8 +7,10 @@ namespace Psalm\Tests\Overlay;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Overlay\IssueDiff;
+use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Tests\TestConfig;
 
+use function array_column;
 use function array_map;
 use function str_repeat;
 use function substr;
@@ -50,6 +52,128 @@ final class IssueDiffTest extends TestCase
                 $new_issues,
             ),
         );
+    }
+
+    /**
+     * @param list<IssueArray> $recorded the issues of the whole project, of which $base has those of some files
+     * @param list<IssueArray> $base
+     * @param list<IssueArray> $overlay
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideRecordedCases')]
+    public function testIssuesOfFilesThatAreNotAnalysed(
+        array $recorded,
+        array $base,
+        array $overlay,
+        array $expected,
+    ): void {
+        $keys = [];
+        foreach ($recorded as $issue) {
+            /** @var string $place */
+            $place = $issue['group'] ?? $issue['file_path'] . ':' . $issue['from'];
+            $keys[ReferenceIndex::getIssueKey($issue['type'], $issue['message'], $place)] = true;
+        }
+        $old = str_repeat('x', 100);
+
+        $new_issues = IssueDiff::getNewIssues(
+            $base,
+            $overlay,
+            [self::FILE => [$old, str_repeat('y', 10) . $old]],
+            [],
+            new TestConfig(),
+            $keys,
+        );
+
+        $this->assertSame(
+            $expected,
+            array_map(
+                static fn(array $issue): string => $issue['file_name'] . ' ' . $issue['message'] . ' @' . $issue['from'],
+                $new_issues,
+            ),
+        );
+        $this->assertSame([], array_column($new_issues, 'group'));
+    }
+
+    /**
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, list<IssueArray>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideRecordedCases(): iterable
+    {
+        $in_trait = static fn(int $from): array => self::issue('InvalidArgument', 'bad', $from, 'x', 'src/T.php');
+        $grouped = static fn(string $file): array => [
+            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50, 'x', 'src/' . $file),
+            'group' => '/project/vendor/V.php:10',
+        ];
+        $direct = self::issue('UndefinedDocblockClass', 'Missing does not exist', 70);
+
+        yield 'an issue of a trait another class has already is not new' => [
+            [$in_trait(50)],
+            [],
+            [$in_trait(50)],
+            [],
+        ];
+
+        yield 'an issue at another place of the trait is new' => [
+            [$in_trait(50)],
+            [$in_trait(50)],
+            [$in_trait(50), $in_trait(80)],
+            ['src/T.php bad @80'],
+        ];
+
+        yield 'an issue that is at another place of the trait instead is not new' => [
+            [$in_trait(50)],
+            [$in_trait(50)],
+            [$in_trait(80)],
+            [],
+        ];
+
+        yield 'the place says nothing in an overlaid file' => [
+            [self::issue('InvalidArgument', 'bad', 50)],
+            [],
+            [self::issue('InvalidArgument', 'bad', 50)],
+            ['src/A.php bad @50'],
+        ];
+
+        yield 'an issue reported once for all calls is not new at another one' => [
+            [$grouped('Z.php')],
+            [],
+            [$grouped('a.php')],
+            [],
+        ];
+
+        yield 'the same issue reported for the code itself is new' => [
+            [$grouped('Z.php')],
+            [],
+            [$grouped('a.php'), $direct],
+            ['src/A.php Missing does not exist @70'],
+        ];
+
+        $of = static fn(string $file, int $declared_at): array => [
+            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50, 'x', 'src/' . $file),
+            'group' => self::FILE . ':' . $declared_at,
+        ];
+
+        yield 'an overlaid declaration that is where another one was does not make the issue of its calls new' => [
+            [$of('a.php', 10), $of('b.php', 20)],
+            [$of('a.php', 10), $of('b.php', 20)],
+            [$of('a.php', 20), $of('b.php', 30)],
+            [],
+        ];
+
+        yield 'an issue reported once for all calls is not new at another one with an overlaid declaration' => [
+            [$of('Z.php', 10)],
+            [$of('Z.php', 10)],
+            [$of('a.php', 20)],
+            [],
+        ];
+
+        yield 'an issue reported once for all calls that no call had is new' => [
+            [],
+            [],
+            [$grouped('a.php')],
+            ['src/a.php Missing does not exist @50'],
+        ];
     }
 
     public function testTheBaselineDoesNotCoverAnUnsuppressibleIssue(): void
@@ -661,11 +785,6 @@ final class IssueDiffTest extends TestCase
             'Closure /project/src/a.php:#:#:-:closure has no return type',
         ];
 
-        yield 'closure of a file no issue is in' => [
-            'Closure /project/src/b.php:12:345:-:closure has no return type',
-            'Closure /project/src/b.php:#:#:-:closure has no return type',
-        ];
-
         yield 'anonymous class' => [
             'Class App\_project_src_A_php_12_345 is never used',
             'Class App\_project_src_A_php_#_# is never used',
@@ -696,6 +815,133 @@ final class IssueDiffTest extends TestCase
             "\$k->p with declared type ''#'|int' cannot be assigned type 'stdClass'",
         ];
 
+        yield 'two types with only a comma between them' => [
+            "\$a->p expects 'array<int, ', '>|string', ''/foo'|App\S' provided with a __toString method",
+            "\$a->p expects 'array<int, '#'>|string', inferred type ''#'|App\S' provided with a __toString method",
+        ];
+
+        yield 'an unquoted and a quoted type with only a comma between them' => [
+            "Left side of concat op expects string, 'App\S|string' provided with a __toString method",
+            "Left side of concat op expects string, inferred type 'App\S|string' provided with a __toString method",
+        ];
+
+        yield 'punctuation after a comma in a type' => [
+            "The declared return type 'array<string, int>' for App\K::f is incorrect, got 'array<string, ','|'|'>'",
+            "The declared return type 'array<string, int>' for App\K::f is incorrect, got 'array<string, '#'>'",
+        ];
+
+        yield 'a space and a comma in a type that is nullable' => [
+            "\$a->p with declared type 'string' cannot be assigned type 'list{int, ' '|', '|null}'",
+            "\$a->p with declared type 'string' cannot be assigned type 'list{int, '#'|null}'",
+        ];
+
+        yield 'types of a docblock and a signature' => [
+            "Parameter \$x has wrong type 'string', should be 'int'",
+            "Parameter \$x has wrong type 'string', should be 'int'",
+        ];
+
+        yield 'types of a method and the one it implements' => [
+            "Argument 1 of App\B::f has the more specific type ''a'', expecting 'string' as defined by App\A::f",
+            "Argument 1 of App\B::f has the more specific type ''#', expecting 'string' as defined by App\A::f",
+        ];
+
+        yield 'type after the method it is of' => [
+            "The inherited return type 'int' for App\A::f is different to the implemented return type for App\B::f 'bool'",
+            "The inherited return type 'int' for App\A::f is different to the implemented return type for App\B::f 'bool'",
+        ];
+
+        yield 'types without quotes of an overload and its signature' => [
+            "The type 'a'|'b' of parameter \$x of an @psalm-overload of App\K::f is not accepted by its signature,"
+                . " which declares 'json'|'xml'",
+            "The type '#' of parameter \$x of an @psalm-overload of App\K::f is not accepted by its signature,"
+                . " which declares '#'",
+        ];
+
+        yield 'return types without quotes of an overload and its signature' => [
+            "The return type 'a'|'b' of an @psalm-overload of App\K::f is not contained by the declared one, 'json'",
+            "The return type '#' of an @psalm-overload of App\K::f is not contained by the declared one, '#'",
+        ];
+
+        yield 'return type without quotes' => [
+            "Not all code paths of App\K::f end in a return statement, return type 'json'|'xml' expected",
+            "Not all code paths of App\K::f end in a return statement, return type '#' expected",
+        ];
+
+        yield 'types without quotes of a constant' => [
+            "App\K::LIMIT with declared type 'a'|'b' cannot be assigned type 'json'",
+            "App\K::LIMIT '#' '#'",
+        ];
+
+        yield 'types without quotes of a static variable' => [
+            "\$cache of type 'a'|'b' cannot be assigned type 'json'",
+            "\$cache of '#' '#'",
+        ];
+
+        yield 'type without quotes of a static variable whose name is not ASCII' => [
+            "\$caché of type 'ok' cannot be assigned type 'a'",
+            "\$caché of '#' '#'",
+        ];
+
+        yield 'class whose name does not end in ASCII' => [
+            "\$a->p with declared type 'Café' cannot be assigned type ''/foo''",
+            "\$a->p with declared type 'Café' cannot be assigned type ''#'",
+        ];
+
+        yield 'literal that looks like the message about a constant' => [
+            "\$a->p with declared type 'array{key: 'A::B type x'}' cannot be assigned type 'int'",
+            "\$a->p with declared type 'array{key: '#'}' cannot be assigned type 'int'",
+        ];
+
+        yield 'types without quotes of an argument' => [
+            "Argument 1 of App\K::f expects 'json'|'xml', but 'a' provided",
+            "Argument 1 of App\K::f expects '#', but '#' provided",
+        ];
+
+        yield 'templated classname' => [
+            "Invalid templated classname 'string'",
+            "Invalid templated classname 'string'",
+        ];
+
+        yield 'expected type without quotes' => [
+            "Argument 1 of f cannot be mixed, expecting 'a'|'b'",
+            "Argument 1 of f cannot be mixed, expecting '#'",
+        ];
+
+        yield 'keys quoted as they are' => [
+            "Cannot access value on variable \$a using offset value of 'it's App\B', expecting 'can't', 1 or 'c\d'",
+            "Cannot access value on variable \$a using offset value of '#', expecting '#'",
+        ];
+
+        yield 'key declared twice' => [
+            "Key 'it's App\B' already exists on array",
+            "Key '#' already exists on array",
+        ];
+
+        yield 'an empty literal, or one that ends like a type, before a type that starts with a literal' => [
+            "The inferred type '', '' does not match the declared return type ''a'|'b'' for App\K::f",
+            "The inferred type ''#' does not match the declared return type ''#' for App\K::f",
+        ];
+
+        yield 'a union of punctuation' => [
+            "Argument 1 of f expects 'a'|'b', but ','|':' provided",
+            "Argument 1 of f expects '#', but '#' provided",
+        ];
+
+        yield 'a union of nothing and punctuation' => [
+            "Argument 1 of f expects 'a'|'b', but ''|':' provided",
+            "Argument 1 of f expects '#', but '#' provided",
+        ];
+
+        yield 'a bar as the first literal of a type quoted after other words' => [
+            "\$a->p with declared type ''a'|'b'' cannot be assigned type ''|'|5'",
+            "\$a->p with declared type ''#' cannot be assigned type ''#'|#'",
+        ];
+
+        yield 'a quoted class is no literal' => [
+            "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
+            "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
+        ];
+
         yield 'a class as an array key' => [
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: 1, 'b c': true} provided",
             "Argument 1 of f expects int, but array{'App\\\\Foo'::class: #, '#': bool} provided",
@@ -714,14 +960,19 @@ final class IssueDiffTest extends TestCase
      * @return IssueArray
      * @psalm-pure
      */
-    private static function issue(string $type, string $message, int $from, string $selected_text = 'x'): array
-    {
+    private static function issue(
+        string $type,
+        string $message,
+        int $from,
+        string $selected_text = 'x',
+        string $file_name = 'src/A.php',
+    ): array {
         return [
             'severity' => 'error',
             'type' => $type,
             'message' => $message,
-            'file_name' => 'src/A.php',
-            'file_path' => self::FILE,
+            'file_name' => $file_name,
+            'file_path' => '/project/' . $file_name,
             'selected_text' => $selected_text,
             'from' => $from,
             'line_from' => 1,

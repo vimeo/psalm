@@ -1572,6 +1572,279 @@ final class ClosureTest extends TestCase
                         return $class::create();
                     }',
             ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToOneOfTheBoundsCanBeAnUnnarrowedOne' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<T> $d
+                     * @param class-string<U> $e
+                     */
+                    function f(string $c, string $d, string $e): int {
+                        if (is_a($c, B::class, true)) {
+                            if ($c === $d) {
+                                return 1;
+                            }
+
+                            if ($c === $e) {
+                                return 2;
+                            }
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsReturnedAsOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return class-string<T>
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, B::class, true)) {
+                            return $c;
+                        }
+                        return $c;
+                    }',
+            ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsAssignedAndPassedAsOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @template T of A|B */
+                    final class Holder {
+                        /** @param class-string<T> $c */
+                        public function __construct(public string $c) {}
+
+                        /** @param class-string<T> $c */
+                        public function set(string $c): void {
+                            if (is_a($c, B::class, true)) {
+                                $this->c = $c;
+                                $this->take($c);
+                            }
+                        }
+
+                        /** @param class-string<T> $c */
+                        private function take(string $c): void {
+                            $this->c = $c;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToItsSecondBoundIsOneOfTheTemplateThroughAGenericFunction' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template V
+                     * @param class-string<V> $c
+                     * @return class-string<V>
+                     */
+                    function id(string $c): string {
+                        return $c;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return class-string<T>
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, B::class, true)) {
+                            return id($c);
+                        }
+                        return $c;
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAChildClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    final class B {
+                        public static function b(): void {}
+                    }
+                    final class ChildOfA extends A {
+                        public static function onlyOnChild(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, ChildOfA::class, true)) {
+                            $c::onlyOnChild();
+                        }
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnotherOfTheBounds' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, B::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstOfTheBounds' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, A::class, true)) {
+                            $c::a();
+                        }
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAParentOfOneBound' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class P {}
+                    class B extends P {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, P::class, true)) {
+                            $c::b();
+                        }
+                    }',
+            ],
+            'staticMethodOfEachBoundOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterface' => [
+                'code' => '<?php
+                    class A {
+                        public static function foo(): int { return 1; }
+                    }
+                    class B {
+                        public static function foo(): int { return 2; }
+                    }
+                    interface HasI {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): int {
+                        if (is_a($c, HasI::class, true)) {
+                            return $c::foo();
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'objectOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterface' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+                        public function name(): string { return "a"; }
+                    }
+                    class B {
+                        final public function __construct() {}
+                        public function name(): string { return "b"; }
+                    }
+                    interface HasI {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): string {
+                        if (is_a($c, HasI::class, true)) {
+                            return (new $c())->name();
+                        }
+
+                        return "";
+                    }',
+            ],
+            'staticMethodOfTheBoundOfAClassStringOfATemplateNarrowedInBranches' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public static function base(): void {}
+                    }
+                    final class First extends Base {}
+                    final class Second extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::base();
+                    }',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedInOneBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function name(): string { return "a"; }
+                    }
+                    class B {
+                        public static function name(): string { return "b"; }
+                    }
+                    final class ChildOfA extends A {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): string {
+                        if ($flag && !is_a($c, ChildOfA::class, true)) {
+                            return "";
+                        }
+
+                        return $c::name();
+                    }',
+            ],
             'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
                 'code' => '<?php
                     final class Ints {
@@ -1590,6 +1863,197 @@ final class ClosureTest extends TestCase
                      */
                     function f(string $class): int {
                         return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateBoundedByClassStringsReturnsWhatEachReturns' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Ints>
+                     * @template U of class-string<Ints>|class-string<Strings>
+                     * @template V of Ints::class|Strings::class
+                     * @param T $one
+                     * @param U $two
+                     * @param V $literal
+                     */
+                    function f(string $one, string $two, string $literal): void {
+                        $a = $one::get(1);
+                        /** @psalm-check-type-exact $a = int */
+                        $b = $two::get(1);
+                        /** @psalm-check-type-exact $b = int|string */
+                        $c = $literal::get(1);
+                        /** @psalm-check-type-exact $c = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateOfStringsNarrowedToAClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    class SubA extends A {
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function string(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function subclass(string $class): int {
+                        return is_subclass_of($class, SubA::class) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $class
+                     */
+                    function anyClass(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>
+                     * @param T $class
+                     */
+                    function aClass(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>
+                     * @param T $class
+                     */
+                    function aSubclass(string $class): int {
+                        return is_subclass_of($class, SubA::class) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>|string
+                     * @param T $class
+                     */
+                    function eitherOne(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateOfStringsNarrowedToTheClassOfATemplate' => [
+                'code' => '<?php
+                    class A {
+                        public static function get(int $i): int { return $i; }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @template O of A
+                     * @param T $class
+                     * @param class-string<O> $parent
+                     */
+                    function f(string $class, string $parent): int {
+                        return is_a($class, $parent, true) ? $class::get(1) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOfStringsNextToWhatMayBeAnObjectCheckedWithIsA' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of string
+                     * @template U
+                     * @param T|U $value
+                     */
+                    function besideAnything(mixed $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T|iterable<int> $value
+                     */
+                    function orIterable(string|iterable $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }
+
+                    /**
+                     * @template T of string|iterable<int>
+                     * @param T $value
+                     */
+                    function boundedByIterable(string|iterable $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAStaticMethodOfATemplateBoundedByATemplateIsTheTemplate' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+                        public static function make(): static { return new static(); }
+                    }
+                    class B {
+                        final public function __construct() {}
+                        public static function make(): static { return new static(); }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     * @return U
+                     */
+                    function one(A $first, A $second): A {
+                        $first::make();
+                        return $second::make();
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     * @return U
+                     */
+                    function several(A|B $first, A|B $second): A|B {
+                        $first::make();
+                        return $second::make();
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3192,6 +3656,29 @@ final class ClosureTest extends TestCase
                     '$seen===' => 'list{0?: int, 1?: int, ...<int>}',
                 ],
             ],
+            'calledClosureOrNamedFunctionWritesAByRefCapture' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): int {
+                        $x = 1;
+                        $written = false;
+                        $c = function (string $s) use (&$x, &$written): int {
+                            $x = 2;
+                            $written = true;
+                            return strlen($s);
+                        };
+                        $f = $b ? $c : "strlen";
+                        if ($x === 1 && !$written) {
+                            echo $f("abc");
+                            if ($written) {
+                                return 3;
+                            }
+                            return $x === 1 ? 1 : 2;
+                        }
+                        return 0;
+                    }
+                    PHP,
+            ],
             'calledClosureLeavesAByRefCaptureItOnlyReadsAsAssigned' => [
                 'code' => '<?php
                     $get = function () use (&$total): int {
@@ -3859,6 +4346,20 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureReturningStaticInAFinalClass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return Closure(): static */
+                        public function make(): Closure {
+                            return function (): static {
+                                return new static();
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureWithParentReturnInATrait' => [
                 'code' => '<?php
                     trait Upcasts {
@@ -4186,6 +4687,25 @@ final class ClosureTest extends TestCase
                         },
                         [1, 2, 3]
                     );',
+            ],
+            'variadicClosureArgTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @param Closure(int, string): bool $c */
+                    function takesTwo(Closure $c): void {
+                        $c(1, "a");
+                    }
+
+                    /** @param Closure(int...): bool $c */
+                    function takesAny(Closure $c): void {
+                        $c(1, 2);
+                    }
+
+                    takesTwo(function (...$a): bool {
+                        return $a !== [];
+                    });
+                    takesAny(function ($a, $b): bool {
+                        return $a > $b;
+                    });',
             ],
             'returnsTypedClosure' => [
                 'code' => '<?php
@@ -5030,6 +5550,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:InvokeOfACallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object(int):string $object
+                     * @param callable-object $unknown
+                     * @param Closure(int):string $closure
+                     * @return array{Closure, Closure, Closure}
+                     */
+                    function f(object $object, object $unknown, Closure $closure): array {
+                        $of_object = $object->__invoke(...);
+                        /** @psalm-check-type-exact $of_object = Closure(int):string */;
+                        $of_unknown = $unknown->__invoke(...);
+                        /** @psalm-check-type-exact $of_unknown = Closure */;
+                        $of_closure = $closure->__invoke(...);
+                        /** @psalm-check-type-exact $of_closure = Closure(int):string */;
+
+                        return [$of_object, $of_unknown, $of_closure];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfALaterMemberOfAnIntersection' => [
+                'code' => '<?php
+                    interface I {}
+
+                    interface A {
+                        public function run(int $i): string;
+                    }
+
+                    /** @param I&A $a */
+                    function f(object $a): Closure {
+                        $run = $a->run(...);
+                        /** @psalm-check-type-exact $run = Closure(int):string */;
+
+                        return $run;
+                    }
+
+                    /** @param I&callable-object(int):string $a */
+                    function g(object $a): Closure {
+                        $invoke = $a->__invoke(...);
+                        /** @psalm-check-type-exact $invoke = Closure(int):string */;
+
+                        return $invoke;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfAClassThatClassExistsFound' => [
+                'code' => '<?php
+                    function f(object $o): ?Closure {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $run = $o->run(...);
+                            /** @psalm-check-type-exact $run = Closure */;
+
+                            return $run;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:MagicInstanceMethod' => [
                 'code' => '<?php
                     /**
@@ -5109,6 +5694,33 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // guard: these run on `$this`, or name the class that implements the method
+            'FirstClassCallable:InstanceAndAbstractMethodsThroughSelfStaticAndParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function length(): int { return 1; }
+                        abstract public static function size(): int;
+                        /** @return list<Closure> */
+                        public static function sizes(): array { return [static::size(...)]; }
+                    }
+                    final class Child extends Base {
+                        public static function size(): int { return 1; }
+                        /** @return list<Closure> */
+                        public function all(): array {
+                            return [
+                                self::length(...),
+                                static::length(...),
+                                parent::length(...),
+                                Base::length(...),
+                                self::size(...),
+                            ];
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // guard: the capabilities of an inherited __callStatic are read from its declaring class
             'FirstClassCallable:InheritedPureMagicStaticMethod' => [
                 'code' => '<?php
@@ -5161,7 +5773,7 @@ final class ClosureTest extends TestCase
 
                     abstract class A
                     {
-                        public function foo(int $i): string
+                        public static function foo(int $i): string
                         {
                             return (string) $i;
                         }
@@ -5929,6 +6541,41 @@ final class ClosureTest extends TestCase
                     }
                     PHP,
             ],
+            'functionExistsInOuterScopeOfClosures' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (function_exists("guarded_function")) {
+                            $arrow = fn(): mixed => guarded_function();
+                            $closure = function (): mixed {
+                                return guarded_function();
+                            };
+                            $arrow();
+                            $closure();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableOfExtractInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(): mixed => $extracted;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'superGlobalInAnArrowFunctionAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(): int => count($_GET);
+                    }',
+            ],
             'returnByReferenceVariableInClosure' => [
                 'code' => '<?php
                     function &(): int {
@@ -6061,6 +6708,101 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'narrowedReadonlyPropertyOfThisHoldsInClosures' => [
+                'code' => '<?php
+                    final class Box {
+                        public function __construct(private readonly ?string $value = null) {}
+
+                        public function f(): void {
+                            if ($this->value === null) {
+                                return;
+                            }
+
+                            $arrow = fn(): string => $this->value;
+                            $closure = function (): string {
+                                return $this->value;
+                            };
+                            $nested = fn(): Closure => function (): string {
+                                return $this->value;
+                            };
+
+                            echo $arrow() . $closure();
+                            $nested();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyNotInitializedWhereAClosureIsMade' => [
+                'code' => '<?php
+                    final class Lazy {
+                        private readonly int $value;
+
+                        private function init(): void {
+                            $this->value = 1;
+                        }
+
+                        public function f(): void {
+                            if (!isset($this->value)) {
+                                $arrow = fn(): int => $this->value;
+                                $closure = function (): int {
+                                    return $this->value;
+                                };
+
+                                $this->init();
+                                echo $arrow() + $closure();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InaccessibleProperty', 'MissingConstructor', 'RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyOfAVariableNotInitializedWhereAnArrowFunctionIsMade' => [
+                'code' => '<?php
+                    final class Lazy {
+                        public readonly int $value;
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function f(Lazy $lazy): void {
+                        if (!isset($lazy->value)) {
+                            $arrow = fn(): int => $lazy->value;
+
+                            $lazy->init();
+                            echo $arrow();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InaccessibleProperty', 'MissingConstructor', 'RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'narrowedThisHoldsInClosures' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Item {
+                        public function f(): void {
+                            if ($this instanceof HasName) {
+                                $arrow = fn(): string => $this->name();
+                                $closure = function (): string {
+                                    return $this->name();
+                                };
+
+                                echo $arrow() . $closure();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'narrowedOffsetHoldsInAnArrowFunction' => [
                 'code' => '<?php
@@ -7266,6 +8008,204 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'classStringOfAnotherTemplateWithTheSameBoundIsNotOneOfTheTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<U> $u
+                     * @return class-string<T>
+                     */
+                    function f(string $u): string {
+                        if (is_a($u, B::class, true)) {
+                            return $u;
+                        }
+                        return $u;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAnInterfaceIsLookedUpOnIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static function a(): void {}
+                    }
+                    final class B {
+                        public static function b(): void {}
+                    }
+                    interface HasI {
+                        public static function i(): void;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {
+                        if (is_a($c, HasI::class, true)) {
+                            $c::i();
+                            $c::b();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Method HasI::b does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedInBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+                    final class ChildOfA extends A {}
+                    final class ChildOfB extends B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, ChildOfA::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, ChildOfB::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:25 - Method ChildOfB::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstBoundInTheElseBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            // not narrowed
+                        } else {
+                            if (!is_a($c, A::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Method B::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToTheFirstBoundInTheIfBranchOnly' => [
+                'code' => '<?php
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, A::class, true)) {
+                                return;
+                            }
+                        } else {
+                            // not narrowed
+                        }
+
+                        $c::a();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Method B::a does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateNarrowedInBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class First extends Base {
+                        public static function first(): void {}
+                    }
+                    final class Second extends Base {
+                        public static function second(): void {}
+                    }
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c, bool $flag): void {
+                        if ($flag) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::first();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:25 - Method Second::first does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateNarrowedInThreeBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class First extends Base {}
+                    final class Second extends Base {}
+                    final class Third extends Base {
+                        public static function third(): void {}
+                    }
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function g(string $c, int $n): void {
+                        if ($n === 1) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } elseif ($n === 2) {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Third::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::third();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:25 - Method Second::third does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticMethodOfOneBoundOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
                 'code' => '<?php
                     final class Ints {
@@ -7309,6 +8249,126 @@ final class ClosureTest extends TestCase
                         return $class::onlyHere();
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOfAStaticMethodOfATemplateBoundedByAClassStringIsChecked' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Ints>
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::get("a");
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:44 - Argument 1 of Ints::get expects int, but \'a\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneOfTheClassStringsBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Strings>|class-string<Ints>
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneOfTheLiteralClassStringsBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Strings::class|Ints::class
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneBoundOfTheTemplateBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Strings|Ints
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     */
+                    function f(object $first, object $second): int {
+                        return $second::onlyHere() + $first::class;
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateBoundedByANullableClass' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Ints|null
+                     * @param T $object
+                     */
+                    function f(?Ints $object): int {
+                        return $object::get(1);
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Type null cannot be called as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateBoundedByAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function f(string $class): void {
+                        $class::get();
+                    }',
+                'error_message' => 'InvalidStringClass',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -8382,6 +9442,51 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:InstanceMethodOfAClassName' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'InvalidStaticInvocation',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethodThroughSelfInAStaticMethod' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                        public static function get(): Closure { return self::length(...); }
+                    }
+                ',
+                'error_message' => 'NonStaticSelfCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:AbstractStaticMethod' => [
+                'code' => '<?php
+                    abstract class Test {
+                        abstract public static function length(): int;
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'AbstractMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:StaticMethodOfADeprecatedClass' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Test {
+                        public static function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'DeprecatedClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:ParentMagicInstanceMethodInStaticContext' => [
                 'code' => '<?php
                     /** @method string has(string $s) */
@@ -8440,6 +9545,19 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'thisInAnArrowFunctionInAStaticArrowFunction' => [
+                'code' => '<?php
+                    class C {
+                        public int $a = 1;
+                        public function f(): Closure {
+                            return static fn(): Closure => fn(): int => $this->a;
+                        }
+                    }
+                ',
+                'error_message' => 'InvalidScope',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'FirstClassCallable:WithNew' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8484,6 +9602,49 @@ final class ClosureTest extends TestCase
                         return fn($number) => fn($text) => $text;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'narrowedMutablePropertyOfThisIsNotKnownInAClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        private ?string $value = null;
+
+                        public function f(): void {
+                            if ($this->value === null) {
+                                return;
+                            }
+
+                            $closure = function (): string {
+                                return $this->value;
+                            };
+                            $this->value = null;
+
+                            echo $closure();
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'callableCheckInTheOuterScopeOfAClosureDoesNotCoverItsCalls' => [
+                'code' => '<?php
+                    function f(mixed $callback, ArrayObject $object): mixed {
+                        return is_callable($callback) ? $callback : function () use ($object): void {
+                            $object->unknownMethod();
+                        };
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionCheckOfTheOuterScopeOnlyCoversItsFunction' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (function_exists("guarded_function")) {
+                            $arrow = fn(): mixed => other_function();
+                            $arrow();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'narrowedReadonlyPropertyThatAllowsPrivateMutationIsNotKnownInAnArrowFunction' => [
                 'code' => '<?php

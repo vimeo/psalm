@@ -1088,6 +1088,19 @@ final class DoTest extends TestCase
                     '$b===' => '5',
                 ],
             ],
+            'doWhileConditionAfterAContinueIsNotSettledByWhatTheEndOfTheBodySays' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if ($a === null && $b === null) {
+                                throw new Exception();
+                            }
+                        } while ($a === null && $b === null);
+                    }',
+            ],
             'doWhileVarAssignedBeforeContinueIsDefinedAfterTheLoop' => [
                 'code' => '<?php
                     function f(): void {
@@ -1670,7 +1683,7 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
@@ -1722,7 +1735,7 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
@@ -2079,6 +2092,24 @@ final class DoTest extends TestCase
                                 return;
                             }
                         } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'doWhileConditionAfterAContinueThatSkippedAClauseOfSeveralVarsIsPossiblyNull' => [
+                'code' => '<?php
+                    function takesObject(stdClass $o): bool {
+                        return $o === new stdClass();
+                    }
+
+                    function f(?stdClass $a, ?stdClass $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (!$a && !$b) {
+                                return;
+                            }
+                        } while (!$a && takesObject($b));
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],

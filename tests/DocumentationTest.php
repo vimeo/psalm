@@ -246,7 +246,6 @@ final class DocumentationTest extends TestCase
 
             /** @var class-string<CodeIssue> $issue_class */
             $issue_class = 'Psalm\\Issue\\' . $issue_name;
-            /** @var int $level */
             $level = $issue_class::ERROR_LEVEL;
 
             // an issue of level 8 is an error at every level

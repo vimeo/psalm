@@ -17,6 +17,7 @@ use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
@@ -48,9 +49,24 @@ use function var_export;
  */
 final class ExpressionIdentifier
 {
+    /**
+     * What is before an id inside a key: `$v` is not part of `A::$v[0]`, nor `A::$v` of `BA::$v[0]`
+     */
+    public const ID_START_PATTERN = '(?<![\w\\\\\x80-\xff]|::)';
+
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
+
+    /**
+     * Whether the id is that of a variable, not of an offset, a property or a call
+     *
+     * @psalm-pure
+     */
+    public static function isPlainVarId(string $var_id): bool
+    {
+        return preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $var_id) === 1;
+    }
 
     /**
      * The string offset of an array variable id, escaped so that a key containing quotes can't be
@@ -127,8 +143,8 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->class instanceof PhpParser\Node\Name
+            && ($prop_name = self::getStaticPropertyName($stmt, $source)) !== null
         ) {
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
@@ -145,11 +161,11 @@ final class ExpressionIdentifier
                     && Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $parent_class,
-                        $stmt->name->name,
+                        $prop_name,
                     ) !== Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $this_class_name,
-                        $stmt->name->name,
+                        $prop_name,
                     )
                 ) {
                     // the class redeclares the property of the class it extends: `parent` names another one
@@ -169,7 +185,7 @@ final class ExpressionIdentifier
                     : implode('\\', $stmt->class->getParts());
             }
 
-            return $fq_class_name . '::$' . $stmt->name->name;
+            return $fq_class_name . '::$' . $prop_name;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch && $stmt->name instanceof PhpParser\Node\Identifier) {
@@ -189,6 +205,30 @@ final class ExpressionIdentifier
         }
 
         return null;
+    }
+
+    /**
+     * The name of `A::$name`, of `A::${'name'}`, or of `A::$$name` once `$name` is analysed
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStaticPropertyName(
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        ?FileSource $source,
+    ): ?string {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return $stmt->name->name;
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Scalar\String_) {
+            $name = $stmt->name->value;
+        } else {
+            $name = $source instanceof StatementsAnalyzer
+                ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
+                : null;
+        }
+
+        return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
 
     public static function getRootVarId(
@@ -287,6 +327,26 @@ final class ExpressionIdentifier
     public static function getContainedId(string $haystack_id, string $comparand): ?string
     {
         return str_starts_with($comparand, self::CONTAINED_PREFIX) ? $comparand . '(' . $haystack_id . ')' : null;
+    }
+
+    /**
+     * The variable that has the value of `$a = $b`, `$a ??= $b`, `$a += $b`, `++$a` or `--$a` afterwards, or the
+     * expression itself
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getVariableHoldingValue(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\AssignRef
+            || $expr instanceof PhpParser\Node\Expr\AssignOp
+            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\PreDec
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr;
     }
 
     public static function getExtendedVarId(
@@ -579,7 +639,8 @@ final class ExpressionIdentifier
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
         return str_contains($key, $var_id)
-            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+            && $key !== $var_id
+            && preg_match('/' . self::ID_START_PATTERN . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**

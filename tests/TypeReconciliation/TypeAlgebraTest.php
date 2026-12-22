@@ -2010,7 +2010,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'aDoWhileConditionWithTooManyPartlyNegatableClausesIsAnalyzed' => [
@@ -3207,7 +3207,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.1',
             ],
             'aContradictionOfAConditionDoesNotNarrowTheOtherConjunctsInTheElse' => [
@@ -3272,7 +3272,7 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.1',
             ],
             'aClauseThatIsNotReconcilableIsNotTheLaterParentOfAResolvent' => [
@@ -4974,6 +4974,241 @@ final class TypeAlgebraTest extends TestCase
                         return new DateTime();
                     }',
             ],
+            'variableNotNullBecauseOfAnotherOneThatIsInTurnNotNull' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, ?DateTime $c): DateTime {
+                        if ($a === null && $b === null) {
+                            return new DateTime();
+                        }
+
+                        if ($b !== null && $c === null) {
+                            return new DateTime();
+                        }
+
+                        return $a === null ? $c : new DateTime();
+                    }',
+            ],
+            'variableNotNullAtTheEndOfAChainOfThreeAssertions' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, ?string $c, ?DateTime $d): DateTime {
+                        assert($c === null || $d !== null);
+                        assert($b === null || $c !== null);
+                        assert($a !== null || $b !== null);
+
+                        return $a === null ? $d : new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereAStringIsAnotherOne' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t === "x" || $b) {
+                            if ($t === "y") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereAStringIsOneOfTwoOtherOnes' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t === "x" || $b) {
+                            if ($t === "y" || $t === "z") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereAStringIsInAnArrayOfOtherOnes' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t === "x" || $b) {
+                            if (in_array($t, ["y", "z"], true)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptInTheCaseOfAnotherInt' => [
+                'code' => '<?php
+                    function f(int $t, ?DateTime $b): DateTime {
+                        if ($t !== 1 && $b === null) {
+                            return new DateTime();
+                        }
+
+                        switch ($t) {
+                            case 2:
+                                return $b;
+                            default:
+                                return new DateTime();
+                        }
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereAnEnumIsAnotherCase' => [
+                'code' => '<?php
+                    enum Suit { case Hearts; case Spades; }
+
+                    function f(Suit $t, ?DateTime $b): DateTime {
+                        if ($t === Suit::Hearts || $b) {
+                            if ($t === Suit::Spades) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'checkOfAnotherVariableKeptWhereABoolIsTheOtherOne' => [
+                'code' => '<?php
+                    function f(?bool $t, ?DateTime $b): DateTime {
+                        if ($t === true || $b) {
+                            if ($t === false) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheFirstIsOfAnotherType' => [
+                'code' => '<?php
+                    /** @param int|string|array<int> $t */
+                    function f($t, ?DateTime $b): DateTime {
+                        if (is_int($t) || $b) {
+                            if (is_string($t)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheTruthyOneIsFalse' => [
+                'code' => '<?php
+                    /** @param DateTime|false $t */
+                    function f($t, ?DateTime $b): DateTime {
+                        if ($t || $b) {
+                            if ($t === false) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheFalsyOneIsALiteral' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t === "" || $b) {
+                            if ($t === "x") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheNullIntIsGreaterThanAnother' => [
+                'code' => '<?php
+                    function f(?int $t, ?DateTime $b): DateTime {
+                        if ($t === null || $b) {
+                            if ($t > 5) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheNullArrayIsCountable' => [
+                'code' => '<?php
+                    /** @param array<int>|null $t */
+                    function f($t, ?DateTime $b): DateTime {
+                        if ($t === null || $b) {
+                            if (is_countable($t)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheNullObjectIsOfAClass' => [
+                'code' => '<?php
+                    function f(?object $t, ?DateTime $b): DateTime {
+                        if ($t === null || $b) {
+                            if (is_a($t, ArrayObject::class)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'checkOfAnotherVariableKeptWhereTheNullObjectHasAMethod' => [
+                'code' => '<?php
+                    function f(?object $t, ?DateTime $b): DateTime {
+                        if ($t === null || $b) {
+                            if (is_callable([$t, "foo"])) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+            ],
+            'aLiteralOrNullThatIsAStringIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string|int|null $t): void {
+                        if (($t === "x" || $t === null) && is_string($t)) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'aLiteralOrNullThatIsGreaterThanAnotherIsNotRedundant' => [
+                'code' => '<?php
+                    function f(?int $t): void {
+                        if (($t === 7 || $t === null) && $t > 5) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'aLiteralOrAnIntThatIsAStringIsNotRedundant' => [
+                'code' => '<?php
+                    function f(string|int|null $t): void {
+                        if (($t === "x" || is_int($t)) && is_string($t)) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'anIntOrFalseThatIsTruthyIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int|string|false $t): void {
+                        if ((is_int($t) || $t === false) && $t) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
             'nullOrCheckOfAnotherVariableKeptWhereTheFirstIsTruthy' => [
                 'code' => '<?php
                     function f(?DateTime $a, ?DateTime $b): DateTime {
@@ -6469,6 +6704,170 @@ final class TypeAlgebraTest extends TestCase
                         }
 
                         return A::$x->y;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenAVariableOfTheSameNameIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(): int {
+                        if (A::$x === null || A::$x->y === null) {
+                            return 0;
+                        }
+
+                        $x = new A();
+                        echo $x->y ?? 0;
+                        $x = new A();
+
+                        return A::$x->y;
+                    }',
+            ],
+            'staticPropertyOffsetStaysNarrowedWhenAVariableOfTheSameNameIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, ?int> */
+                        public static array $x = [];
+                    }
+
+                    /** @param array<string, ?int> $x */
+                    function f(string $k, array $x): int {
+                        if (A::$x[$k] === null) {
+                            return count($x);
+                        }
+
+                        $x = [];
+
+                        return A::$x[$k] + count($x);
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenALoopAssignsAVariableOfTheSameName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(A $x): int {
+                        if (A::$x === null || A::$x->y === null) {
+                            return 0;
+                        }
+
+                        foreach ([$x, new A()] as $x) {
+                            echo $x->y ?? 0;
+                        }
+
+                        return A::$x->y;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenAVariableOfTheSameNameIsNarrowed' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(?A $x): int {
+                        if (A::$x === null || A::$x->y === null) {
+                            return 0;
+                        }
+
+                        if ($x !== null) {
+                            return A::$x->y;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenTheConditionAssignsAVariableOfTheSameName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(?A $x): int {
+                        if (A::$x !== null && A::$x->y !== null && ($x = new A())) {
+                            return A::$x->y + ($x->y ?? 0);
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenThePropertyOfAClassWhoseNameEndsItsOwnIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    final class BA {
+                        public static ?A $x = null;
+                    }
+
+                    function f(): int {
+                        if (BA::$x === null || BA::$x->y === null) {
+                            return 0;
+                        }
+
+                        A::$x = new A();
+                        A::$x = new A();
+
+                        return BA::$x->y;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenThePropertyOfAClassWhoseNameEndsItsOwnIsNarrowed' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    final class BA {
+                        public static ?A $x = null;
+                    }
+
+                    function f(): int {
+                        if (BA::$x === null || BA::$x->y === null) {
+                            return 0;
+                        }
+
+                        if (A::$x !== null) {
+                            return BA::$x->y;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'staticPropertyPropertyStaysNarrowedWhenACallWritesAPropertyOfAVariableOfTheSameName' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public ?int $y = null;
+                    }
+
+                    final class Box {
+                        public ?Leaf $p = null;
+
+                        /** @psalm-external-mutation-free */
+                        public function set(): void {
+                            $this->p = new Leaf();
+                        }
+                    }
+
+                    final class A {
+                        public static ?Box $x = null;
+                    }
+
+                    function f(Box $x): int {
+                        if (A::$x === null || A::$x->p === null || A::$x->p->y === null) {
+                            return 0;
+                        }
+
+                        $x->set();
+
+                        return A::$x->p->y;
                     }',
             ],
             'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedAndThenAnOffsetIsWritten' => [
@@ -8251,6 +8650,56 @@ final class TypeAlgebraTest extends TestCase
                 'error_message' => 'PropertyTypeCoercion',
                 'error_levels' => ['DocblockTypeContradiction', 'RedundantPropertyInitializationCheck'],
             ],
+            'staticPropertyOffsetIsForgottenWhenTheVariableOfItsKeyIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, ?int> */
+                        public static array $x = [];
+                    }
+
+                    function f(string $x): int {
+                        if (A::$x[$x] === null) {
+                            return 0;
+                        }
+
+                        $x = strrev($x);
+
+                        return A::$x[$x];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyPropertyIsForgottenWhenTheStaticPropertyIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?A $x = null;
+                        public ?int $y = null;
+                    }
+
+                    function f(A $x): int {
+                        if (A::$x === null || A::$x->y === null) {
+                            return 0;
+                        }
+
+                        A::$x = $x;
+
+                        return A::$x->y;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyOffsetIsRedundantlyCheckedAfterAVariableOfTheSameNameIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, bool> */
+                        public static array $x = [];
+                    }
+
+                    function f(string $k): void {
+                        if (A::$x[$k] && ($x = rand(0, 1)) && A::$x[$k]) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'offsetOfAnArrayThatCannotBeIsNever' => [
                 'code' => '<?php
                     /** @param array{test: null, other: int} $a */
@@ -8642,6 +9091,162 @@ final class TypeAlgebraTest extends TestCase
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'aStringThatIsOneOfTwoMayBeTheOneCheckedBefore' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t === "x" || $b) {
+                            if ($t === "x" || $t === "y") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'aNumericStringMayLooselyEqualAnotherOne' => [
+                'code' => '<?php
+                    function f(string $t, ?DateTime $b): DateTime {
+                        if ($t == "1" || $b) {
+                            if ($t == "01") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'aNumericValueMayBeAString' => [
+                'code' => '<?php
+                    /** @param int|string|null $t */
+                    function f($t, ?DateTime $b): DateTime {
+                        if (is_string($t) || $b) {
+                            if (is_numeric($t)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'anArrayMayBeCallable' => [
+                'code' => '<?php
+                    /** @param array<string>|int $t */
+                    function f($t, ?DateTime $b): DateTime {
+                        if (is_array($t) || $b) {
+                            if (is_callable($t)) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'anObjectOfAnInterfaceMayBeFalsy' => [
+                'code' => '<?php
+                    function f(?Countable $t, ?DateTime $b): DateTime {
+                        if (!$t || $b) {
+                            if ($t instanceof Countable) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'anEmptyMagicPropertyMayHaveAValue' => [
+                'code' => '<?php
+                    /** @property string $p */
+                    final class Options {
+                        public function __get(string $name): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Options $o, ?DateTime $b): DateTime {
+                        if (empty($o->p) || $b) {
+                            if ($o->p === "x") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'anEmptyOffsetOfAnArrayAccessMayHaveADefaultValue' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Options implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "x";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(Options $o, ?DateTime $b): DateTime {
+                        if (empty($o["k"]) || $b) {
+                            if ($o["k"] === "x") {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'aNullIntMayBeAtLeastZero' => [
+                'code' => '<?php
+                    function f(?int $t, ?DateTime $b): DateTime {
+                        if ($t === null || $b) {
+                            if ($t >= 0) {
+                                return $b;
+                            }
+                        }
+
+                        return new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
+            ],
+            'aVariableAtTheEndOfAChainMayBeNullOnceTheOneInTheMiddleIsReassigned' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, ?DateTime $c): DateTime {
+                        if ($a === null && $b === null) {
+                            return new DateTime();
+                        }
+
+                        $b = null;
+
+                        if ($b !== null && $c === null) {
+                            return new DateTime();
+                        }
+
+                        return $a === null ? $c : new DateTime();
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['LooseEqualityComparison', 'RiskyTruthyFalsyComparison', 'RedundantCondition', 'TypeDoesNotContainType', 'TypeDoesNotContainNull', 'PossiblyNullArgument'],
             ],
             'coalesceOfTwoObjectsOfWhichOneWasTruthyBeforeItsReassignmentMayBeNull' => [
                 'code' => '<?php

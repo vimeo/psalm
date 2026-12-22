@@ -26,8 +26,9 @@ use function stream_set_blocking;
 use const SIGKILL;
 
 /**
- * One request answered by passes in processes forked from the snapshot. The overlay pass decides which files both
- * passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs.
+ * One request answered by two passes over the snapshot. The overlay pass runs in a forked process, decides which files
+ * both passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs: in
+ * another forked process, unless $memo_get has its issues.
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
@@ -66,7 +67,8 @@ final class Job
     private string $fresh_output = '';
 
     /**
-     * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get
+     * @param Closure(list<string>, bool): (list<IssueArray>|null) $memo_get the issues of the pass without the
+     *      overlays, from an earlier request or by running it: null to run it in a worker
      * @param Closure(list<string>, bool, list<IssueArray>): void $memo_set
      * @param Closure(Request, ?float, Removed): array{resource, resource} $start_fresh a fresh process and its
      *      STDOUT, given the deadline and what the overlays no longer declare
@@ -155,12 +157,18 @@ final class Job
             && $this->base_issues !== null
         ) {
             ($this->memo_set)($this->files, $this->request->whole_project, $this->base_issues);
-            $this->envelope = $this->engine->buildEnvelope(
-                $this->request,
-                $this->files,
-                $this->base_issues,
-                $this->overlay_issues,
-            );
+            try {
+                $this->envelope = $this->engine->buildEnvelope(
+                    $this->request,
+                    $this->files,
+                    $this->base_issues,
+                    $this->overlay_issues,
+                );
+            } catch (OverlayFailure $failure) {
+                $this->fail($failure);
+
+                return;
+            }
             $this->stop();
         }
     }
@@ -182,7 +190,7 @@ final class Job
             $frame = $worker->frames[0];
 
             if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
+                $this->fail(self::getFailure($frame['kind'] ?? null, $frame['error']));
 
                 return;
             }
@@ -234,17 +242,6 @@ final class Job
 
         $this->files = $files;
 
-        foreach ($files as $file) {
-            if (!ReferenceIndex::isUnchanged($file, $this->engine->index->stamps[$file] ?? null)) {
-                $this->fail(new OverlayFailure(
-                    OverlayFailure::PROJECT_CHANGED,
-                    $file . ' changed since the analysis started',
-                ));
-
-                return;
-            }
-        }
-
         if (!$files) {
             $this->overlay_issues = [];
             $this->base_issues = [];
@@ -266,6 +263,19 @@ final class Job
     }
 
     /**
+     * The failure of another process
+     *
+     * @psalm-pure
+     */
+    private static function getFailure(mixed $kind, mixed $message): OverlayFailure
+    {
+        return new OverlayFailure(
+            in_array($kind, OverlayFailure::KINDS, true) ? $kind : OverlayFailure::WORKER_FAILED,
+            is_string($message) ? $message : 'A process failed without a message',
+        );
+    }
+
+    /**
      * @return list<IssueArray>|null
      */
     private function readIssues(Worker $worker): ?array
@@ -274,7 +284,7 @@ final class Job
 
         foreach ($worker->frames as $frame) {
             if (isset($frame['error'])) {
-                $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, (string) $frame['error']));
+                $this->fail(self::getFailure($frame['kind'] ?? null, $frame['error']));
 
                 return null;
             }
@@ -314,14 +324,7 @@ final class Job
         $answer = $lines ? json_decode($lines[0], true) : null;
 
         if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
-            $this->fail(new OverlayFailure(
-                isset($answer['error']['kind']) && in_array($answer['error']['kind'], OverlayFailure::KINDS, true)
-                    ? $answer['error']['kind']
-                    : OverlayFailure::WORKER_FAILED,
-                isset($answer['error']['message']) && is_string($answer['error']['message'])
-                    ? $answer['error']['message']
-                    : 'The fresh run failed',
-            ));
+            $this->fail(self::getFailure($answer['error']['kind'] ?? null, $answer['error']['message'] ?? null));
 
             return;
         }

@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -20,6 +21,7 @@ use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Internal\Overlay\Request;
 use Psalm\Internal\Overlay\RuntimeDeclarations;
 use Psalm\Internal\Overlay\Strategy;
+use Psalm\Internal\Overlay\Worker;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Report;
@@ -27,23 +29,31 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_map;
 use function array_slice;
+use function array_values;
 use function ceil;
 use function count;
 use function defined;
 use function extension_loaded;
 use function fclose;
+use function feof;
 use function file_get_contents;
 use function fmod;
+use function fread;
 use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_file;
 use function is_resource;
 use function is_string;
 use function json_decode;
 use function max;
 use function microtime;
+use function posix_kill;
+use function posix_setpgid;
 use function proc_open;
+use function rewind;
+use function serialize;
 use function sort;
 use function str_replace;
 use function str_starts_with;
@@ -51,21 +61,28 @@ use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
+use function tmpfile;
+use function unserialize;
 use function usleep;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const SIGKILL;
 use const STDERR;
 use const STDIN;
-use const STDOUT;
 
 /**
  * `psalm --overlay=ORIGINAL=REPLACEMENT` and `psalm --overlays-from=FILE`: the issues the overlays introduce
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
+ * @psalm-type Answer = array{
+ *     Strategy::*|null,
+ *     array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>,
+ *         not_modelled: list<string>},
+ * }
  * @internal
  */
 final class OverlayCommand
@@ -102,29 +119,21 @@ final class OverlayCommand
                 OverlayExitGuard::setDeadline($deadline);
             }
 
-            $engine = self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline, $request);
-            $engine->validate($request);
-
-            OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
-
             $fork = getenv(self::FRESH_ENV) !== '1' && getenv(self::NO_FORK_ENV) !== '1' && self::canFork();
-            if (!$fork) {
-                [$strategy, $files, $base_issues, $overlay_issues]
-                    = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
-                $envelope = $engine->buildEnvelope($request, $files, $base_issues, $overlay_issues);
-            } else {
-                $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
-                $strategy = $job->strategy;
-                $envelope = $job->envelope;
+            /** @param Closure(): void $on_scanned */
+            $answer = static fn(Closure $on_scanned): array => self::answer(
+                self::createEngine($project_analyzer, $rebootstrap, $include_collector, $baseline, $request),
+                $request,
+                $deadline,
+                $argv,
+                $cwd,
+                $fork,
+                $on_scanned,
+            );
 
-                if ($envelope === null) {
-                    throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
-                }
-            }
-
-            if ($strategy === Strategy::VISIBILITY && getenv(Strategy::VERIFY_ENV) === '1') {
-                self::verify($engine, $request, $envelope, $argv, $cwd, $fork);
-            }
+            [$strategy, $envelope] = $fork
+                ? self::runInSnapshotProcess($answer)
+                : $answer(static fn() => OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED));
         } catch (OverlayFailure $failure) {
             OverlayExitGuard::fail($failure->kind, $failure->getMessage());
         }
@@ -136,17 +145,6 @@ final class OverlayCommand
             ]) . PHP_EOL);
         }
 
-        // nothing interrupts the answer, and until it is out, a failure is not one
-        OverlayExitGuard::disarm();
-
-        if ($project_analyzer->stdout_report_options?->format === Report::TYPE_JSON) {
-            if (fwrite(STDOUT, Protocol::encode($envelope) . "\n") === false) {
-                OverlayExitGuard::fail(OverlayFailure::WORKER_FAILED, 'The answer could not be written');
-            }
-        } else {
-            self::render($project_analyzer, $envelope['new_issues']);
-        }
-
         $exit_code = 0;
         foreach ($envelope['new_issues'] as $issue) {
             if ($issue['severity'] === IssueData::SEVERITY_ERROR) {
@@ -155,9 +153,12 @@ final class OverlayCommand
             }
         }
 
-        OverlayExitGuard::answered($exit_code);
-
-        exit($exit_code);
+        OverlayExitGuard::answer(
+            $project_analyzer->stdout_report_options?->format === Report::TYPE_JSON
+                ? Protocol::encode($envelope) . "\n"
+                : self::render($project_analyzer, $envelope['new_issues']),
+            $exit_code,
+        );
     }
 
     /**
@@ -165,13 +166,23 @@ final class OverlayCommand
      */
     private static function readRequest(array $options, string $cwd): Request
     {
+        if (getenv(self::FRESH_ENV) === '1') {
+            // the process that started this one wrote it, see startFreshProcess()
+            /** @psalm-taint-escape input */
+            $input = self::readStandardInput();
+
+            return Protocol::parseAnalyzeParams(unserialize($input, ['allowed_classes' => false]), $cwd);
+        }
+
         if (isset($options['overlays-from'])) {
             $source = $options['overlays-from'];
             if (!is_string($source)) {
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, '--overlays-from takes one file');
             }
 
-            $json = $source === '-' ? stream_get_contents(STDIN) : @file_get_contents(self::absolute($source, $cwd));
+            $json = $source === '-'
+                ? self::readStandardInput()
+                : @file_get_contents(self::absolute($source, $cwd));
             if ($json === false) {
                 throw new OverlayFailure(OverlayFailure::INVALID_REQUEST, 'Cannot read ' . $source);
             }
@@ -220,6 +231,28 @@ final class OverlayCommand
     }
 
     /**
+     * A signal does not end a read, and PHP only handles it after that. It ends the wait for the input.
+     */
+    private static function readStandardInput(): string
+    {
+        if (!OverlayExitGuard::canHandleSignals()) {
+            // on Windows, stream_select() does not tell whether a pipe can be read
+            return (string) stream_get_contents(STDIN);
+        }
+
+        $input = '';
+        while (!feof(STDIN)) {
+            $read = [STDIN];
+            $write = null;
+            $except = null;
+            @stream_select($read, $write, $except, null);
+            $input .= (string) fread(STDIN, 65_536);
+        }
+
+        return $input;
+    }
+
+    /**
      * @param Closure(): ProjectAnalyzer $rebootstrap
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      */
@@ -252,7 +285,11 @@ final class OverlayCommand
             );
         }
 
-        $stale = $index->getStaleReason($project_analyzer->initProjectFiles());
+        $stale = $index->getStaleReason($project_analyzer->initProjectFiles(), [
+            ...array_values($project_analyzer->initExtraFiles()),
+            ...array_values($config->getStubFiles()),
+            ...array_values($config->getPreloadedStubFiles()),
+        ]);
         if ($stale !== null) {
             throw new OverlayFailure(
                 OverlayFailure::REFERENCES_STALE,
@@ -261,6 +298,10 @@ final class OverlayCommand
         }
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
+        if ($fresh) {
+            // the process that started this one has scanned the project: what fails from here on is due to the overlays
+            OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+        }
         [$project_files, $taint] = $fresh
             ? Engine::scanSnapshot($project_analyzer, $fresh_request->overlays, RuntimeDeclarations::fromEnvironment())
             : Engine::scanSnapshot($project_analyzer);
@@ -309,6 +350,100 @@ final class OverlayCommand
     /**
      * @param array<int, string> $argv
      * @param string $cwd see startFreshProcess()
+     * @param bool $fork whether the passes run in processes of their own, or in this one
+     * @param Closure(): void $on_scanned called when the project is scanned and the request valid
+     * @return Answer
+     */
+    private static function answer(
+        Engine $engine,
+        Request $request,
+        ?float $deadline,
+        array $argv,
+        string $cwd,
+        bool $fork,
+        Closure $on_scanned,
+    ): array {
+        $engine->validate($request);
+        $on_scanned();
+
+        if (!$fork) {
+            [$strategy, $files, $base_issues, $overlay_issues]
+                = $engine->runWithoutFork($request, getenv(self::FRESH_ENV) === '1');
+            $envelope = $engine->buildEnvelope($request, $files, $base_issues, $overlay_issues);
+        } else {
+            $job = self::runJob($engine, $request, $deadline, $argv, $cwd);
+            $strategy = $job->strategy;
+            $envelope = $job->envelope;
+
+            if ($envelope === null) {
+                throw $job->failure ?? new OverlayFailure(OverlayFailure::WORKER_FAILED, 'No answer');
+            }
+        }
+
+        if ($strategy === Strategy::VISIBILITY && getenv(Strategy::VERIFY_ENV) === '1') {
+            self::verify($engine, $request, $envelope, $argv, $cwd, $fork);
+        }
+
+        return [$strategy, $envelope];
+    }
+
+    /**
+     * Scans the project in a process of its own, which runs the pass without the overlays too: this one, which writes
+     * the answer, holds no project, and answers for a pass that ends its process.
+     *
+     * @param Closure(Closure(): void): Answer $answer
+     * @return Answer
+     */
+    private static function runInSnapshotProcess(Closure $answer): array
+    {
+        $process = Worker::fork(static function (Closure $send) use ($answer): void {
+            // a group with the workers it forks, which are stopped with it
+            posix_setpgid(0, 0);
+
+            try {
+                $send(['answer' => $answer(static fn() => $send(['scanned' => true]))]);
+            } catch (OverlayFailure $failure) {
+                $send(['error' => $failure->getMessage(), 'kind' => $failure->kind]);
+            }
+        });
+        $stop = static function () use ($process): void {
+            posix_kill(-$process->pid, SIGKILL);
+            $process->kill();
+        };
+
+        OverlayExitGuard::setTeardown($stop);
+
+        // a failure of the scan is one of the project, whatever the request
+        $scanned = false;
+        while (!isset($process->frames[(int) $scanned]) && !$process->closed) {
+            $read = [$process->socket];
+            $write = null;
+            $except = null;
+            @stream_select($read, $write, $except, 1);
+            $process->read();
+
+            if (!$scanned && isset($process->frames[0]['scanned'])) {
+                $scanned = true;
+                OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+            }
+        }
+
+        OverlayExitGuard::setTeardown(null);
+        $stop();
+
+        /** @var array{answer: Answer}|array{error: string, kind?: value-of<OverlayFailure::KINDS>} $frame */
+        $frame = $process->frames[(int) $scanned]
+            ?? ['error' => 'The analysis stopped without an answer (crash or out of memory, see STDERR)'];
+
+        return $frame['answer'] ?? throw new OverlayFailure(
+            $frame['kind'] ?? ($scanned ? OverlayFailure::WORKER_FAILED : OverlayFailure::CONFIG),
+            $frame['error'],
+        );
+    }
+
+    /**
+     * @param array<int, string> $argv
+     * @param string $cwd see startFreshProcess()
      */
     private static function runJob(Engine $engine, Request $request, ?float $deadline, array $argv, string $cwd): Job
     {
@@ -316,17 +451,20 @@ final class OverlayCommand
             $engine,
             $request,
             $deadline,
-            static fn(): ?array => null,
+            // the snapshot serves this request only: the pass runs on it here, while the worker runs the other one
+            static function (array $files, bool $whole_project) use ($engine): ?array {
+                // verify() needs the snapshot for a second answer
+                if (getenv(Strategy::VERIFY_ENV) === '1') {
+                    return null;
+                }
+
+                return $engine->analyze($engine->project_analyzer, $files, $whole_project);
+            },
             static function (): void {
             },
             static fn(Request $request, ?float $deadline, array $removed): array
                 => self::startFreshProcess($request, $argv, $cwd, $deadline, $removed),
         );
-
-        // the deadline of the process stops what the job started
-        OverlayExitGuard::setTeardown(static function () use ($job): void {
-            $job->fail(new OverlayFailure(OverlayFailure::TIMEOUT, 'The request did not finish in time'));
-        });
 
         $job->start();
 
@@ -344,8 +482,6 @@ final class OverlayCommand
 
             $job->poll();
         }
-
-        OverlayExitGuard::setTeardown(null);
 
         return $job;
     }
@@ -375,25 +511,31 @@ final class OverlayCommand
             // from its start, as long as it takes to start
             $env[OverlayExitGuard::DEADLINE_ENV] = (string) $deadline;
         }
-        // stopped at once with what it starts, by this process or, once this process is gone, by its watchdog
+        // stopped at once with what it starts, by this process or, once this one or the one that answers is gone, by
+        // its watchdog. It follows both: either can stay a zombie, which looks alive
         $env[OverlayExitGuard::GROUP_ENV] = '1';
-        $env[OverlayExitGuard::OWNER_ENV] = (string) getmypid();
+        $env[OverlayExitGuard::OWNER_ENV] = OverlayExitGuard::getAnsweringProcess() . ',' . (string) getmypid();
         // it scans the overlays only: what they no longer declare comes from the overlay pass
         $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
 
+        // serialized, as contents and paths need not be UTF-8. Not through a pipe: the process may stop, or write more
+        // than its pipe holds, before it has read a large request
+        $input = @tmpfile();
+        if ($input === false || @fwrite($input, serialize($request->toParams())) === false || !rewind($input)) {
+            throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not write a request to a temporary file');
+        }
+
         $process = proc_open(
             self::getFreshCommand($argv, $cwd),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
+            [0 => $input, 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
             $cwd,
             $env,
         );
-        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
+        fclose($input);
+        if (!is_resource($process) || !isset($pipes[1])) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not start a fresh Psalm process');
         }
-
-        fwrite($pipes[0], Protocol::encode($request->toParams()));
-        fclose($pipes[0]);
 
         return [$process, $pipes[1]];
     }
@@ -408,8 +550,13 @@ final class OverlayCommand
      */
     private static function getFreshCommand(array $argv, string $cwd): array
     {
+        // The restart adds and removes extensions, and the caches are keyed on their functions. The fresh process
+        // doesn't restart, so it starts with the ini file of the restart.
+        $ini_file = PsalmRestarter::getRestartSettings()['tmpIni'] ?? null;
+
         return [
             PHP_BINARY,
+            ...($ini_file !== null && is_file($ini_file) ? ['-n', '-c', $ini_file] : []),
             Path::makeAbsolute($argv[0] ?? '', $cwd),
             ...self::getAnalysisArguments($argv),
             '--overlays-from=-',
@@ -426,7 +573,7 @@ final class OverlayCommand
      */
     public static function getAnalysisArguments(array $argv): array
     {
-        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format', '--threads'];
+        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format'];
         $arguments = [];
         $skip_value = false;
 
@@ -434,6 +581,11 @@ final class OverlayCommand
             if ($skip_value) {
                 $skip_value = false;
                 continue;
+            }
+
+            if ($argument === '--') {
+                // no path follows it, and no option would count after it
+                break;
             }
 
             foreach ($request_options as $option) {
@@ -504,11 +656,11 @@ final class OverlayCommand
     /**
      * @param list<IssueArray> $new_issues
      */
-    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): void
+    private static function render(ProjectAnalyzer $project_analyzer, array $new_issues): string
     {
         $report_options = $project_analyzer->stdout_report_options;
         if ($report_options === null) {
-            return;
+            return '';
         }
 
         $issues_data = [];
@@ -542,7 +694,7 @@ final class OverlayCommand
             );
         }
 
-        fwrite(STDOUT, IssueBuffer::getOutput($issues_data, $report_options));
+        return IssueBuffer::getOutput($issues_data, $report_options);
     }
 
     /**

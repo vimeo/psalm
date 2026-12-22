@@ -33,6 +33,7 @@ use const SIGKILL;
 use const STREAM_IPPROTO_IP;
 use const STREAM_PF_UNIX;
 use const STREAM_SOCK_STREAM;
+use const WNOHANG;
 
 /**
  * A process forked from this one that runs a pass and sends what it finds as frames over a socket. It is killed
@@ -49,6 +50,8 @@ final class Worker
     public bool $closed = false;
 
     private string $buffer = '';
+
+    private bool $reaped = false;
 
     /**
      * @param resource $socket
@@ -87,7 +90,7 @@ final class Worker
                 $payload = serialize($frame);
                 $payload = pack('N', strlen($payload)) . $payload;
                 while ($payload !== '') {
-                    $written = fwrite($socket, $payload);
+                    $written = @fwrite($socket, $payload);
                     if ($written === false || $written === 0) {
                         // the parent is gone
                         self::stop();
@@ -98,6 +101,8 @@ final class Worker
 
             try {
                 $work($send);
+            } catch (OverlayFailure $e) {
+                $send(['error' => $e->getMessage(), 'kind' => $e->kind]);
             } catch (Throwable $e) {
                 $send(['error' => (string) $e]);
             }
@@ -127,11 +132,15 @@ final class Worker
      */
     public function read(): void
     {
+        // The processes it started hold its end of the socket too, so the socket may stay open without it. Asked first:
+        // what it sent before it ended is read below
+        $this->reaped = $this->reaped || pcntl_waitpid($this->pid, $status, WNOHANG) !== 0;
+
         while (($chunk = fread($this->socket, 65_536)) !== false && $chunk !== '') {
             $this->buffer .= $chunk;
         }
 
-        if (feof($this->socket)) {
+        if ($this->reaped || feof($this->socket)) {
             $this->closed = true;
         }
 
@@ -154,7 +163,9 @@ final class Worker
 
     public function kill(): void
     {
-        posix_kill($this->pid, SIGKILL);
+        if (!$this->reaped) {
+            posix_kill($this->pid, SIGKILL);
+        }
         $this->reap();
     }
 
@@ -166,7 +177,10 @@ final class Worker
     public function reap(): void
     {
         $this->closed = true;
-        pcntl_waitpid($this->pid, $status);
+        if (!$this->reaped) {
+            pcntl_waitpid($this->pid, $status);
+            $this->reaped = true;
+        }
     }
 
     /**
