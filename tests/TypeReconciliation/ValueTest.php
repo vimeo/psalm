@@ -1999,8 +1999,8 @@ final class ValueTest extends TestCase
                      * @param non-falsy-string&lowercase-string $nonFalsy
                      * @param class-string $class
                      */
-                    function same(string $lowercase, string $nonFalsy, string $class): bool {
-                        return $lowercase === $class || $nonFalsy === $class;
+                    function same(string $lowercase, string $nonFalsy, string $class, object $object): bool {
+                        return $lowercase === get_class($object) || $nonFalsy === $class;
                     }',
             ],
             'nonEmptyLiteralStringIdenticalToALowercaseStringStaysALiteralString' => [
