@@ -190,7 +190,12 @@ abstract class CallAnalyzer
                         continue;
                     }
 
-                    $method_id = new MethodIdentifier($class_type->value, $method_name_lc);
+                    $method_id = $codebase->methods->getCalledMethodId(
+                        $class_type->value,
+                        $method_name_lc,
+                        $fq_class_name,
+                        false,
+                    );
                     $declaring_method_id_in_class = $codebase->methods->getDeclaringMethodId($method_id);
 
                     if ($declaring_method_id_in_class) {
