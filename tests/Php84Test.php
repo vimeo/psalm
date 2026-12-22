@@ -496,6 +496,42 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'parentHooksOfAGenericProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+                        /** @var list<T> */
+                        public array $values = [];
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->value = $value; }
+                    }
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public mixed $value {
+                            get { return parent::$value::get() + 1; }
+                            set { parent::$value::set(5); }
+                        }
+                        public array $values = [] {
+                            set { parent::$values::set([1, 2]); }
+                        }
+                    }
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class SameBox extends Box {
+                        /** @var U */
+                        public mixed $value {
+                            get { return parent::$value::get(); }
+                            set { parent::$value::set($value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookBodySuppressedOnProperty' => [
                 'code' => '<?php
                     final class Foo {

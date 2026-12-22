@@ -1898,6 +1898,66 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfATemplateOfStringsNarrowedToAClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    class SubA extends A {
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function string(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function subclass(string $class): int {
+                        return is_subclass_of($class, SubA::class) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $class
+                     */
+                    function anyClass(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>
+                     * @param T $class
+                     */
+                    function aClass(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>
+                     * @param T $class
+                     */
+                    function aSubclass(string $class): int {
+                        return is_subclass_of($class, SubA::class) ? $class::onlyHere() : 0;
+                    }
+
+                    /**
+                     * @template T of class-string<A>|string
+                     * @param T $class
+                     */
+                    function eitherOne(string $class): int {
+                        return is_a($class, SubA::class, true) ? $class::onlyHere() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfAStaticMethodOfATemplateBoundedByATemplateIsTheTemplate' => [
                 'code' => '<?php
                     class A {

@@ -4806,8 +4806,62 @@ final class AssertionReconciler extends Reconciler
 
             return $new_type->getSingleAtomic();
         } else {
-            return new TMixed();
+            return ($allow_string_comparison
+                && $assertion_type instanceof TNamedObject
+                // neither the objects nor the strings next to a template are dropped
+                && !$existing_has_object
+                && !$existing_has_string
+                ? self::narrowTemplatesOfStringsToClass(
+                    $assertion,
+                    $codebase,
+                    $existing_var_type,
+                    $template_type_map,
+                )
+                : null) ?? new TMixed();
         }
+    }
+
+    /**
+     * A `T of string` that names the class A is a `T of class-string<A>`
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @return ?Union null when no part of the type is a template of strings that can name the class
+     */
+    private static function narrowTemplatesOfStringsToClass(
+        IsAClass $assertion,
+        Codebase $codebase,
+        Union $existing_var_type,
+        array $template_type_map,
+    ): ?Union {
+        $templates = [];
+
+        foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
+            if (!$existing_type_part instanceof TTemplateParam || $existing_type_part->as->isMixed()) {
+                continue;
+            }
+
+            $bound = self::handleIsA(
+                $assertion,
+                $codebase,
+                $existing_type_part->as,
+                $template_type_map,
+                null,
+                null,
+                [],
+            );
+
+            if ($bound instanceof Atomic) {
+                $bound = $bound instanceof TClassString
+                    ? self::filterTypeWithAnother($codebase, $existing_type_part->as, new Union([$bound]))
+                    : null;
+            }
+
+            if ($bound !== null) {
+                $templates[] = $existing_type_part->replaceAs($bound);
+            }
+        }
+
+        return $templates === [] ? null : new Union($templates);
     }
 
     /**
