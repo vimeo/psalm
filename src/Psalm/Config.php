@@ -178,6 +178,7 @@ use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
 use const PHP_VERSION_ID;
+use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
 /**
@@ -1067,12 +1068,12 @@ final class Config
     }
 
     /**
-     * Computes a hash of every setting that changes what Psalm finds: those of the config file, the CLI flags and the
-     * PHP version
+     * Computes a hash of what changes what Psalm finds: its version, the PHP version, and every setting of the config
+     * file and the CLI flags
      */
     public function computeHash(): string
     {
-        return CacheIdentity::digest(CacheIdentity::ofConfig($this));
+        return CacheIdentity::digest(['psalm' => PSALM_VERSION, ...CacheIdentity::ofConfig($this)]);
     }
 
     /**

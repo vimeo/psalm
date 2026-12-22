@@ -11,6 +11,7 @@ use Psalm\Tests\TestCase;
 use ReflectionClass;
 use ReflectionNamedType;
 use SimpleXMLElement;
+use Symfony\Component\Process\Process;
 
 use function array_diff;
 use function array_keys;
@@ -22,6 +23,7 @@ use function sys_get_temp_dir;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_BINARY;
 
 final class CacheIdentityTest extends TestCase
 {
@@ -96,6 +98,26 @@ final class CacheIdentityTest extends TestCase
             Config::loadFromXMLFile($root . '/psalm.xml.dist', $root)->computeHash(),
             Config::loadFromXMLFile($root . '/psalm.xml.dist', $root)->computeHash(),
         );
+    }
+
+    public function testAnotherVersionOfPsalmHasAnotherHash(): void
+    {
+        $code = <<<'PHP'
+            require $argv[1] . '/vendor/autoload.php';
+            define('PSALM_VERSION', $argv[2]);
+            echo Psalm\Config::loadFromXML($argv[3], '<psalm><projectFiles/></psalm>')->computeHash();
+            PHP;
+
+        $hashes = [];
+        foreach (['7.0.0', '7.0.1'] as $version) {
+            $process = new Process(
+                [PHP_BINARY, '-r', $code, '--', dirname(__DIR__, 2), $version, $this->project_dir],
+            );
+            $hashes[] = $process->mustRun()->getOutput();
+        }
+
+        $this->assertNotSame('', $hashes[0]);
+        $this->assertNotSame($hashes[0], $hashes[1]);
     }
 
     public function testOtherXmlHasAnotherHash(): void
