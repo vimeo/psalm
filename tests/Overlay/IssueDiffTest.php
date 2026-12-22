@@ -189,6 +189,25 @@ final class IssueDiffTest extends TestCase
             ];
         }
 
+        // `h('old'); $x = 'old'; h($x);` to `h('old'); h('new'); $x = 'other'; h($x);`, with and without a comment
+        // before it
+        foreach (['' => [25, 10], ', without a comment' => [20, 30]] as $suffix => [$offset, $prefix]) {
+            yield 'an old issue inside the edit leaves the one after it its place' . $suffix => [
+                [
+                    self::issue('InvalidScalarArgument', $argument('old'), 20, "'old'"),
+                    self::issue('InvalidScalarArgument', $argument('old'), 70, '$x'),
+                ],
+                [
+                    self::issue('InvalidScalarArgument', $argument('old'), $offset, "'old'"),
+                    self::issue('InvalidScalarArgument', $argument('new'), 40, "'new'"),
+                    self::issue('InvalidScalarArgument', $argument('other'), 90, '$x'),
+                ],
+                [$old, substr($old, 0, $prefix) . str_repeat('z', 60) . substr($old, $prefix + 40)],
+                ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => ["'new'"]]]],
+                ['info InvalidScalarArgument ' . $argument('new') . ' @40'],
+            ];
+        }
+
         yield 'an old issue with a rewritten literal stays where it is' => [
             [self::issue('InvalidScalarArgument', $argument('a'), 10)],
             [

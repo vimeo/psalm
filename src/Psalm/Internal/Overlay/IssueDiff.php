@@ -152,6 +152,8 @@ final class IssueDiff
                     self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null),
                 ];
             }
+            // the last one of a key is taken first: one the edit rewrote, before one that still has its place
+            usort($old, static fn(array $a, array $b): int => ($a[1] === null) <=> ($b[1] === null));
 
             $unmatched = [];
             foreach ($indexes as $i) {
