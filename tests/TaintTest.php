@@ -11898,6 +11898,58 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'queriesOfAClosureInAnAnnotatedMethodAreIgnored' => [
+                'code' => '<?php
+                    final class Client {
+                        public function __construct(private PDO $pdo) {}
+
+                        /** @param Closure(): bool $callback */
+                        private function retry(Closure $callback): void {
+                            $callback();
+                        }
+
+                        /**
+                         * @psalm-database-query $sql $bindings none
+                         */
+                        public function write(string $sql, array $bindings): void {
+                            $this->retry(function () use ($sql, $bindings): bool {
+                                $execute = fn(): bool => $this->pdo->prepare($sql)->execute($bindings);
+                                return $execute();
+                            });
+                        }
+
+                        /**
+                         * @return list<array<string, mixed>>
+                         * @psalm-database-query $sql rows
+                         */
+                        public function select(string $sql): array {
+                            return [];
+                        }
+                    }
+
+                    function run(Client $db): void {
+                        $db->write("INSERT INTO users (name, bio) VALUES (?, ?)", ["admin", $_GET["bio"]]);
+                        foreach ($db->select("SELECT name FROM users") as $user) {
+                            echo (string) $user["name"];
+                        }
+                    }',
+            ],
+            'valuesUnpackedIntoMysqliBindParamKeepTheirPositions' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $values = ["x", $_POST["body"]];
+                        $statement->bind_param("ss", ...$values);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["title"];
+                        }
+                    }',
+            ],
             'readOfALocalFileIsNoSource' => [
                 'code' => '<?php
                     echo (string) file_get_contents("/etc/hosts");
@@ -28629,6 +28681,103 @@ final class TaintTest extends TestCase
                         $result = $db->query("SELECT title, body FROM posts");
                         if ($result instanceof mysqli_result) {
                             echo (string) (mysqli_fetch_row($result) ?? [])[1];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesUnpackedIntoMysqliBindParamAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = $db->prepare("INSERT INTO posts (title, body) VALUES (?, ?)");
+                        $values = ["x", $_POST["body"]];
+                        $statement->bind_param("ss", ...$values);
+                        $statement->execute();
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesUnpackedAfterOthersAreReadBack' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $statement = mysqli_prepare($db, "INSERT INTO posts (title, body) VALUES (?, ?)");
+                        if ($statement !== false) {
+                            $title = "x";
+                            mysqli_stmt_bind_param($statement, "ss", $title, ...[$_POST["body"]]);
+                        }
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = $db->query("SELECT title, body FROM posts");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["body"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesUnpackedIntoTheVariadicParameterOfAQueryAreReadBack' => [
+                'code' => '<?php
+                    final class Db {
+                        /**
+                         * @psalm-database-query $sql $params none
+                         */
+                        public function run(string $sql, mixed ...$params): void {}
+
+                        /**
+                         * @psalm-database-insert $table $rows
+                         */
+                        public function insert(string $table, array ...$rows): void {}
+
+                        /**
+                         * @return list<array<string, mixed>>
+                         * @psalm-database-query $sql
+                         */
+                        public function all(string $sql): array {
+                            return [];
+                        }
+                    }
+
+                    function run(Db $db): void {
+                        $params = ["admin", $_GET["bio"]];
+                        $db->run("INSERT INTO users (name, bio) VALUES (?, ?)", ...$params);
+                        foreach ($db->all("SELECT name, bio FROM users") as $user) {
+                            echo (string) $user["bio"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'rowsUnpackedIntoAVariadicParameterAreReadBack' => [
+                'code' => '<?php
+                    final class Db {
+                        /**
+                         * @psalm-database-query $sql $params none
+                         */
+                        public function run(string $sql, mixed ...$params): void {}
+
+                        /**
+                         * @psalm-database-insert $table $rows
+                         */
+                        public function insert(string $table, array ...$rows): void {}
+
+                        /**
+                         * @return list<array<string, mixed>>
+                         * @psalm-database-query $sql
+                         */
+                        public function all(string $sql): array {
+                            return [];
+                        }
+                    }
+
+                    function run(Db $db): void {
+                        $rows = [["name" => "admin", "bio" => $_GET["bio"]]];
+                        $db->insert("users", ...$rows);
+                        foreach ($db->all("SELECT bio FROM users") as $user) {
+                            echo (string) $user["bio"];
                         }
                     }',
                 'error_message' => 'TaintedHtml',
