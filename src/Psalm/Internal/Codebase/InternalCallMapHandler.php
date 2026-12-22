@@ -192,9 +192,13 @@ final class InternalCallMapHandler
             // the arguments may not be known: `max(...)` takes any number of them, not only an array
             return array_find(
                 $callables,
-                static fn(TCallable $callable): bool => !$callable->params
-                    || $callable->params[0]->is_optional
-                    || $callable->params[count($callable->params) - 1]->is_variadic,
+                static function (TCallable $callable): bool {
+                    $params = $callable->params ?? [];
+
+                    return $params === []
+                        || $params[0]->is_optional
+                        || $params[count($params) - 1]->is_variadic;
+                },
             ) ?? $callables[0];
         }
 
