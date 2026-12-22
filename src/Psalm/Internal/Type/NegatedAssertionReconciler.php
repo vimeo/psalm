@@ -254,8 +254,7 @@ final class NegatedAssertionReconciler extends Reconciler
             $iterable = $existing_var_atomic_types['iterable'];
             $existing_var_type->removeType('iterable');
 
-            // an iterable intersected with another type is an object
-            if (!$iterable->extra_types) {
+            if (!AtomicParts::isTraversableOnly($iterable)) {
                 $existing_var_type->addType(new TArray(
                     [
                         $iterable->type_params[0]->hasMixed()

@@ -521,6 +521,40 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'iterableIntersectedWithAnIterableMayBeAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function check(iterable $value): int {
+                        return !is_object($value) ? count($value) : 0;
+                    }
+
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function checkTraversable(iterable $value): int {
+                        return !$value instanceof Traversable ? count($value) : 0;
+                    }',
+                'assertions' => [],
+            ],
+            'negatedEqualityWithAnyBoolOrResourceRemovesTheTypesOfOneValue' => [
+                'code' => '<?php
+                    /** @psalm-assert !=bool $value */
+                    function notBool(mixed $value): void {}
+                    /** @psalm-assert !=resource $value */
+                    function notResource(mixed $value): void {}
+
+                    /**
+                     * @param int|false $number
+                     * @param int|resource $stream
+                     */
+                    function check($number, $stream): int {
+                        notBool($number);
+                        notResource($stream);
+
+                        return $number + $stream;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedIsStringOfACallableKeepsItsSignature' => [
                 'code' => '<?php
                     /** @param callable(int): string $callable */

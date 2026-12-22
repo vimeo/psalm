@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_push;
 use function array_slice;
 use function array_values;
@@ -308,6 +309,7 @@ final class AtomicParts
      *
      * @param array<Atomic> $types
      * @return list<Atomic>
+     * @psalm-pure
      */
     public static function splitCallables(array $types): array
     {
@@ -328,6 +330,7 @@ final class AtomicParts
      * The string, the array and the object a callable may be
      *
      * @return array{TCallableString, Atomic, TCallableObject}
+     * @psalm-pure
      */
     public static function splitCallable(TCallable $type): array
     {
@@ -351,6 +354,19 @@ final class AtomicParts
     }
 
     /**
+     * Whether an iterable can't be an array, as it is intersected with an object
+     *
+     * @psalm-pure
+     */
+    public static function isTraversableOnly(TIterable $type): bool
+    {
+        return array_any(
+            $type->extra_types,
+            static fn(Atomic $extra): bool => $extra instanceof TNamedObject || $extra instanceof TObject,
+        );
+    }
+
+    /**
      * The array and the Traversable an iterable may be
      *
      * @return non-empty-list<Atomic>
@@ -360,8 +376,7 @@ final class AtomicParts
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);
 
-        // an iterable intersected with another type is an object
-        if ($type->extra_types) {
+        if (self::isTraversableOnly($type)) {
             return [$traversable];
         }
 

@@ -1402,7 +1402,7 @@ trait UnionTrait
      */
     public function isFloat(): bool
     {
-        if ($this->types === []) {
+        if ($this->isUnionEmpty()) {
             return false;
         }
 

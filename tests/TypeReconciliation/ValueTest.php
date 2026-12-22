@@ -2733,7 +2733,7 @@ final class ValueTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$r===' => 'non-empty-string|null',
-                    '$rn===' => 'non-empty-string|null',
+                    '$rn===' => 'null|numeric-string',
                     '$rk===' => 'non-empty-string|null',
                 ],
                 'ignored_issues' => ['InvalidArrayAccess'],
