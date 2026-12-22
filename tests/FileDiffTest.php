@@ -1491,7 +1491,7 @@ final class FileDiffTest extends TestCase
                 }',
                 [],
                 [],
-                ['foo\a::foo', 'foo\a::bar', 'foo\a::foo', 'foo\a::bar'],
+                ['use:D', 'use:E', 'foo\a::foo', 'foo\a::bar', 'foo\a::foo', 'foo\a::bar'],
                 [],
                 [[84, 304], [327, 547]],
             ],
@@ -1811,7 +1811,7 @@ final class FileDiffTest extends TestCase
                     }',
                 [],
                 ['foo\a::foo'],
-                [],
+                ['use:Exception'],
                 [[-36, -2]],
                 [],
             ],
@@ -1929,6 +1929,9 @@ final class FileDiffTest extends TestCase
                         public function bar() : int {
                             return $this->foo();
                         }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
                     }',
                 '<?php
                     use function Y\b;
@@ -1940,11 +1943,14 @@ final class FileDiffTest extends TestCase
                         public function bar() : int {
                             return $this->foo();
                         }
+                        public function baz(A $a) : int {
+                            return $a->b() + A::B;
+                        }
                     }',
-                ['a::bar'],
+                ['a::bar', 'a::baz'],
                 ['a::foo'],
-                [],
-                [[0, 0], [0, 0]],
+                ['use:b', 'use:b'],
+                [[0, 0], [0, 0], [0, 0]],
                 [],
             ],
             'noUseChange' => [

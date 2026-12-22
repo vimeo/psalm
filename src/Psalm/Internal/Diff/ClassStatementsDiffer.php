@@ -78,7 +78,8 @@ final class ClassStatementsDiffer extends AstDiffer
                 ) {
                     array_push($keep, ...self::getMemberIds($name, [$stmt]));
                 } else {
-                    // the body changed, or uses a name whose import changed
+                    // the body changed, or uses a name whose import changed: only some uses of a class name
+                    // reference the import (see Codebase::addReferenceToUseAlias())
                     array_push($keep_signature, ...self::getMemberIds($name, [$stmt]));
                 }
 

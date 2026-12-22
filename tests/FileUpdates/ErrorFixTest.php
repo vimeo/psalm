@@ -596,6 +596,13 @@ final class ErrorFixTest extends TestCase
                 'use Y\E;',
                 'return e::get();',
             ],
+            'typeAliasOfAnotherClass' => [
+                $class_x,
+                $class_y,
+                'use X\E; /** @psalm-type T = E */ class A {}',
+                'use Y\E; /** @psalm-type T = E */ class A {}',
+                '/** @var T $e */ $e = $o; return $e->p;',
+            ],
             'staticCall' => [
                 $class_x,
                 $class_y,
@@ -603,6 +610,54 @@ final class ErrorFixTest extends TestCase
                 'use Y\E;',
                 'return E::get();',
             ],
+        ];
+    }
+
+    #[DataProvider('providerTwoChangesBeforeTheAnalysis')]
+    public function testAFileReloadedTwiceBeforeTheAnalysis(string $before, string $after): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php';
+        $contents = '<?php
+            namespace X { function get(): int { return 1; } }
+            namespace Y { function get(): string { return "a"; } }
+            namespace Z {
+                use function X\get;
+                class B { public function bar(): int { return get(); } }
+            }';
+
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], IssueBuffer::clear());
+
+        $contents = str_replace($before, $after, $contents);
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+
+        $contents = str_replace('class B {', 'class B { public function baz(): void {}', $contents);
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+            array_column(IssueBuffer::clear()[$file] ?? [], 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerTwoChangesBeforeTheAnalysis(): array
+    {
+        return [
+            'import' => ['use function X\get;', 'use function Y\get;'],
+            'body' => ['return get();', 'return "a";'],
         ];
     }
 
