@@ -177,7 +177,7 @@ final class FileReferenceCacheProvider
     public function getReferenceIndex(): ?array
     {
         /** @var ReferenceIndexData|null */
-        return $this->cache->getItem(self::REFERENCE_INDEX_CACHE_NAME);
+        return $this->load(self::REFERENCE_INDEX_CACHE_NAME);
     }
 
     /**
