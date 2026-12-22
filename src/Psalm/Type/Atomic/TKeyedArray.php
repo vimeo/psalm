@@ -11,6 +11,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\AtomicKind;
+use Psalm\Internal\Type\LeafTypes;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -20,10 +21,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_key_first;
 use function array_map;
 use function array_values;
-use function assert;
 use function count;
 use function ctype_digit;
 use function implode;
@@ -288,9 +289,7 @@ final class TKeyedArray extends Atomic
         if ($is_callable === $this->is_callable) {
             return $this;
         }
-        $cloned = clone $this;
-        $cloned->disjoint_shapes = null;
-        $cloned->disjoint_shapes_beside_empty = null;
+        $cloned = clone $this->setDisjointShapes([]);
         $cloned->is_callable = $is_callable;
         return $cloned;
     }
@@ -307,9 +306,7 @@ final class TKeyedArray extends Atomic
         if ($never_array) {
             return $never_array;
         }
-        $cloned = clone $this;
-        $cloned->disjoint_shapes = null;
-        $cloned->disjoint_shapes_beside_empty = null;
+        $cloned = clone $this->setDisjointShapes([]);
         if ($cloned->is_list) {
             ksort($properties);
             $cloned->is_list = self::isSequentialList($properties);
@@ -370,9 +367,7 @@ final class TKeyedArray extends Atomic
         if ($this->isNonEmpty()) {
             return $this;
         }
-        $cloned = clone $this;
-        $cloned->disjoint_shapes = null;
-        $cloned->disjoint_shapes_beside_empty = null;
+        $cloned = clone $this->setDisjointShapes([]);
         $cloned->is_non_empty = true;
         return $cloned->normalizeNonEmpty();
     }
@@ -422,9 +417,7 @@ final class TKeyedArray extends Atomic
         if ($this->fallback_params === null) {
             return $this;
         }
-        $cloned = clone $this;
-        $cloned->disjoint_shapes = null;
-        $cloned->disjoint_shapes_beside_empty = null;
+        $cloned = clone $this->setDisjointShapes([]);
         $cloned->fallback_params = null;
         return $cloned->normalizeNonEmpty();
     }
@@ -518,26 +511,13 @@ final class TKeyedArray extends Atomic
             return "$t<" . $to_string($this->fallback_params[1]) . '>';
         }
 
-        $use_list_syntax = $this->is_list;
-        if ($use_list_syntax) {
-            foreach ($this->properties as $property) {
-                if ($property->possibly_undefined) {
-                    $use_list_syntax = false;
-                    break;
-                }
-            }
-        }
-
+        $use_list_syntax = $this->is_list && $this->allShapeKeysAlwaysDefined();
         $property_strings = [];
 
         foreach ($this->properties as $name => $type) {
-            if ($use_list_syntax) {
-                $property_strings[$name] = $to_string($type);
-                continue;
-            }
-
-            $property_strings[] = $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '')
-                . ': ' . $to_string($type);
+            $property_strings[] = $use_list_syntax
+                ? $to_string($type)
+                : $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '') . ': ' . $to_string($type);
         }
 
         if (!$this->is_list && $sort_keys) {
@@ -662,7 +642,18 @@ final class TKeyedArray extends Atomic
      */
     public function getGenericArrayType(?string $list_var_id = null): TArray
     {
-        $array_type = $this->getUnmarkedGenericArrayType($list_var_id);
+        return $this->getGenericArrayTypeHolding($this->getGenericValueType(), $list_var_id);
+    }
+
+    /**
+     * The generic array with the keys of this one and values of the given type
+     *
+     * @internal
+     * @return TArray|TNonEmptyArray
+     */
+    public function getGenericArrayTypeHolding(Union $value_type, ?string $list_var_id = null): TArray
+    {
+        $array_type = $this->getUnmarkedGenericArrayType($value_type, $list_var_id);
 
         if (!$this->from_type_variable) {
             return $array_type;
@@ -674,65 +665,18 @@ final class TKeyedArray extends Atomic
         ]);
     }
 
-    private function getUnmarkedGenericArrayType(?string $list_var_id): TArray
+    private function getUnmarkedGenericArrayType(Union $value_type, ?string $list_var_id): TArray
     {
-        $key_types = [];
-        $value_type = null;
-
-        $has_defined_keys = false;
-
-        foreach ($this->properties as $key => $property) {
-            if ($this->is_list) {
-                // Do nothing
-            } elseif (is_int($key)) {
-                $key_types[] = new TLiteralInt($key);
-            } elseif (isset($this->class_strings[$key])) {
-                $key_types[] = new TLiteralClassString($key);
-            } else {
-                /** @psalm-suppress ImpureMethodCall let's assume string interpreters are pure */
-                $key_types[] = Type::getAtomicStringFromLiteral($key);
-            }
-
-            $value_type = Type::combineUnionTypes($property, $value_type);
-
-            if (!$property->possibly_undefined) {
-                $has_defined_keys = true;
-            }
-        }
-
         if ($this->is_list) {
-            if ($this->fallback_params !== null) {
-                $value_type = Type::combineUnionTypes($this->fallback_params[1], $value_type);
-            }
-
-            $value_type = $value_type->setPossiblyUndefined(false);
-
-            if ($this->fallback_params === null) {
-                $key_type = new Union([new TIntRange(0, count($this->properties)-1, false, $list_var_id)]);
-            } else {
-                $key_type = new Union([new TIntRange(0, null, false, $list_var_id)]);
-            }
-
-            if ($has_defined_keys) {
-                return new TNonEmptyArray([$key_type, $value_type]);
-            }
-            return new TArray([$key_type, $value_type]);
+            $max_key = $this->fallback_params === null ? count($this->properties) - 1 : null;
+            $key_type = new Union([new TIntRange(0, $max_key, false, $list_var_id)]);
+        } else {
+            $key_type = $this->getUnmarkedGenericKeyType(false);
         }
 
-        assert($key_types !== []);
-        $key_type = TypeCombiner::combine($key_types);
+        $type_params = [$key_type, $value_type];
 
-        if ($this->fallback_params !== null) {
-            $key_type = Type::combineUnionTypes($this->fallback_params[0], $key_type);
-            $value_type = Type::combineUnionTypes($this->fallback_params[1], $value_type);
-        }
-
-        $value_type = $value_type->setPossiblyUndefined(false);
-
-        if ($has_defined_keys || $this->isNonEmpty()) {
-            return new TNonEmptyArray([$key_type, $value_type]);
-        }
-        return new TArray([$key_type, $value_type]);
+        return $this->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
     }
 
     public function isNonEmpty(): bool
@@ -748,16 +692,8 @@ final class TKeyedArray extends Atomic
             }
             return true;
         }
-        if ($this->isGenericList()) {
-            return !$this->properties[0]->possibly_undefined;
-        }
-        foreach ($this->properties as $property) {
-            if (!$property->possibly_undefined) {
-                return true;
-            }
-        }
 
-        return false;
+        return !$this->allShapeKeysPossiblyUndefined();
     }
 
     /**
@@ -795,7 +731,7 @@ final class TKeyedArray extends Atomic
     /**
      * Returns null if there is no upper limit.
      *
-     * @return int<1, max>|null
+     * @return int<0, max>|null
      */
     public function getMaxCount(): ?int
     {
@@ -804,7 +740,7 @@ final class TKeyedArray extends Atomic
         }
         $shapes = $this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty;
         if ($shapes !== null) {
-            $max_count = 1;
+            $max_count = 0;
             foreach ($shapes as $shape) {
                 $shape_max_count = $shape->getMaxCount();
                 if ($shape_max_count === null) {
@@ -820,9 +756,9 @@ final class TKeyedArray extends Atomic
                 $prop_max_count++;
             }
         }
-        assert($prop_max_count !== 0);
         return $prop_max_count;
     }
+
     /**
      * Whether all keys are always defined (ignores unsealedness).
      */
@@ -859,18 +795,17 @@ final class TKeyedArray extends Atomic
         bool $add_lower_bound = false,
         int $depth = 0,
     ): self|TArray {
-        if ($input_type instanceof TKeyedArray
-            && $input_type->is_list
-            && $input_type->isSealed()
-            && $this->isGenericList()
-        ) {
+        $input_array = $input_type instanceof self ? $input_type : null;
+
+        // the items of a list whose first ones are known all are items of this one
+        if ($input_array?->is_list && !$input_array->isGenericList() && $this->isGenericList()) {
             $replaced_list_type = $this
                 ->getGenericArrayType()
                 ->replaceTemplateTypesWithStandins(
                     $template_result,
                     $codebase,
                     $statements_analyzer,
-                    $input_type->getGenericArrayType(),
+                    $input_array->getGenericArrayType(),
                     $input_arg_offset,
                     $calling_class,
                     $calling_function,
@@ -887,9 +822,7 @@ final class TKeyedArray extends Atomic
                     $replaced_list_type, $replaced_list_type,
                 ], $this->from_docblock);
             }
-            $cloned = clone $this;
-            $cloned->disjoint_shapes = null;
-            $cloned->disjoint_shapes_beside_empty = null;
+            $cloned = clone $this->setDisjointShapes([]);
             $cloned->properties = [$replaced_list_type];
             $cloned->fallback_params = [$this->fallback_params[0], $replaced_list_type];
 
@@ -899,13 +832,7 @@ final class TKeyedArray extends Atomic
         $properties = $this->properties;
 
         foreach ($properties as $offset => $property) {
-            $input_type_param = null;
-
-            if ($input_type instanceof TKeyedArray
-                && isset($input_type->properties[$offset])
-            ) {
-                $input_type_param = $input_type->properties[$offset];
-            }
+            $input_type_param = $input_array->properties[$offset] ?? null;
 
             $properties[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -924,15 +851,14 @@ final class TKeyedArray extends Atomic
         }
 
         $fallback_params = $this->fallback_params;
+        // a leaf type has no template to look the input up for
+        $unlisted_items = $fallback_params !== null
+            && !(LeafTypes::isLeafUnion($fallback_params[0]) && LeafTypes::isLeafUnion($fallback_params[1]))
+            ? $this->getUnlistedItems($input_type)
+            : null;
 
         foreach ($fallback_params ?? [] as $offset => $property) {
-            $input_type_param = null;
-
-            if ($input_type instanceof TKeyedArray
-                && isset($input_type->fallback_params[$offset])
-            ) {
-                $input_type_param = $input_type->fallback_params[$offset];
-            }
+            $input_type_param = $unlisted_items[$offset] ?? null;
 
             $fallback_params[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -949,7 +875,6 @@ final class TKeyedArray extends Atomic
                 $depth,
             );
         }
-
 
         if ($properties === $this->properties && $fallback_params === $this->fallback_params) {
             return $this;
@@ -1028,6 +953,31 @@ final class TKeyedArray extends Atomic
             return $cloned;
         }
         return $this;
+    }
+
+    /**
+     * The types of the keys and of the values $input_type holds beside the keys of this shape, null when it holds none
+     *
+     * @return array{Union, Union}|null
+     */
+    private function getUnlistedItems(?Atomic $input_type): ?array
+    {
+        if ($input_type instanceof self) {
+            $properties = array_diff_key($input_type->properties, $this->properties);
+
+            if ($properties !== []) {
+                $unlisted = clone $input_type->setDisjointShapes([]);
+                $unlisted->properties = $properties;
+                $unlisted->is_list = false;
+                $items = $unlisted->getGenericArrayType()->type_params;
+            } else {
+                $items = $input_type->fallback_params;
+            }
+        } else {
+            $items = $input_type instanceof TArray ? $input_type->type_params : null;
+        }
+
+        return $items === null || $items[1]->isNever() ? null : [ArrayAnalyzer::getReadKeyType($items[0]), $items[1]];
     }
 
     /**
@@ -1200,6 +1150,10 @@ final class TKeyedArray extends Atomic
     #[Override]
     public function equals(Atomic $other_type, bool $ensure_source_equality): bool
     {
+        if ($this === $other_type) {
+            return true;
+        }
+
         if ($other_type::class !== static::class) {
             return false;
         }

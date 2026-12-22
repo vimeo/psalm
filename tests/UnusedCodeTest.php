@@ -1072,6 +1072,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testNativeEnumMethodCallUsesTheInterfaceMethod(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface HasCases {
+                    /** @return list<static> */
+                    public static function cases(): array;
+                }
+
+                interface Finder {
+                    public static function from(int|string $value): static;
+                }
+
+                enum Status: string implements HasCases, Finder {
+                    case Open = "open";
+                    case Closed = "closed";
+                }
+
+                echo count(Status::cases());
+                echo Status::from("open")->name;',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
     public function testClassReferencedFromExternalInterfaceOverrideIsUsed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -3808,6 +3840,21 @@ final class UnusedCodeTest extends TestCase
                     foobar
                 ',
             ],
+            'privatePropertyReadByALiteralNameInMethod' => [
+                'code' => '<?php
+                    final class A {
+                        private int $foo = 1;
+                        private int $bar = 2;
+
+                        public function sum(): int {
+                            $name = "bar";
+
+                            return $this->{"foo"} + $this->$name;
+                        }
+                    }
+
+                    echo (new A())->sum();',
+            ],
             'usedPropertyAsAssignmentKey' => [
                 'code' => '<?php
                     final class A {
@@ -4986,6 +5033,24 @@ final class UnusedCodeTest extends TestCase
                     exit(1);
                     echo "unreachable";',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'codeAfterATryThatReturnsWhoseCatchCallsANeverFunctionIsNotEvaluated' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void {
+                        exit(1);
+                    }
+
+                    function f(): int {
+                        try {
+                            return random_int(0, 1);
+                        } catch (Exception $e) {
+                            fail();
+                        }
+
+                        echo "never reached";
+                    }',
+                'error_message' => 'UnevaluatedCode - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25',
             ],
             'unusedClass' => [
                 'code' => '<?php

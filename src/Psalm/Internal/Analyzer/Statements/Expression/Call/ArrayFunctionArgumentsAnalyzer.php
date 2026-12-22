@@ -342,7 +342,7 @@ final class ArrayFunctionArgumentsAnalyzer
     /**
      * The type of the values `...` passes to a function from an argument of this type
      */
-    private static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
+    public static function getUnpackedValueType(Codebase $codebase, Union $arg_type): Union
     {
         $value_type = null;
 

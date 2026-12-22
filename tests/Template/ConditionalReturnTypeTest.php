@@ -1954,6 +1954,135 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'conditionalReturnTypeWithATemplateOfTheInterfaceInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return ($x is int ? T : null) */
+                        public function get(mixed $x);
+
+                        /** @return ($x is int ? T : ($x is string ? list<T> : false)) */
+                        public function find(mixed $x);
+
+                        /** @return array{a: ($x is int ? T : null)}|null */
+                        public function shape(mixed $x);
+
+                        /** @return list<($x is int ? T : null)> */
+                        public function all(mixed $x);
+                    }
+
+                    /** @implements I<DateTime> */
+                    final class A implements I {
+                        public function get(mixed $x) {
+                            return is_int($x) ? new DateTime() : null;
+                        }
+
+                        public function find(mixed $x) {
+                            if (is_int($x)) {
+                                return new DateTime();
+                            }
+
+                            return is_string($x) ? [new DateTime()] : false;
+                        }
+
+                        public function shape(mixed $x) {
+                            return is_int($x) ? ["a" => new DateTime()] : null;
+                        }
+
+                        public function all(mixed $x) {
+                            return [is_int($x) ? new DateTime() : null];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeWithATemplateOfTheParentClassInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class P {
+                        /** @return ($x is int ? T : null) */
+                        abstract public function get(mixed $x);
+                    }
+
+                    /** @extends P<DateTime> */
+                    final class A extends P {
+                        public function get(mixed $x) {
+                            return is_int($x) ? new DateTime() : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeWithATemplateOfTheTraitInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private $value;
+
+                        /** @return ($b is true ? T : false) */
+                        public function get(bool $b) {
+                            return $b ? $this->value : false;
+                        }
+
+                        /** @return ($b is true ? T : null) */
+                        public function find(bool $b) {
+                            return $b ? $this->value : null;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<int> */
+                        use Box;
+
+                        public function __construct() {
+                            $this->value = 1;
+                        }
+                    }',
+            ],
+            'conditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : false) */
+                        public function get();
+                    }
+
+                    /** @implements I<string> */
+                    final class A implements I {
+                        public function get() {
+                            return "a";
+                        }
+                    }
+
+                    /** @implements I<int> */
+                    final class B implements I {
+                        public function get() {
+                            return false;
+                        }
+                    }',
+            ],
+            'nullableConditionalReturnTypeOnATemplateOfTheTrait' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @return (T is string ? T : null) */
+                        public function get() {
+                            return $this->find();
+                        }
+
+                        private function find(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<string> */
+                        use Box;
+                    }',
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**
@@ -5499,6 +5628,38 @@ final class ConditionalReturnTypeTest extends TestCase
                     . ' array<array-key, (U:Pg as object)&Mdl|(U:Pg as object)>} provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'wrongReturnForConditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : false) */
+                        public function get();
+                    }
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        public function get() {
+                            return 5;
+                        }
+                    }',
+                'error_message' => 'The declared return type \'false\' for A::get is incorrect, got \'5',
+            ],
+            'wrongReturnForNullableConditionalReturnTypeOnATemplateOfTheInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return (T is string ? T : null) */
+                        public function get();
+                    }
+
+                    /** @implements I<int> */
+                    final class A implements I {
+                        public function get() {
+                            return 5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'conditionalOnAParamInAnInlineVarNeedsTheReturnTypeToDependOnIt' => [
                 'code' => '<?php

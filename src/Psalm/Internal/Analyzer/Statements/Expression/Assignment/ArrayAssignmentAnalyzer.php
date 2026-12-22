@@ -1669,6 +1669,7 @@ final class ArrayAssignmentAnalyzer
         array $key_values,
         ?Closure $write_below = null,
         bool $in_loop = false,
+        bool $item_may_be_missing = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1691,7 +1692,8 @@ final class ArrayAssignmentAnalyzer
         $has_unwritten_array = false;
 
         $changed = false;
-        $had_null = false;
+        // an item that may be missing becomes, like null, an array holding only the assigned offset
+        $had_null = $item_may_be_missing;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
@@ -2968,7 +2970,11 @@ final class ArrayAssignmentAnalyzer
                 $array_type,
                 $child_stmt_dim_type_or_int,
                 true,
-                $extended_var_id,
+                ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
                 $context,
                 $assign_value,
                 !$is_last ? null : $assignment_type,
@@ -3294,8 +3300,21 @@ final class ArrayAssignmentAnalyzer
         $is_string_offset_write = self::canBeAStringOffset($statements_analyzer, $written_child_stmt->dim);
         $level = 0;
 
+        // an item that may be missing becomes an array holding only what is written under it, and so do the items
+        // below it under keys written in the code; an item under a variable, several keys or a computed one is taken
+        // as one of an array that exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
+        $items_may_be_missing = [];
+        $item_above_may_be_missing = false;
+        for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
+            $item_above_may_be_missing = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
+                && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1
+                && ($item_above_may_be_missing
+                    || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
+            $items_may_be_missing[$i] = $item_above_may_be_missing;
+        }
+
         // only update as many child stmts are we were able to process above
-        foreach ($child_stmts as $child_stmt) {
+        foreach ($child_stmts as $i => $child_stmt) {
             $child_stmt_type = $statements_analyzer->node_data->getType($child_stmt);
 
             if (!$child_stmt_type) {
@@ -3318,6 +3337,7 @@ final class ArrayAssignmentAnalyzer
                 $context,
                 $root_var_id !== null && $current_dim ? $root_var_id . implode('', $var_id_additions) : null,
                 $root_var_id . implode('', array_slice($var_id_additions, 0, -1)),
+                $items_may_be_missing[$i],
             );
 
             // the same write, for the item of one key when the array is written under one of several keys
@@ -3483,6 +3503,7 @@ final class ArrayAssignmentAnalyzer
         Context $context,
         ?string $item_var_id = null,
         ?string $array_var_id = null,
+        bool $item_may_be_missing = false,
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
@@ -3494,6 +3515,7 @@ final class ArrayAssignmentAnalyzer
                 $key_values,
                 $write_below,
                 $context->inside_loop,
+                $item_may_be_missing,
             );
         }
 
@@ -3529,6 +3551,18 @@ final class ArrayAssignmentAnalyzer
                 $holds_nested_write,
             );
 
+        $item_type = $fills_items
+            ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase)
+            : $current_type;
+        $array_assignment_type = !$current_dim || $is_existing_offset_of_list
+            ? Type::getNonEmptyList($item_type)
+            : new Union([
+                new TNonEmptyArray([
+                    $written_key_type && !$written_key_type->hasMixed() ? $written_key_type : Type::getArrayKey(),
+                    $item_type,
+                ]),
+            ]);
+
         if ($child_shape) {
             // an object of the item that takes offset writes takes this one itself; anything else becomes the array or
             // throws
@@ -3540,17 +3574,6 @@ final class ArrayAssignmentAnalyzer
                 'array' => $child_shape,
             ]);
         } else {
-            $item_type = $fills_items
-                ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase)
-                : $current_type;
-            $array_assignment_type = !$current_dim || $is_existing_offset_of_list
-                ? Type::getNonEmptyList($item_type)
-                : new Union([
-                    new TNonEmptyArray([
-                        $written_key_type && !$written_key_type->hasMixed() ? $written_key_type : Type::getArrayKey(),
-                        $item_type,
-                    ]),
-                ]);
             $new_child_type = self::withoutDisjointShapesOfAWrite(
                 Type::combineArrayWithWrite(
                     $array_type,
@@ -3563,9 +3586,42 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
+        if ($item_may_be_missing || $array_type->isNullable()) {
+            $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
+        }
+
         self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);
 
         return $new_child_type;
+    }
+
+    /**
+     * The type of an array written under a key that isn't literal, which may also have been missing or null: such an
+     * array becomes one holding only the written offset
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function withAnArrayOfTheWrittenOffsetOnly(Union $written_type, Union $array_assignment_type): Union
+    {
+        $holds_any_key = false;
+        $types = [];
+
+        foreach ($written_type->getAtomicTypes() as $atomic) {
+            // a shape that takes the written key in its other keys holds that array once its keys may be missing
+            if ($atomic instanceof TKeyedArray && !$atomic->is_list && $atomic->fallback_params !== null) {
+                $holds_any_key = true;
+                $atomic = $atomic->setProperties(array_map(
+                    static fn(Union $property): Union => $property->setPossiblyUndefined(true),
+                    $atomic->properties,
+                ));
+            }
+
+            $types[] = $atomic;
+        }
+
+        $written_type = $written_type->setTypes($types);
+
+        return $holds_any_key ? $written_type : Type::combineUnionTypes($written_type, $array_assignment_type);
     }
 
     /**
@@ -4089,6 +4145,21 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * @psalm-capabilities read-props
+     */
+    private static function isKeyWrittenInTheCode(?PhpParser\Node\Expr $dim): bool
+    {
+        if ($dim instanceof PhpParser\Node\Expr\UnaryMinus || $dim instanceof PhpParser\Node\Expr\UnaryPlus) {
+            $dim = $dim->expr;
+        }
+
+        return $dim instanceof PhpParser\Node\Scalar\String_
+            || $dim instanceof PhpParser\Node\Scalar\Int_
+            || $dim instanceof PhpParser\Node\Expr\ConstFetch
+            || $dim instanceof PhpParser\Node\Expr\ClassConstFetch;
+    }
+
+    /**
      * The literal keys dim $dim can be: none if there is no dim (an append) or they aren't known
      *
      * @return list<TLiteralInt|TLiteralString>
@@ -4124,7 +4195,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * @return array{TLiteralInt|TLiteralString|null, string, bool}
      */
-    private static function getArrayAssignmentOffsetType(
+    public static function getArrayAssignmentOffsetType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_dim_type,

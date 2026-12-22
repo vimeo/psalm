@@ -417,7 +417,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @return array{int, int} added, removed
      */
-    public function getHandlerTaints(PhpParser\Node\Expr $expr, Context $context): array
+    public function getHandlerTaints(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr, Context $context): array
     {
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 
@@ -2137,6 +2137,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
     {
+        if ($this->node_data->keepsMixedAssignments()) {
+            return;
+        }
+
         $first_appearance = $this->getFirstAppearance($var_id);
 
         if (!$first_appearance) {

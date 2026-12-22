@@ -241,11 +241,15 @@ class Reconciler
         $codebase = $statements_analyzer->codebase;
 
         foreach ($new_types as $key => $new_type_parts) {
-            // a class constant is what it is, but the one of `static` depends on the called class
+            // a class constant of a single type is what it is, but the one of `static` depends on the called class.
+            // In a trait, the classes that Psalm knows may not be all those using it
             if (strpos($key, '::')
                 && !strpos($key, '$')
                 && !strpos($key, '[')
                 && !str_starts_with($key, 'static::')
+                && (!isset($existing_types[$key])
+                    || $existing_types[$key]->isSingleAtomic()
+                    || $statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
             ) {
                 continue;
             }

@@ -24,7 +24,8 @@ final class ClassLikeNameOptions
         public bool $from_attribute = false,
         /**
          * The branch the reference is analysed in, whose guards (see
-         * Codebase::getGuardedPhpVersionId()) can make a newer native class available.
+         * Codebase::getGuardedPhpVersionId()) can make a newer native class available, if it is not the context
+         * given to checkFullyQualifiedClassLikeName().
          */
         public ?Context $context = null,
         /**

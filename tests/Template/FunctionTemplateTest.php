@@ -47,6 +47,81 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
+    public function testListIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of array
+                 * @param T $a
+                 */
+                function isList(array $a): void {
+                    if (array_is_list($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of iterable|int
+                 * @param T $a
+                 */
+                function isIterable($a): void {
+                    if (is_iterable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T of array|int
+                 * @param T $a
+                 */
+                function isCountable($a): void {
+                    if (is_countable($a)) {
+                        /** @psalm-trace $a */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isCountableUnbounded($t): void {
+                    if (is_countable($t)) {
+                        /** @psalm-trace $t */;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @param T $t
+                 */
+                function isTraversable($t): void {
+                    if ($t instanceof Traversable) {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                '$a: T:fn-islist as list<mixed>',
+                '$a: T:fn-isiterable as iterable<mixed, mixed>',
+                '$a: T:fn-iscountable as array<array-key, mixed>',
+                '$t: T:fn-iscountableunbounded as Countable|array<array-key, mixed>',
+                '$t: T:fn-istraversable as Traversable',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testTemplateOfAStringBoundTakesTheClassesOfTheGetClassOfAUnionApart(): void
     {
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -149,6 +224,170 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'listIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T
+                     */
+                    function f(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of iterable|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function g($a) {
+                        if (is_iterable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function h($a) {
+                        if (is_countable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template U of array
+                     * @template T of U
+                     * @param T $a
+                     * @return U
+                     */
+                    function ofATemplate(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function countable($t) {
+                        if (is_countable($t)) {
+                            echo count($t);
+                            return $t;
+                        }
+
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T|string $u
+                     * @return T
+                     */
+                    function k($a, $u) {
+                        if ($a instanceof Traversable) {
+                            return $a;
+                        }
+
+                        if (is_iterable($u)) {
+                            return $u;
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'iteratorCheckInsideACountableCheckOfAnIterableOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param iterable<T> $iterable
+                     * @return ($iterable is non-empty-array ? false : true)
+                     */
+                    function is_empty(iterable $iterable): bool {
+                        if (is_array($iterable)) {
+                            return [] === $iterable;
+                        }
+
+                        if (is_countable($iterable)) {
+                            if ($iterable instanceof Iterator) {
+                                return !$iterable->valid();
+                            }
+
+                            return 0 === count($iterable);
+                        }
+
+                        return true;
+                    }
+
+                    /**
+                     * @template V
+                     * @template T of iterable<V>
+                     * @param T $iterable
+                     * @return T|null
+                     */
+                    function countableIterator(iterable $iterable): ?iterable {
+                        if (is_countable($iterable) && $iterable instanceof Iterator) {
+                            return $iterable;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedChecksOfATemplateLeaveTheOtherBranchNarrowedThroughItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     */
+                    function countable($a): int {
+                        if (!is_countable($a)) {
+                            return 0;
+                        }
+
+                        return count($a);
+                    }
+
+                    /**
+                     * @template T of list<int>|int
+                     * @param T $a
+                     * @return list<int>
+                     */
+                    function aList($a): array {
+                        if (is_int($a)) {
+                            return [$a];
+                        }
+
+                        if (!array_is_list($a)) {
+                            return [];
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'isFloatKeepsTheTemplateOfAUnionBound' => [
                 'code' => '<?php
                     function takesFloat(float $_f): void {}
@@ -1818,6 +2057,32 @@ final class FunctionTemplateTest extends TestCase
                     function same(Model $model): Model
                     {
                         return $model;
+                    }',
+            ],
+            'classStringOfAFunctionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /**
+                     * @template Q of Model<Q>
+                     * @param class-string<Q> $class
+                     */
+                    function same(string $class): void {}',
+            ],
+            'classStringOfAMethodTemplateBoundedByAContravariantTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template-covariant V */
+                    interface Source {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Source<T>
+                         * @param class-string<U> $class
+                         * @return class-string<U>
+                         */
+                        public function pick(string $class): string;
                     }',
             ],
             'methodTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
@@ -9435,6 +9700,88 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unrelatedGenericInterfacesOfDifferentTypeArgumentsCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    interface Consumer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndUnrelatedGenericClassCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Producer $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericClassAndUnrelatedGenericInterfaceCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $first
+                     * @param Producer<string> $second
+                     */
+                    function isSame(Box $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfacesOfOverlappingArgumentsForTheirSharedParentCanBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Producer extends IteratorAggregate {}
+
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Consumer extends IteratorAggregate {}
+
+                    /**
+                     * @param Producer<int|string> $first
+                     * @param Consumer<string|bool> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'covariantGenericObjectsWithATemplateRepeatedWhereTheOtherHasTemplatesOfDisjointBoundsCanBeIdentical' => [
                 'code' => '<?php
                     /**
@@ -10255,6 +10602,189 @@ final class FunctionTemplateTest extends TestCase
                     '$b===' => 'array{id?: never, ...<string, string>}',
                 ],
             ],
+            'templateOfTheItemsAShapeDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, ...<string, V>} $row
+                     * @return array<string, V>
+                     */
+                    function options(array $row): array {
+                        unset($row["id"]);
+                        return $row;
+                    }
+
+                    $options = options(["id" => 1, "name" => "x"]);
+                    $none = options(["id" => 1]);',
+                'assertions' => [
+                    '$options===' => "array<string, 'x'>",
+                    '$none===' => 'array<string, mixed>',
+                ],
+            ],
+            'templateOfTheKeysAShapeDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array{id: int, ...<K, V>} $row
+                     * @return array{K, V}
+                     */
+                    function firstOption(array $row): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, name: string, ...<int, float>} */
+                    $row = ["id" => 1, "name" => "x"];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => "list{'name'|int, float|string}",
+                ],
+            ],
+            'templateOfTheStringKeysAShapeDoesNotListMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array{id: int, ...<K, mixed>} $row
+                     * @return K
+                     */
+                    function firstKey(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, ...<string, float>} */
+                    $row = ["id" => 1];
+                    $key = firstKey($row);
+                    if (is_int($key)) {
+                        echo "int";
+                    }',
+                'assertions' => [
+                    '$key===' => 'string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenDisjointShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, kind: string, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array{id: int, kind: "a", x: float}|array{id: int, kind: "b", y: string} */
+                    $row = ["id" => 1, "kind" => "a", "x" => 1.5];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => 'float|string',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenAnImpossibleItem' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id: int, ...<string, V>} $row
+                     * @return array<string, V>
+                     */
+                    function options(array $row): array {
+                        unset($row["id"]);
+                        return $row;
+                    }
+
+                    /** @var array{id: int, name?: never} */
+                    $row = ["id" => 1];
+                    $options = options($row);',
+                'assertions' => [
+                    '$options===' => 'array<string, mixed>',
+                ],
+            ],
+            'templateOfTheItemsAShapeDoesNotListGivenAGenericArray' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param array{id?: int, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(array $row) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, int> */
+                    $row = [];
+                    $first = firstOption($row);',
+                'assertions' => [
+                    '$first===' => 'int',
+                ],
+            ],
+            'templateOfTheItemsAListDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list{int, ...<T>} $list
+                     * @return T
+                     */
+                    function second(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    $second = second([1, "a", true]);',
+                'assertions' => [
+                    '$second===' => "'a'|true",
+                ],
+            ],
+            'templateOfTheItemsAShapeReturnedByAClosureDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @param Closure(): array{id: int, ...<string, V>} $row
+                     * @return V
+                     */
+                    function firstOption(Closure $row) {
+                        throw new RuntimeException();
+                    }
+
+                    $first = firstOption(fn() => ["id" => 1, "name" => "x"]);',
+                'assertions' => [
+                    '$first===' => "'x'",
+                ],
+            ],
+            'templateOfAListGivenAGenericArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @return T
+                     */
+                    function pick(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<int, string> */
+                    $array = [];
+                    $item = pick($array);',
+                'assertions' => [
+                    '$item===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'templateOfAListGivenAnUnsealedListWithSeveralItems' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @return T
+                     */
+                    function pick(array $list) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var list{int, string, ...<float>} */
+                    $list = [1, "a"];
+                    $item = pick($list);',
+                'assertions' => [
+                    '$item===' => 'float|int|string',
+                ],
+            ],
             'templateIntersectedWithArrayShapes' => [
                 'code' => '<?php
                     /**
@@ -10822,6 +11352,19 @@ final class FunctionTemplateTest extends TestCase
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
             ],
+            'iterableCheckOfATemplateWhoseBoundIsNotIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template I of int
+                     * @param I $i
+                     */
+                    function f($i): void {
+                        if (is_iterable($i)) {
+                            echo "iterable";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
                 'code' => '<?php
                     /**
@@ -10995,6 +11538,21 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:27 - Argument 1 of f expects Comparable<Pair<Eur, Usd>>, but Pair<Eur, Usd> provided',
             ],
+            'classStringOfAMethodTemplateReturnedWithAContravariantTemplateInItsBound' => [
+                'code' => '<?php
+                    /** @template-contravariant V */
+                    interface Sink {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Sink<T>
+                         * @return class-string<U>
+                         */
+                        public function pick(): string;
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Template param T of Registry is marked contravariant and cannot be used here',
+            ],
             'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
                 'code' => '<?php
                     /** @template T of Model<T> */
@@ -11131,6 +11689,167 @@ final class FunctionTemplateTest extends TestCase
                      * @param Box<string> $second
                      */
                     function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndUnrelatedFinalClassCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Producer $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'finalClassAndUnrelatedGenericInterfaceCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param Box<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(Box $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unrelatedGenericClassesCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Bag {}
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Bag<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSame(Bag $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'sameGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Producer<string> $second
+                     */
+                    function isSame(Producer $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfacesOfDifferentArgumentsForTheirSharedParentCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Producer extends IteratorAggregate {}
+
+                    /**
+                     * @template T
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface Consumer extends IteratorAggregate {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericInterfaceAndItsChildOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @template T
+                     * @extends Producer<T>
+                     */
+                    interface NamedProducer extends Producer {}
+
+                    /**
+                     * @param Producer<int> $first
+                     * @param NamedProducer<string> $second
+                     */
+                    function isSame(Producer $first, NamedProducer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'childAndItsGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /**
+                     * @template T
+                     * @extends Producer<T>
+                     */
+                    interface NamedProducer extends Producer {}
+
+                    /**
+                     * @param NamedProducer<string> $first
+                     * @param Producer<int> $second
+                     */
+                    function isSame(NamedProducer $first, Producer $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithAGenericInterfaceOfDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Producer {}
+
+                    /** @template T */
+                    interface Consumer {}
+
+                    /**
+                     * @param Producer<int>&Consumer<int> $first
+                     * @param Consumer<string> $second
+                     */
+                    function isSame(Producer $first, Consumer $second): bool {
                         return $first === $second;
                     }',
                 'error_message' => 'DocblockTypeContradiction',

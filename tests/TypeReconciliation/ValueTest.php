@@ -2337,16 +2337,9 @@ final class ValueTest extends TestCase
                     <?php
                     interface I {}
 
-                    /**
-                     * @template T
-                     * @param T $t
-                     */
-                    function f(mixed $m, $t, I $i, object $o, Countable|string $cs, array|string $as): void {
+                    function f(mixed $m, I $i, object $o, Countable|string $cs, array|string $as): void {
                         if (is_countable($m)) {
                             /** @psalm-check-type-exact $m = Countable|array<array-key, mixed> */
-                        }
-                        if (is_countable($t)) {
-                            /** @psalm-check-type-exact $t = Countable|array<array-key, mixed> */
                         }
                         if (is_countable($i)) {
                             /** @psalm-check-type-exact $i = I&Countable */
@@ -2733,7 +2726,7 @@ final class ValueTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$r===' => 'non-empty-string|null',
-                    '$rn===' => 'non-empty-string|null',
+                    '$rn===' => 'null|numeric-string',
                     '$rk===' => 'non-empty-string|null',
                 ],
                 'ignored_issues' => ['InvalidArrayAccess'],

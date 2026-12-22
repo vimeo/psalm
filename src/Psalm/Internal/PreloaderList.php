@@ -1210,6 +1210,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer::class,
         \Psalm\Internal\TypeVisitor\ClassStringMapTemplateRenamer::class,
         \Psalm\Internal\TypeVisitor\ClasslikeReplacer::class,
+        \Psalm\Internal\TypeVisitor\ConditionExpander::class,
         \Psalm\Internal\TypeVisitor\ConditionTypeCollector::class,
         \Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer::class,
         \Psalm\Internal\TypeVisitor\ConditionalTemplateVisitor::class,

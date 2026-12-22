@@ -561,7 +561,7 @@ final class DoAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isLoopOrSwitch(PhpParser\Node $node): bool
+    public static function isLoopOrSwitch(PhpParser\Node $node): bool
     {
         return $node instanceof PhpParser\Node\Stmt\For_
             || $node instanceof PhpParser\Node\Stmt\Foreach_
