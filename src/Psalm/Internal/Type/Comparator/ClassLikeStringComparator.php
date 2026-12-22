@@ -129,6 +129,19 @@ final class ClassLikeStringComparator
             return false;
         }
 
+        // a class-string of a template is one of the template whatever an assertion narrowed it to: the class of the
+        // bound it is named after (`as`) is only the first of the bound when that has several (`T of A|B`)
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && $container_type_part->narrowed_bounds === null
+            && $container_type_part->template_bound === null
+            && $input_type_part->template_bound === null
+            && $input_type_part->param_name === $container_type_part->param_name
+            && $input_type_part->defining_class === $container_type_part->defining_class
+        ) {
+            return true;
+        }
+
         // the class-string of a template is that of another one only if an object of the template is one of the other
         if ($container_type_part instanceof TTemplateParamClass
             && $input_type_part instanceof TTemplateParamClass
