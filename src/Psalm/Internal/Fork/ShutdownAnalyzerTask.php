@@ -49,7 +49,6 @@ final class ShutdownAnalyzerTask implements Task
         // @codingStandardsIgnoreStart
         return [
             'issues'                                     => IssueBuffer::getAllIssuesData(),
-            'fixable_issue_counts'                       => IssueBuffer::getFixableIssues(),
             'method_dependencies'                        => $file_reference_provider->getAllMethodDependencies(),
             'method_param_uses'                          => $file_reference_provider->getAllMethodParamUses(),
             'mixed_member_names'                         => $analyzer->getMixedMemberNames(),

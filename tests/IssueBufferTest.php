@@ -456,6 +456,57 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
+     * @param Closure(): mixed $clear
+     */
+    #[DataProvider('providerClears')]
+    public function testClearingEndsTheRecordingsACrashLeftOpen(Closure $clear): void
+    {
+        IssueBuffer::startUnrepeatedRecording();
+        IssueBuffer::startRecording();
+
+        $clear();
+
+        self::assertFalse(IssueBuffer::isRecording());
+
+        IssueBuffer::startRecording();
+        $is_repeated = IssueBuffer::isRecordingRepeatedAnalysis();
+        IssueBuffer::stopRecording();
+
+        self::assertTrue($is_repeated);
+    }
+
+    public function testFixableIssuesAreCountedOnceFromTheIssuesOfTheWorkers(): void
+    {
+        $fixable = static function (string $type, int $line, string $severity = IssueData::SEVERITY_ERROR): IssueData {
+            $issue = self::issue('a.php', $line, 1, $type, group_key: null, type: $type);
+            $issue->severity = $severity;
+            $issue->is_fixable = true;
+
+            return $issue;
+        };
+        $not_fixable = self::issue('a.php', 9, 1, 'not fixable', group_key: null, type: 'MissingReturnType');
+
+        IssueBuffer::clear();
+
+        // a trait method the classes of two workers use is analysed by both
+        IssueBuffer::addIssues(['/path/a.php' => [$fixable('MissingReturnType', 3), $not_fixable]]);
+        IssueBuffer::addIssues(['/path/a.php' => [
+            $fixable('MissingReturnType', 3),
+            $fixable('MissingReturnType', 5),
+            $fixable('MissingParamType', 5, IssueData::SEVERITY_INFO),
+        ]]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::remove('/path/a.php', 'MissingParamType', 0);
+        $counts_after_removal = IssueBuffer::getFixableIssues();
+        IssueBuffer::clear();
+
+        self::assertSame(['MissingParamType' => 1, 'MissingReturnType' => 2], $counts);
+        self::assertSame(['MissingReturnType' => 2], $counts_after_removal);
+        self::assertSame([], IssueBuffer::getFixableIssues());
+    }
+
+    /**
      * @return iterable<string, array{bool}>
      * @psalm-pure
      */
