@@ -8,6 +8,7 @@ use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -83,6 +84,30 @@ final class Functions
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
     ): FunctionStorage {
+        $storage = $this->findStorage($statements_analyzer, $function_id, $root_file_path, $checked_file_path);
+
+        if ($storage === null) {
+            throw new UnexpectedValueException(
+                'Expecting ' . $function_id . ' to have storage in '
+                    . ($statements_analyzer?->getFilePath() ?? $checked_file_path ?? 'an unknown file'),
+            );
+        }
+
+        return $storage;
+    }
+
+    /**
+     * Like getStorage(), but null for a function without storage
+     *
+     * @param non-empty-lowercase-string $function_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function findStorage(
+        ?StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        ?string $root_file_path = null,
+        ?string $checked_file_path = null,
+    ): ?FunctionStorage {
         if ($function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
         }
@@ -122,9 +147,7 @@ final class Functions
                 return $this->reflection->getFunctionStorage($function_id);
             }
 
-            throw new UnexpectedValueException(
-                'Expecting non-empty $root_file_path and $checked_file_path',
-            );
+            return null;
         }
 
         if ($this->reflection->hasFunction($function_id)) {
@@ -140,22 +163,14 @@ final class Functions
                 }
             }
 
-            throw new UnexpectedValueException(
-                'Expecting ' . $function_id . ' to have storage in ' . $checked_file_path,
-            );
+            return null;
         }
 
         $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
-        if (!isset($declaring_file_storage->functions[$function_id])) {
-            throw new UnexpectedValueException(
-                'Not expecting ' . $function_id . ' to not have storage in ' . $declaring_file_path,
-            );
-        }
-
-        return $declaring_file_storage->functions[$function_id];
+        return $declaring_file_storage->functions[$function_id] ?? null;
     }
 
     /**
@@ -364,7 +379,7 @@ final class Functions
             return true;
         }
 
-        $predefined_functions = $statements_analyzer->getCodebase()->config->getPredefinedFunctions();
+        $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
             /** @psalm-suppress ArgumentTypeCoercion */
@@ -424,6 +439,25 @@ final class Functions
     }
 
     /**
+     * The aliases of the namespace that an offset of the file is in
+     *
+     * @psalm-mutation-free
+     */
+    public static function getNamespaceAliases(FileStorage $file_storage, int $offset): ?Aliases
+    {
+        $aliases = null;
+
+        // in the order of the file
+        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
+            if ($namespace_start < $offset) {
+                $aliases = $namespace_aliases;
+            }
+        }
+
+        return $aliases;
+    }
+
+    /**
      * @return array<lowercase-string,FunctionStorage>
      */
     public function getMatchingFunctionNames(
@@ -453,13 +487,7 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $current_namespace_aliases = null;
-        foreach ($file_storage->namespace_aliases as $namespace_start => $namespace_aliases) {
-            if ($namespace_start < $offset) {
-                $current_namespace_aliases = $namespace_aliases;
-                break;
-            }
-        }
+        $current_namespace_aliases = self::getNamespaceAliases($file_storage, $offset);
 
         // We will search all functions for several patterns. This will
         // be for all used namespaces, the global namespace and matched

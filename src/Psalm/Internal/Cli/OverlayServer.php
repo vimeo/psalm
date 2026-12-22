@@ -125,7 +125,19 @@ final class OverlayServer
         $env[self::ROLE_ENV] = self::ROLE_SNAPSHOT;
         $env[OverlayExitGuard::GROUP_ENV] = '1';
 
-        (new self([PHP_BINARY, (string) realpath($argv[0] ?? ''), ...array_slice($argv, 1)], $env))->serve();
+        (new self(self::getSnapshotCommand($argv), $env))->serve();
+    }
+
+    /**
+     * This command. The arguments are the operator's, and proc_open() passes them as arguments, not to a shell.
+     *
+     * @param array<int, string> $argv
+     * @return list<string>
+     * @psalm-taint-escape shell
+     */
+    private static function getSnapshotCommand(array $argv): array
+    {
+        return [PHP_BINARY, (string) realpath($argv[0] ?? ''), ...array_values(array_slice($argv, 1))];
     }
 
     private function serve(): never

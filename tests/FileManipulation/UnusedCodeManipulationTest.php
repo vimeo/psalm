@@ -347,6 +347,145 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedMethod'],
                 'safe_types' => true,
             ],
+            'possiblyUnusedMethodKeepsConstructorThatPromotesProperties' => [
+                'input' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        public function __construct(private string $file) {}
+
+                        public function unused(): void {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'output' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        public function __construct(private string $file) {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'possiblyUnusedMethodKeepsConstructorThatInitializesProperties' => [
+                'input' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        private string $file;
+
+                        public function __construct(string $file)
+                        {
+                            $this->file = $file;
+                        }
+
+                        public function unused(): void {}
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'output' => '<?php
+                    interface Task
+                    {
+                        public function run(): string;
+                    }
+
+                    final class FileTask implements Task
+                    {
+                        private string $file;
+
+                        public function __construct(string $file)
+                        {
+                            $this->file = $file;
+                        }
+
+                        public function run(): string
+                        {
+                            return $this->file;
+                        }
+                    }
+
+                    /** @param class-string<Task> $class */
+                    function start(string $class): Task
+                    {
+                        return new $class("a.php");
+                    }
+
+                    echo start(FileTask::class)->run();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'possiblyUnusedMethodKeepsProtectedConstructor' => [
+                'input' => '<?php
+                    class H {
+                        protected function __construct(int $x) { echo $x; }
+
+                        protected function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    class H {
+                        protected function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodWithVariableCall' => [
                 'input' => '<?php
                     class A {
@@ -549,6 +688,27 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
 
                     echo (new A)->getFoo();',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePrivatePropertyReadByVariableName' => [
+                'input' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'output' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
@@ -1013,6 +1173,92 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyWithConstructorAssignment' => [
+                'input' => '<?php
+                    final readonly class A {
+                        public int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'output' => '<?php
+                    final readonly class A {
+                        public int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyWithArrayAppend' => [
+                'input' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        public array $x = [];
+                    }
+
+                    $a = new A();
+                    $a->x[] = "bar";
+                    echo $a::class;',
+                'output' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        public array $x = [];
+                    }
+
+                    $a = new A();
+                    $a->x[] = "bar";
+                    echo $a::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertySharingAStatementWithAWrittenProperty' => [
+                'input' => '<?php
+                    final class A {
+                        public int $x = 0, $y = 0;
+
+                        public function __construct() { $this->y = 1; }
+                    }
+
+                    echo (new A())::class;',
+                'output' => '<?php
+                    final class A {
+                        public int $x = 0, $y = 0;
+
+                        public function __construct() { $this->y = 1; }
+                    }
+
+                    echo (new A())::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemoveUnusedPropertyWithConstructorAssignment' => [
+                'input' => '<?php
+                    final class A {
+                        private int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'output' => '<?php
+                    final class A {
+                        private int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
             'removeUnusedPropertyWithDocblock' => [

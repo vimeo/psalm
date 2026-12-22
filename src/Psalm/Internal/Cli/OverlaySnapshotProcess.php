@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Cli;
 
-use Psalm\Internal\CliUtils;
-
 use function fclose;
 use function feof;
 use function fread;
@@ -55,7 +53,7 @@ final class OverlaySnapshotProcess
     public static function start(array $command, array $env): self
     {
         $process = proc_open(
-            CliUtils::withoutShell($command),
+            $command,
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
             null,

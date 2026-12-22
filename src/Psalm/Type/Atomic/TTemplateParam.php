@@ -51,6 +51,82 @@ final class TTemplateParam extends Atomic
     }
 
     /**
+     * Whether the value can be null: the bound of the template and of every template it is intersected with has null
+     * or is `mixed`, one of them has null, and it isn't intersected with a class (`T as ?Node` and `Node` give a Node)
+     */
+    public function canBeNull(): bool
+    {
+        return self::canEveryBoundBe($this->getIntersectedBounds(), 'null');
+    }
+
+    /**
+     * Whether the value can be false, as canBeNull() tells about null
+     */
+    public function canBeFalse(): bool
+    {
+        return self::canEveryBoundBe($this->getIntersectedBounds(), 'false');
+    }
+
+    /**
+     * The bounds of the template and of every template it is intersected with, or null when it is intersected with
+     * another type, which is never null or false
+     *
+     * @return non-empty-list<Union>|null
+     */
+    public function getIntersectedBounds(): ?array
+    {
+        $bounds = [$this->as];
+
+        foreach ($this->extra_types as $extra_type) {
+            if (!$extra_type instanceof self) {
+                return null;
+            }
+
+            $bounds[] = $extra_type->as;
+        }
+
+        return $bounds;
+    }
+
+    /**
+     * @param non-empty-list<Union>|null $bounds
+     * @param 'null'|'false' $type
+     * @psalm-pure
+     */
+    private static function canEveryBoundBe(?array $bounds, string $type): bool
+    {
+        if ($bounds === null) {
+            return false;
+        }
+
+        $has_type = false;
+
+        foreach ($bounds as $bound) {
+            if ($type === 'null' ? $bound->isNullable() : $bound->isFalsable()) {
+                $has_type = true;
+            } elseif (!self::isMixedBound($bound)) {
+                return false;
+            }
+        }
+
+        return $has_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isMixedBound(Union $bound): bool
+    {
+        foreach ($bound->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TMixed || $atomic instanceof TNonEmptyMixed) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The same template is a different type once narrowed: `T as Node` is not `T as U`.
      */
     #[Override]
@@ -170,7 +246,7 @@ final class TTemplateParam extends Atomic
         ?Codebase $codebase,
     ): self {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$intersection) {
+        if ($intersection === null) {
             return $this;
         }
         $cloned = clone $this;

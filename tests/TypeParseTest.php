@@ -28,11 +28,13 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -678,6 +680,10 @@ final class TypeParseTest extends TestCase
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
     {
         $this->assertSame('array{a: int}', (string) Type::parseString('array{a: int}&array{a: mixed}'));
+        $this->assertSame(
+            'array{a: non-empty-mixed}',
+            (string) Type::parseString('array{a: mixed}&array{a: non-empty-mixed}'),
+        );
     }
 
     public function testIntersectionOfTKeyedArrayWithPossiblyUndefinedMergedProperties(): void
@@ -3674,6 +3680,32 @@ final class TypeParseTest extends TestCase
         self::assertTrue($type->equals($unserialized), 'serialize() round trip');
     }
 
+    public function testUnserializedRecursiveUnionIsStillUnfolded(): void
+    {
+        $type = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+        $unserialized = unserialize(serialize($type));
+
+        self::assertInstanceOf(Union::class, $unserialized);
+        self::assertCount(2, $unserialized->getRecursiveParts() ?? []);
+        self::assertSame($type->getId(), $unserialized->getId());
+        self::assertTrue($unserialized->from_docblock);
+        self::assertCount(1, $unserialized->getLiteralStrings());
+        self::assertCount(2, $unserialized->getAtomicTypes());
+    }
+
+    public function testSetFromDocblockOfRecursiveUnions(): void
+    {
+        $recursive = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+
+        $type = $recursive->setFromDocblock(false);
+        self::assertFalse($type->from_docblock);
+        self::assertCount(2, $type->getRecursiveParts() ?? []);
+
+        $list = (new Union([Type::getListAtomic($recursive)]))->setFromDocblock(false)->getArray();
+        self::assertInstanceOf(TKeyedArray::class, $list);
+        self::assertFalse($list->getGenericValueType()->from_docblock);
+    }
+
     public function testStarProjectionNextToTemplate(): void
     {
         $type = Type::parseString('Relation<Model, TModel, *>', null, ['TModel' => ['Relation' => Type::getObject()]]);
@@ -3916,12 +3948,56 @@ final class TypeParseTest extends TestCase
         self::assertSame('Foo&\Countable', $same_classes->toPhpString('Ns', [], null, 8_02_00));
     }
 
+    public function testUnionWithIterableDeclaresNoTraversable(): void
+    {
+        $countable = ['Countable' => new TNamedObject('Countable')];
+        $traversable = ['Traversable' => new TNamedObject('Traversable')];
+        $iterable = new TIterable([Type::getMixed(), Type::getInt()]);
+
+        foreach ([
+            new TNamedObject('Traversable', false, false, $countable),
+            new TNamedObject('Countable', false, false, $traversable),
+        ] as $intersection) {
+            $type = new Union([$intersection, $iterable]);
+            self::assertSame('iterable', $type->toPhpString(null, [], null, 8_02_00));
+        }
+
+        $iterator = new Union([new TNamedObject('Iterator', false, false, $countable), $iterable]);
+        self::assertSame('(\Iterator&\Countable)|iterable', $iterator->toPhpString('Ns', [], null, 8_02_00));
+    }
+
     public function testStaticGenericObjectIsDeclaredSelfBeforePhp8(): void
     {
         $type = new Union([new TGenericObject('Ns\Foo', [Type::getInt()], false, true)]);
 
         self::assertSame('self', $type->toPhpString('Ns', [], 'Ns\Foo', 7_04_00));
         self::assertSame('static', $type->toPhpString('Ns', [], 'Ns\Foo', 8_00_00));
+    }
+
+    public function testObjectShapeKeepsItsIntersectionsInNamespacedString(): void
+    {
+        $this->assertSame(
+            'object{a:int}&I',
+            Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, false),
+        );
+        $this->assertSame('object', Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, true));
+    }
+
+    public function testNamespacedStringOfAnObjectShapeWithMethodsParsesBack(): void
+    {
+        // an object shape gets methods from method_exists() only, a docblock cannot write them
+        $shapes = [
+            new TObjectWithProperties(['a' => Type::getInt()], ['foo' => 'foo']),
+            (new TObjectWithProperties([], ['foo' => 'foo']))->addIntersectionType(new TNamedObject('Countable')),
+        ];
+
+        foreach ($shapes as $shape) {
+            $string = $shape->toNamespacedString(null, [], null, false);
+            $this->assertSame($string, Type::parseString($string)->toNamespacedString(null, [], null, false));
+        }
+
+        $this->assertSame('object{a:int}', $shapes[0]->toNamespacedString(null, [], null, false));
+        $this->assertSame('object{}&Countable', $shapes[1]->toNamespacedString(null, [], null, false));
     }
 
     public function testConditionalKeepsItsTypesInNamespacedString(): void
@@ -3968,6 +4044,31 @@ final class TypeParseTest extends TestCase
         yield 'object before PHP 7.2' => ['object', 7_01_00, null, false];
         yield 'object shape before PHP 7.2' => ['object{a: int}', 7_01_00, null, false];
         yield 'object shape' => ['object{a: int}', 7_02_00, 'object', false];
+        yield 'object shape and class' => ['object{a: int}|stdClass', 8_00_00, 'object', false];
+        yield 'object shape, class, null and false' => [
+            'object{a: int}|stdClass|null|false',
+            8_00_00,
+            'object|false|null',
+            false,
+        ];
+        yield 'object shape and static' => ['object{a: int}|static', 8_00_00, 'object', false];
+        yield 'object shape and Closure' => ['object{a: int}|Closure', 8_00_00, 'object', false];
+        yield 'object shape and intersection before PHP 8.2' => [
+            'object{a: int}|(Iterator&Countable)',
+            8_01_00,
+            'object',
+            false,
+        ];
+        yield 'object shape and intersection' => ['object{a: int}|(Iterator&Countable)', 8_02_00, 'object', false];
+        yield 'object shape and other types' => [
+            'object{a: int}|stdClass|array<int>|callable|string',
+            8_00_00,
+            'array|object|callable|string',
+            false,
+        ];
+        yield 'callable-object and class' => ['callable-object|stdClass', 8_00_00, 'object', false];
+        yield 'object shape and iterable' => ['object{a: int}|iterable', 8_00_00, 'object|iterable', false];
+        yield 'array shape and iterable' => ['array{a: int}|iterable', 8_00_00, 'iterable', false];
         yield 'array-key before PHP 8' => ['array-key', 7_04_00, null, false];
         yield 'array-key' => ['array-key', 8_00_00, 'int|string', true];
         yield 'nullable array-key' => ['array-key|null', 8_00_00, 'int|string|null', true];
@@ -3987,6 +4088,18 @@ final class TypeParseTest extends TestCase
         yield 'string|false' => ['string|false', 8_02_00, 'string|false', true];
         yield 'string|false before PHP 8.2' => ['string|false', 8_00_00, 'string|false', true];
         yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
+    }
+
+    public function testReplaceClassBoundingTheTemplateOfAClassString(): void
+    {
+        $type = Type::parseString(
+            'class-string<T>',
+            null,
+            ['T' => ['Foo' => new Union([new TNamedObject('OldName')])]],
+        )->replaceClassLike('OldName', 'NewName');
+
+        $this->assertSame('class-string<T:Foo as NewName>', $type->getId());
+        $this->assertSame('class-string<T>', $type->toNamespacedString(null, [], null, false));
     }
 
     #[DataProvider('nativeTypeProvider')]

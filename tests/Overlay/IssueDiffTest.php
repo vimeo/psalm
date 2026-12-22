@@ -28,7 +28,9 @@ final class IssueDiffTest extends TestCase
      * @param list<string> $expected "severity type message @offset" of the new issues
      */
     #[DataProvider('provideCases')]
+    #[DataProvider('provideLiteralCases')]
     #[DataProvider('provideMessageCases')]
+    #[DataProvider('provideValueCases')]
     public function testNewIssues(array $base, array $overlay, array $contents, array $baseline, array $expected): void
     {
         $new_issues = IssueDiff::getNewIssues(
@@ -168,7 +170,57 @@ final class IssueDiffTest extends TestCase
     }
 
     /**
-     * Positions a message quotes, and what only looks like one
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideLiteralCases(): iterable
+    {
+        $old = str_repeat('x', 100);
+        $argument = static fn(string $literal): string
+            => "Argument 1 of App\\ti expects int, but '" . $literal . "' provided";
+        foreach (['' => [], ', the old one in the baseline' => ["'old'"]] as $suffix => $snippets) {
+            $baseline = $snippets
+                ? ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => $snippets]]]
+                : [];
+
+            yield 'another literal before an old one inside the edit is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', $argument('new'), 30, "'new'"),
+                    self::issue('InvalidScalarArgument', $argument('old'), 70, "'old'"),
+                ],
+                [$old, substr($old, 0, 20) . str_repeat('z', 60) . substr($old, 60)],
+                $baseline,
+                ['error InvalidScalarArgument ' . $argument('new') . ' @30'],
+            ];
+
+            yield 'another literal where an old one was is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', $argument('new'), 50, "'new'"),
+                    self::issue('InvalidScalarArgument', $argument('old'), 60, "'old'"),
+                ],
+                [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+                $baseline,
+                ['error InvalidScalarArgument ' . $argument('new') . ' @50'],
+            ];
+        }
+
+        yield 'an old issue with a rewritten literal stays where it is' => [
+            [self::issue('InvalidScalarArgument', $argument('a'), 10)],
+            [
+                self::issue('InvalidScalarArgument', $argument('b'), 10),
+                self::issue('InvalidScalarArgument', $argument('c'), 80),
+            ],
+            [$old, substr($old, 0, 12) . str_repeat('z', 70) . substr($old, 82)],
+            [],
+            ['error InvalidScalarArgument ' . $argument('c') . ' @80'],
+        ];
+    }
+
+    /**
+     * Positions and generated names a message quotes, and what only looks like one
      *
      * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
      *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
@@ -202,14 +254,6 @@ final class IssueDiffTest extends TestCase
             [],
         ];
 
-        yield 'a literal that reads like a line is not a position' => [
-            [self::issue('InvalidArgument', "Argument 1 of need expects 'expected', but 'first seen on line 3' provided", 50)],
-            [self::issue('InvalidArgument', "Argument 1 of need expects 'expected', but 'first seen on line 4' provided", 50)],
-            [$old, $old],
-            [],
-            ["error InvalidArgument Argument 1 of need expects 'expected', but 'first seen on line 4' provided @50"],
-        ];
-
         yield 'a parse error the lines moved is not new' => [
             [self::issue('ParseError', "Syntax error, unexpected '}' on line 6", 50)],
             [self::issue('ParseError', "Syntax error, unexpected '}' on line 7", 60)],
@@ -233,81 +277,368 @@ final class IssueDiffTest extends TestCase
             [],
             ['error UndefinedClass Class App\foo_php_1_3 does not exist @50'],
         ];
+
+        yield 'the subject of a switch the lines moved is not new' => [
+            [self::issue('DocblockTypeContradiction', "Docblock-defined type 'b' for \$__tmp_switch__172 is never 'q'", 50)],
+            [self::issue('DocblockTypeContradiction', "Docblock-defined type 'b' for \$__tmp_switch__173 is never 'q'", 51)],
+            [$old, 'y' . $old],
+            [],
+            [],
+        ];
+
+        yield 'an item of array_filter the lines moved is not new' => [
+            [self::issue('DocblockTypeContradiction', 'Docblock-defined type string for '
+                . '$__fake_205_array_var__[$__fake_205_offset_var__] is never int', 50)],
+            [self::issue('DocblockTypeContradiction', 'Docblock-defined type string for '
+                . '$__fake_208_array_var__[$__fake_208_offset_var__] is never int', 53)],
+            [$old, 'yyy' . $old],
+            [],
+            [],
+        ];
+
+        yield 'a type variable with another number is not new' => [
+            [self::issue('InvalidArgument', "Argument 1 of App\ti expects int, but App\Coll<`_1:'x'|1> provided", 50)],
+            [self::issue('InvalidArgument', "Argument 1 of App\ti expects int, but App\Coll<`_0:'x'|1> provided", 40)],
+            [$old, substr($old, 10)],
+            [],
+            [],
+        ];
+    }
+
+    /**
+     * The values a message quotes, and what makes it another issue
+     *
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, array{string, string},
+     *     array<string, array<string, array{o: int, s: list<string>}>>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideValueCases(): iterable
+    {
+        $old = str_repeat('x', 100);
+
+        $value_changes = [
+            'another string literal is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type ''1'' does not match the declared return type 'int' for App\K::f",
+                "The inferred type ''2'' does not match the declared return type 'int' for App\K::f",
+            ],
+            'another string literal in the return type message is not new' => [
+                'InvalidReturnType',
+                "The declared return type 'int' for App\K::f is incorrect, got ''1''",
+                "The declared return type 'int' for App\K::f is incorrect, got ''2''",
+            ],
+            'a string literal without a control character is not new' => [
+                'InvalidReturnType',
+                "The declared return type 'int' for App\K::f is incorrect, got '\"foo\\nx\"'",
+                "The declared return type 'int' for App\K::f is incorrect, got ''x''",
+            ],
+            'a string literal that starts with a space is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type ''foo bar'' does not match the declared return type 'int' for App\K::f",
+                "The inferred type '' bar'' does not match the declared return type 'int' for App\K::f",
+            ],
+            'another path in a nullable type is not new' => [
+                'InvalidNullableReturnType',
+                "The declared return type 'string' for App\K::f is not nullable, but ''/bar'|null' contains null",
+                "The declared return type 'string' for App\K::f is not nullable, but ''/foo'|null' contains null",
+            ],
+            'another path in a falsable type is not new' => [
+                'InvalidFalsableReturnType',
+                "The declared return type 'string' for App\K::f does not allow false, but ''/bar'|false' contains false",
+                "The declared return type 'string' for App\K::f does not allow false, but ''/foo'|false' contains false",
+            ],
+            'another literal in a nullable type of a property is not new' => [
+                'PossiblyNullPropertyAssignmentValue',
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type '''|null'",
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type ''x'|null'",
+            ],
+            'another path in a falsable type of a property is not new' => [
+                'PossiblyFalsePropertyAssignmentValue',
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/a'|false'",
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/b'|false'",
+            ],
+            'another path in a possibly different type of a property is not new' => [
+                'PossiblyInvalidPropertyAssignmentValue',
+                "\$this->p with declared type 'int' cannot be assigned possibly different type ''/x'|1'",
+                "\$this->p with declared type 'int' cannot be assigned possibly different type '''|1'",
+            ],
+            'another path in a parent type of a property is not new' => [
+                'PropertyTypeCoercion',
+                "\$this->c expects 'class-string<App\P>',  parent type ''/x'|class-string' provided",
+                "\$this->c expects 'class-string<App\P>',  parent type '''|class-string' provided",
+            ],
+            'another literal that is no object is not new' => [
+                'InvalidPropertyAssignment',
+                "\$x with non-object type ''/foo'' cannot treated as an object",
+                "\$x with non-object type '''' cannot treated as an object",
+            ],
+            'another path in a possibly null type is not new' => [
+                'PossiblyNullPropertyAssignment',
+                "\$x with possibly null type ''/foo'|null' cannot be assigned to",
+                "\$x with possibly null type ''/bar'|null' cannot be assigned to",
+            ],
+            'another possibly undefined array offset is not new' => [
+                'PossiblyUndefinedStringArrayOffset',
+                "Possibly undefined array offset ''/x'' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+                "Possibly undefined array offset '''' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+            ],
+            'an empty string literal is not new' => [
+                'InvalidScalarArgument',
+                "Argument 1 of App\\ti expects int, but 'it\\'s' provided",
+                "Argument 1 of App\\ti expects int, but '' provided",
+            ],
+            'another string literal in a shape is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type 'array{a: 'x'}' does not match the declared return type 'int' for App\K::f",
+                "The inferred type 'array{a: ' - y'}' does not match the declared return type 'int' for App\K::f",
+            ],
+            'another string literal in the explanation of a mismatch is not new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'x'} provided\n"
+                    . "  offsets 'a', 'b' expect int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'y'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided\n"
+                    . "  offset 'b' expects int, 'y' provided",
+            ],
+            'another string literal with a line break in a condition is not new' => [
+                'ParadoxicalCondition',
+                "Condition (\$s is string(a\nb)) contradicts a previously-established condition (\$s is not string(a\nb))",
+                "Condition (\$s is string(a\nc)) contradicts a previously-established condition (\$s is not string(a\nc))",
+            ],
+            'another int literal is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type '5' does not match the declared return type 'string' for App\K::f",
+                "The inferred type '6' does not match the declared return type 'string' for App\K::f",
+            ],
+            'a negative int literal is not new' => [
+                'InvalidReturnType',
+                "The declared return type 'string' for App\K::f is incorrect, got '5'",
+                "The declared return type 'string' for App\K::f is incorrect, got '-5'",
+            ],
+            'another float literal is not new' => [
+                'InvalidScalarArgument',
+                'Argument 1 of App\ti expects int, but float(1) provided',
+                'Argument 1 of App\ti expects int, but float(1.5E+30) provided',
+            ],
+            'a union of fewer int literals is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type '1|2' does not match the declared return type 'string' for App\K::f",
+                "The inferred type '2' does not match the declared return type 'string' for App\K::f",
+            ],
+            'a union of fewer string literals is not new' => [
+                'InvalidReturnStatement',
+                "The inferred type ''a'|'b'' does not match the declared return type 'int' for App\K::f",
+                "The inferred type ''b'' does not match the declared return type 'int' for App\K::f",
+            ],
+            'another bound of an int range is not new' => [
+                'InvalidArgument',
+                'Argument 1 of App\tl expects 1|2, but int<6, max> provided',
+                'Argument 1 of App\tl expects 1|2, but int<5, max> provided',
+            ],
+            'one of the booleans is not new' => [
+                'InvalidScalarArgument',
+                'Argument 1 of App\ti expects int, but bool provided',
+                'Argument 1 of App\ti expects int, but true provided',
+            ],
+            'another string literal in a condition is not new' => [
+                'ParadoxicalCondition',
+                'Condition ($s is string(a)) contradicts a previously-established condition ($s is not string(a))',
+                'Condition ($s is string(b)) contradicts a previously-established condition ($s is not string(b))',
+            ],
+            'another array offset of a variable is not new' => [
+                'RedundantConditionGivenDocblockType',
+                "Docblock-defined type 1 for \$a['k-a'] is always 1",
+                "Docblock-defined type 1 for \$a['k-b'] is always 1",
+            ],
+            'another literal of a type variable is not new' => [
+                'InvalidArgument',
+                'Argument 1 of App\ti expects int, but App\Coll<`_0:5|7> provided',
+                'Argument 1 of App\ti expects int, but App\Coll<`_0:6|7> provided',
+            ],
+            'another size of a complex method is not new' => [
+                'ComplexMethod',
+                'This method’s complexity is greater than the project limit '
+                    . '(method graph size = 743, average path length = 148)',
+                'This method’s complexity is greater than the project limit '
+                    . '(method graph size = 774, average path length = 142)',
+            ],
+            'another position of a reference is not new' => [
+                'ReferenceReusedFromConfusingScope',
+                '$r is possibly a reference defined at src/A.php:3:41. '
+                    . 'Reusing this variable may cause the referenced value to change.',
+                '$r is possibly a reference defined at src/A.php:4:21. '
+                    . 'Reusing this variable may cause the referenced value to change.',
+            ],
+            'another string literal of a constant is not new' => [
+                'InvalidConstantAssignmentValue',
+                "App\A::B with declared type int cannot be assigned type 'a'",
+                "App\A::B with declared type int cannot be assigned type 'b'",
+            ],
+            'another number of arguments is not new' => [
+                'TooManyArguments',
+                'Too many arguments for App\ti - expecting 1 but saw 3',
+                'Too many arguments for App\ti - expecting 1 but saw 2',
+            ],
+        ];
+
+        foreach ($value_changes as $name => [$type, $base, $overlay]) {
+            yield $name => [[self::issue($type, $base, 50)], [self::issue($type, $overlay, 50)], [$old, $old], [], []];
+        }
+
+        yield 'a literal that makes it another type of issue is new' => [
+            [self::issue(
+                'InvalidReturnStatement',
+                "The inferred type 'true' does not match the declared return type 'string' for App\K::f",
+                50,
+            )],
+            [self::issue(
+                'FalsableReturnStatement',
+                "The declared return type 'string' for App\K::f does not allow false, but the function returns 'false'",
+                50,
+            )],
+            [$old, $old],
+            [],
+            ["error FalsableReturnStatement The declared return type 'string' for App\K::f does not allow false, "
+                . "but the function returns 'false' @50"],
+        ];
+
+        yield 'one more issue with another literal is new, the one that was not there' => [
+            [self::issue('InvalidScalarArgument', "Argument 1 of App\\ti expects int, but 'a' provided", 50)],
+            [
+                self::issue('InvalidScalarArgument', "Argument 1 of App\\ti expects int, but 'b' provided", 10),
+                self::issue('InvalidScalarArgument', "Argument 1 of App\\ti expects int, but 'a' provided", 50),
+            ],
+            [$old, substr($old, 0, 5) . str_repeat('z', 10) . substr($old, 15)],
+            [],
+            ["error InvalidScalarArgument Argument 1 of App\\ti expects int, but 'b' provided @10"],
+        ];
+
+        $other_issues = [
+            'another argument is new' => [
+                'InvalidScalarArgument',
+                "Argument 1 of App\h expects int, but 'x' provided",
+                "Argument 2 of App\h expects int, but 'x' provided",
+            ],
+            'another class is new' => [
+                'InvalidReturnType',
+                "The declared return type 'int' for App\K::f is incorrect, got 'stdClass'",
+                "The declared return type 'int' for App\K::f is incorrect, got 'ArrayObject'",
+            ],
+            'another type is new' => [
+                'InvalidReturnType',
+                "The declared return type 'stdClass' for App\K::f is incorrect, got 'string'",
+                "The declared return type 'stdClass' for App\K::f is incorrect, got 'int'",
+            ],
+            'another type in a message with an explanation is new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int}, but array{a: 'x'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int}, but array{a: null} provided\n"
+                    . "  offset 'a' expects int, null provided",
+            ],
+            'another type in a union is new' => [
+                'NullableReturnStatement',
+                "The declared return type 'string' for App\K::f is not nullable, but the function returns 'null|string'",
+                "The declared return type 'string' for App\K::f is not nullable, but the function returns 'null|int'",
+            ],
+            'another type assigned to a property is new' => [
+                'InvalidPropertyAssignmentValue',
+                "\$k->p with declared type 'int' cannot be assigned type 'string'",
+                "\$k->p with declared type 'int' cannot be assigned type 'stdClass'",
+            ],
+            'another type of literal is new' => [
+                'InvalidArgument',
+                "Argument 1 of App\\tl expects array<never, never>, but '1' provided",
+                'Argument 1 of App\tl expects array<never, never>, but 1 provided',
+            ],
+            'another property is new' => [
+                'InvalidPropertyAssignmentValue',
+                "\$k->p1 with declared type 'int' cannot be assigned type ''x''",
+                "\$k->p2 with declared type 'int' cannot be assigned type ''x''",
+            ],
+            'another method is new' => [
+                'UndefinedMethod',
+                'Method App\K::a1 does not exist',
+                'Method App\K::a2 does not exist',
+            ],
+        ];
+
+        foreach ($other_issues as $name => [$type, $base, $overlay]) {
+            yield $name => [
+                [self::issue($type, $base, 50)],
+                [self::issue($type, $overlay, 50)],
+                [$old, $old],
+                [],
+                ['error ' . $type . ' ' . $overlay . ' @50'],
+            ];
+        }
     }
 
     #[DataProvider('provideMessages')]
-    public function testMessageNormalization(string $type, string $message, string $expected): void
+    public function testMessageNormalization(string $message, string $expected): void
     {
         $this->assertSame(
             $expected,
-            IssueDiff::normalizeMessage($type, $message, IssueDiff::getGeneratedNames([self::FILE])),
+            IssueDiff::normalizeMessage($message, IssueDiff::getGeneratedNames([self::FILE])),
         );
     }
 
     /**
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{string, string}>
      * @psalm-pure
      */
     public static function provideMessages(): iterable
     {
         yield 'first seen on line' => [
-            'PossiblyUndefinedVariable',
             'Possibly undefined variable $a, first seen on line 12',
             'Possibly undefined variable $a, first seen on line #',
         ];
 
         yield 'closure id' => [
-            'MissingClosureReturnType',
             'Closure /project/src/a.php:12:345:-:closure has no return type',
             'Closure /project/src/a.php:#:#:-:closure has no return type',
         ];
 
         yield 'closure of a file no issue is in' => [
-            'MissingClosureReturnType',
             'Closure /project/src/b.php:12:345:-:closure has no return type',
-            'Closure /project/src/b.php:12:345:-:closure has no return type',
+            'Closure /project/src/b.php:#:#:-:closure has no return type',
         ];
 
         yield 'anonymous class' => [
-            'UnusedClass',
             'Class App\_project_src_A_php_12_345 is never used',
             'Class App\_project_src_A_php_#_# is never used',
         ];
 
         yield 'anonymous class in lower case' => [
-            'UndefinedMethod',
             'Method app\_project_src_a_php_12_345::f does not exist',
             'Method app\_project_src_a_php_#_#::f does not exist',
         ];
 
         yield 'class named like an anonymous class' => [
-            'UndefinedClass',
             'Class App\foo_php_1_2 does not exist',
             'Class App\foo_php_1_2 does not exist',
         ];
 
         yield 'line of a parse error' => [
-            'ParseError',
             "Syntax error, unexpected '}' on line 6",
-            "Syntax error, unexpected '}' on line #",
+            "Syntax error, unexpected '#' on line #",
         ];
 
-        yield 'unknown line of a parse error' => [
-            'ParseError',
-            'Syntax error, unexpected EOF on unknown line',
-            'Syntax error, unexpected EOF on line #',
+        yield 'literals of an expected and a provided type' => [
+            "Argument 1 of f expects 'a'|'b', but 'c'|int|2|3 provided",
+            "Argument 1 of f expects '#', but '#'|int|# provided",
         ];
 
-        yield 'a line in another message stays' => [
-            'InvalidArgument',
-            'Argument 1 of f expects "a on line 6", but "b on line 6" provided',
-            'Argument 1 of f expects "a on line 6", but "b on line 6" provided',
+        yield 'types of a property' => [
+            "\$k->p with declared type ''a'|int' cannot be assigned type 'stdClass'",
+            "\$k->p with declared type ''#'|int' cannot be assigned type 'stdClass'",
         ];
 
-        yield 'other numbers stay' => [
-            'InvalidArgument',
-            'Argument 1 of f expects int<0, 12>, but 13 provided',
-            'Argument 1 of f expects int<0, 12>, but 13 provided',
+        yield 'a class as an array key' => [
+            "Argument 1 of f expects int, but array{'App\\\\Foo'::class: 1, 'b c': true} provided",
+            "Argument 1 of f expects int, but array{'App\\\\Foo'::class: #, '#': bool} provided",
         ];
     }
 

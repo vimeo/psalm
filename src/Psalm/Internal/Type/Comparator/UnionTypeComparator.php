@@ -54,8 +54,10 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_map;
@@ -67,6 +69,7 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function count;
+use function get_object_vars;
 use function implode;
 use function sort;
 
@@ -77,6 +80,70 @@ use const PHP_INT_MAX;
  */
 final class UnionTypeComparator
 {
+    /**
+     * The comparisons of recursive types assumed to match: those being made, and those that matched under them
+     *
+     * @var array<string, true>
+     */
+    private static array $comparing = [];
+
+    /**
+     * How many comparisons of recursive types are being made
+     */
+    private static int $comparing_depth = 0;
+
+    /**
+     * The comparisons that failed during the outermost one: assuming others match can't have made them fail
+     *
+     * @var array<string, TypeComparisonResult>
+     */
+    private static array $failed = [];
+
+    /**
+     * Whether two recursive types can be identical, during the outermost comparison: true is only assumed
+     *
+     * @var array<string, bool>
+     */
+    private static array $identical = [];
+
+    /**
+     * Whether what the comparisons found is kept after the outermost one
+     */
+    private static bool $keeps_comparisons = false;
+
+    /**
+     * Keeps what the comparisons find until it is called again with the value it gives: walking two recursive types
+     * compares the same ones many times
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function keepComparisons(bool $keep): bool
+    {
+        $previous = self::$keeps_comparisons;
+        self::$keeps_comparisons = $keep;
+
+        if (!$keep && self::$comparing_depth === 0) {
+            self::$comparing = [];
+            self::$failed = [];
+        }
+
+        return $previous;
+    }
+
+    /**
+     * Replaces the comparisons being made, and gives the previous ones
+     *
+     * @param array{array<string, true>, array<string, TypeComparisonResult>, int} $comparisons
+     * @return array{array<string, true>, array<string, TypeComparisonResult>, int}
+     */
+    public static function setComparisons(array $comparisons): array
+    {
+        $previous = [self::$comparing, self::$failed, self::$comparing_depth];
+        [self::$comparing, self::$failed, self::$comparing_depth] = $comparisons;
+
+        return $previous;
+    }
+
     /**
      * Which of every int, string, numeric string and float a union takes: the class must match exactly, as int ranges
      * and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
@@ -101,6 +168,85 @@ final class UnionTypeComparator
         ];
     }
 
+    private static function isRecursiveContainedBy(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
+        // shapes being combined in the body of an alias are kept apart unless they are written the same
+        if (TypeExpander::isUnfoldingAny()) {
+            return $input_type->getId() === $container_type->getId();
+        }
+
+        if ($container_type->isVanillaMixed()) {
+            return true;
+        }
+
+        if ($input_type->isNever()) {
+            return true;
+        }
+
+        $pair = $input_type->getId() . "\0" . $container_type->getId() . "\0"
+            . (int) $ignore_null . (int) $ignore_false . (int) $allow_interface_equality
+            . (int) $allow_float_int_equality . (int) $input_type->possibly_undefined
+            . (int) $container_type->possibly_undefined;
+
+        // the comparison of these types goes on around this one, and nothing found so far says they don't match
+        if (isset(self::$comparing[$pair])) {
+            return true;
+        }
+
+        if (isset(self::$failed[$pair])) {
+            if ($union_comparison_result) {
+                foreach (get_object_vars(self::$failed[$pair]) as $name => $value) {
+                    $union_comparison_result->$name = $value;
+                }
+            }
+
+            return false;
+        }
+
+        $assumed = self::$comparing;
+        self::$comparing[$pair] = true;
+        self::$comparing_depth++;
+        $result = $union_comparison_result ?? new TypeComparisonResult();
+        $is_contained = false;
+
+        try {
+            $is_contained = self::isUnfoldedContainedBy(
+                $codebase,
+                $input_type,
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                $result,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+
+            if (!$is_contained) {
+                self::$failed[$pair] = clone $result;
+            }
+
+            return $is_contained;
+        } finally {
+            self::$comparing_depth--;
+
+            if (self::$comparing_depth === 0 && !self::$keeps_comparisons) {
+                self::$comparing = [];
+                self::$failed = [];
+            } elseif (!$is_contained) {
+                // what matched meanwhile may have relied on this one
+                self::$comparing = $assumed;
+            }
+        }
+    }
+
     /**
      * Does the input param type match the given param type
      */
@@ -114,6 +260,19 @@ final class UnionTypeComparator
         bool $allow_interface_equality = false,
         bool $allow_float_int_equality = true,
     ): bool {
+        if ($input_type instanceof RecursiveUnion || $container_type instanceof RecursiveUnion) {
+            return self::isRecursiveContainedBy(
+                $codebase,
+                $input_type,
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                $union_comparison_result,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+        }
+
         if ($container_type->isVanillaMixed()) {
             return true;
         }
@@ -122,6 +281,31 @@ final class UnionTypeComparator
             return true;
         }
 
+        return self::isUnfoldedContainedBy(
+            $codebase,
+            $input_type,
+            $container_type,
+            $ignore_null,
+            $ignore_false,
+            $union_comparison_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+    }
+
+    /**
+     * Compares recursive types by what they hold
+     */
+    private static function isUnfoldedContainedBy(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
         if ($union_comparison_result) {
             $union_comparison_result->scalar_type_match_found = true;
         }
@@ -425,6 +609,11 @@ final class UnionTypeComparator
                     }
 
                     $all_type_coerced_from_as_mixed = false;
+
+                    // without a result to fill, the other container parts cannot change anything
+                    if (!$union_comparison_result) {
+                        break;
+                    }
                 } elseif ($atomic_comparison_result && $atomic_comparison_result->mismatch_reasons !== []) {
                     $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
@@ -717,13 +906,37 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $container_parts
+     * @return list<Atomic>
+     */
+    private static function getInputParts(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        array $container_parts,
+        ?TypeComparisonResult $union_comparison_result,
+    ): array {
+        return self::withEnumsOfEveryCaseSplit(
+            $codebase,
+            self::getReplacedInputParts(
+                $codebase,
+                $input_type,
+                $container_type,
+                $container_parts,
+                $union_comparison_result,
+            ),
+            $container_parts,
+        );
+    }
+
+    /**
      * The parts of the input to compare: key-of<T>, value-of<T> and T[K] are within their bound, but only such types
      * are within them, and against a container without templates a template stands for its `as`
      *
      * @param list<Atomic> $container_parts
      * @return list<Atomic>
      */
-    private static function getInputParts(
+    private static function getReplacedInputParts(
         Codebase $codebase,
         Union $input_type,
         Union $container_type,
@@ -781,6 +994,62 @@ final class UnionTypeComparator
     }
 
     /**
+     * An enum stands for its cases when the container has every one of them
+     *
+     * @param list<Atomic> $input_parts
+     * @param list<Atomic> $container_parts
+     * @return list<Atomic>
+     * @psalm-capabilities read-props
+     */
+    private static function withEnumsOfEveryCaseSplit(
+        Codebase $codebase,
+        array $input_parts,
+        array $container_parts,
+    ): array {
+        $parts = [];
+
+        foreach ($input_parts as $input_part) {
+            if ($input_part::class === TNamedObject::class
+                && !$input_part->extra_types
+                && self::hasEveryCaseOf($codebase, $input_part->value, $container_parts)
+            ) {
+                $enum_cases = $codebase->classlike_storage_provider->get($input_part->value)->enum_cases;
+                foreach ($enum_cases as $case_name => $_) {
+                    $parts[] = new TEnumCase($input_part->value, $case_name);
+                }
+
+                continue;
+            }
+
+            $parts[] = $input_part;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $container_parts
+     * @psalm-capabilities read-props
+     */
+    private static function hasEveryCaseOf(Codebase $codebase, string $enum_name, array $container_parts): bool
+    {
+        $container_cases = [];
+        foreach ($container_parts as $container_part) {
+            if ($container_part instanceof TEnumCase && $container_part->value === $enum_name) {
+                $container_cases[$container_part->case_name] = true;
+            }
+        }
+
+        if (!$container_cases || !$codebase->classlike_storage_provider->has($enum_name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($enum_name);
+
+        return $storage->is_enum && !array_diff_key($storage->enum_cases, $container_cases);
+    }
+
+    /**
      * Whether getInputParts() can replace a part of the input: only its top-level parts are replaced
      */
     private static function hasInputPartToReplace(Codebase $codebase, Union $input_type): bool
@@ -825,12 +1094,13 @@ final class UnionTypeComparator
                 if ($class_type instanceof TTemplateParam) {
                     $bound = $class_type->as->isSingleAtomic() ? $class_type->as->getSingleAtomic() : null;
 
-                    $split_parts[] = new TTemplateParamClass(
-                        $class_type->param_name,
-                        $class_type->as->getId(),
-                        $bound instanceof TNamedObject ? $bound : null,
-                        $class_type->defining_class,
-                    );
+                    $split_parts[] = TTemplateParamClass::ofTemplateBoundedByTemplate($class_type)
+                        ?? new TTemplateParamClass(
+                            $class_type->param_name,
+                            $class_type->as->getId(),
+                            $bound instanceof TNamedObject ? $bound : null,
+                            $class_type->defining_class,
+                        );
 
                     continue;
                 }
@@ -1268,7 +1538,7 @@ final class UnionTypeComparator
                 && self::isEachFormOfCallableContainedBy(
                     $codebase,
                     $input_type_part,
-                    self::getTypeParts($codebase, $container_type),
+                    $container_type_parts,
                     null,
                     false,
                     false,
@@ -1490,6 +1760,50 @@ final class UnionTypeComparator
         Union $type1,
         Union $type2,
         bool $allow_interface_equality = true,
+    ): bool {
+        if (!$type1 instanceof RecursiveUnion && !$type2 instanceof RecursiveUnion) {
+            return self::canUnfoldedTypesBeIdentical($codebase, $type1, $type2, $allow_interface_equality);
+        }
+
+        $pair = $type1->getId() . "\0" . $type2->getId() . "\0" . (int) $allow_interface_equality;
+
+        // as in isContainedBy(), assumed until a difference is found
+        if (isset(self::$identical[$pair])) {
+            return self::$identical[$pair];
+        }
+
+        $assumed = self::$identical;
+        self::$identical[$pair] = true;
+        $kept_comparisons = self::keepComparisons(true);
+        $can_be_identical = false;
+
+        try {
+            return $can_be_identical = self::canUnfoldedTypesBeIdentical(
+                $codebase,
+                $type1,
+                $type2,
+                $allow_interface_equality,
+            );
+        } finally {
+            self::keepComparisons($kept_comparisons);
+
+            if ($assumed === []) {
+                self::$identical = [];
+            } elseif (!$can_be_identical) {
+                self::$identical = [
+                    ...$assumed,
+                    ...array_filter(self::$identical, static fn(bool $identical): bool => !$identical),
+                    $pair => false,
+                ];
+            }
+        }
+    }
+
+    private static function canUnfoldedTypesBeIdentical(
+        Codebase $codebase,
+        Union $type1,
+        Union $type2,
+        bool $allow_interface_equality,
     ): bool {
         if ($type1->hasMixed() || $type2->hasMixed()) {
             // a non-empty mixed is never a falsy value, nor an empty mixed a truthy one
@@ -1886,8 +2200,10 @@ final class UnionTypeComparator
 
         [$by_key, $parts] = $container_parts_by_key[$enum_cases];
 
-        if (isset($by_key[$input_type_part->getKey()])) {
-            $parts[] = $by_key[$input_type_part->getKey()];
+        $input_key = $input_type_part->getKey();
+
+        if (isset($by_key[$input_key])) {
+            $parts[] = $by_key[$input_key];
         }
 
         return $parts;

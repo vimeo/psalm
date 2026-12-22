@@ -13,7 +13,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function implode;
 use function range;
 use function str_repeat;
@@ -88,6 +90,40 @@ final class EnumTest extends TestCase
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testEnumCaseOfATernaryFetchingADeclaredConstantIsNotAnInvalidValueType(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Level: int {
+                    /** @var int */
+                    public const BASE = PHP_VERSION_ID;
+
+                    case A = PHP_VERSION_ID > 80000 ? self::BASE : 2;
+                    case B = PHP_VERSION_ID > 80000 ? 1.5 : 2;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // the value of the first case is not known to be anything but an int, that of the second is a float
+        self::assertSame(
+            [7],
+            array_values(array_map(
+                static fn(IssueData $issue): int => $issue->line_from,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->message
+                        === 'Case of a backed enum should have either string or int value',
+                ),
+            )),
         );
     }
 
@@ -418,6 +454,19 @@ final class EnumTest extends TestCase
                             /** @psalm-check-type-exact $x = Labeled&BackedEnum */
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumInstantiationSuppressedInTheDocblock' => [
+                'code' => '<?php
+                    enum Status {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(): void {
+                        new Status;
+                    }
+                ',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1161,6 +1210,54 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'backedEnumFromAndTryFromOfAValueOfEveryCaseReturnTheEnum' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                    }
+
+                    enum Empty_: int {}
+
+                    $from = Status::from(rand(1, 10));
+                    $tryFrom = Status::tryFrom(rand(1, 10));
+                    $literals = Status::from(rand(0, 1) ? 1 : 2);
+                    $empty = Empty_::tryFrom(rand(1, 10));
+                ',
+                'assertions' => [
+                    '$from===' => 'Status',
+                    '$tryFrom===' => 'Status|null',
+                    '$literals===' => 'Status',
+                    '$empty===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseKeepsMatchAndComparisonPrecision' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    $status = Status::from(rand(1, 10));
+                    $label = match ($status) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                        Status::Busted => "busted",
+                    };
+                    $value = $status->value;
+                    $other = $status === Status::Open ? null : $status;
+                ',
+                'assertions' => [
+                    '$label===' => "'busted'|'closed'|'open'",
+                    '$value===' => '1|2|3',
+                    '$other===' => 'enum(Status::Busted)|enum(Status::Closed)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'InterfacesWithProperties' => [
                 'code' => '<?php
 
@@ -1174,6 +1271,33 @@ final class EnumTest extends TestCase
                     interface ExtendedBackedEnum extends \BackedEnum {}
                     static fn (ExtendedBackedEnum $tag): string|int => $tag->value;
                     ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIsKnownWhenAnyPartOfItsIntersectionIsBacked' => [
+                'code' => '<?php
+                    interface Label extends UnitEnum {}
+                    interface Plain {}
+                    interface Pure extends UnitEnum {}
+                    interface Coded extends BackedEnum {}
+
+                    function backedExtraType(Label&BackedEnum $l): void {
+                        $value = $l->value;
+                        /** @psalm-check-type-exact $value = int|string */
+                    }
+
+                    function backedLast(Plain&Pure&Coded $e): void {
+                        $value = $e->value;
+                        /** @psalm-check-type-exact $value = int|string */
+                    }
+
+                    function narrowedToBoth(Plain $p): void {
+                        if ($p instanceof Pure && $p instanceof Coded) {
+                            $value = $p->value;
+                            /** @psalm-check-type-exact $value = int|string */
+                        }
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1309,6 +1433,109 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'enumAcceptedWhereEveryOneOfItsCasesIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @param Status::Open|Status::Closed $status */
+                    function allCases(Status $status): void {}
+
+                    /** @param Status::Open $status */
+                    function onlyOpen(Status $status): void {}
+
+                    function f(Status $any): void {
+                        allCases($any);
+                        if ($any === Status::Open) {
+                            onlyOpen($any);
+                        }
+                        if ($any !== Status::Closed) {
+                            onlyOpen($any);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumAcceptedWhereEveryOneOfItsCasesAndAStaticOrATemplateIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    class Repo {
+                        /** @return Status::Open|Status::Closed|static */
+                        public function pick(Status $s): Status|static {
+                            return $s;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Status::Open|Status::Closed $x
+                     */
+                    function viaTemplate(mixed $x): void {}
+
+                    function f(Status $s): void {
+                        viaTemplate($s);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericOfAnEnumCaseAcceptedWhereTheEnumIsTheInvariantArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Id {
+                        case ARRAY;
+                        case ITERABLE;
+                        case NULL;
+                    }
+
+                    /** @template T of Id */
+                    final class Builtin {
+                        /** @param T $id */
+                        public function __construct(private Id $id) {}
+
+                        /** @return T */
+                        public function id(): Id {
+                            return $this->id;
+                        }
+                    }
+
+                    final class Generic {}
+
+                    /** @param Builtin<Id> $type */
+                    function takesAny(Builtin $type): void {}
+
+                    /** @return Builtin<Id::NULL> */
+                    function nullType(): Builtin {
+                        return new Builtin(Id::NULL);
+                    }
+
+                    takesAny(nullType());
+
+                    /** @template T of Builtin<Id::ARRAY>|Builtin<Id::ITERABLE>|Generic */
+                    final class Collection {
+                        /** @param T $type */
+                        public function __construct(Builtin|Generic $type) {
+                            if ($type instanceof Builtin && Id::ARRAY !== $type->id()) {
+                                echo $type->id()->name;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nameTypeOnKnownCases' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1423,6 +1650,61 @@ final class EnumTest extends TestCase
                 ',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertiesOfWhatAnEnumInterfaceIsIntersectedWith' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @property-read string $label
+                     */
+                    interface Magic {
+                        public function __get(string $name): mixed;
+                    }
+
+                    /**
+                     * @param HasLabel&object{foo: int} $l
+                     */
+                    function viaShape(object $l): int {
+                        return $l->foo;
+                    }
+
+                    /**
+                     * @param HasLabel&object{value: int} $l
+                     */
+                    function valueViaShape(object $l): int {
+                        return $l->value;
+                    }
+
+                    function viaMagic(HasLabel&Magic $l): mixed {
+                        return $l->label;
+                    }
+
+                    function viaMagicOnUnitEnum(Magic&UnitEnum $l): mixed {
+                        return $l->label;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param HasLabel&T $l
+                     */
+                    function viaTemplate(object $l): mixed {
+                        return $l->anything;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnInterfaceExtendingBackedEnumWrittenInAnotherCase' => [
+                'code' => '<?php
+                    interface Labelled extends backedenum {}
+
+                    function f(Labelled $l): int|string {
+                        return $l->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.1',
             ],
             'allowPropertiesOnIntersectionsWithEnumInterfaces' => [
@@ -1662,6 +1944,130 @@ final class EnumTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'enumGivenWhereOneOfItsCasesIsExpected' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @param Status::Open $status */
+                    function onlyOpen(Status $status): void {}
+
+                    function f(Status $any): void {
+                        onlyOpen($any);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Argument 1 of onlyOpen expects enum(Status::Open), but parent type Status provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
+                'code' => '<?php
+                    enum Id {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @template T */
+                    final class Cell {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param Cell<Id::Open|Id::Closed> $c */
+                    function wide(Cell $c): void {
+                        $c->set(Id::Closed);
+                    }
+
+                    /** @param Cell<Id::Open> $c */
+                    function narrow(Cell $c): void {
+                        wide($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnOnACaseOfAnEnumTheGuideTakes' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    interface HasCode {
+                        /** @return int */
+                        public function code(Status $s): array|int;
+                    }
+
+                    final class Impl implements HasCode {
+                        /** @return ($s is Status::Open ? array : int) */
+                        public function code(Status $s): array|int {
+                            return $s === Status::Open ? [] : 1;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnOnAClassTheGuideTakesAndTheInterfaceAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface Speaks {
+                        /** @return int */
+                        public function code(Animal $a): array|int;
+                    }
+
+                    final class Impl implements Speaks {
+                        /** @return ($a is Dog ? array : int) */
+                        public function code(Animal $a): array|int {
+                            return $a instanceof Dog ? [] : 1;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'enumAssignedToAPropertyOfOneOfItsCases' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    final class Ticket {
+                        /** @var Status::Open */
+                        public Status $status = Status::Open;
+
+                        public function set(Status $any): void {
+                            $this->status = $any;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:45 - $this->status expects \'enum(Status::Open)\',  parent type \'Status\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumReturnedWhereOneOfItsCasesIsDeclared' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                        case Spades = "S";
+                    }
+
+                    /** @return Suit::Hearts */
+                    function hearts(Suit $s): Suit {
+                        return $s;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - The type \'Suit\' is more general than the declared return type \'enum(Suit::Hearts)\' for hearts',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'enumCaseWithInvokeOfAnotherSignatureIsNotThatCallable' => [
                 'code' => '<?php
                     /**
@@ -1848,7 +2254,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades)|null',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit|null',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1872,7 +2278,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1903,6 +2309,81 @@ final class EnumTest extends TestCase
 
                     if (Suit::Hearts->value === "a") {}',
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnInterfaceExtendingOnlyUnitEnum' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    enum Pure implements HasLabel {
+                        case A;
+                    }
+
+                    function viaInterface(HasLabel $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithAnInterfaceWithoutIt' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    interface Labelled {}
+
+                    function viaIntersection(HasLabel&Labelled $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfUnitEnum' => [
+                'code' => '<?php
+                    function f(UnitEnum $u): mixed {
+                        return $u->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Instance property UnitEnum::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'otherPropertyOfAnEnumInterface' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    function f(HasLabel $l): mixed {
+                        return $l->label;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Instance property HasLabel::$label is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithAnInterfaceWithoutItListedFirst' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    interface Labelled {}
+
+                    function viaIntersection(Labelled&HasLabel $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithACallable' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @param HasLabel&callable():void $l
+                     */
+                    function viaCallable(object $l): mixed {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Instance property HasLabel::$value is not defined',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1986,6 +2467,38 @@ final class EnumTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'insufficientMatchesForBackedEnumFromOfAValueOfEveryCase' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    echo match (Status::from(rand(1, 10))) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                    };',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseIsCoercedToFewerCases' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    /** @param Status::Open|Status::Closed $status */
+                    function close(Status $status): void {}
+
+                    close(Status::from(rand(1, 10)));',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -53,6 +53,7 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\UnnecessaryVarAnnotation;
 use Psalm\Issue\UnusedMethod;
 use Psalm\Issue\UnusedProperty;
+use Psalm\Issue\UnusedPsalmSuppress;
 use Psalm\Issue\UnusedVariable;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Progress\Phase;
@@ -210,6 +211,7 @@ final class ProjectAnalyzer
         RedundantCastGivenDocblockType::class,
         UnusedMethod::class,
         UnusedProperty::class,
+        UnusedPsalmSuppress::class,
         UnusedVariable::class,
         UnnecessaryVarAnnotation::class,
     ];
@@ -406,26 +408,34 @@ final class ProjectAnalyzer
         );
     }
 
+    /**
+     * Loads what every run needs before it scans the files to analyse, which may use what this declares
+     */
+    private function loadSetup(): void
+    {
+        Perf\Collector::step('stubs.preloaded');
+        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+        Perf\Collector::step('plugins.init');
+        $this->config->initializePlugins($this);
+        Perf\Collector::step('autoload');
+        $this->visitAutoloadFiles();
+
+        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+    }
+
     public function serverMode(?LanguageServer $server = null): void
     {
         $this->initExtraFiles();
-        $this->initProjectFiles();
+        $project_files = $this->initProjectFiles();
 
-        $server?->logInfo("Initializing: Initialize Plugins...");
-        $this->config->initializePlugins($this);
-
-        $server?->logInfo("Initializing: Visiting Autoload Files...");
-        $this->visitAutoloadFiles();
+        $server?->logInfo("Initializing: Loading Stubs, Plugins And Autoload Files...");
+        $this->loadSetup();
         $this->codebase->diff_methods = true;
         $server?->logInfo("Initializing: Loading Reference Cache...");
         $this->file_reference_provider->loadReferenceCache();
         $this->codebase->enterServerMode();
 
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
-
-        foreach ($this->config->getProjectDirectories() as $dir_name) {
-            $this->checkDirWithConfig($dir_name, $this->config);
-        }
+        $this->codebase->addFilesToAnalyze($project_files);
     }
 
     /** @psalm-mutation-free */
@@ -569,14 +579,7 @@ final class ProjectAnalyzer
 
             $this->preloadForAnalysisWorkers(count($project_files));
 
-            Perf\Collector::step('stubs.preloaded');
-            $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-            Perf\Collector::step('plugins.init');
-            $this->config->initializePlugins($this);
-            Perf\Collector::step('autoload');
-            $this->visitAutoloadFiles();
-
-            $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+            $this->loadSetup();
             $this->codebase->scanner->addFilesToDeepScan($project_files);
             $this->codebase->analyzer->addFilesToAnalyze($project_files);
 
@@ -632,16 +635,7 @@ final class ProjectAnalyzer
                 if ($file_list) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
-                    Perf\Collector::step('stubs.preloaded');
-                    $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-                    Perf\Collector::step('plugins.init');
-                    $this->config->initializePlugins($this);
-                    Perf\Collector::step('autoload');
-                    $this->visitAutoloadFiles();
-
-                    // like a full run: the files analysed may use what they declare, and the scan of a changed one
-                    // tells which of its members changed
-                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+                    $this->loadSetup();
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -1148,68 +1142,64 @@ final class ProjectAnalyzer
             $this->codebase->file_provider,
         );
 
-        if ($migration_manipulations) {
-            foreach ($migration_manipulations as $file_path => $file_manipulations) {
-                usort(
-                    $file_manipulations,
-                    static function (FileManipulation $a, FileManipulation $b): int {
-                        if ($a->start === $b->start) {
-                            if ($b->end === $a->end) {
-                                return $b->insertion_text > $a->insertion_text ? 1 : -1;
-                            }
-
-                            return $b->end > $a->end ? 1 : -1;
+        foreach ($migration_manipulations as $file_path => $file_manipulations) {
+            usort(
+                $file_manipulations,
+                static function (FileManipulation $a, FileManipulation $b): int {
+                    if ($a->start === $b->start) {
+                        if ($b->end === $a->end) {
+                            return $b->insertion_text > $a->insertion_text ? 1 : -1;
                         }
 
-                        return $b->start > $a->start ? 1 : -1;
-                    },
+                        return $b->end > $a->end ? 1 : -1;
+                    }
+
+                    return $b->start > $a->start ? 1 : -1;
+                },
+            );
+
+            $original_contents = $this->codebase->file_provider->getContents($file_path);
+            $existing_contents = $original_contents;
+
+            foreach ($file_manipulations as $manipulation) {
+                $existing_contents = $manipulation->transform($existing_contents);
+            }
+
+            if ($existing_contents !== $original_contents) {
+                $this->codebase->analyzer->setChangedContents(
+                    $file_path,
+                    $original_contents,
+                    $existing_contents,
+                    $this->dry_run,
                 );
-
-                $original_contents = $this->codebase->file_provider->getContents($file_path);
-                $existing_contents = $original_contents;
-
-                foreach ($file_manipulations as $manipulation) {
-                    $existing_contents = $manipulation->transform($existing_contents);
-                }
-
-                if ($existing_contents !== $original_contents) {
-                    $this->codebase->analyzer->setChangedContents(
-                        $file_path,
-                        $original_contents,
-                        $existing_contents,
-                        $this->dry_run,
-                    );
-                }
             }
         }
 
         $moved_files = [];
 
-        if ($this->codebase->classes_to_move) {
-            foreach ($this->codebase->classes_to_move as $source => $destination) {
-                $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
-                if (!$source_class_storage->location) {
+            if (!$source_class_storage->location) {
+                continue;
+            }
+
+            $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+
+            if ($potential_file_path && !file_exists($potential_file_path)) {
+                $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
+
+                if ($this->dry_run) {
                     continue;
                 }
 
-                $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
+                $containing_dir = dirname($potential_file_path);
 
-                if ($potential_file_path && !file_exists($potential_file_path)) {
-                    $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
-
-                    if ($this->dry_run) {
-                        continue;
-                    }
-
-                    $containing_dir = dirname($potential_file_path);
-
-                    if (!file_exists($containing_dir)) {
-                        mkdir($containing_dir, 0777, true);
-                    }
-
-                    rename($source_class_storage->location->file_path, $potential_file_path);
+                if (!file_exists($containing_dir)) {
+                    mkdir($containing_dir, 0777, true);
                 }
+
+                rename($source_class_storage->location->file_path, $potential_file_path);
             }
         }
 
@@ -1249,16 +1239,9 @@ final class ProjectAnalyzer
         $this->checkPaths([$dir_name]);
     }
 
-    private function checkDirWithConfig(string $dir_name, Config $config, bool $allow_non_project_files = false): void
+    private function addDirToAnalyze(string $dir_name): void
     {
-        $file_extensions = $config->getFileExtensions();
-        $filter = $allow_non_project_files ? null : $this->config->isInProjectDirs(...);
-
-        $file_paths = $this->file_provider->getFilesInDir(
-            $dir_name,
-            $file_extensions,
-            $filter,
-        );
+        $file_paths = $this->file_provider->getFilesInDir($dir_name, $this->config->getFileExtensions());
 
         $files_to_scan = [];
 
@@ -1350,22 +1333,13 @@ final class ProjectAnalyzer
 
         $this->preloadForAnalysisWorkers(count($this->project_files ?? []));
 
-        Perf\Collector::step('stubs.preloaded');
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
-
-        Perf\Collector::step('plugins.init');
-        $this->config->initializePlugins($this);
-
-        Perf\Collector::step('autoload');
-        $this->visitAutoloadFiles();
-
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+        $this->loadSetup();
 
         foreach ($paths_to_check as $path) {
             $this->progress->debug('Checking ' . $path . PHP_EOL);
 
             if ($this->file_provider->isDirectory($path)) {
-                $this->checkDirWithConfig($path, $this->config, true);
+                $this->addDirToAnalyze($path);
             } elseif ($this->file_provider->fileExists($path)) {
                 $this->check_paths_files[] = $path;
                 $this->codebase->addFilesToAnalyze([$path => $path]);
@@ -1554,7 +1528,7 @@ final class ProjectAnalyzer
 
         $unsupportedIssues = array_diff(array_keys($issues), $supported_issues_to_fix);
 
-        if (! empty($unsupportedIssues)) {
+        if ($unsupportedIssues !== []) {
             throw new UnsupportedIssueToFixException(
                 'Psalm doesn\'t know how to fix issue(s): ' . implode(', ', $unsupportedIssues) . PHP_EOL
                 . 'Supported issues to fix are: ' . implode(',', $supported_issues_to_fix),
@@ -1804,7 +1778,7 @@ final class ProjectAnalyzer
     public function getFunctionLikeAnalyzer(
         MethodIdentifier $method_id,
         string $file_path,
-    ): ?FunctionLikeAnalyzer {
+    ): ?MethodAnalyzer {
         $file_analyzer = new FileAnalyzer(
             $this,
             $file_path,
@@ -1835,11 +1809,8 @@ final class ProjectAnalyzer
     {
         return $issue instanceof PluginIssue
             || !str_starts_with($issue::class, 'Psalm\\Issue\\')
-            || in_array(
-                $issue::getIssueType(),
-                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
-                true,
-            );
+            || in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true)
+            || in_array($issue::getIssueType(), self::NAMED_ISSUES_TO_FIX, true);
     }
 
     /**

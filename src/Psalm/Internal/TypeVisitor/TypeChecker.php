@@ -716,7 +716,7 @@ final class TypeChecker extends TypeVisitor
         return $param_variances;
     }
 
-    public function checkScalarClassConstant(TClassConstant $atomic): void
+    private function checkScalarClassConstant(TClassConstant $atomic): void
     {
         $is_relative = $atomic->fq_classlike_name === 'self' || $atomic->fq_classlike_name === 'static';
         // in a trait, the context's self is the class using it
@@ -938,7 +938,7 @@ final class TypeChecker extends TypeVisitor
         );
     }
 
-    public function checkTemplateParam(TTemplateParam|TTemplateParamClass $atomic): void
+    private function checkTemplateParam(TTemplateParam|TTemplateParamClass $atomic): void
     {
         if (str_starts_with($atomic->defining_class, 'fn-')
             || $atomic->defining_class === 'class-string-map'
@@ -1015,6 +1015,8 @@ final class TypeChecker extends TypeVisitor
      * so that checking the expanded type doesn't check them
      *
      * @param array<string> $suppressed_issues
+     * @param bool $only_shape_keys whether only the shape keys are checked: checking them marks no type as checked,
+     *                              so a type shared by several classes is checked for each of them
      * @psalm-capabilities read-props
      */
     public static function checkDeferredIntersections(
@@ -1023,11 +1025,16 @@ final class TypeChecker extends TypeVisitor
         CodeLocation $code_location,
         array $suppressed_issues,
         ?Context $context = null,
+        bool $only_shape_keys = false,
     ): void {
         $collector = new DeferredIntersectionCollector();
         $collector->traverseArray($type->getAtomicTypes());
 
         foreach ($collector->getIntersections() as $intersection) {
+            if ($only_shape_keys && !$intersection instanceof TShapeWithConstantKeys) {
+                continue;
+            }
+
             (new self($source, $code_location, $suppressed_issues, [], false, false, null, $context))
                 ->traverse($intersection);
         }
@@ -1037,7 +1044,7 @@ final class TypeChecker extends TypeVisitor
      * Reports an intersection deferred until the class constants and type aliases it refers to are known, when
      * Psalm has no type for it or no value has all of its types, as for one Psalm intersects when parsing it
      */
-    public function checkIntersection(TIntersection $atomic): void
+    private function checkIntersection(TIntersection $atomic): void
     {
         $codebase = $this->source->getCodebase();
         $self_class = $this->context->self ?? $this->source->getFQCLN();
@@ -1115,7 +1122,7 @@ final class TypeChecker extends TypeVisitor
         );
     }
 
-    public function checkResource(TResource $atomic): void
+    private function checkResource(TResource $atomic): void
     {
         if (!$atomic->from_docblock) {
             IssueBuffer::maybeAdd(

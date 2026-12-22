@@ -30,6 +30,7 @@ use function register_shutdown_function;
 use function set_time_limit;
 use function str_contains;
 use function str_starts_with;
+use function strlen;
 use function substr;
 use function usleep;
 
@@ -54,22 +55,54 @@ use const STDOUT;
  */
 final class OverlayExitGuard
 {
-
-    private const REJECTED_OPTIONS = [
-        'set-baseline',
-        'update-baseline',
-        'alter',
-        'clear-cache',
-        'clear-global-cache',
-        'consolidate-cache',
-        'no-cache',
-        'diff',
-        'record-references',
-        'find-references-to',
-        'generate-json-map',
-        'generate-stubs',
-        'init',
-        'i',
+    /**
+     * What configures the analysis and its output, as the run that recorded the references could be given it. The rest
+     * is another mode, writes files, or acts after the analysis, which overlay mode never reaches: it is rejected
+     * rather than ignored.
+     */
+    private const ALLOWED_OPTIONS = [
+        'overlay' => true,
+        'overlays-from' => true,
+        'overlay-timeout' => true,
+        'overlay-server' => true,
+        'c' => true,
+        'config' => true,
+        'r' => true,
+        'root' => true,
+        'plugin' => true,
+        'php-version' => true,
+        'error-level' => true,
+        'use-baseline' => true,
+        'ignore-baseline' => true,
+        'taint-analysis' => true,
+        'security-analysis' => true,
+        'track-tainted-input' => true,
+        'no-taint-analysis' => true,
+        'find-dead-code' => true,
+        'find-unused-code' => true,
+        'find-unused-variables' => true,
+        'find-unused-psalm-suppress' => true,
+        'threads' => true,
+        'scan-threads' => true,
+        'memory-limit' => true,
+        'disable-extension' => true,
+        'force-jit' => true,
+        'use-ini-defaults' => true,
+        'output-format' => true,
+        'pretty-print' => true,
+        'm' => true,
+        'monochrome' => true,
+        'show-info' => true,
+        'show-snippet' => true,
+        'no-suggestions' => true,
+        'no-progress' => true,
+        'long-progress' => true,
+        'no-diff' => true,
+        'no-file-cache' => true,
+        'no-reflection-cache' => true,
+        'debug' => true,
+        'debug-by-line' => true,
+        'debug-emitted-issues' => true,
     ];
     private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-server', '--overlay-timeout'];
 
@@ -96,6 +129,8 @@ final class OverlayExitGuard
     private static ?int $pid = null;
 
     private static bool $answered = false;
+
+    private static bool $failed = false;
 
     private static bool $json = false;
 
@@ -197,14 +232,16 @@ final class OverlayExitGuard
     }
 
     /**
-     * What overlay mode cannot be combined with: other modes, and whatever writes
-     *
      * @param array<string, mixed> $options
      */
     public static function rejectOptions(array $options): void
     {
         if (isset($options['overlay-server']) && (isset($options['overlay']) || isset($options['overlays-from']))) {
             self::fail('invalid_request', '--overlay-server takes its overlays as requests');
+        }
+
+        if (isset($options['overlay-server']) && isset($options['overlay-timeout'])) {
+            self::fail('invalid_request', '--overlay-server takes a "timeout_ms" with each request');
         }
 
         if (isset($options['overlay']) && isset($options['overlays-from'])) {
@@ -215,9 +252,12 @@ final class OverlayExitGuard
             self::fail('invalid_request', 'No overlay given: use --overlay or --overlays-from');
         }
 
-        foreach (self::REJECTED_OPTIONS as $option) {
-            if (isset($options[$option])) {
-                self::fail('invalid_request', '--' . $option . ' cannot be used with overlays');
+        foreach ($options as $option => $_) {
+            if (!isset(self::ALLOWED_OPTIONS[$option])) {
+                self::fail(
+                    'invalid_request',
+                    (strlen((string) $option) === 1 ? '-' : '--') . $option . ' cannot be used with overlays',
+                );
             }
         }
 
@@ -265,6 +305,11 @@ final class OverlayExitGuard
      */
     public static function disarm(): void
     {
+        // without the watchdog, PHP's time limit stops a run only at the next whole second
+        if (self::$deadline !== null && microtime(true) >= self::$deadline) {
+            self::fail('timeout', self::TIMEOUT_MESSAGE);
+        }
+
         self::$disarmed = true;
         self::stopWatchdog();
     }
@@ -335,9 +380,13 @@ final class OverlayExitGuard
         return self::$started;
     }
 
+    public static function isInstalled(): bool
+    {
+        return self::$pid !== null;
+    }
+
     /**
-     * The process has answered (or hands the answer over to the process it restarted into): the deadline no longer
-     * interrupts it
+     * The process has answered, or another one answers for it: the deadline no longer interrupts it
      */
     public static function answered(): void
     {
@@ -366,6 +415,7 @@ final class OverlayExitGuard
     public static function fail(string $kind, string $message): never
     {
         self::$answered = true;
+        self::$failed = true;
 
         $teardown = self::$teardown;
         self::$teardown = null;
@@ -385,6 +435,11 @@ final class OverlayExitGuard
         }
 
         self::stopWatchdog();
+
+        if (self::$failed) {
+            // the shutdown functions after this one do not run: one of them would exit with a code of its own
+            exit(255);
+        }
 
         if (self::$answered) {
             return;

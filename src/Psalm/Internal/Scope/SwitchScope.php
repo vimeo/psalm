@@ -98,11 +98,6 @@ final class SwitchScope
     public array $fall_through_negated_clauses = [];
 
     /**
-     * @var array<string, bool>|null
-     */
-    public ?array $new_assigned_var_ids = null;
-
-    /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
      * a case assigned the variable they are keyed by)
      *

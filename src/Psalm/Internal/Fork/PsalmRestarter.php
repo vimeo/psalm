@@ -10,32 +10,47 @@ use Psalm\Internal\Cli\OverlayExitGuard;
 
 use function addcslashes;
 use function array_merge;
-use function array_splice;
+use function array_slice;
 use function assert;
-use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function getenv;
+use function hash;
 use function implode;
 use function in_array;
 use function ini_get;
+use function ini_get_all;
 use function intdiv;
 use function is_dir;
 use function is_int;
 use function is_writable;
 use function max;
 use function mkdir;
+use function pcntl_signal;
 use function preg_quote;
 use function preg_replace;
+use function proc_close;
+use function proc_get_status;
+use function proc_open;
 use function putenv;
+use function sapi_windows_set_ctrl_handler;
+use function serialize;
+use function set_time_limit;
 use function strlen;
 use function strtolower;
 use function trim;
 use function uniqid;
+use function unlink;
+use function usleep;
 
+use const DIRECTORY_SEPARATOR;
+use const INI_SYSTEM;
+use const PHP_BINARY;
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
+use const SIGINT;
 
 /**
  * @internal
@@ -172,7 +187,7 @@ final class PsalmRestarter extends XdebugHandler
      */
     private static function toBytes(string $value): int
     {
-        if (strlen($value) === 0) {
+        if ($value === '') {
             return 0;
         }
 
@@ -242,10 +257,14 @@ final class PsalmRestarter extends XdebugHandler
         if (PHP_OS_FAMILY !== 'Windows') {
             $file_cache = self::getOpcacheSetting('file_cache');
 
-            if ($file_cache === '' && $this->file_cache_directory !== null
-                && self::isUsableDirectory($this->file_cache_directory)
-            ) {
-                $file_cache = $this->file_cache_directory;
+            if ($file_cache === '' && $this->file_cache_directory !== null) {
+                // opcache evaluates function_exists() of a built-in function, and ini_get() of a setting that only
+                // php.ini or -d can change, when it compiles a file. On PHP 8.2 and 8.3 the file cache then gives
+                // a later run with other such settings (disable_functions, ...) the results of the first one
+                $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . self::hashSystemSettings();
+                if (self::isUsableDirectory($directory)) {
+                    $file_cache = $directory;
+                }
             }
 
             // XdebugHandler only keeps a file cache set in a php.ini file. Without validate_timestamps, a file cache
@@ -275,13 +294,7 @@ final class PsalmRestarter extends XdebugHandler
             $additional_options []= '-dopcache.file_cache_only=0';
         }
 
-        array_splice(
-            $command,
-            1,
-            0,
-            $additional_options,
-        );
-        assert(count($command) > 1);
+        $command = self::addPhpOptions($command, $additional_options);
 
         if (getenv(self::HUGE_PAGES_ENV) === false
             && self::canUseHugePages(
@@ -293,10 +306,76 @@ final class PsalmRestarter extends XdebugHandler
             putenv(self::HUGE_PAGES_ENV . '=1');
         }
 
-        // the restarted process answers, this one exits with its status
-        OverlayExitGuard::answered();
+        if (OverlayExitGuard::isInstalled()) {
+            $this->restartForOverlay($command);
+        }
 
         parent::restart($command);
+    }
+
+    /**
+     * The command of XdebugHandler, which runs PHP_BINARY, with more options. They are the operator's settings, and
+     * proc_open() passes them as arguments, not to a shell.
+     *
+     * @param non-empty-list<string> $command
+     * @param list<string> $options
+     * @return non-empty-list<string>
+     * @psalm-pure
+     * @psalm-taint-escape shell
+     */
+    private static function addPhpOptions(array $command, array $options): array
+    {
+        return [PHP_BINARY, ...$options, ...array_slice($command, 1)];
+    }
+
+    /**
+     * The restarted process answers, this one exits with its status. XdebugHandler exits with what proc_close()
+     * returns, which for a process a signal ended is the number of the signal: SIGINT would read as "new errors".
+     *
+     * @param non-empty-list<string> $command
+     */
+    private function restartForOverlay(array $command): never
+    {
+        // the restarted process keeps the deadline
+        set_time_limit(0);
+        OverlayExitGuard::answered();
+
+        // Ctrl-C ends the restarted process, and this one answers for it. The restarted process would inherit SIG_IGN,
+        // but no handler
+        /** @psalm-pure */
+        $keep_running = static function (int $_): void {
+        };
+        if (function_exists('pcntl_signal')) {
+            pcntl_signal(SIGINT, $keep_running);
+        } elseif (function_exists('sapi_windows_set_ctrl_handler')) {
+            sapi_windows_set_ctrl_handler($keep_running);
+        }
+
+        $process = @proc_open($command, [], $pipes);
+        if ($process === false) {
+            @unlink((string) $this->tmpIni);
+            OverlayExitGuard::fail('worker_failed', 'Psalm could not restart');
+        }
+
+        // before PHP 8.3, only the first status after the end has the exit code
+        do {
+            usleep(10_000);
+            $status = proc_get_status($process);
+        } while ($status['running']);
+
+        proc_close($process);
+        @unlink((string) $this->tmpIni);
+
+        if ($status['signaled']) {
+            OverlayExitGuard::fail('worker_failed', 'Psalm was stopped by signal ' . $status['termsig']);
+        }
+
+        // Windows has no signals: a process that was stopped or crashed has another exit code
+        if (!in_array($status['exitcode'], [0, 2, 255], true)) {
+            OverlayExitGuard::fail('worker_failed', 'Psalm stopped with exit code ' . $status['exitcode']);
+        }
+
+        exit($status['exitcode']);
     }
 
     /**
@@ -308,6 +387,27 @@ final class PsalmRestarter extends XdebugHandler
     private static function canUseHugePages(string $os_family, ?string $pool_size, ?string $pool_overcommit): bool
     {
         return $os_family === 'Linux' && $pool_size === '0' && $pool_overcommit === '0';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hashSystemSettings(): string
+    {
+        $all_settings = ini_get_all(null, true);
+        if ($all_settings === false) {
+            return '';
+        }
+
+        /** @var array<string, array{local_value: ?string, access: int}> $all_settings */
+        $settings = [];
+        foreach ($all_settings as $name => $setting) {
+            if ($setting['access'] === INI_SYSTEM) {
+                $settings[$name] = $setting['local_value'];
+            }
+        }
+
+        return hash('xxh128', serialize($settings));
     }
 
     private static function isUsableDirectory(string $path): bool
@@ -385,7 +485,7 @@ final class PsalmRestarter extends XdebugHandler
 
             $settings[$ini_name] = $keeps_current_value
                 ? self::getOpcacheSetting($ini_name)
-                : $to_change[$ini_name] ?? $required_value;
+                : $required_value;
         }
 
         return $settings;

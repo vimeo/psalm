@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
 
 use function array_filter;
 use function array_map;
@@ -96,6 +97,24 @@ final class CapabilitiesTest extends TestCase
                         #[Override]
                         public function put(string $value): void {
                             self::$values[] = $value;
+                        }
+                    }',
+            ],
+            'unannotatedOverrideOfAContractWithoutWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        /** @var list<string> */
+                        public static array $lines = [];
+
+                        #[Override]
+                        public function write(string $line): void {
+                            self::$lines[] = $line;
+                            echo $line;
                         }
                     }',
             ],
@@ -1766,6 +1785,25 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'voidFunctionReturningAfterACallThatMayNotReturnMayBePure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return void|never
+                     */
+                    function stop(bool $b) {
+                        if ($b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function withBareReturn(bool $b): void {
+                        stop($b);
+
+                        return;
+                    }',
+            ],
             'explicitCapabilitiesOnOverriddenGetter' => [
                 'code' => '<?php
                     interface HasItems {
@@ -2181,6 +2219,191 @@ final class CapabilitiesTest extends TestCase
                         return "hello $n" . (string) $n;
                     }',
             ],
+            'implicitToStringOfThisOrAFreshObjectCostsNoWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function twice(): string {
+                            return (string) $this . "$this" . $this . "!" . ("x" == $this ? "" : "");
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function fresh(): string {
+                        return (string) new Counter() . (new Counter() . "!") . (new Counter() == "x" ? "" : "");
+                    }',
+            ],
+            'castCostsAClosureWhatTheExplicitToStringCallCosts' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    $cast = fn(Name $n): string => (string) $n;
+                    $call = fn(Name $n): string => $n->__toString();',
+                'assertions' => [
+                    '$cast===' => 'Closure[write-props|read-globals|write-globals|write-refs|io|time](Name):string',
+                    '$call===' => 'Closure[write-props|read-globals|write-globals|write-refs|io|time](Name):string',
+                ],
+            ],
+            'comparisonInfersPurityInAnArrowFunction' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    $compare = fn(Name $n): bool => $n == "x";',
+                'assertions' => [
+                    '$compare===' => 'Closure[io](Name):bool',
+                ],
+            ],
+            'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is int ? pure : io) */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @psalm-pure
+                     */
+                    function render(Box $box): string {
+                        return (string) $box . $box . "$box" . ($box == "x" ? "" : "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'switchOnACallReturningThisCostsWhatTheComparisonCosts' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function pick(int $i): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function check(): bool {
+                            switch ($this->pick(1)) {
+                                case "x":
+                                    return true;
+                            }
+
+                            return $this->pick(2) == "y";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonWithANonStringTemplateCallsNoToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T as int
+                     * @param T $i
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $i): bool {
+                        return $n == $i || $n < $i || ($n <=> $i) === 0;
+                    }',
+            ],
+            'comparisonWithAnObjectOfAnUnboundedTemplateCallsNoToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Countable $c
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $c): bool {
+                        return $n == $c;
+                    }',
+            ],
+            'noToStringInComparisonsWithoutAString' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function compare(Name $n, Name $other): bool {
+                        switch ($n) {
+                            case 1:
+                                return true;
+                        }
+
+                        return $n === "x"
+                            || $n !== "x"
+                            || $n == 1
+                            || $n == null
+                            || $n != null
+                            || $n == $other
+                            || ($n <=> 1) === 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
+            ],
+            'cachingIteratorToStringOfAPureIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param CachingIterator[pure]<int, int, Iterator[pure]<int, int>> $it
+                     * @psalm-pure
+                     */
+                    function render(CachingIterator $it): string {
+                        return (string) $it;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'noToStringInStrictOrNonStringSearch' => [
                 'code' => '<?php
                     final class Name {
@@ -2423,6 +2646,19 @@ final class CapabilitiesTest extends TestCase
                         if ($b !== null) {
                             $b->x = 1;
                         }
+                    }',
+            ],
+            'aFreshStdClassMayBeWritten' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): stdClass {
+                        $o = new stdClass();
+                        $o->a = 1;
+                        $alias = $o;
+                        $alias->b = 2;
+                        $o->inner = new stdClass();
+                        $o->inner->c = 3;
+                        return $o;
                     }',
             ],
             'freshObjectsMayBeWrittenOutsideOfClasses' => [
@@ -2819,6 +3055,22 @@ final class CapabilitiesTest extends TestCase
                         return $i;
                     }',
             ],
+            'writeCachesInAClosureTypeAndBesideAnAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|write-caches */
+                    final class Repo {
+                        /** @psalm-capabilities write-caches, Storage */
+                        public function save(): void {}
+
+                        /**
+                         * @psalm-capabilities write-caches
+                         * @param Closure[write-caches](): int $f
+                         */
+                        public function call(Closure $f): int {
+                            return $f();
+                        }
+                    }',
+            ],
             'capabilitiesAlias' => [
                 'code' => '<?php
                     /** @psalm-type Storage = write-props|io */
@@ -2879,6 +3131,127 @@ final class CapabilitiesTest extends TestCase
                         $v = new Vec();
                         unset($v[0]);
                         return $v;
+                    }',
+            ],
+            'unsettingAVariableOnlyDropsItsLocalBinding' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @psalm-pure
+                     */
+                    function parameter(array &$a): int {
+                        unset($a);
+                        return 1;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function globalVariable(): int {
+                        global $config;
+                        unset($config);
+                        return 1;
+                    }',
+            ],
+            'unsettingAnElementOfALocalVariableIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @return array<string, array<string, int>>
+                     * @psalm-pure
+                     */
+                    function remove(array $a): array {
+                        unset($a["k"]["l"], $a["m"]);
+                        foreach ($a as &$item) {
+                            unset($item["n"]);
+                        }
+                        unset($item);
+
+                        return $a;
+                    }',
+            ],
+            'writingThroughAReferenceToAnItemOfALocalArrayIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array<string, int>, y: array<string, int>} $a
+                     * @psalm-pure
+                     */
+                    function write(array $a): int {
+                        foreach ($a as &$item) {
+                            $item["n"] = 1;
+                            $item = ["m" => 2];
+                            $item["n"] = 1;
+                        }
+                        unset($item);
+                        $alias = &$a["x"];
+                        $alias["n"] = 1;
+                        unset($alias["m"]);
+                        return count($a["x"]);
+                    }',
+            ],
+            'writingAStaticPropertyTwiceThroughAnAliasOnlyWritesGlobals' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            $alias = [];
+                            $alias["n"] = 1;
+                        }
+                    }',
+            ],
+            'writingAnotherItemOfALocalArrayWithAnItemBoundToAByRefParameterIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @psalm-capabilities read-props
+                     */
+                    function write(array &$a): int {
+                        $local = ["y" => ["n" => 0]];
+                        $local["x"] = &$a;
+                        $alias = &$local["y"];
+                        $alias["n"] = 1;
+                        return 1;
+                    }',
+            ],
+            'unsettingAnElementOfNullWritesNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|null $a
+                     * @psalm-pure
+                     */
+                    function remove(?array &$a): int {
+                        if ($a === null) {
+                            unset($a["k"]);
+                        }
+                        return 1;
+                    }',
+            ],
+            'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-pure */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-pure */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<string, Vec> $all
+                     * @psalm-capabilities write-props
+                     */
+                    function drop(Vec &$v, ?Vec &$nullable, array &$all): int {
+                        unset($v[0], $nullable[0]);
+                        if (isset($all["k"])) {
+                            unset($all["k"][0]);
+                        }
+                        return 1;
                     }',
             ],
             'closureCapturingByReferenceStaysLocalToItsScope' => [
@@ -5726,6 +6099,17 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
             ],
+            'mutationFreeFunctionCannotCallAWriteCachesClosure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     * @param Closure[write-caches](): int $f
+                     */
+                    function caller(Closure $f): int {
+                        return $f();
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
@@ -5799,6 +6183,15 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'aStdClassPassedInCannotBeWrittenInAMutationFreeFunction' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function fill(stdClass $o): stdClass {
+                        $o->a = 1;
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is read-props but property assignment requires write-props',
             ],
             'functionWithoutWriteCachesCannotWriteProperties' => [
                 'code' => '<?php
@@ -8131,6 +8524,24 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
             ],
+            'namedArgumentOfAByReferenceVariadicWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-refs */
+                    function reset_all(int &...$refs): void {}
+
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            reset_all(n: $this->n);
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - The context is read-props but function call on reset_all requires write-this-props',
+                'error_levels' => ['ImpurePropertyAssignment'],
+                'php_version' => '8.0',
+            ],
             'parseStrIntoAPropertyWritesIt' => [
                 'code' => '<?php
                     final class Request {
@@ -9089,6 +9500,50 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImmutableDependency',
             ],
+            'unannotatedOverrideTakingAReferenceStillNeedsWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string &$line): void;
+                    }
+
+                    final class ClearingSink implements Sink {
+                        #[Override]
+                        public function write(string &$line): void {
+                            $line = "";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|write-this-props|write-props|read-globals|write-globals|io|time, but ClearingSink::write additionally requires write-refs',
+            ],
+            'annotatedOverrideMayNotAddWriteRefs' => [
+                'code' => '<?php
+                    interface Outlet {
+                        /** @psalm-capabilities read-props */
+                        public function put(string $line): void;
+                    }
+
+                    final class RefOutlet implements Outlet {
+                        /** @psalm-capabilities read-props|write-refs */
+                        #[Override]
+                        public function put(string $line): void {}
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Outlet::put is read-props, but RefOutlet::put additionally requires write-refs',
+            ],
+            'unannotatedOverrideOfAContractLackingMoreThanWriteRefsIsReported' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|io */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        #[Override]
+                        public function write(string $line): void {
+                            echo $line;
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|io, but FileSink::write additionally requires write-this-props|write-props|read-globals|write-globals|write-refs|time',
+            ],
             'cloneWhoseCloneMethodStoresTheCopyIsNotFresh' => [
                 'code' => '<?php
                     final class Registered {
@@ -9197,6 +9652,399 @@ final class CapabilitiesTest extends TestCase
                         return $n;
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'implicitToStringOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function describe(Counter $other): string {
+                            return "other: $other";
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:44 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'concatOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function render(Counter $other): string {
+                        return $other . "!";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'comparisonOfAnotherObjectCostsWriteProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+                    }
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function compare(Counter $other): bool {
+                        return $other == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32 - The context is read-props|write-this-props but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'notEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n != "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'smallerCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n < "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'smallerOrEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n <= "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'greaterCallsToStringOnRight' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return "x" > $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'greaterOrEqualCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        return $n >= "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'spaceshipCallsToString' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): int {
+                        return $n <=> "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'inheritedToStringInConcatenation' => [
+                'code' => '<?php
+                    class ParentName {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    final class ChildName extends ParentName {}
+                    /** @psalm-pure */
+                    function render(ChildName $n): string {
+                        return "hello " . $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43',
+            ],
+            'inheritedToStringInComparison' => [
+                'code' => '<?php
+                    class ParentName {
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    final class ChildName extends ParentName {}
+                    /** @psalm-pure */
+                    function compare(ChildName $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+            ],
+            'intersectionToStringInComparison' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function compare(Countable&Stringable $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionToStringInConcatenation' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function render(Countable&Stringable $n): string {
+                        return "hello " . $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'cachingIteratorToStringUsesItsPurityTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @param CachingIterator[io]<int, int, Iterator[io]<int, int>> $it
+                     * @psalm-pure
+                     */
+                    function render(CachingIterator $it): string {
+                        return (string) $it;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41 - The context is pure but possibly-mutating method CachingIterator::__toString requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'implicitToStringFollowsTheConditionalCapabilitiesOfAClassTemplateBoundToAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is int ? pure : io) */
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @param Box<string> $box
+                     * @psalm-pure
+                     */
+                    function render(Box $box): string {
+                        return (string) $box;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:41 - The context is pure but possibly-mutating method Box::__toString requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateIntersectionToStringInComparison' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Countable
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionWithATemplateToStringInComparison' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param Countable&T $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateStringComparisonChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as string
+                     * @param T $s
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $s): bool {
+                        return $n == $s;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'templateStringOnLeftOfSpaceshipChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as string
+                     * @param T $s
+                     * @psalm-pure
+                     */
+                    function compare(Name $n, $s): int {
+                        return $s <=> $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'templateObjectComparisonChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @template T as Name
+                     * @param T $n
+                     * @psalm-pure
+                     */
+                    function compare($n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'objectShapeIntersectionChargesToStringGuard' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function render(object $n): string {
+                        return (string) $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
+            ],
+            'objectShapeIntersectionChargesToStringInComparison' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function compare(object $n): bool {
+                        return $n == "x";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The context is pure but possibly-mutating method Name::__toString requires io',
+            ],
+            'objectShapeIntersectionChargesToStringInConcatenation' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /**
+                     * @param object{foo:int}&Name $n
+                     * @psalm-pure
+                     */
+                    function render(object $n): string {
+                        return $n . "!";
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The context is pure but possibly-mutating method Name::__toString requires io',
+            ],
+            'switchObjectWithStringCaseChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        switch ($n) {
+                            case "x": return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'switchStringWithObjectCaseChargesToString' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-capabilities io */
+                        public function __toString(): string { echo "x"; return "x"; }
+                    }
+                    /** @psalm-pure */
+                    function compare(Name $n): bool {
+                        switch ("x") {
+                            case $n: return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'switchOnACallReturningThisCostsWriteThisProps' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->n++;
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function pick(int $i): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function check(): bool {
+                            switch ($this->pick(1)) {
+                                case "x":
+                                    return true;
+                            }
+
+                            return false;
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:38 - The context is read-props but possibly-mutating method Counter::__toString requires write-this-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateIntersectionToStringInCast' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Countable
+                     * @param T&Stringable $n
+                     * @psalm-pure
+                     */
+                    function render($n): string {
+                        return (string) $n;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'impureToStringInEcho' => [
                 'code' => '<?php
@@ -10338,6 +11186,166 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'unsettingAnElementOfAGlobalVariableWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        global $config;
+                        unset($config["debug"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'unsettingANestedElementOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        unset($a["k"]["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unsettingAnElementOfAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        foreach ($a as &$item) {
+                            unset($item["l"]);
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
+            ],
+            'unsettingAnElementThroughAnAliasOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $alias = &$a["k"];
+                        unset($alias["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
+            ],
+            'writingAReferenceALoopBindsToAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @param list<int> $path
+                     * @psalm-pure
+                     */
+                    function f(array &$a, array $path): int {
+                        $local = ["k" => ["n" => 0]];
+                        $r = &$local["k"];
+                        foreach ($path as $_) {
+                            $r = &$a["k"];
+                        }
+                        $r["n"] = 1;
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'writingAnItemOfALocalArrayBoundToAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $local = [];
+                        $local["x"] = &$a["x"];
+                        foreach ($local as &$item) {
+                            $item["n"] = 1;
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29',
+            ],
+            'writingAnItemThroughAnAliasOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array<string, int>> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            foreach ($alias as &$item) {
+                                $item["n"] = 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'somefile.php:10:33',
+            ],
+            'unsettingAnElementOfAByRefParameterOfAnotherDocblockTypeWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        /** @var array{k: int} $a */
+                        unset($a["k"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
+            ],
+            'unsettingAnElementOfASuperglobalWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        unset($_SESSION["user"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31',
+            ],
+            'unsettingAnElementOfAVariableCapturedByReferenceMakesTheClosureImpure' => [
+                'code' => '<?php
+                    /** @param Closure[read-props](): void $f */
+                    function run(Closure $f): void { $f(); }
+
+                    function f(): void {
+                        $a = ["k" => 1];
+                        run(function () use (&$a): void {
+                            unset($a["k"]);
+                        });
+                        echo count($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'unsetAfterIssetOnArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-mutation-free */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'issetOnArrayAccessCallsOffsetExists' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, int> */
@@ -10500,6 +11508,104 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-mutation-free */
                     function first(Vec $v): int {
                         return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'coalesceOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return (int) $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:42 - The context is read-props but method Vec::offsetGet',
+            ],
+            'unsetAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -13213,6 +14319,73 @@ final class CapabilitiesTest extends TestCase
         );
     }
 
+    public function testComparisonWithAValueThatMayBeAStringCallsToString(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Name {
+                /** @psalm-capabilities io */
+                public function __toString(): string { echo "x"; return "x"; }
+            }
+
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarEqual(Name $n, $v): bool { return $n == $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedEqual(Name $n, $v): bool { return $v == $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarSmaller(Name $n, $v): bool { return $n < $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedSmaller(Name $n, $v): bool { return $v < $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarSpaceship(Name $n, $v): int { return $n <=> $v; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedSpaceship(Name $n, $v): int { return $v <=> $n; }
+            /**
+             * @param scalar $v
+             * @psalm-pure
+             */
+            function scalarCase(Name $n, $v): bool { switch ($n) { case $v: return true; } return false; }
+            /**
+             * @param mixed $v
+             * @psalm-pure
+             */
+            function mixedCase(Name $n, $v): bool { switch ($v) { case $n: return true; } return false; }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'ImpureMethodCall'
+                    && $issue->message === 'The context is pure but possibly-mutating method Name::__toString requires io',
+            )),
+        );
+        sort($lines);
+
+        self::assertSame([11, 16, 21, 26, 31, 36, 41, 46], $lines);
+    }
+
     public function testATypeArgumentTooManyIsNotAPurityArgument(): void
     {
         $this->testConfig->throw_exception = false;
@@ -13482,6 +14655,202 @@ final class CapabilitiesTest extends TestCase
                         return new Child();
                     }
                     $clearer->clear($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionCallingAShallowScannedMethodOfItsParameterForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    $owner->clear();
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAShallowScannedMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function clearIt(Owner $owner): void {
+                    Clearer::clear($owner);
+                }
+
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAShallowScannedStaticMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function afterClear(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::clear($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testObjectPassedToAPureShallowScannedMethodKeepsItsGetters(): void
+    {
+        $this->addFile(
+            'dependency.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                    public function clear(): void { $this->child = null; }
+                }
+                final class Clearer {
+                    public static function clear(Owner $owner): void { $owner->child = null; }
+                    /** @psalm-pure */
+                    public static function count(Owner $owner): int { return 1; }
+                }',
+        );
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan(['dependency.php' => 'dependency.php']);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function countIt(Owner $owner): void {
+                    Clearer::count($owner);
+                }
+
+                function afterCount(Owner $owner): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    Clearer::count($owner);
+                    countIt($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testFunctionPassingItsParameterToAnInterfaceMethodForgetsItsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Clearer {
+                    public function clear(Owner $owner): void;
+                }
+
+                function clearIt(Clearer $clearer, Owner $owner): void {
+                    $clearer->clear($owner);
+                }
+
+                function afterClear(Owner $owner, Clearer $clearer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    clearIt($clearer, $owner);
                     return $owner->getChild();
                 }',
         );
@@ -13790,6 +15159,16 @@ final class CapabilitiesTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEveryCapabilityNameIsAType(): void
+    {
+        foreach (Capabilities::NAMES as $name => $capabilities) {
+            $type = Type::parseString($name);
+
+            $this->assertTrue(Capabilities::isPurityType($type), $name);
+            $this->assertSame($capabilities, Capabilities::fromType($type), $name);
+        }
     }
 
     public function testCapabilityNamesDenoteOneCapabilityEach(): void

@@ -116,7 +116,7 @@ final class OverloadSelector
         $trial_context->inside_call = true;
 
         $statements_analyzer->node_data->startTrial();
-        IssueBuffer::startRecording();
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         $types = [];
 
@@ -126,8 +126,7 @@ final class OverloadSelector
                 $types[] = $statements_analyzer->node_data->getType($arg->value);
             }
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
 
@@ -241,49 +240,15 @@ final class OverloadSelector
                 continue;
             }
 
-            if ($arg->name) {
-                $param_offset = null;
+            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $position);
 
-                foreach ($params as $candidate_offset => $candidate) {
-                    if ($candidate->name === $arg->name->name && !$candidate->is_variadic) {
-                        $param_offset = $candidate_offset;
-                        break;
-                    }
-                }
+            if ($param_offset === null) {
+                return false;
+            }
 
-                if ($param_offset === null) {
-                    if (!$variadic) {
-                        return false;
-                    }
-
-                    // a name that no parameter has is collected by the variadic one, which types it
-                    $param_type = $params[$last_offset]->type;
-
-                    if ($param_type && $arg_types[$offset]
-                        && !self::isAccepted(
-                            $codebase,
-                            $arg_types[$offset],
-                            $param_type,
-                            $relax_static,
-                            $static_class_type,
-                            $static_class_is_final,
-                        )
-                    ) {
-                        return false;
-                    }
-
-                    continue;
-                }
-
-                if (isset($bound[$param_offset])) {
-                    return false;
-                }
-            } elseif (isset($params[$position])) {
-                $param_offset = $position++;
-            } elseif ($variadic) {
-                $param_offset = $last_offset;
+            if (!$arg->name) {
                 ++$position;
-            } else {
+            } elseif (isset($bound[$param_offset]) && !$params[$param_offset]->is_variadic) {
                 return false;
             }
 

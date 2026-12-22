@@ -555,6 +555,143 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'negatedArrayKeyExistsOfAConstantWithAKeyTheVariableCantBe' => [
+                'code' => '<?php
+                    final class Units {
+                        private const PARENTS = ["gram" => ["kilo", "pound"], "kilo" => ["ton"]];
+
+                        /** @return list<string> */
+                        public function withoutParent(): array {
+                            $roots = [];
+                            foreach (self::PARENTS["gram"] as $unit) {
+                                if (!array_key_exists($unit, self::PARENTS)) {
+                                    /** @psalm-check-type-exact $unit = "pound" */
+                                    $roots[] = $unit;
+                                } else {
+                                    /** @psalm-check-type-exact $unit = "kilo" */
+                                }
+                            }
+
+                            return $roots;
+                        }
+                    }',
+            ],
+            'negatedArrayKeyExistsOfIntKeysTheVariableCantBe' => [
+                'code' => '<?php
+                    const NAMES = [1 => "a", 5 => "b"];
+
+                    /** @param 5|7 $key */
+                    function ints(int $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = 7 */
+                        }
+                    }
+
+                    /** @param 5|"x" $key */
+                    function intOrString(int|string $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = "x" */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }
+
+                    /** @param "5"|"x" $key */
+                    function numericString(string $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = "x" */
+                        } else {
+                            /** @psalm-check-type-exact $key = "5" */
+                        }
+                    }
+
+                    /** @param int<3, 9> $key */
+                    function intRange(int $key): void {
+                        if (!array_key_exists($key, NAMES)) {
+                            /** @psalm-check-type-exact $key = int<3, 4>|int<6, 9> */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayKeyExistsOfANullableKey' => [
+                'code' => '<?php
+                    /** @param 5|7|null $key */
+                    function f(?int $key): void {
+                        if (!array_key_exists($key, [1 => "a", 5 => "b"])) {
+                            /** @psalm-check-type-exact $key = 7|null */
+                        } else {
+                            /** @psalm-check-type-exact $key = 5 */
+                        }
+                    }
+
+                    function g(?int $key): void {
+                        if (array_key_exists($key, [0 => "a", 5 => "b"])) {
+                            /** @psalm-check-type-exact $key = 0|5 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+            ],
+            'negatedArrayKeyExistsOfATemplateWithAKeyItCantBe' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "kilo"|"pound"
+                     * @param T $unit
+                     */
+                    function f(string $unit): void {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+            ],
+            'arrayKeyExistsOfAClassStringKeepsTheNamesOfNoKnownClass' => [
+                'code' => '<?php
+                    final class Bar {}
+                    final class Foo {}
+
+                    /** @param class-string $class */
+                    function ofClassString(string $class): void {
+                        if (array_key_exists($class, ["foo" => 1, "Bar" => 2, "Unknown" => 3])) {
+                            /** @psalm-check-type-exact $class = "Bar"|"Unknown"|"foo" */
+                        }
+                    }
+
+                    /**
+                     * @template T of class-string
+                     * @param T $class
+                     */
+                    function ofTemplate(string $class): void {
+                        if (array_key_exists($class, ["foo" => 1, "Bar" => 2])) {
+                            if ($class === "foo") {}
+                        }
+                    }',
+            ],
+            'arrayKeyExistsAfterAConditionThatExcludesOneOfTheKeys' => [
+                'code' => '<?php
+                    /** @param "gram"|"kilo"|"pound" $unit */
+                    function f(string $unit): void {
+                        if ($unit !== "gram" && array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            /** @psalm-check-type-exact $unit = "kilo" */
+                        } else {
+                            /** @psalm-check-type-exact $unit = "gram"|"pound" */
+                        }
+                    }',
+            ],
+            'arrayKeyExistsOfAVariableALoopChanges' => [
+                'code' => '<?php
+                    function f(): void {
+                        $unit = "kilo";
+                        while (array_key_exists($unit, ["gram" => "pound", "kilo" => "gram"])) {
+                            /** @psalm-check-type-exact $unit = "gram"|"kilo" */;
+                            $unit = $unit === "kilo" ? "gram" : "pound";
+                        }
+                        /** @psalm-check-type-exact $unit = "pound" */
+                    }',
+            ],
             'arrayKeyExistsAccess' => [
                 'code' => '<?php
                     /** @param array<int, string> $arr */
@@ -987,6 +1124,26 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyExistsOfACallMakesTheArrayNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function getKey(): string {
+                        return strtoupper("a");
+                    }
+                    /** @return array<string, int> */
+                    function getItems(): array {
+                        return [];
+                    }
+
+                    $items = getItems();
+                    $set = array_key_exists(getKey(), $items) ? $items : null;
+                    $not_set = array_key_exists(getKey(), $items) ? null : $items;
+                    PHP,
+                'assertions' => [
+                    '$set===' => 'non-empty-array<string, int>|null',
+                    '$not_set===' => 'array<string, int>|null',
+                ],
+            ],
             'arrayKeyExistsRemovesNullFromANestedArrayAndAPropertyArray' => [
                 'code' => '<?php
                     /**
@@ -1367,6 +1524,140 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'mixedOffsetMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $query */
+                    function describeLimit(array $query): string
+                    {
+                        if (isset($query["limit"]) && !is_int($query["limit"])) {
+                            return "invalid";
+                        }
+
+                        if (array_key_exists("limit", $query)) {
+                            return $query["limit"] === null ? "unlimited" : "limited";
+                        }
+
+                        return "default";
+                    }',
+            ],
+            'mixedOffsetOfAnyArrayMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, mixed> $a */
+                    function ofANonEmptyArray(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array{k?: mixed} $a */
+                    function ofAShape(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array{a: array<string, mixed>} $a */
+                    function ofANestedArray(array $a): void {
+                        if (isset($a["a"]["k"]) && !is_int($a["a"]["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a["a"])) {
+                            $v = $a["a"]["k"];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function underAnUnknownKey(array $a, string $k): void {
+                        if (isset($a[$k]) && !is_int($a[$k])) {
+                            return;
+                        }
+                        if (array_key_exists($k, $a)) {
+                            $v = $a[$k];
+                            /** @psalm-check-type-exact $v = int|null */;
+                        }
+                    }',
+            ],
+            'templateOffsetMayBeNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     */
+                    function f(array $a): string {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return "invalid";
+                        }
+                        if (array_key_exists("k", $a)) {
+                            return $a["k"] === null ? "null" : "int";
+                        }
+
+                        return "missing";
+                    }',
+            ],
+            'notNullOffsetIsNotNullAfterANegatedIssetAndATypeCheck' => [
+                'code' => '<?php
+                    /** @param array<string, int|string> $a */
+                    function f(array $a): void {
+                        if (isset($a["k"]) && !is_int($a["k"])) {
+                            return;
+                        }
+                        if (array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = int */;
+                        }
+                    }',
+            ],
+            'arrayKeyExistsAfterNegatedIssetOfAMixedOffsetLeavesNull' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function g(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+                    }',
+            ],
+            'issetOfAMixedOffsetLeavesTheArrayAsItWasAfterTheBranches' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function f(array $a) {
+                        if (isset($a["x"])) {}
+                        /** @psalm-check-type-exact $a = array<string, mixed> */;
+                        return $a["x"];
+                    }
+
+                    /**
+                     * @param array<string, mixed> $a
+                     * @return mixed
+                     */
+                    function g(array $a) {
+                        if (isset($a["x"]) && is_int($a["x"])) {}
+                        /** @psalm-check-type-exact $a = array<string, mixed> */;
+                        return $a["x"];
+                    }',
+            ],
             'issetOfAnOffsetOfAGenericArrayKeepsNoNullInTheOtherBranch' => [
                 'code' => '<?php
                     /** @param array<string, ?int> $a */
@@ -1385,6 +1676,241 @@ final class ArrayKeyExistsTest extends TestCase
                     function f(array $a) {
                         if (isset($a["x"])) {}
                         return $a["x"];
+                    }',
+            ],
+            'notSetOffsetOfAGenericArrayOfNullableValuesCanHoldNull' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function f(array $a): ?int {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                            return $v;
+                        }
+
+                        return 1;
+                    }
+
+                    /**
+                     * @template T of int|null
+                     * @param array<string, T> $a
+                     */
+                    function ofATemplate(array $a): ?int {
+                        if (!isset($a["k"]) && array_key_exists("k", $a)) {
+                            $v = $a["k"];
+                            /** @psalm-check-type-exact $v = null */;
+                            return $v;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'notSetOffsetOfAGenericArrayReadBeforeCanHoldOnlyNullWhereItExists' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function inIf(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function inElse(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (!array_key_exists("k", $a)) {
+                                return null;
+                            } else {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function inElseif(array $a): ?int {
+                        $seen = $a["k"];
+
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                            } elseif (array_key_exists("k", $a)) {
+                                $v = $a["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }',
+            ],
+            'notSetOffsetOfAPropertyANestedArrayOrAVariableKeyCanHoldOnlyNullWhereItExists' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, ?int> */
+                        public array $a = [];
+
+                        public function prop(): ?int {
+                            $seen = $this->a["k"];
+
+                            if (!isset($this->a["k"])) {
+                                if (array_key_exists("k", $this->a)) {
+                                    $v = $this->a["k"];
+                                    /** @psalm-check-type-exact $v = null */;
+                                }
+                            }
+
+                            return $seen;
+                        }
+                    }
+
+                    /** @param array<string, array<string, ?int>> $a */
+                    function nested(array $a): ?int {
+                        $seen = $a["x"]["k"];
+
+                        if (!isset($a["x"]["k"])) {
+                            if (isset($a["x"]) && array_key_exists("k", $a["x"])) {
+                                $v = $a["x"]["k"];
+                                /** @psalm-check-type-exact $v = null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function variableKey(array $a, string $k, string $other): ?int {
+                        $seen = $a[$other];
+
+                        if (!isset($a[$k])) {
+                            if (array_key_exists($k, $a)) {
+                                $v = $a[$k];
+                                /** @psalm-check-type-exact $v = null */;
+                                $w = $a[$other];
+                                /** @psalm-check-type-exact $w = int|null */;
+                            }
+                        }
+
+                        return $seen;
+                    }
+
+                    /** @param array<string, null> $a */
+                    function ofNulls(array $a): ?string {
+                        if ($a["k"] === null) {
+                            /** @psalm-check-type-exact $a = array<string, null> */;
+                        }
+
+                        return array_key_first($a);
+                    }',
+            ],
+            'offsetOfAListComparedWithAValueLeavesTheOtherOffsetsAsTheyWere' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $data
+                     * @return list{mixed, mixed}
+                     */
+                    function f(array $data): array {
+                        if ($data[4] === "x") {
+                            throw new Exception("x");
+                        }
+
+                        return [$data[1], $data[4]];
+                    }',
+            ],
+            'nullOffsetOfAGenericArrayMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): ?string {
+                        if ($a["k"] === null) {
+                            /** @psalm-check-type-exact $a = array{k?: null, ...<string, null|string>} */;
+                            $first = array_key_first($a);
+                            /** @psalm-check-type-exact $first = null|string */;
+                            return $first;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array{x?: int, ...<string, ?string>} $b */
+                    function g(array $b): void {
+                        if ($b["k"] === null) {
+                            /** @psalm-check-type-exact $b = array{x?: int, ...<string, null|string>} */;
+                        }
+                    }
+
+                    /**
+                     * @template T of array<string, ?string>
+                     * @param T $c
+                     */
+                    function boundByAGenericArray(array $c): void {
+                        if ($c["k"] === null) {
+                            $first = array_key_first($c);
+                            /** @psalm-check-type-exact $first = key-of<T>|null */;
+                            if ($first === null) {
+                                echo "empty";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, ?string> $c */
+                    function h(array $c): void {
+                        if ($c["k"] !== null) {
+                            /** @psalm-check-type-exact $c = array{k: string, ...<string, null|string>} */;
+                        }
+                    }
+
+                    /** @param list<?int> $l */
+                    function ofAList(array $l): ?int {
+                        if ($l[3] === null) {
+                            $first = array_key_first($l);
+                            /** @psalm-check-type-exact $first = int<0, max>|null */;
+                            return $first;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, array{tag?: int, ...<string, ?int>}> $n */
+                    function nested(array $n): ?string {
+                        if ($n["outer"]["k"] === null) {
+                            $first = array_key_first($n);
+                            /** @psalm-check-type-exact $first = null|string */;
+                            return $first;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'offsetSetOrMissingKeepsAGenericArrayPossiblyEmpty' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function firstKey(array $a): ?string {
+                        if (isset($a["x"]) || !array_key_exists("x", $a)) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            $k = array_key_first($a);
+                            /** @psalm-check-type-exact $k = null|string */;
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function reversed(array $a): ?string {
+                        if (!array_key_exists("x", $a) || isset($a["x"])) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            return array_key_first($a);
+                        }
+
+                        return null;
                     }',
             ],
         ];
@@ -1483,6 +2009,33 @@ final class ArrayKeyExistsTest extends TestCase
                     $a = ["foo" => 1];
                     if (array_key_exists("bar", $a)) {}',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Type array{foo: 1} for $a has no key \'bar',
+            ],
+            'negatedArrayKeyExistsOfAUnionOfKeysTheArrayCantHaveIsRedundant' => [
+                'code' => '<?php
+                    foreach (["pound", "ton"] as $unit) {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'arrayKeyExistsOfTheOnlyKeyTheVariableCanBeIsRedundant' => [
+                'code' => '<?php
+                    foreach (["kilo"] as $unit) {
+                        if (array_key_exists($unit, ["gram" => 1, "kilo" => 2])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'negatedArrayKeyExistsOfAUnionOfKeysTheArrayHasIsImpossible' => [
+                'code' => '<?php
+                    foreach (["gram", "kilo"] as $unit) {
+                        if (!array_key_exists($unit, ["gram" => 1, "kilo" => 2, "ton" => 3])) {
+                            echo $unit;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'negatedArrayKeyExistsOfAKeyALiteralArrayDoesNotHaveIsRedundant' => [
                 'code' => '<?php

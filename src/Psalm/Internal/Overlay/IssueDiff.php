@@ -8,9 +8,10 @@ use Psalm\Config;
 use Psalm\Internal\BaselineMatcher;
 
 use function array_keys;
-use function array_slice;
+use function array_pop;
 use function array_unique;
 use function count;
+use function explode;
 use function min;
 use function preg_match;
 use function preg_quote;
@@ -57,6 +58,32 @@ final class IssueDiff
         'UnusedBaselineEntry' => true,
         'UnusedIssueHandlerSuppression' => true,
     ];
+
+    /** What stands for the values in a compared message, by pattern, in the order they are applied */
+    private const VALUES = [
+        // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
+        // the message after a literal goes with it. 'App\\Foo'::class is a class.
+        // The words listed first come before a type the message quotes itself: that quote and the one of a literal the
+        // type starts with would read as an empty literal. A type quoted after other words, which is a declared one or
+        // an object, is read as a string literal.
+        '~(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
+            . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
+            . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
+            . '|(?<![\w$\\\\>}\])])'
+            . '(?:\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
+            . '\'?+(?!\w|::class)'
+            . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
+        // literals, bounds, offsets, lines and counts, but not the position of an argument
+        '~(?<![\w$\\\\#])(?<!rgument )(?<!arameter )-?\d+(?:\.\d+)?(?:E[+-]?\d+)?(?!\w)~' => '#',
+        '~(?<![\w$\\\\])(?<!::|->)(?:true|false)(?!\w)~' => 'bool',
+        '~(?<![\w\\\\])(\'#\'|float\(#\)|#|bool)(?:\|\1)++(?!\w)~' => '$1',
+    ];
+
+    /**
+     * What an occurrence with the overlays has in common with one that was there before, [message, offset], the surest
+     * match first. The last ones are those the edit rewrote: they take the first occurrences that are left.
+     */
+    private const MATCHES = [[true, true], [true, false], [false, true], [false, false]];
 
     /**
      * The introduced issues, with the severity the baseline leaves them. The baseline is used up by the issues
@@ -112,32 +139,45 @@ final class IssueDiff
         foreach ($overlay_by_identity as $identity => $indexes) {
             $base_occurrences = $base_by_identity[$identity] ?? [];
 
-            // where each occurrence is expected with the overlays, unless the edit rewrote its code
-            $expected = [];
+            if (count($indexes) <= count($base_occurrences)) {
+                continue;
+            }
+
+            // the message with its literals, and where the occurrence is with the overlays: null where the edit
+            // rewrote its code
+            $old = [];
             foreach ($base_occurrences as $issue) {
-                $offset = self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null);
-                if ($offset !== null) {
-                    $expected[$offset] = ($expected[$offset] ?? 0) + 1;
-                }
+                $old[] = [
+                    self::normalizeGeneratedNames($issue['message'], $generated),
+                    self::mapOffset($issue['from'], $windows[$issue['file_path']] ?? null),
+                ];
             }
 
-            $unaligned = [];
-            $aligned = 0;
+            $unmatched = [];
             foreach ($indexes as $i) {
-                $from = $overlay[$i]['from'];
-                if (($expected[$from] ?? 0) > 0) {
-                    $expected[$from]--;
-                    $aligned++;
-                } else {
-                    $unaligned[] = $i;
+                $unmatched[$i] = [
+                    self::normalizeGeneratedNames($overlay[$i]['message'], $generated),
+                    $overlay[$i]['from'],
+                ];
+            }
+
+            foreach (self::MATCHES as [$by_message, $by_offset]) {
+                $expected = [];
+                foreach ($old as $k => [$message, $offset]) {
+                    if (!$by_offset || $offset !== null) {
+                        $expected[($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '')][] = $k;
+                    }
+                }
+
+                foreach ($unmatched as $i => [$message, $offset]) {
+                    $key = ($by_message ? $message : '') . "\0" . ($by_offset ? (string) $offset : '');
+                    if (isset($expected[$key]) && $expected[$key]) {
+                        unset($old[array_pop($expected[$key])], $unmatched[$i]);
+                    }
                 }
             }
 
-            // the occurrences the edit moved or rewrote are the first ones that are not where they were
-            $moved = min(count($base_occurrences) - $aligned, count($unaligned));
-            foreach (array_slice($unaligned, $moved) as $i) {
-                $introduced[$i] = true;
-            }
+            $introduced += $unmatched;
         }
 
         $order = array_keys($overlay);
@@ -174,28 +214,22 @@ final class IssueDiff
     }
 
     /**
-     * The message without the positions some messages quote, which a line shift changes
+     * The message without the literal values and the positions it quotes: an edit that changes one of them leaves the
+     * issue the same. Another type is another issue, so what is left keeps strings, numbers and booleans apart.
+     *
+     * Only the first line: the next ones explain a mismatch, and group the keys of a shape by the value they have.
      *
      * @param GeneratedNames $generated see getGeneratedNames()
      * @psalm-pure
      */
-    public static function normalizeMessage(string $type, string $message, array $generated): string
+    public static function normalizeMessage(string $message, array $generated): string
     {
-        if ($type === 'ParseError') {
-            // the parser ends its messages with the line
-            $message = (string) preg_replace('/ on (?:line \d+|unknown line)$/', ' on line #', $message);
-        }
+        $message = self::normalizeGeneratedNames($message, $generated);
 
-        if ($type === 'PossiblyUndefinedVariable' || $type === 'PossiblyUndefinedGlobalVariable') {
-            // "Possibly undefined variable $a, first seen on line 12"
-            $message = (string) preg_replace(
-                '/^(Possibly undefined (?:global )?variable \S+, first seen on line )\d+$/',
-                '${1}#',
-                $message,
-            );
-        }
+        $message = preg_replace(array_keys(self::VALUES), self::VALUES, $message) ?? $message;
 
-        return self::normalizeGeneratedNames($message, $generated);
+        // the value of a condition may hold a line break: it is gone here
+        return explode("\n", $message, 2)[0];
     }
 
     /**
@@ -221,6 +255,9 @@ final class IssueDiff
     }
 
     /**
+     * The value without the positions and counters in the names Psalm generates: closures and anonymous classes of
+     * the files, the variables that hold the subject of a switch or an item of array_filter(), type variables
+     *
      * @param GeneratedNames $generated
      * @psalm-pure
      */
@@ -252,7 +289,8 @@ final class IssueDiff
             }
         }
 
-        return $value;
+        // $__tmp_switch__172, $__fake_205_array_var__, `_1
+        return preg_replace('~(\$__(?:tmp|fake)_\w*?|`_)\d+~', '$1#', $value) ?? $value;
     }
 
     /**
@@ -264,7 +302,7 @@ final class IssueDiff
     {
         return str_replace('\\', '/', $issue['file_name'])
             . "\0" . $issue['type']
-            . "\0" . self::normalizeMessage($issue['type'], $issue['message'], $generated);
+            . "\0" . self::normalizeMessage($issue['message'], $generated);
     }
 
     /**

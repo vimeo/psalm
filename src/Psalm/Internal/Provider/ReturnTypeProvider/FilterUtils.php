@@ -19,6 +19,7 @@ use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFlag;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
@@ -131,6 +132,9 @@ final class FilterUtils
      * Psalm runs on may hold the value it had up to PHP 8.4.
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
+
+    /** How many arrays of a recursive type are filtered, those they hold are mixed */
+    private const MAX_RECURSIVE_DEPTH = 2;
 
     /** The superglobals filter_input() and filter_input_array() read, by their type argument */
     public const INPUT_GLOBALS = [
@@ -602,6 +606,7 @@ final class FilterUtils
     }
 
     /**
+     * The fourth element tells whether there is a range, null when one of its bounds is not known
      * The sixth element tells whether the "default" key may be absent
      * The last element is the "decimal" option: true when it's set to a value that isn't known
      *
@@ -609,7 +614,7 @@ final class FilterUtils
      *     Union|null,
      *     float|int|null,
      *     float|int|null,
-     *     bool,
+     *     bool|null,
      *     non-falsy-string|true|null,
      *     bool,
      *     '.'|','|true|null,
@@ -705,7 +710,8 @@ final class FilterUtils
             if (($filter_int_used === FILTER_VALIDATE_INT || $filter_int_used === FILTER_VALIDATE_FLOAT)
                 && ($option === 'min_range' || $option === 'max_range')
             ) {
-                $has_range = true;
+                // a bound that is not a literal still leaves the other one known
+                $has_range = $has_range === null || !$option_value->isSingleLiteral() ? null : true;
                 $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
             }
 
@@ -737,7 +743,7 @@ final class FilterUtils
         if ($has_unknown_bound) {
             // the bound may be absent, or is not an int's value (what PHP makes of it is undefined),
             // so any value might be out of the range
-            return [$default, null, null, true, $regexp, $default_possibly_undefined, $decimal];
+            return [$default, null, null, null, $regexp, $default_possibly_undefined, $decimal];
         }
 
         return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
@@ -764,6 +770,44 @@ final class FilterUtils
         }
 
         return true;
+    }
+
+    /**
+     * @return list<TString>|null
+     */
+    private static function getBoolOrNullAsStrings(Atomic $atomic_type): ?array
+    {
+        if ($atomic_type instanceof TTrue) {
+            return [Type::getAtomicStringFromLiteral('1')];
+        }
+
+        if ($atomic_type instanceof TFalse || $atomic_type instanceof TNull) {
+            return [Type::getAtomicStringFromLiteral('')];
+        }
+
+        if ($atomic_type instanceof TBool) {
+            return [Type::getAtomicStringFromLiteral('1'), Type::getAtomicStringFromLiteral('')];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param bool|null $has_range null when one of the bounds is not known
+     * @return bool|null false when the value is out of the range, null when it may be
+     * @psalm-pure
+     */
+    private static function isInRange(
+        float|int $value,
+        float|int|null $min_range,
+        float|int|null $max_range,
+        ?bool $has_range,
+    ): ?bool {
+        if (($min_range !== null && $min_range > $value) || ($max_range !== null && $max_range < $value)) {
+            return false;
+        }
+
+        return $has_range === null ? null : true;
     }
 
     /**
@@ -942,7 +986,7 @@ final class FilterUtils
             $min_range,
             $max_range,
             $regexp,
-            false,
+            0,
             $decimal,
         );
     }
@@ -952,6 +996,7 @@ final class FilterUtils
      *
      * @psalm-suppress ComplexMethod
      * @param Union|null $not_set_type null if undefined filtered variable will return $fails_type
+     * @param bool|null $has_range null when one of the bounds is not known
      * @param non-falsy-string|true|null $regexp
      * @param '.'|','|true|null $decimal the "decimal" option, true when it's set to a value that isn't known
      */
@@ -965,17 +1010,24 @@ final class FilterUtils
         CodeLocation $code_location,
         Codebase $codebase,
         string $function_id,
-        bool $has_range,
+        ?bool $has_range,
         float|int|null $min_range,
         float|int|null $max_range,
         string|bool|null $regexp,
-        bool $in_array_recursion = false,
+        int $array_depth = 0,
         string|bool|null $decimal = null,
     ): Union {
+        $in_array_recursion = $array_depth > 0;
+
         // if we are inside a recursion of e.g. array<never, never>
         // it will never fail or change the type, so we can immediately return
         if ($in_array_recursion && $input_type->isNever()) {
             return $input_type;
+        }
+
+        // filtering what is below a recursive alias gives another recursive type, which no alias names
+        if ($array_depth > self::MAX_RECURSIVE_DEPTH && $input_type->getRecursiveParts() !== null) {
+            return Type::getMixed();
         }
 
         $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
@@ -1014,7 +1066,7 @@ final class FilterUtils
                             $min_range,
                             $max_range,
                             $regexp,
-                            true,
+                            $array_depth + 1,
                             $decimal,
                         );
                     }
@@ -1042,7 +1094,7 @@ final class FilterUtils
                             $min_range,
                             $max_range,
                             $regexp,
-                            true,
+                            $array_depth + 1,
                             $decimal,
                         );
                         $fallback_params = [$keys_union, $values_union];
@@ -1079,7 +1131,7 @@ final class FilterUtils
                         $min_range,
                         $max_range,
                         $regexp,
-                        true,
+                        $array_depth + 1,
                         $decimal,
                     );
 
@@ -1144,17 +1196,13 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralFloat) {
-                        if ($min_range !== null && $min_range > $atomic_type->value) {
+                        $in_range = self::isInRange($atomic_type->value, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $atomic_type->value) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = $atomic_type;
                             continue;
                         }
@@ -1174,17 +1222,13 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralInt) {
-                        if ($min_range !== null && $min_range > $atomic_type->value) {
+                        $in_range = self::isInRange($atomic_type->value, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $atomic_type->value) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralFloat((float) $atomic_type->value);
                             continue;
                         }
@@ -1214,17 +1258,13 @@ final class FilterUtils
                             continue;
                         }
 
-                        if ($min_range !== null && $min_range > $string_to_float) {
+                        $in_range = self::isInRange($string_to_float, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $string_to_float) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralFloat($string_to_float);
                             continue;
                         }
@@ -1237,12 +1277,8 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TBool) {
-                        if ($min_range !== null && $min_range > 1) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($max_range !== null && $max_range < 1) {
+                        $in_range = self::isInRange(1, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1252,7 +1288,7 @@ final class FilterUtils
                             continue;
                         }
 
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralFloat(1.0);
 
                             if ($atomic_type instanceof TTrue) {
@@ -1350,24 +1386,20 @@ final class FilterUtils
 
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TLiteralInt) {
-                        if ($min_range !== null && $min_range > $atomic_type->value) {
+                        $in_range = self::isInRange($atomic_type->value, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $atomic_type->value) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = $atomic_type;
                             continue;
                         }
 
                         // we don't know what the min/max of the range are
                         // and it might be out of the range too
-                        $filter_types[] = new TInt();
+                        $filter_types[] = $int_type;
                     } elseif ($atomic_type instanceof TInt) {
                         if ($has_range === false) {
                             $filter_types[] = $atomic_type;
@@ -1385,17 +1417,13 @@ final class FilterUtils
                             continue;
                         }
 
-                        if ($min_range !== null && $min_range > $atomic_type->value) {
+                        $in_range = self::isInRange($atomic_type->value, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $atomic_type->value) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralInt($int_value);
                             continue;
                         }
@@ -1419,17 +1447,13 @@ final class FilterUtils
                             continue;
                         }
 
-                        if ($min_range !== null && $min_range > $string_to_int) {
+                        $in_range = self::isInRange($string_to_int, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
 
-                        if ($max_range !== null && $max_range < $string_to_int) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralInt($string_to_int);
                             continue;
                         }
@@ -1442,12 +1466,8 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TBool) {
-                        if ($min_range !== null && $min_range > 1) {
-                            $can_fail = true;
-                            continue;
-                        }
-
-                        if ($max_range !== null && $max_range < 1) {
+                        $in_range = self::isInRange(1, $min_range, $max_range, $has_range);
+                        if ($in_range === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1457,7 +1477,7 @@ final class FilterUtils
                             continue;
                         }
 
-                        if ($min_range !== null || $max_range !== null || $has_range === false) {
+                        if ($in_range === true) {
                             $filter_types[] = new TLiteralInt(1);
 
                             if ($atomic_type instanceof TTrue) {
@@ -1524,13 +1544,8 @@ final class FilterUtils
                         || $atomic_type instanceof TScalar
                         || $atomic_type instanceof TMixed) {
                         $filter_types[] = new TString();
-                    } elseif ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
-                    } elseif ($atomic_type instanceof TTrue) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                    } elseif ($atomic_type instanceof TBool) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                    } else {
+                        $filter_types = [...$filter_types, ...(self::getBoolOrNullAsStrings($atomic_type) ?? [])];
                     }
 
                     $can_fail = true;
@@ -1612,19 +1627,9 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TTrue) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TFalse || $atomic_type instanceof TNull) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TBool) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                    $bool_or_null_strings = self::getBoolOrNullAsStrings($atomic_type);
+                    if ($bool_or_null_strings !== null) {
+                        $filter_types = [...$filter_types, ...$bool_or_null_strings];
                         continue;
                     }
 
@@ -1765,19 +1770,9 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TTrue) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TFalse || $atomic_type instanceof TNull) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TBool) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                    $bool_or_null_strings = self::getBoolOrNullAsStrings($atomic_type);
+                    if ($bool_or_null_strings !== null) {
+                        $filter_types = [...$filter_types, ...$bool_or_null_strings];
                         continue;
                     }
 
@@ -1885,19 +1880,9 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TTrue) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TFalse || $atomic_type instanceof TNull) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
-                        continue;
-                    }
-
-                    if ($atomic_type instanceof TBool) {
-                        $filter_types[] = Type::getAtomicStringFromLiteral('1');
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                    $bool_or_null_strings = self::getBoolOrNullAsStrings($atomic_type);
+                    if ($bool_or_null_strings !== null) {
+                        $filter_types = [...$filter_types, ...$bool_or_null_strings];
                         continue;
                     }
 

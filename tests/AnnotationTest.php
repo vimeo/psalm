@@ -257,6 +257,30 @@ final class AnnotationTest extends TestCase
         );
     }
 
+    public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $s */
+                function strings(string ...$s): void {
+                    echo implode(",", $s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['Parameter $s has wrong type \'int\', should be \'string\''],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     #[DataProvider('providerClassTemplateWithInvalidBound')]
     public function testClassTemplateWithInvalidBoundStaysDeclared(string $template_tag): void
     {
@@ -2346,6 +2370,98 @@ final class AnnotationTest extends TestCase
                     bar("hello", "goodbye");
                     foo(...["hello", "goodbye"]);
                     bar(...["hello", "goodbye"]);',
+            ],
+            'variadicArrayAnnotationThatAcceptsStringKeys' => [
+                'code' => '<?php
+                    /** @param array<string> $s */
+                    function values(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<int|string, string> $s */
+                    function intOrStringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<string, string> $s */
+                    function stringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param list<string> ...$s */
+                    function listItems(array ...$s): void {
+                        echo count($s);
+                    }
+                    /** @method void lists(list<string> ...$s) */
+                    interface WithMagicMethod {}
+                    /**
+                     * @param list<string> $s
+                     * @psalm-param array<string> $s
+                     */
+                    function replacedList(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithoutNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @no-named-arguments
+                     * @param list<string> $s
+                     * @return list<string>
+                     */
+                    function strings(string ...$s): array {
+                        return $s;
+                    }
+
+                    /** @no-named-arguments */
+                    final class A {
+                        /**
+                         * @param array<int, string> $s
+                         * @return list<string>
+                         */
+                        public function strings(string ...$s): array {
+                            return $s;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationBeforeNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'variadicListAnnotationSuppressed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $s
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+
+                    interface I {
+                        /**
+                         * @param list<string> $s
+                         * @psalm-suppress MismatchingDocblockParamType
+                         */
+                        public function strings(string ...$s): void;
+                    }
+                    final class InheritsTheDocblock implements I {
+                        public function strings(string ...$s): void {
+                            echo implode(",", $s);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'spreadOperatorByRefAnnotation' => [
                 'code' => '<?php
@@ -4506,6 +4622,29 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
                     . 'Class constant App\\Field::RATIO must be a single int or string literal to be a shape key',
             ],
+            'shapeKeyOfSelfConstantInATraitPropertyIsCheckedForEachClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasRow {
+                        /** @var array{self::KEY: int} */
+                        public array $row = ["k" => 1];
+                    }
+
+                    final class Good {
+                        use HasRow;
+
+                        public const KEY = "k";
+                    }
+
+                    final class Bad {
+                        use HasRow;
+
+                        public const KEY = 1.5;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - '
+                    . 'Class constant App\\Bad::KEY must be a single int or string literal to be a shape key',
+            ],
             'shapeKeysGivenTwiceBySelfConstantAndALiteral' => [
                 'code' => '<?php
                     namespace App;
@@ -5406,6 +5545,73 @@ final class AnnotationTest extends TestCase
                     function foo(string ...$_s) : void {}
                     foo(...[5]);',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'variadicListAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicIntKeysAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array<int, string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array<int, string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicShapeAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array{0: int, 1?: string} $s */
+                    function strings(int|string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array{0: int, 1?: string}\', should be \'array<array-key, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationReplacingAnother' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string> $s
+                     * @psalm-param list<string> $s
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithoutNativeType' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param list<string> $s */
+                        public function strings(string ...$s): void;
+                    }',
+                'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'spreadOperatorByRefAnnotationBadCall1' => [
                 'code' => '<?php

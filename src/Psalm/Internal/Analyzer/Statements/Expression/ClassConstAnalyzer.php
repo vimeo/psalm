@@ -91,7 +91,7 @@ final class ClassConstAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $trait_lc = strtolower($trait_analyzer->getFQCLN());
         $types = [];
         $all_declared = true;
@@ -118,7 +118,7 @@ final class ClassConstAnalyzer
             }
 
             $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = $type;
+            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
@@ -134,14 +134,14 @@ final class ClassConstAnalyzer
      * The declared type $type of the constant of $class_storage, which may name other constants (`self::ROLE_*`), with
      * its `self` and `parent` resolved in the class that declares the constant
      */
-    private static function expandDeclaredType(
+    public static function expandDeclaredType(
         Codebase $codebase,
         Union $type,
         ClassLikeStorage $class_storage,
         string $constant_name,
         bool $final = false,
     ): Union {
-        $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
+        $declaring_storage = $codebase->classlikes->getConstantDeclaringStorage($class_storage, $constant_name);
 
         return TypeExpander::expandUnion(
             $codebase,
@@ -199,37 +199,6 @@ final class ClassConstAnalyzer
     }
 
     /**
-     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getDeclaringClass(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        string $constant_name,
-    ): ClassLikeStorage {
-        $constant_storage = $class_storage->constants[$constant_name] ?? null;
-        $ancestors = [
-            ...$class_storage->parent_classes,
-            ...$class_storage->class_implements,
-            ...$class_storage->parent_interfaces,
-        ];
-
-        foreach ($ancestors as $ancestor) {
-            $ancestor_storage = $codebase->classlikes->getStorageFor($ancestor);
-
-            if ($constant_storage !== null
-                && $ancestor_storage !== null
-                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
-            ) {
-                return self::getDeclaringClass($codebase, $ancestor_storage, $constant_name);
-            }
-        }
-
-        return $class_storage;
-    }
-
-    /**
      * @psalm-pure
      */
     public static function hasDeclaredType(?ClassConstantStorage $constant): bool
@@ -238,12 +207,105 @@ final class ClassConstAnalyzer
             && ($constant->signature_type !== null || $constant->type?->from_docblock === true);
     }
 
+    /**
+     * Whether the class the code names is missing, which is reported
+     *
+     * @param bool $is_class_name whether only the name of the class is read (`Foo::class`)
+     */
+    private static function isMissingClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        bool $is_class_name,
+        Context $context,
+    ): bool {
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (isset($context->phantom_classes[$fq_class_name_lc])
+            || ($is_class_name
+                // PHP allows the name of a class that is missing, such as in the message about it
+                && ($context->inside_class_exists || isset($context->negated_phantom_classes[$fq_class_name_lc])))
+        ) {
+            return false;
+        }
+
+        return ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $statements_analyzer,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer, $class),
+            $context,
+            $statements_analyzer->getSuppressedIssues(),
+            new ClassLikeNameOptions(
+                false,
+                true,
+                context: $context,
+                required_at_runtime: !$is_class_name,
+            ),
+        ) === false;
+    }
+
+    /**
+     * Analyses `Foo::class`
+     */
+    private static function analyzeClassNameFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        PhpParser\Node\Name $class,
+        string $fq_class_name,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
+            $const_class_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($fq_class_name),
+            );
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $const_class_storage,
+                $const_class_storage->name,
+                $class,
+                new CodeLocation($statements_analyzer, $stmt),
+                false,
+            );
+
+            // the literal keeps the spelling of an alias of an interface or an enum
+            if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+                $fq_class_name = $const_class_storage->name;
+            }
+        }
+
+        if (strtolower($class->toString()) === 'static') {
+            $static_named_object = new TNamedObject($fq_class_name, true);
+
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                new Union([
+                    new TClassString($fq_class_name, $static_named_object),
+                ]),
+            );
+        } else {
+            $statements_analyzer->node_data->setType($stmt, Type::getLiteralClassString($fq_class_name, true));
+        }
+
+        if ($codebase->store_node_types
+            && !$context->collect_initializations
+        ) {
+            $codebase->analyzer->addNodeReference(
+                $statements_analyzer->getFilePath(),
+                $class,
+                $fq_class_name,
+            );
+        }
+    }
+
     public static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ClassConstFetch $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
@@ -251,7 +313,7 @@ final class ClassConstAnalyzer
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Dynamically fetching class constants and enums requires PHP 8.3',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -265,7 +327,7 @@ final class ClassConstAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . $class_name_lc . ' outside class context',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -279,7 +341,7 @@ final class ClassConstAnalyzer
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot fetch a class constant on parent as this class does not extend another',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -293,26 +355,14 @@ final class ClassConstAnalyzer
                 $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
                     && $stmt->name->toLowerString() === 'class';
 
-                if ((!$context->inside_class_exists || !$is_class_name)
-                    && !isset($context->phantom_classes[strtolower($fq_class_name)])
-                    // PHP allows the name of a class that is missing, such as in the message about it
-                    && (!$is_class_name || !isset($context->negated_phantom_classes[strtolower($fq_class_name)]))
-                ) {
-                    if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                        $statements_analyzer,
-                        $fq_class_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
-                        $context,
-                        $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(
-                            false,
-                            true,
-                            context: $context,
-                            required_at_runtime: !$is_class_name,
-                        ),
-                    ) === false) {
-                        return true;
-                    }
+                if (self::isMissingClass(
+                    $statements_analyzer,
+                    $stmt->class,
+                    $fq_class_name,
+                    $is_class_name,
+                    $context,
+                )) {
+                    return $is_class_name;
                 }
             }
 
@@ -333,48 +383,7 @@ final class ClassConstAnalyzer
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === 'class') {
-                if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
-                    $const_class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($fq_class_name),
-                    );
-                    ClassLikeAnalyzer::checkClassReferenceProhibitions(
-                        $statements_analyzer,
-                        $context,
-                        $const_class_storage,
-                        $const_class_storage->name,
-                        $stmt->class,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        false,
-                    );
-
-                    // the literal keeps the spelling of an alias of an interface or an enum
-                    if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
-                        $fq_class_name = $const_class_storage->name;
-                    }
-                }
-
-                if ($class_name_lc === 'static') {
-                    $static_named_object = new TNamedObject($fq_class_name, true);
-
-                    $statements_analyzer->node_data->setType(
-                        $stmt,
-                        new Union([
-                            new TClassString($fq_class_name, $static_named_object),
-                        ]),
-                    );
-                } else {
-                    $statements_analyzer->node_data->setType($stmt, Type::getLiteralClassString($fq_class_name, true));
-                }
-
-                if ($codebase->store_node_types
-                    && !$context->collect_initializations
-                ) {
-                    $codebase->analyzer->addNodeReference(
-                        $statements_analyzer->getFilePath(),
-                        $stmt->class,
-                        $fq_class_name,
-                    );
-                }
+                self::analyzeClassNameFetch($statements_analyzer, $stmt, $stmt->class, $fq_class_name, $context);
 
                 return true;
             }
@@ -463,7 +472,7 @@ final class ClassConstAnalyzer
             return true;
         }
 
-        $lhs_type = TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $lhs_type);
+        $lhs_type = TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $lhs_type);
 
         // ::class retrieves a class name; it is not a use of a string literal
         // instead of ::class. In particular, do not report a class-string made by Foo::class.
@@ -524,7 +533,7 @@ final class ClassConstAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidStringClass(
                             'String cannot be used as a class',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt->class),
+                            new CodeLocation($statements_analyzer, $stmt->class),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -533,7 +542,13 @@ final class ClassConstAnalyzer
             }
         }
 
-        $lhs_classes = self::getClassesOfAVariable($statements_analyzer, $codebase, $stmt->class, $lhs_type);
+        $lhs_classes = self::getClassesOfAVariable(
+            $statements_analyzer,
+            $codebase,
+            $stmt->class,
+            $stmt->name,
+            $lhs_type,
+        );
 
         if ($lhs_classes === null) {
             return true;
@@ -563,7 +578,18 @@ final class ClassConstAnalyzer
             if (!$codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                 $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-                return true;
+                return $context->isPhantomClass($fq_class_name)
+                    || ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                        $statements_analyzer,
+                        $fq_class_name,
+                        new CodeLocation($statements_analyzer, $stmt->class),
+                        $context,
+                        $statements_analyzer->getSuppressedIssues(),
+                        new ClassLikeNameOptions(
+                            from_docblock: $lhs_type->from_docblock,
+                            context: $context,
+                        ),
+                    ) !== false;
             }
 
             if ($codebase->store_node_types
@@ -662,7 +688,7 @@ final class ClassConstAnalyzer
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Constant ' . $fq_class_name . ':: is not defined',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -697,7 +723,7 @@ final class ClassConstAnalyzer
 
         $statements_analyzer->node_data->setType(
             $stmt,
-            Type::combineUnionTypeArray($const_types, $statements_analyzer->getCodebase()),
+            Type::combineUnionTypeArray($const_types, $statements_analyzer->codebase),
         );
 
         return true;
@@ -717,7 +743,7 @@ final class ClassConstAnalyzer
         bool $moved_class,
         bool $may_be_a_subclass,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $const_name = $name->name;
         $const_id = $fq_class_name . '::' . $const_name;
         $fq_class_name_lc = strtolower($fq_class_name);
@@ -741,7 +767,7 @@ final class ClassConstAnalyzer
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         "Enum Case $const_id is marked as deprecated",
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -783,7 +809,7 @@ final class ClassConstAnalyzer
             IssueBuffer::maybeAdd(
                 new CircularReference(
                     'Constant ' . $const_id . ' contains a circular reference',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -802,36 +828,32 @@ final class ClassConstAnalyzer
             }
 
             if ($class_constant_type) {
-                if ($context->calling_method_id !== null) {
-                    $codebase->addReferenceToClassConstant(
-                        $fq_class_name_lc,
-                        $const_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        $context,
-                    );
-                }
+                $codebase->addReferenceToClassConstant(
+                    $fq_class_name_lc,
+                    $const_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $context,
+                );
 
                 IssueBuffer::maybeAdd(
                     new InaccessibleClassConstant(
                         'Constant ' . $const_id . ' is not visible in this context',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif ($context->check_consts) {
-                if ($context->calling_method_id !== null) {
-                    $codebase->addReferenceToMissingClassConstant(
-                        $fq_class_name_lc,
-                        $const_name,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        $context,
-                    );
-                }
+                $codebase->addReferenceToMissingClassConstant(
+                    $fq_class_name_lc,
+                    $const_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $context,
+                );
 
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Constant ' . $const_id . ' is not defined',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -848,14 +870,13 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
-        if ($context->calling_method_id) {
-            $codebase->addReferenceToClassConstant(
-                $fq_class_name_lc,
-                $const_name,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $context,
-            );
-        }
+        $codebase->addReferenceToClassConstant(
+            $fq_class_name_lc,
+            $const_name,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+            $context,
+            $statements_analyzer->getFilePath(),
+        );
 
         if ($codebase->alter_code && !$moved_class) {
             $declaring_const_id = $fq_class_name_lc . '::' . $const_name;
@@ -904,13 +925,13 @@ final class ClassConstAnalyzer
             $const_class_storage,
             $fq_class_name,
             $stmt->class,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         )) {
             if ($const_storage?->deprecated) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         'Constant ' . $const_id . ' is deprecated',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -928,7 +949,7 @@ final class ClassConstAnalyzer
                     IssueBuffer::maybeAdd(
                         new DeprecatedConstant(
                             $builtin_message,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -942,6 +963,7 @@ final class ClassConstAnalyzer
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
+        $using_classes_type = null;
 
         // a trait is analysed for each class using it, and each class gives the constant its own value: what the
         // code of the trait can rely on is the values they give it together
@@ -977,7 +999,9 @@ final class ClassConstAnalyzer
             return true;
         }
 
-        $stmt_type = $class_constant_type;
+        $stmt_type = $using_classes_type === null
+            ? TypeExpander::expandClassConstantType($codebase, $class_constant_type, $fq_class_name, $const_name)
+            : $class_constant_type;
 
         if ($class_keyword === 'static') {
             // a condition on `static::NAME` holds for the next `static::NAME`, not for `self::NAME`
@@ -1015,7 +1039,7 @@ final class ClassConstAnalyzer
             return null;
         }
 
-        $taints = self::getTaints($statements_analyzer->getCodebase(), $const_storage, []);
+        $taints = self::getTaints($statements_analyzer->codebase, $const_storage, []);
 
         if ($taints === 0) {
             return null;
@@ -1023,7 +1047,7 @@ final class ClassConstAnalyzer
 
         $source = DataFlowNode::getForTaint(
             $const_id,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
             $taints,
         );
         $graph->addSource($source);
@@ -1065,7 +1089,7 @@ final class ClassConstAnalyzer
         Context $context,
     ): void {
         assert($context->self !== null);
-        $class_storage = $statements_analyzer->getCodebase()->classlike_storage_provider->get($context->self);
+        $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
         if ($class_storage->has_visitor_issues) {
             return;
@@ -1108,10 +1132,10 @@ final class ClassConstAnalyzer
                     // which causes a false flag for this error to appear. Usually happens with arrays
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
                     && !UnionTypeComparator::isContainedBy(
-                        $statements_analyzer->getCodebase(),
+                        $statements_analyzer->codebase,
                         $assigned_type,
                         TypeExpander::expandUnion(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $const_storage_type,
                             $class_storage->name,
                             $class_storage->name,
@@ -1611,11 +1635,22 @@ final class ClassConstAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr $class,
+        PhpParser\Node $name,
         Union $lhs_type,
     ): ?array {
         $lhs_classes = [];
 
         foreach ($lhs_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject) {
+                $atomic_type = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $atomic_type,
+                    static fn(ClassLikeStorage $storage): bool => !$name instanceof PhpParser\Node\Identifier
+                        || isset($storage->constants[$name->name])
+                        || isset($storage->enum_cases[$name->name]),
+                );
+            }
+
             if ($atomic_type instanceof TNamedObject || $atomic_type instanceof TLiteralClassString) {
                 $lhs_classes[] = [
                     $atomic_type->value,
@@ -1636,7 +1671,7 @@ final class ClassConstAnalyzer
             IssueBuffer::maybeAdd(
                 new UndefinedClass(
                     'Type null cannot be used as a class',
-                    new CodeLocation($statements_analyzer->getSource(), $class),
+                    new CodeLocation($statements_analyzer, $class),
                     'null',
                 ),
                 $statements_analyzer->getSuppressedIssues(),

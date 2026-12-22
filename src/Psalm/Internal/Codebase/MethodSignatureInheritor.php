@@ -336,16 +336,7 @@ final class MethodSignatureInheritor
                 }
             }
 
-            foreach ($out_types as $fq_class_name => $_) {
-                foreach ($out_types as $other_fq_class_name => $_) {
-                    if ($other_fq_class_name !== $fq_class_name
-                        && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
-                    ) {
-                        unset($out_types[$fq_class_name]);
-                        break;
-                    }
-                }
-            }
+            $out_types = $this->withoutAncestors($out_types);
 
             $inherited_out_type = null;
             $inherited_method_id = null;
@@ -474,18 +465,33 @@ final class MethodSignatureInheritor
         }
 
         // an ancestor of another method documenting the parameter is overridden by that one's docblock
-        foreach ($documenting_params as $fq_class_name => $_) {
-            foreach ($documenting_params as $other_fq_class_name => $_) {
+        return [$this->withoutAncestors($documenting_params), $is_from_documenting_method];
+    }
+
+    /**
+     * The entries of the classes that aren't an ancestor of the class of another entry
+     *
+     * @template T
+     * @param array<string, T> $by_class
+     * @return array<string, T>
+     * @psalm-capabilities read-props
+     */
+    private function withoutAncestors(array $by_class): array
+    {
+        $kept = $by_class;
+
+        foreach ($by_class as $fq_class_name => $_) {
+            foreach ($by_class as $other_fq_class_name => $_) {
                 if ($other_fq_class_name !== $fq_class_name
                     && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
                 ) {
-                    unset($documenting_params[$fq_class_name]);
+                    unset($kept[$fq_class_name]);
                     break;
                 }
             }
         }
 
-        return [$documenting_params, $is_from_documenting_method];
+        return $kept;
     }
 
     /**

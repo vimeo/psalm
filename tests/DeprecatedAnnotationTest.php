@@ -8,8 +8,11 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -90,6 +93,112 @@ final class DeprecatedAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overrideOfADeprecatedMethodThatIsDeprecatedToo' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    class B extends A {
+                        /** @deprecated */
+                        public function foo(): string { return "b"; }
+                    }',
+            ],
+            'overrideInADeprecatedClassOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    /** @deprecated */
+                    class B extends A {
+                        public function foo(): string { return "b"; }
+                    }',
+            ],
+            'overrideFromATraitInADeprecatedOrSuppressingClassOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    trait T {
+                        public function foo(): string { return "t"; }
+                    }
+
+                    /** @deprecated */
+                    final class B extends A { use T; }
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    final class C extends A { use T; }',
+            ],
+            'implementationOfADeprecatedAbstractOrInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @deprecated */
+                        public function foo(): void;
+                    }
+
+                    abstract class A {
+                        /** @deprecated */
+                        abstract public function bar(): void;
+                    }
+
+                    class B extends A implements I {
+                        public function foo(): void {}
+                        public function bar(): void {}
+                    }',
+            ],
+            'overrideOfAMethodOverridingADeprecatedOne' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-suppress DeprecatedMethod */
+                        public function foo(): string { return "b"; }
+                    }
+
+                    class C extends B {
+                        public function foo(): string { return "c"; }
+                    }',
+            ],
+            'redeclarationOfADeprecatedPrivateProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        private int $p = 0;
+                    }
+
+                    class B extends A {
+                        private int $p = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedProperty'],
+            ],
+            'deprecatedPropertyRedeclaredThroughATraitOnlyWhereTheTraitIsUsed' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public string $p = "a";
+                    }
+
+                    trait T {
+                        public string $p = "a";
+                    }
+
+                    /** @psalm-suppress DeprecatedProperty */
+                    class B extends A { use T; }
+
+                    final class C extends B {}
+
+                    /** @deprecated */
+                    final class D extends A { use T; }',
+            ],
             'describedDefinedConstantIsNotDeprecated' => [
                 'code' => '<?php
                     /** The old name */
@@ -168,6 +277,25 @@ final class DeprecatedAnnotationTest extends TestCase
                         public function __clone() {
                         }
                     }',
+            ],
+            'deprecatedConstructor' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        /** @psalm-suppress DeprecatedMethod */
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+
+                    new B();
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    new A();',
             ],
             'deprecatedClassUsedInsideClass' => [
                 'code' => '<?php
@@ -480,6 +608,38 @@ final class DeprecatedAnnotationTest extends TestCase
                     $a = new Foo;
                     $aa = clone $a;',
                 'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedConstructorWithNew' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    new Foo();',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - The method Foo::__construct has been marked as deprecated',
+            ],
+            'deprecatedConstructorWithNewAttr' => [
+                'code' => '<?php
+                    class Foo {
+                        #[\Deprecated]
+                        public function __construct() {}
+                    }
+
+                    new Foo();',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedInheritedConstructorWithNew' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    class Bar extends Foo {}
+
+                    new Bar();',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - The method Foo::__construct has been marked as deprecated',
             ],
             'deprecatedClassWithStaticCall' => [
                 'code' => '<?php
@@ -844,6 +1004,88 @@ final class DeprecatedAnnotationTest extends TestCase
                 ',
                 'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Constant OLD is deprecated',
             ],
+            'overrideOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    class B extends A {
+                        public function foo(): string { return "b"; }
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Method B::foo overrides the deprecated method A::foo',
+            ],
+            'overrideOfADeprecatedStaticMethodDeclaredInATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @deprecated */
+                        public static function foo(): void {}
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        public static function foo(): void {}
+                    }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Method B::foo overrides the deprecated method T::foo',
+            ],
+            'overrideFromATraitOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    trait T {
+                        public function foo(): string { return "t"; }
+                    }
+
+                    final class B extends A { use T; }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Method T::foo overrides the deprecated method A::foo',
+            ],
+            'overrideOfADeprecatedProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public int $p = 0;
+                    }
+
+                    class B extends A {
+                        public int $p = 1;
+                    }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Property B::$p overrides the deprecated property A::$p',
+            ],
+            'overrideOfADeprecatedPropertyByAPromotedOne' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public int $p = 0;
+                    }
+
+                    class B extends A {
+                        public function __construct(public int $p = 1) {}
+                    }',
+                'error_message' => 'Property B::$p overrides the deprecated property A::$p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfADeprecatedPropertyFromATrait' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public string $p = "a";
+                    }
+
+                    trait T {
+                        public string $p = "a";
+                    }
+
+                    final class B extends A { use T; }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Property B::$p overrides the deprecated property A::$p',
+            ],
             'deprecatedDefinedConstantByDocblock' => [
                 'code' => '<?php
                     /** @deprecated */
@@ -965,5 +1207,194 @@ final class DeprecatedAnnotationTest extends TestCase
                 'error_message' => 'DeprecatedFunction',
             ],
         ];
+    }
+
+    public function testDeprecatedClassInTemplateExtendsIsReportedAfterExternalMethodCall(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedClass - tests[\\\\\/]somefile\.php:6:/');
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {
+                    /** @return T */
+                    public function find(): mixed {
+                        throw new RuntimeException();
+                    }
+                }',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /** @extends ExternalRepository<TheDeprecatedClass> */
+                final class TheRepository extends ExternalRepository {}',
+            '<?php
+                function findDeprecated(TheRepository $repository): void {
+                    /** @psalm-suppress DeprecatedClass */
+                    $repository->find();
+                }',
+        );
+    }
+
+    public function testDeprecatedClassInTemplateExtendsIsReportedAfterExternalStaticMethodCall(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedClass - tests[\\\\\/]somefile\.php:6:/');
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {
+                    /** @return T */
+                    public static function findStatic(): mixed {
+                        throw new RuntimeException();
+                    }
+                }',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /** @extends ExternalRepository<TheDeprecatedClass> */
+                final class TheRepository extends ExternalRepository {}',
+            '<?php
+                function findDeprecated(): void {
+                    /** @psalm-suppress DeprecatedClass */
+                    TheRepository::findStatic();
+                }',
+        );
+    }
+
+    public function testDeprecatedClassInTemplateExtendsIsReportedAfterSuppressingChildClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedClass - tests[\\\\\/]somefile\.php:6:/');
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {}',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /** @extends ExternalRepository<TheDeprecatedClass> */
+                class TheRepository extends ExternalRepository {}',
+            '<?php
+                /** @psalm-suppress DeprecatedClass */
+                final class TheChildRepository extends TheRepository {}',
+        );
+    }
+
+    public function testDeprecatedClassInMixinIsReportedAfterExternalMethodCall(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedClass - tests[\\\\\/]somefile\.php:6:/');
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {
+                    /** @return T */
+                    public function find(): mixed {
+                        throw new RuntimeException();
+                    }
+                }',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /** @mixin ExternalRepository<TheDeprecatedClass> */
+                final class TheRepository {
+                    public function __call(string $name, array $args) {
+                        return null;
+                    }
+                }',
+            '<?php
+                function findDeprecated(TheRepository $repository): void {
+                    /** @psalm-suppress DeprecatedClass */
+                    $repository->find();
+                }',
+        );
+    }
+
+    public function testDeprecatedClassInPropertyTypeIsReportedAfterSuppressingChildClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^DeprecatedClass - tests[\\\\\/]somefile\.php:6:/');
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                abstract class TheBase {
+                    /** @var TheDeprecatedClass|null */
+                    public $deprecated;
+                }',
+            '<?php
+                /** @psalm-suppress DeprecatedClass */
+                final class TheChild extends TheBase {}',
+        );
+    }
+
+    public function testClassLevelSuppressionOfDeprecatedClassIsUsedAfterSuppressedExternalMethodCall(): void
+    {
+        $this->expectNotToPerformAssertions();
+
+        $this->analyzeCallerBeforeDeclaration(
+            '<?php
+                /** @template T */
+                abstract class ExternalRepository {
+                    /** @return T */
+                    public function find(): mixed {
+                        throw new RuntimeException();
+                    }
+                }',
+            '<?php
+                /** @deprecated */
+                final class TheDeprecatedClass {}
+
+                /**
+                 * @psalm-suppress DeprecatedClass
+                 * @extends ExternalRepository<TheDeprecatedClass>
+                 */
+                final class TheRepository extends ExternalRepository {}',
+            '<?php
+                function findDeprecated(TheRepository $repository): void {
+                    /** @psalm-suppress DeprecatedClass */
+                    $repository->find();
+                }',
+        );
+    }
+
+    /**
+     * Analyzes both project files in one run, so they share class storages.
+     * Files are analyzed in path order, so the caller (src/) goes before the declaration (tests/).
+     */
+    private function analyzeCallerBeforeDeclaration(
+        string $external_code,
+        string $declaring_code,
+        string $caller_code,
+    ): void {
+        $base_dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $external_file_path = $base_dir . 'vendor' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $caller_file_path = $base_dir . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $declaring_file_path = $base_dir . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile($external_file_path, $external_code);
+        $this->addFile($declaring_file_path, $declaring_code);
+        $this->addFile($caller_file_path, $caller_code);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([
+            $caller_file_path => $caller_file_path,
+            $declaring_file_path => $declaring_file_path,
+        ]);
+        $codebase->scanFiles();
+        $this->project_analyzer->trackUnusedSuppressions();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        IssueBuffer::processUnusedSuppressions($codebase->file_provider);
     }
 }

@@ -10,10 +10,7 @@ use LogicException;
 use PhpParser;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Identifier;
-use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
-use PhpParser\Node\UnionType;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -37,6 +34,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
@@ -52,6 +50,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
 use Psalm\Issue\DuplicateClass;
@@ -75,7 +74,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Storage\PropertyHookStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -105,7 +103,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function ltrim;
-use function pathinfo;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -121,7 +118,6 @@ use function trim;
 use function usort;
 use function var_export;
 
-use const PATHINFO_EXTENSION;
 use const PREG_SPLIT_DELIM_CAPTURE;
 use const PREG_SPLIT_NO_EMPTY;
 
@@ -354,7 +350,7 @@ final class ClassLikeNodeScanner
                 $parent_fqcln_lc = strtolower($parent_fqcln);
                 $storage->parent_class = $parent_fqcln;
                 $storage->parent_classes[$parent_fqcln_lc] = $parent_fqcln;
-                $this->file_storage->required_classes[strtolower($parent_fqcln)] = $parent_fqcln;
+                $this->file_storage->required_classes[$parent_fqcln_lc] = $parent_fqcln;
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Interface_) {
             $storage->is_interface = true;
@@ -451,14 +447,9 @@ final class ClassLikeNodeScanner
             // Keep the stubbed definition loaded on every version for analysis, but record the
             // version that introduced the class (from an `@since x.y` tag in a stub file) so its
             // use is reported as undefined when analysing an older PHP version without a polyfill.
-            if ($docblock_info
-                && $docblock_info->since_php_major_version
-                && !$is_overriding_stub
-                && $this->codebase->register_stub_files
-                && pathinfo($this->file_path, PATHINFO_EXTENSION) === 'phpstub'
-            ) {
-                $storage->since_php_version_id = $docblock_info->since_php_major_version * 10_000
-                    + $docblock_info->since_php_minor_version * 100;
+            if ($docblock_info && !$is_overriding_stub && $this->codebase->register_stub_files) {
+                $storage->since_php_version_id = DocComment::parsePreservingLength($doc_comment, true)
+                    ->parseSincePhpVersionId($this->file_path) ?? $storage->since_php_version_id;
             }
         }
 
@@ -493,7 +484,22 @@ final class ClassLikeNodeScanner
                     $fq_classlike_name,
                 );
 
-                $known_type_aliases = $this->type_aliases + $type_aliases;
+                // a recursive alias is named where it is used, like an imported one
+                $used_type_aliases = $type_aliases;
+
+                foreach ($type_aliases as $alias_name => $type_alias) {
+                    if ($type_alias->is_recursive) {
+                        $used_type_aliases[$alias_name] = new LinkableTypeAlias(
+                            $fq_classlike_name,
+                            $alias_name,
+                            0,
+                            0,
+                            0,
+                        );
+                    }
+                }
+
+                $known_type_aliases = $this->type_aliases + $used_type_aliases;
 
                 foreach ($type_aliases as $type_alias) {
                     // finds issues, if there are any; `_` is checked where the alias is used
@@ -507,11 +513,8 @@ final class ClassLikeNodeScanner
                     );
                 }
 
-                $this->type_aliases += $type_aliases;
-
-                if ($type_aliases) {
-                    $this->classlike_type_aliases = $type_aliases;
-                }
+                $this->type_aliases += $used_type_aliases;
+                $this->classlike_type_aliases += $type_aliases;
             } catch (DocblockParseException | TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage(),
@@ -874,7 +877,7 @@ final class ClassLikeNodeScanner
                         ? $requirement_type->getSingleAtomic()
                         : null;
 
-                    $storage->extension_requirement = $this->getRequirementName($docblock_info->extension_requirement);
+                    $storage->extension_requirement = self::getRequirementName($requirement_type);
                     $storage->extension_requirement_type = $requirement_atomic instanceof TGenericObject
                         ? $requirement_atomic
                         : null;
@@ -888,8 +891,8 @@ final class ClassLikeNodeScanner
 
             foreach ($docblock_info->implementation_requirements as $implementation_requirement) {
                 try {
-                    $requirement_name = $this->getRequirementName($implementation_requirement);
                     $requirement_type = $this->parseRequirement($implementation_requirement);
+                    $requirement_name = self::getRequirementName($requirement_type);
                     $requirement_atomic = $requirement_type->isSingleAtomic()
                         ? $requirement_type->getSingleAtomic()
                         : null;
@@ -917,12 +920,12 @@ final class ClassLikeNodeScanner
                             $docblock_info->inheritors,
                             $storage->aliases,
                             $storage->template_types ?? [],
-                            $storage->type_aliases,
+                            $this->type_aliases,
                             $fq_classlike_name,
                         ),
                         null,
                         $storage->template_types ?? [],
-                        $storage->type_aliases,
+                        $this->type_aliases,
                         true,
                     );
                 } catch (TypeParseTreeException $e) {
@@ -933,47 +936,45 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if ($docblock_info->properties) {
-                foreach ($docblock_info->properties as $property) {
-                    try {
-                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                            $property['type'],
-                            $this->aliases,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            $fq_classlike_name,
-                            $storage->parent_class,
-                        );
+            foreach ($docblock_info->properties as $property) {
+                try {
+                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                        $property['type'],
+                        $this->aliases,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        $fq_classlike_name,
+                        $storage->parent_class,
+                    );
 
-                        $pseudo_property_type = TypeParser::parseTokens(
-                            $pseudo_property_type_tokens,
-                            null,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            true,
-                        );
-                        /** @psalm-suppress UnusedMethodCall */
-                        $pseudo_property_type->queueClassLikesForScanning(
-                            $this->codebase,
-                            $this->file_storage,
-                            $storage->template_types ?: [],
-                        );
+                    $pseudo_property_type = TypeParser::parseTokens(
+                        $pseudo_property_type_tokens,
+                        null,
+                        $this->class_template_types,
+                        $this->type_aliases,
+                        true,
+                    );
+                    /** @psalm-suppress UnusedMethodCall */
+                    $pseudo_property_type->queueClassLikesForScanning(
+                        $this->codebase,
+                        $this->file_storage,
+                        $storage->template_types ?: [],
+                    );
 
-                        if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
-                            $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
-                        }
-
-                        if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
-                            $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
-                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
-                        }
-                    } catch (TypeParseTreeException $e) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
-                            $name_location ?? $class_location,
-                        );
+                    if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
+                        $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_set_names[$property['name']] = true;
                     }
+
+                    if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
+                        $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                        $storage->declared_pseudo_property_get_names[$property['name']] = true;
+                    }
+                } catch (TypeParseTreeException $e) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        $e->getMessage() . ' in docblock for ' . $fq_classlike_name,
+                        $name_location ?? $class_location,
+                    );
                 }
             }
 
@@ -1254,10 +1255,7 @@ final class ClassLikeNodeScanner
                     $this->storage->name ?? null,
                 );
 
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $storage->deprecated = true;
                 }
 
@@ -1407,6 +1405,37 @@ final class ClassLikeNodeScanner
             }
         }
 
+        // `A = A|int` and `A = array<key-of<A>, int>` need the type they define
+        foreach ($converted_aliases as $key => $_) {
+            $reached = [];
+            $queue = [$key];
+
+            while (($next = array_shift($queue)) !== null) {
+                $replacement_atomic_types = $converted_aliases[$next]->replacement_atomic_types ?? [];
+
+                if ($replacement_atomic_types === []) {
+                    continue;
+                }
+
+                foreach (TypeAliasCollector::getUnguardedTypeAliases($replacement_atomic_types) as $alias) {
+                    if ($alias->declaring_fq_classlike_name === $fq_classlike_name
+                        && !isset($reached[$alias->alias_name])
+                    ) {
+                        $reached[$alias->alias_name] = true;
+                        $queue[] = $alias->alias_name;
+                    }
+                }
+            }
+
+            if (isset($reached[$key])) {
+                $classlike_storage->docblock_issues[] = new InvalidDocblock(
+                    'Invalid type alias ' . $key . ' provided: it can only refer to itself inside another type,'
+                    . ' like array<' . $key . '>',
+                    new CodeLocation($this->file_scanner, $node, null, true),
+                );
+            }
+        }
+
         $classlike_storage->type_aliases = $converted_aliases;
 
         return $classlike_storage;
@@ -1489,11 +1518,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            if (isset($comments->tags['template-extends'])
-                || isset($comments->tags['extends'])
-                || isset($comments->tags['template-implements'])
-                || isset($comments->tags['implements'])
-            ) {
+            if (isset($comments->combined_tags['extends']) || isset($comments->combined_tags['implements'])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     'You must use @use or @template-use to parameterize traits',
                     new CodeLocation($this->file_scanner, $node, null, true),
@@ -1630,7 +1655,7 @@ final class ClassLikeNodeScanner
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
                 && !isset($related_classes[
-                    strtolower($this->codebase->classlikes->getUnAliasedName($atomic_type->value))
+                    $this->codebase->classlikes->getUnAliasedNameLc($atomic_type->value)
                 ])
             ) {
                 $storage->docblock_issues[] = new InvalidDocblock(
@@ -1793,7 +1818,9 @@ final class ClassLikeNodeScanner
         ClassLikeStorage $storage,
         string $fq_classlike_name,
     ): void {
-        if ($storage->is_trait && $this->codebase->analysis_php_version_id < 8_02_00) {
+        if ($storage->is_trait
+            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+        ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
                 new CodeLocation($this->file_scanner, $stmt),
@@ -1897,7 +1924,6 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
             $parser_const_type = $stmt->type;
             $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
                 $parser_const_type,
@@ -1906,7 +1932,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
 
             if ($inferred_type) {
@@ -1954,10 +1980,7 @@ final class ClassLikeNodeScanner
                         $this->storage->name ?? null,
                     );
 
-                    if ($attr->fq_class_name === 'Psalm\\Deprecated'
-                        || $attr->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                        || $attr->fq_class_name === 'Deprecated'
-                    ) {
+                    if (AttributeResolver::isDeprecation($attr->fq_class_name)) {
                         $deprecated = true;
                     }
                 }
@@ -1983,7 +2006,7 @@ final class ClassLikeNodeScanner
                     $exists = true;
                 } else {
                     $exists = false;
-                    $const_type = Type::getMixed();
+                    $const_type ??= $signature_type ?? Type::getMixed();
                 }
             }
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
@@ -2057,6 +2080,10 @@ final class ClassLikeNodeScanner
         array $existing_constants,
         string $fq_classlike_name,
     ): bool {
+        if (ExpressionResolver::hasNoSubExpression($expr)) {
+            return false;
+        }
+
         $operations = (new NodeFinder())->find(
             $expr,
             static fn(PhpParser\Node $node): bool => $node instanceof Concat
@@ -2190,10 +2217,7 @@ final class ClassLikeNodeScanner
             );
 
             foreach ($attrs as $attribute) {
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $deprecated = true;
                     break;
                 }
@@ -2348,7 +2372,6 @@ final class ClassLikeNodeScanner
 
         if ($stmt->type) {
             $parser_property_type = $stmt->type;
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType $parser_property_type */
 
             $signature_type_location = new CodeLocation(
                 $this->file_scanner,
@@ -2365,7 +2388,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
         }
 
@@ -2377,16 +2400,9 @@ final class ClassLikeNodeScanner
         }
 
         // they apply whatever the config says of the docblock types, and when the type is invalid
-        $suppressed_issues = [];
-        $suppress_entries = $comment
-            ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? []
-            : [];
-
-        foreach ($suppress_entries as $offset => $suppress_entry) {
-            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-            }
-        }
+        $suppressed_issues = DocblockParser::getSuppressedIssues(
+            $comment ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? [] : [],
+        );
 
         foreach ($stmt->props as $property) {
             $doc_var_location = null;
@@ -2525,7 +2541,9 @@ final class ClassLikeNodeScanner
 
             $property_id = $fq_classlike_name . '::$' . $property->name->name;
 
-            if ($signature_type_location !== null && $this->codebase->analysis_php_version_id < 7_04_00) {
+            if ($signature_type_location !== null
+                && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 7_04_00
+            ) {
                 $storage->docblock_issues[] = new ParseError(
                     'Typed properties are only available in PHP 7.4 and later, but ' . $property_id . ' uses one',
                     $signature_type_location,
@@ -2533,7 +2551,7 @@ final class ClassLikeNodeScanner
             }
 
             PropertyVisibilityResolver::resolve(
-                $this->codebase,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $storage,
                 $property_storage,
                 $stmt->flags,
@@ -2564,10 +2582,7 @@ final class ClassLikeNodeScanner
             );
 
             foreach ($attrs as $attribute) {
-                if ($attribute->fq_class_name === 'Psalm\\Deprecated'
-                    || $attribute->fq_class_name === 'JetBrains\\PhpStorm\\Deprecated'
-                    || $attribute->fq_class_name === 'Deprecated'
-                ) {
+                if (AttributeResolver::isDeprecation($attribute->fq_class_name)) {
                     $property_storage->deprecated = true;
                 }
 
@@ -2599,56 +2614,16 @@ final class ClassLikeNodeScanner
                 $property_storage->readonly = false;
             }
 
-            // Process property hooks
-            foreach ($stmt->hooks as $hook) {
-                $hook_name = strtolower($hook->name->toString());
-                if ($hook_name === 'get'
-                    || $hook_name === 'set'
-                ) {
-                    // Hook docblocks are not part of the external write contract yet.
-                    $param_type = null;
-                    $hook_param_type = $hook->params[0]->type ?? null;
-                    if ($hook_name === 'set'
-                        && ($hook_param_type instanceof PhpParser\Node\Identifier
-                            || $hook_param_type instanceof PhpParser\Node\Name
-                            || $hook_param_type instanceof PhpParser\Node\NullableType
-                            || $hook_param_type instanceof PhpParser\Node\UnionType
-                            || $hook_param_type instanceof PhpParser\Node\IntersectionType)
-                    ) {
-                        $param_type = TypeHintResolver::resolve(
-                            $hook_param_type,
-                            new CodeLocation($this->file_scanner, $hook_param_type),
-                            $this->codebase,
-                            $this->file_storage,
-                            $this->storage,
-                            $this->aliases,
-                            $this->codebase->analysis_php_version_id,
-                        );
-                    }
-                    $hook_storage = new PropertyHookStorage(
-                        $hook_name === 'get',
-                        $hook->isFinal(),
-                        $hook->byRef,
-                        new CodeLocation(
-                            $this->file_scanner,
-                            $hook,
-                            null,
-                            true,
-                        ),
-                        $param_type,
-                    );
-                    if ($hook_storage->is_get) {
-                        $property_storage->hook_get = $hook_storage;
-                    } else {
-                        $property_storage->hook_set = $hook_storage;
-                    }
-                } else {
-                    $storage->docblock_issues[] = new ParseError(
-                        'Property hooks must be either "get" or "set"',
-                        new CodeLocation($this->file_scanner, $stmt, null, true),
-                    );
-                }
-            }
+            PropertyHookResolver::resolve(
+                $stmt->hooks,
+                $property_storage,
+                $storage,
+                $this->codebase,
+                $this->file_scanner,
+                $this->file_storage,
+                $this->aliases,
+                new CodeLocation($this->file_scanner, $stmt, null, true),
+            );
 
             // Validate interface properties
             if ($storage->is_interface && $this->codebase->analysis_php_version_id >= 8_04_00) {
@@ -2947,14 +2922,23 @@ final class ClassLikeNodeScanner
             }
         }
 
+        $recursive_names = [];
         $declarations = self::orderTypeAliasDeclarationsByDependency(
             $declarations,
             $aliases,
             $type_aliases,
             $self_fqcln,
+            $recursive_names,
         );
 
         $type_alias_tokens = [];
+        $recursive_aliases = [];
+
+        if ($self_fqcln !== null) {
+            foreach ($recursive_names as $name => $_) {
+                $recursive_aliases[$name] = new LinkableTypeAlias($self_fqcln, $name, 0, 0, 0);
+            }
+        }
 
         foreach ($declarations as $type_alias => $type_string) {
             try {
@@ -2962,11 +2946,11 @@ final class ClassLikeNodeScanner
                     $type_string,
                     $aliases,
                     $template_names,
-                    $type_alias_tokens + $type_aliases,
+                    $recursive_aliases + $type_alias_tokens + $type_aliases,
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
-                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
             }
 
             // the template a class-string-map binds (class-string-map<T as object, T>) is its own inside its brackets
@@ -3007,7 +2991,10 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $type_alias_tokens[$type_alias] = new InlineTypeAlias($type_tokens);
+            $type_alias_tokens[$type_alias] = new InlineTypeAlias(
+                $type_tokens,
+                isset($recursive_aliases[$type_alias]),
+            );
         }
 
         return $type_alias_tokens;
@@ -3063,7 +3050,7 @@ final class ClassLikeNodeScanner
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {
-            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage());
+            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
         }
 
         return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string)];
@@ -3081,6 +3068,8 @@ final class ClassLikeNodeScanner
      *
      * @param  array<string, string> $declarations alias name => type string
      * @param  array<string, TypeAlias>|null $type_aliases
+     * @param  array<string, true> $recursive_names
+     * @param-out array<string, true> $recursive_names
      * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -3089,6 +3078,7 @@ final class ClassLikeNodeScanner
         Aliases $aliases,
         ?array $type_aliases,
         ?string $self_fqcln,
+        array &$recursive_names = [],
     ): array {
         // Names already resolvable through $type_aliases (imports, aliases from
         // preceding comments) aren't dependencies: references to them keep binding
@@ -3111,8 +3101,29 @@ final class ClassLikeNodeScanner
                 $type_aliases,
                 $self_fqcln,
             );
-            // Self-references can't be ordered; they fail in the tokenization pass.
-            unset($dependencies[$name][$name]);
+        }
+
+        foreach ($dependencies as $name => $_) {
+            $reached = [];
+            $queue = [$name];
+
+            while (($next = array_shift($queue)) !== null) {
+                foreach ($dependencies[$next] as $dependency => $_) {
+                    if (!isset($reached[$dependency])) {
+                        $reached[$dependency] = true;
+                        $queue[] = $dependency;
+                    }
+                }
+            }
+
+            if (isset($reached[$name])) {
+                $recursive_names[$name] = true;
+            }
+        }
+
+        // a recursive alias is named where it is used, whatever the order
+        foreach ($dependencies as $name => $names) {
+            $dependencies[$name] = array_diff_key($names, $recursive_names);
         }
 
         $ordered = [];
@@ -3216,11 +3227,11 @@ final class ClassLikeNodeScanner
     /**
      * The class or interface named by a `@psalm-require-extends` or `@psalm-require-implements` type: its type
      * arguments don't change which class is required
+     *
+     * @psalm-pure
      */
-    private function getRequirementName(string $docblock_type): string
+    private static function getRequirementName(Union $type): string
     {
-        $type = $this->parseRequirement($docblock_type);
-
         $atomic_type = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $atomic_type instanceof TNamedObject ? $atomic_type->value : (string) $type;

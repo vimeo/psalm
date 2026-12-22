@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -179,7 +180,7 @@ final class ConstantTypeResolver
     /**
      * A concat is a string whatever its operands are, also ones the resolver can't tell
      */
-    private static function resolveConcat(Atomic $left, Atomic $right): Atomic
+    private static function resolveConcat(Atomic $left, Atomic $right): TString
     {
         if (($left instanceof TLiteralString || $left instanceof TLiteralFloat || $left instanceof TLiteralInt)
             && ($right instanceof TLiteralString || $right instanceof TLiteralFloat || $right instanceof TLiteralInt)
@@ -614,7 +615,8 @@ final class ConstantTypeResolver
         ?StatementsAnalyzer $statements_analyzer,
         array $visited_constant_ids,
     ): Union {
-        $cond = self::resolve($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+        $cond_type = self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+        $cond = self::toAtomic($cond_type);
 
         // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
         if ($cond instanceof TTrue
@@ -636,12 +638,13 @@ final class ConstantTypeResolver
         }
 
         // the branch taken is unknown: resolve both to report cycles in either
-        if ($c->if) {
-            self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids);
-        }
-        self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
+        $if = $c->if
+            ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
+            // a short ternary holds the condition where it is truthy
+            : SimpleTypeInferer::getTruthyPart($cond_type);
+        $else = self::resolveUnion($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
-        return Type::getMixed();
+        return $if === null ? $else : Type::combineUnionTypes($if, $else);
     }
 
     /**
@@ -684,7 +687,7 @@ final class ConstantTypeResolver
             return new TEnumCase($value::class, $value->name);
         }
         if (is_array($value)) {
-            if (empty($value)) {
+            if ($value === []) {
                 return Type::getEmptyArrayAtomic();
             }
 

@@ -222,6 +222,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->from_docblock,
                 $type->is_interface,
                 $type->is_enum,
+                $type->template_bound,
             );
 
             if (isset($this->own_signature->template_types[$name])) {

@@ -185,7 +185,7 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
 
                 // check if we have enough/too many arguments and a valid format
                 $initial_result = null;
-                while (count($dummy) > -1) {
+                while (true) {
                     $result = null;
                     try {
                         // before PHP 8, an uncatchable Warning is thrown if too few arguments are passed
