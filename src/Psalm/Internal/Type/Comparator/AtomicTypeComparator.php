@@ -1342,9 +1342,6 @@ final class AtomicTypeComparator
             return true;
         }
 
-        $type1_part = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
-        $type2_part = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
-
         if ($type1_part instanceof TIterable && $type2_part instanceof TNamedObject) {
             $type1_part = self::getTraversableHalf($codebase, $type1_part, $type2_part, false) ?? $type1_part;
         } elseif ($type2_part instanceof TIterable && $type1_part instanceof TNamedObject) {
@@ -1638,6 +1635,13 @@ final class AtomicTypeComparator
         Atomic $type2_part,
         bool $allow_interface_equality,
     ): bool {
+        $object1 = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
+        $object2 = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
+
+        if ($object1 !== $type1_part || $object2 !== $type2_part) {
+            return self::canBeIdentical($codebase, $object1, $object2, $allow_interface_equality);
+        }
+
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
