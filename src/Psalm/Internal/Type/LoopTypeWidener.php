@@ -675,14 +675,13 @@ final class LoopTypeWidener
                 }
 
                 if ($properties !== $atomic->properties || $fallback_params !== $atomic->fallback_params) {
-                    $shape = TKeyedArray::make(
+                    $atomic = TKeyedArray::make(
                         $properties,
                         $atomic->class_strings,
                         $fallback_params,
                         $atomic->is_list,
                         $atomic->from_docblock,
                     );
-                    $atomic = $shape instanceof TKeyedArray ? $shape->keepFlagsOf($atomic) : $shape;
                     $changed = true;
                 }
             } elseif ($atomic instanceof TArray) {

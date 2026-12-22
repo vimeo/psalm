@@ -2236,6 +2236,11 @@ final class WhileTest extends TestCase
                         /** @psalm-check-type-exact $first = int|null */;
                         /** @psalm-check-type-exact $second = int|null */;
 
+                        while (preg_match('/a/', 'b', $by_reference)) {
+                            echo 1;
+                        }
+                        echo count($by_reference);
+
                         while (@($silenced = rand(0, 1))) {
                             echo 1;
                         }
