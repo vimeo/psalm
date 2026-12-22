@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\EndToEnd;
 
 use Override;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
 use Symfony\Component\Process\Process;
@@ -121,6 +122,48 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             ],
             $this->countKeys(),
         );
+    }
+
+    #[TestWith(['--find-unused-code'])]
+    #[TestWith(['--find-dead-code'])]
+    #[TestWith(['--find-unused-variables'])]
+    #[TestWith(['--find-unused-psalm-suppress'])]
+    public function testRunsWithAndWithoutUnusedCodeShareAllButTheIssues(string $option): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+
+        $this->psalm([]);
+        $this->psalm([$option]);
+
+        $this->assertSame(
+            [
+                'classlike_cache' => 1,
+                'file_cache' => 1,
+                'file_reference' => 2,
+                'library-stubs' => 1,
+                'php-parser' => 1,
+            ],
+            $this->countKeys(),
+        );
+    }
+
+    public function testConsolidatesTheCacheOfARunWithTheSameOptions(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $options = ['--taint-analysis', '--find-unused-code'];
+
+        $this->psalm($options);
+        $keys = $this->getKeys('');
+        $this->runScript($this->psalm, ['--consolidate-cache', ...$options]);
+
+        $this->assertSame($keys, $this->getKeys(''));
+        foreach (['classlike_cache', 'file_cache', 'file_reference', 'php-parser'] as $layer) {
+            $this->assertFileExists(
+                $this->getCacheDirectory('') . '/' . $layer . '/' . $keys[$layer][0] . '/consolidated',
+            );
+        }
     }
 
     public function testEveryEntryPointOpensTheSameCaches(): void

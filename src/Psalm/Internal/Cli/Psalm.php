@@ -18,16 +18,11 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileReferenceCacheProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\VersionUtils;
@@ -404,7 +399,7 @@ final class Psalm
         }
 
         if (isset($options['consolidate-cache'])) {
-            self::consolidateCache($config, $current_dir);
+            self::consolidateCache($options, $config, $current_dir);
         }
 
         if (isset($options['clear-global-cache'])) {
@@ -439,7 +434,6 @@ final class Psalm
             $scanThreads,
             $progress,
             $find_references_to,
-            $run_taint_analysis,
         );
 
         $start_time = microtime(true);
@@ -1062,17 +1056,13 @@ final class Psalm
     }
 
 
-    private static function consolidateCache(Config $config, string $current_dir): never
+    private static function consolidateCache(array $options, Config $config, string $current_dir): never
     {
-        $cache_directory = $config->getCacheDirectory();
-
-        if ($cache_directory !== null) {
-            $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config))->consolidate();
-            (new FileStorageCacheProvider($config, $lock))->consolidate();
-            (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
-            (new FileReferenceCacheProvider($config, $lock))->consolidate();
-        }
+        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+        $providers->parser_cache_provider?->consolidate();
+        $providers->file_storage_provider->cache?->consolidate();
+        $providers->classlike_storage_provider->cache?->consolidate();
+        $providers->file_reference_provider->cache?->consolidate();
         echo 'Cache consolidated' . PHP_EOL;
         exit;
     }
@@ -1599,6 +1589,7 @@ final class Psalm
             --consolidate-cache
                 Consolidates all cache files that Psalm uses for this specific project into a single file,
                 for quicker runs when doing whole project scans.  
+                Pass the options of the runs too, such as --taint-analysis: runs with other options have other caches.
                 Make sure to consolidate the cache again after running Psalm before saving the cache via CI.
 
             --clear-cache

@@ -81,6 +81,19 @@ final class ProjectBootstrap
             $config->run_taint_analysis = true;
         }
 
+        // the reference cache, which holds the issues, is keyed on these
+        if (isset($options['find-unused-code']) || isset($options['find-dead-code'])) {
+            $config->find_unused_code = true;
+        }
+
+        if (isset($options['find-unused-variables'])) {
+            $config->find_unused_variables = true;
+        }
+
+        if (isset($options['find-unused-psalm-suppress'])) {
+            $config->find_unused_psalm_suppress = true;
+        }
+
         if ($config->cache_directory === null || isset($options['i'])) {
             // no later run reads the references of this one
             $providers = new Providers(
@@ -121,10 +134,7 @@ final class ProjectBootstrap
         int $scan_threads,
         Progress $progress,
         ?string $find_references_to,
-        bool $run_taint_analysis,
     ): ProjectAnalyzer {
-        $find_unused_code = self::shouldFindUnusedCode($options, $config);
-
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
@@ -142,9 +152,7 @@ final class ProjectBootstrap
             $config,
             $project_analyzer,
             $find_references_to,
-            $find_unused_code,
-            isset($options['find-unused-variables']),
-            $run_taint_analysis,
+            self::shouldFindUnusedCode($options, $config),
         );
 
         return $project_analyzer;
@@ -196,22 +204,11 @@ final class ProjectBootstrap
      */
     private static function shouldFindUnusedCode(array $options, Config $config): bool|string
     {
-        $find_unused_code = false;
-        if (isset($options['find-dead-code'])) {
-            $options['find-unused-code'] = $options['find-dead-code'] === 'always' ? 'always' : 'auto';
+        if (!$config->find_unused_code) {
+            return false;
         }
 
-        if (isset($options['find-unused-code'])) {
-            if ($options['find-unused-code'] === 'always') {
-                $find_unused_code = 'always';
-            } else {
-                $find_unused_code = 'auto';
-            }
-        } elseif ($config->find_unused_code) {
-            $find_unused_code = 'auto';
-        }
-
-        return $find_unused_code;
+        return ($options['find-dead-code'] ?? $options['find-unused-code'] ?? null) === 'always' ? 'always' : 'auto';
     }
 
     /**
@@ -223,8 +220,6 @@ final class ProjectBootstrap
         ProjectAnalyzer $project_analyzer,
         ?string $find_references_to,
         false|string $find_unused_code,
-        bool $find_unused_variables,
-        bool $run_taint_analysis,
     ): void {
         if (isset($options['generate-json-map']) && is_string($options['generate-json-map'])) {
             $project_analyzer->getCodebase()->store_node_types = true;
@@ -243,15 +238,15 @@ final class ProjectBootstrap
             $project_analyzer->getCodebase()->reportUnusedCode($find_unused_code);
         }
 
-        if ($config->find_unused_variables || $find_unused_variables) {
+        if ($config->find_unused_variables) {
             $project_analyzer->getCodebase()->reportUnusedVariables();
         }
 
-        if ($config->run_taint_analysis || $run_taint_analysis) {
+        if ($config->run_taint_analysis) {
             $project_analyzer->trackTaintedInputs();
         }
 
-        if ($config->find_unused_psalm_suppress || isset($options['find-unused-psalm-suppress'])) {
+        if ($config->find_unused_psalm_suppress) {
             $project_analyzer->trackUnusedSuppressions();
         }
     }
