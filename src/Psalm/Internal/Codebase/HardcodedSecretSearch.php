@@ -1999,13 +1999,14 @@ final class HardcodedSecretSearch
 
     /**
      * The key of the call $call, read at $state (see DataFlowNode::getSpecializationKey()): in a body analyzed for
-     * each class using a trait or inheriting it, the one of the call in the body $state is in
+     * each class using a trait or inheriting it, the one of the call in the body $state is in. The value of a constant
+     * define() declares, which has no class, isn't in that body.
      */
     private function getSpecializationKey(int $state, WrittenExpr $call): string
     {
         return strtolower($this->codebase->config->shortenFileName($call->file_path))
             . ':' . $call->expr->getStartFilePos()
-            . DataFlowNode::getLocationSuffix($this->states[$state][1]);
+            . ($call->class === null ? '' : DataFlowNode::getLocationSuffix($this->states[$state][1]));
     }
 
     private function addFound(int $state, WrittenExpr $value, string $label): void
