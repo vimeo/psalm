@@ -4935,6 +4935,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     PHP,
                 'assertions' => ['$value===' => "'no'|'yes'"],
             ],
+            'arrayOfIntsIsNoIterableOfFloatsInAConditional' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is iterable<string, float> ? 'yes' : 'no')
+                     */
+                    function describe($value) { throw new Exception(); }
+                    /**
+                     * @param array<string, int> $ints
+                     * @param array<string, float> $floats
+                     */
+                    function f(array $ints, array $floats): void {
+                        $of_ints = describe($ints);
+                        /** @psalm-check-type-exact $of_ints = 'no' */;
+                        $of_floats = describe($floats);
+                        /** @psalm-check-type-exact $of_floats = 'yes' */;
+                    }
+                    PHP,
+            ],
             'conditionalElsePreservesContainedIterableTemplate' => [
                 'code' => <<<'PHP'
                     <?php
