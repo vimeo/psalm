@@ -207,7 +207,7 @@ final class FunctionCallTest extends TestCase
                     '$required_array_from_string===' => 'false',
                     '$forced_array===' => 'array<array-key, false|string>',
                     '$forced_array_from_string===' => 'list{false|string}',
-                    '$nested===' => 'array<string, array<array-key, false|string>|false>',
+                    '$nested===' => 'array<string, array<array-key, false|string>>',
                     '$non_literal_regexp===' => 'array<array-key, false|string>',
                     '$without_flags===' => 'false',
                 ],
@@ -341,6 +341,38 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'filterVarOfAnArrayOnlyFailsForItsElements' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: list<int>} $shape
+                     * @param list<list<int>> $nested
+                     * @param non-empty-list<string> $strings
+                     * @param int|list<int> $either
+                     */
+                    function f(array $shape, array $nested, array $strings, $either): void {
+                        $forced = filter_var($shape, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
+                        /** @psalm-check-type-exact $forced = array{a: int, b: list<int>} */
+                        $required = filter_var($nested, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $required = list<list<int>> */
+                        $forced_list = filter_var($strings, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
+                        /** @psalm-check-type-exact $forced_list = non-empty-list<false|int> */
+                        $wrong_shape = filter_var($either, FILTER_VALIDATE_INT, ["options" => ["default" => "x"]]);
+                        /** @psalm-check-type-exact $wrong_shape = false|int */
+                    }',
+            ],
+            'filterVarOfATemplateBoundToAnArrayHasTheShapeOfAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $array
+                     */
+                    function f(array $array): void {
+                        $required = filter_var($array, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $required = array<string, int> */
+                        $default = filter_var($array, FILTER_VALIDATE_INT, ["options" => ["default" => "x"]]);
+                        /** @psalm-check-type-exact $default = false */
+                    }',
             ],
             'filterVarOfATemplateIntersectedWithAStringableType' => [
                 'code' => '<?php
@@ -638,6 +670,24 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'filterVarThrowOnFailureKeepsTheFalseOfABoolean' => [
+                'code' => '<?php
+                    $off = filter_var("off", FILTER_VALIDATE_BOOLEAN, FILTER_THROW_ON_FAILURE);
+                    $null = filter_var(null, FILTER_VALIDATE_BOOLEAN, FILTER_THROW_ON_FAILURE);
+                    $default = ["flags" => FILTER_THROW_ON_FAILURE, "options" => ["default" => "x"]];
+                    $offWithDefault = filter_var("off", FILTER_VALIDATE_BOOLEAN, $default);
+                    $boolWithDefault = filter_var((bool) rand(0, 1), FILTER_VALIDATE_BOOLEAN, $default);
+                    $stringWithDefault = filter_var((string) rand(), FILTER_VALIDATE_BOOLEAN, $default);',
+                'assertions' => [
+                    '$offWithDefault===' => "'x'",
+                    '$boolWithDefault===' => "'x'|true",
+                    '$stringWithDefault===' => "'x'|true",
+                    '$off===' => 'false',
+                    '$null===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'filterVarGlobalRangeBeforePhp85KeepsTheFailureValue' => [
                 'code' => '<?php
                     /** @var string */
@@ -697,6 +747,28 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
                 'php_version' => '8.2',
+            ],
+            'filterVarWithAnOptionsOrFlagsKeyThatIsNotKnown' => [
+                'code' => '<?php
+                    /**
+                     * @param array{min_range: 1, ...<string, mixed>} $unsealed_options
+                     * @param array{flags: 0, ...<string, mixed>} $unsealed
+                     */
+                    function f(string $s, mixed $mixed, array $unsealed_options, array $unsealed): void {
+                        $options = filter_var($s, FILTER_VALIDATE_INT, ["options" => $mixed]);
+                        /** @psalm-check-type-exact $options = mixed */
+                        $flags = filter_var($s, FILTER_VALIDATE_INT, ["flags" => $mixed]);
+                        /** @psalm-check-type-exact $flags = mixed */
+                        $callback = filter_var($s, FILTER_CALLBACK, ["options" => $mixed]);
+                        /** @psalm-check-type-exact $callback = mixed */
+                        $maybe_default = filter_var(5, FILTER_VALIDATE_INT, ["options" => $unsealed_options]);
+                        /** @psalm-check-type-exact $maybe_default = mixed */
+                        $maybe_options = filter_var(5, FILTER_VALIDATE_INT, $unsealed);
+                        /** @psalm-check-type-exact $maybe_options = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'filterVarWithIntOrShapeOptionsIsNotNever' => [
                 'code' => '<?php
@@ -1484,6 +1556,54 @@ final class FunctionCallTest extends TestCase
                     }
                     PHP,
             ],
+            'filterVarValidatesABooleanAsPhpDoes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b, string $s): void {
+                        $spaces = filter_var(' yes ', FILTER_VALIDATE_BOOLEAN);
+                        $false = filter_var(false, FILTER_VALIDATE_BOOLEAN, ['options' => ['default' => 'x']]);
+                        $bool = filter_var($b, FILTER_VALIDATE_BOOLEAN, ['options' => ['default' => 'x']]);
+                        $string = filter_var($s, FILTER_VALIDATE_BOOLEAN, ['options' => ['default' => 'x']]);
+                        $off = filter_var(
+                            'off',
+                            FILTER_VALIDATE_BOOLEAN,
+                            ['options' => ['default' => 'x'], 'flags' => FILTER_NULL_ON_FAILURE],
+                        );
+                        $without_default = filter_var($b, FILTER_VALIDATE_BOOLEAN);
+
+                        /** @psalm-check-type-exact $spaces = true */
+                        /** @psalm-check-type-exact $false = 'x' */
+                        /** @psalm-check-type-exact $bool = 'x'|true */
+                        /** @psalm-check-type-exact $string = 'x'|true */
+                        /** @psalm-check-type-exact $off = false */
+                        /** @psalm-check-type-exact $without_default = bool */
+                    }
+                    PHP,
+            ],
+            'filterVarValidatesANumericAsADomain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric $n */
+                    function f($n): void {
+                        $domain = filter_var($n, FILTER_VALIDATE_DOMAIN);
+                        /** @psalm-check-type-exact $domain = string|false */
+                    }
+                    PHP,
+            ],
+            'filterVarValidatesABoolOrAFloatAsTheNumberOfItsString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): void {
+                        $int = filter_var($b, FILTER_VALIDATE_INT);
+                        $exponent = filter_var(1.0E+15, FILTER_VALIDATE_INT);
+                        $integral = filter_var(5.0, FILTER_VALIDATE_INT);
+
+                        /** @psalm-check-type-exact $int = 1|false */
+                        /** @psalm-check-type-exact $exponent = false */
+                        /** @psalm-check-type-exact $integral = 5 */
+                    }
+                    PHP,
+            ],
             'filterVarSanitizesAnEmptyLiteralToTheEmptyString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1572,6 +1692,23 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'filterVarEncodingANumericStringMayGiveANonNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric-string $n */
+                    function f(string $n): void {
+                        $encoded = filter_var($n, FILTER_SANITIZE_ENCODED);
+                        $special_chars = filter_var($n, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $slashes = filter_var($n, FILTER_SANITIZE_ADD_SLASHES);
+                        $unsafe_raw = filter_var('a', FILTER_UNSAFE_RAW, FILTER_REQUIRE_SCALAR);
+
+                        /** @psalm-check-type-exact $encoded = non-empty-string */
+                        /** @psalm-check-type-exact $special_chars = non-empty-string */
+                        /** @psalm-check-type-exact $slashes = numeric-string */
+                        /** @psalm-check-type-exact $unsafe_raw = 'a' */
+                    }
+                    PHP,
             ],
             'filterVarSanitizingAFloatMayGiveANonNumericString' => [
                 'code' => <<<'PHP'
@@ -1918,6 +2055,27 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $out = false */
                         /** @psalm-check-type-exact $float_out = false */
                     }',
+            ],
+            'filterVarOfAnIntRangeKeepsWhatIsInTheRange' => [
+                'code' => '<?php
+                    /**
+                     * @param int<2, 5> $int
+                     */
+                    function f(int $int, int $bound): void {
+                        $inside = filter_var($int, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => 9]]);
+                        $across = filter_var($int, FILTER_VALIDATE_INT, ["options" => ["min_range" => 3]]);
+                        $outside = filter_var($int, FILTER_VALIDATE_INT, ["options" => ["min_range" => 6]]);
+                        $unknown = filter_var($int, FILTER_VALIDATE_INT, ["options" => ["min_range" => $bound]]);
+                        $float = filter_var($int, FILTER_VALIDATE_FLOAT, ["options" => ["min_range" => 1.5]]);
+                        /** @psalm-check-type-exact $inside = int<2, 5> */
+                        /** @psalm-check-type-exact $across = false|int<3, 5> */
+                        /** @psalm-check-type-exact $outside = false */
+                        /** @psalm-check-type-exact $unknown = false|int<2, 5> */
+                        /** @psalm-check-type-exact $float = float */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
             ],
             'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
                 'code' => '<?php
@@ -5425,6 +5583,21 @@ final class FunctionCallTest extends TestCase
                         foo($x);
                     }',
             ],
+            'rangeWithFloatBoundAndIntStep' => [
+                'code' => '<?php
+                    $start = range(1.5, 10);
+                    $end = range(0, 2.5, 1);
+                    $named = range(end: 2.5, start: 0);
+                    $string = range("a", 2.5);',
+                'assertions' => [
+                    '$start===' => 'non-empty-list<float>',
+                    '$end===' => 'non-empty-list<float>',
+                    '$named===' => 'non-empty-list<float>',
+                    '$string===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'rangeWithIntOrFloatStep' => [
                 'code' => '<?php
                     /** @var int|float */
@@ -5444,6 +5617,86 @@ final class FunctionCallTest extends TestCase
                     '$b' => 'non-empty-list<int>',
                     '$c' => 'non-empty-list<float>',
                 ],
+            ],
+            'rangeWithFloatStepCanGiveIntsSincePhp83' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function wholeMarks(float $step): array {
+                        $marks = [];
+                        foreach (range(0, 20, $step) as $mark) {
+                            if (is_int($mark)) {
+                                $marks[] = $mark;
+                            }
+                        }
+
+                        return $marks;
+                    }
+
+                    /** @var float */
+                    $step = 1.;
+                    $unknown = range(0, 3, $step);
+                    $named = range(step: $step, start: 0, end: 3);
+                    $unpacked = range(...[0, 3, $step]);
+                    $range = range(...);
+                    $callable = $range(0, 3, $step);
+                    $floatBound = range(0.5, 3, $step);
+                    $intStep = range(0, 3, 1);',
+                'assertions' => [
+                    '$unknown===' => 'non-empty-list<float|int>',
+                    '$named===' => 'non-empty-list<float|int>',
+                    '$unpacked===' => 'non-empty-list<float|int>',
+                    '$callable===' => 'non-empty-list<float|int>',
+                    '$floatBound===' => 'non-empty-list<float>',
+                    '$intStep===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithLiteralFloatStepSincePhp83' => [
+                'code' => '<?php
+                    $whole = range(0, 3, 1.0);
+                    $negative = range(3, 0, -1.0);
+                    $fraction = range(0, 3, 0.5);
+                    $named = range(step: 0.5, start: 0, end: 3);
+                    $tooBigForAnInt = range(PHP_INT_MIN, PHP_INT_MAX, 1e19);
+                    $either = range(0, 3, rand(0, 1) ? 1.0 : 0.5);
+                    $floatStart = range(0.0, 3, 1.0);
+                    $floatEnd = range(0, 3.0, 1.0);
+                    /** @var int|float */
+                    $start = 0;
+                    $intOrFloatBound = range($start, 3, 1.0);
+                    $intOrFloatBoundWithFraction = range($start, 3, 0.5);
+                    $stringEnd = range(0, "3", 1.0);
+                    $stringsWithFraction = range("1", "3", 0.5);',
+                'assertions' => [
+                    '$whole===' => 'non-empty-list<int>',
+                    '$negative===' => 'non-empty-list<int>',
+                    '$fraction===' => 'non-empty-list<float>',
+                    '$named===' => 'non-empty-list<float>',
+                    '$tooBigForAnInt===' => 'non-empty-list<float>',
+                    '$either===' => 'non-empty-list<float|int>',
+                    '$floatStart===' => 'non-empty-list<float>',
+                    '$floatEnd===' => 'non-empty-list<float>',
+                    '$intOrFloatBound===' => 'non-empty-list<float|int>',
+                    '$intOrFloatBoundWithFraction===' => 'non-empty-list<float>',
+                    '$stringEnd===' => 'non-empty-list<float|int|string>',
+                    '$stringsWithFraction===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithFloatStepGivesFloatsBeforePhp83' => [
+                'code' => '<?php
+                    /** @var float */
+                    $step = 1.;
+                    $unknown = range(0, 3, $step);
+                    $whole = range(0, 3, 1.0);',
+                'assertions' => [
+                    '$unknown===' => 'non-empty-list<float>',
+                    '$whole===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'duplicateNamespacedFunction' => [
                 'code' => '<?php
@@ -7569,6 +7822,38 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mb_strtolowerOfAStringThatIsNeverEmptyIsNonEmpty' => [
+                'code' => '<?php
+                    /** @var class-string $a */
+                    $a = stdClass::class;
+                    /** @var class-string<Countable>|non-empty-string $b */
+                    $b = Countable::class;
+                    /** @var class-string|string $c */
+                    $c = "";
+                    $d = mb_strtolower($a);
+                    $e = mb_strtolower($b);
+                    $f = mb_strtolower($c);
+                    $g = mb_strtolower(get_class(new stdClass()));
+
+                    /**
+                     * @template C of class-string
+                     * @template S of non-empty-string
+                     * @param C $class
+                     * @param S $string
+                     * @param trait-string $trait
+                     * @return list<non-empty-lowercase-string>
+                     */
+                    function lower(string $class, string $string, string $trait): array {
+                        return [mb_strtolower($class), mb_strtolower($string), mb_strtolower($trait)];
+                    }
+                ',
+                'assertions' => [
+                    '$d===' => 'non-empty-lowercase-string',
+                    '$e===' => 'non-empty-lowercase-string',
+                    '$f===' => 'lowercase-string',
+                    '$g===' => 'non-empty-lowercase-string',
+                ],
+            ],
             'count_charsProducesArrayOrString' => [
                 'code' => '<?php
                     $a = count_chars("foo");
@@ -9224,6 +9509,52 @@ final class FunctionCallTest extends TestCase
                     takesString(maybeString());',
                 'error_message' => 'PossiblyFalseArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - '
                     . 'Argument 1 of takesString cannot be false, possibly false value provided',
+            ],
+            'filterVarKeepsTheDocblockOriginOfAValue' => [
+                'code' => '<?php
+                    /** @param 5 $five */
+                    function f(int $five): void {
+                        $int = filter_var($five, FILTER_VALIDATE_INT);
+                        if ($int === false) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'filterVarGivesABooleanWhateverTheDocblockSays' => [
+                'code' => '<?php
+                    /** @param string $string */
+                    function f($string): void {
+                        $filtered = filter_var($string, FILTER_VALIDATE_BOOLEAN);
+                        if ($filtered === null) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'filterVarKeepsTheDocblockOriginOfABoolean' => [
+                'code' => '<?php
+                    /** @param bool $bool */
+                    function f($bool): void {
+                        $filtered = filter_var($bool, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                        if ($filtered === null) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'filterVarOfAnArrayThrowsWhenAnElementAlwaysFails' => [
+                'code' => '<?php
+                    function f(): void {
+                        $ints = filter_var(["a" => "x"], FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY | FILTER_THROW_ON_FAILURE);
+                        echo $ints["a"];
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'filterVarMinRangeLargerThanMaxRange' => [
+                'code' => '<?php
+                    function f(string $value): mixed {
+                        return filter_var($value, FILTER_VALIDATE_INT, ["options" => ["min_range" => 5, "max_range" => 1]]);
+                    }',
+                'error_message' => 'min_range cannot be larger than max_range',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'filterVarInvalidMinRangeIsStillReported' => [
                 'code' => '<?php
@@ -11260,6 +11591,40 @@ final class FunctionCallTest extends TestCase
                         foo($x);
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'rangeWithDocblockFloatStartIsNotCertain' => [
+                'code' => '<?php
+                    /** @param float $from */
+                    function f($from): void {
+                        foreach (range($from, 3) as $x) {
+                            if (is_int($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'rangeWithDocblockIntEndAndWholeFloatStepIsNotCertain' => [
+                'code' => '<?php
+                    /** @param int $to */
+                    function f($to): void {
+                        foreach (range(0, $to, 1.0) as $x) {
+                            if (is_float($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithDocblockFractionalStepIsNotCertain' => [
+                'code' => '<?php
+                    /** @param 0.5 $step */
+                    function f($step): void {
+                        foreach (range(0, 3, $step) as $x) {
+                            if (is_int($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'duplicateFunction' => [
                 'code' => '<?php

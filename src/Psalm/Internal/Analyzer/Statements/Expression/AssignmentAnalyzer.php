@@ -29,7 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -2069,7 +2069,7 @@ final class AssignmentAnalyzer
     /**
      * The variable $var_id is bound to something else than what it references now, which keeps its value
      */
-    private static function releaseBinding(
+    public static function releaseBinding(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\Variable $var,
@@ -4125,7 +4125,7 @@ final class AssignmentAnalyzer
 
         $pureCompat = $statements_analyzer->node_data->isPureCompatible($assign_var->var);
 
-        $isThis = MethodCallPurityAnalyzer::isReceiverThis($assign_var->var);
+        $isThis = ReturnsThisAnalyzer::isReceiverThis($assign_var->var);
 
         $var_type = $statements_analyzer->node_data->getType($assign_var->var);
 
