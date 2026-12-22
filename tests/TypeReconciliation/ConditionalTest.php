@@ -2606,6 +2606,81 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'negatedAssertionOfANarrowerTypeKeepsTheOtherValues' => [
+                'code' => '<?php
+                    interface HasZone {}
+
+                    enum Suit { case Hearts; case Spades; }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @psalm-assert-if-true Suit::Hearts $x */
+                    function isHearts(mixed $x): bool {
+                        return $x === Suit::Hearts;
+                    }
+
+                    /** @psalm-assert-if-true Box<5> $x */
+                    function isBoxOfFive(mixed $x): bool {
+                        return $x instanceof Box && $x->value === 5;
+                    }
+
+                    /** @psalm-assert-if-true DateTime&HasZone $x */
+                    function isDateWithZone(mixed $x): bool {
+                        return $x instanceof DateTime && $x instanceof HasZone;
+                    }
+
+                    /** @psalm-assert-if-true Traversable<int, int> $x */
+                    function isTraversableOfInts(mixed $x): bool {
+                        return $x instanceof Traversable && rand(0, 1);
+                    }
+
+                    /** @psalm-assert-if-true int<1, max> $x */
+                    function isPositive(int $x): bool {
+                        return $x > 0;
+                    }
+
+                    /** @param Suit::Hearts|Suit::Spades $suit */
+                    function suit(Suit $suit): void {
+                        if (!isHearts($suit)) {
+                            /** @psalm-check-type-exact $suit = Suit::Spades */;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function box(Box $box): void {
+                        if (!isBoxOfFive($box)) {
+                            /** @psalm-check-type-exact $box = Box<int> */;
+                        }
+                    }
+
+                    function dateOf(DateTimeInterface $date): void {
+                        if (!isDateWithZone($date)) {
+                            /** @psalm-check-type-exact $date = DateTimeInterface */;
+                        }
+                    }
+
+                    /** @param iterable<int, int|string> $items */
+                    function items(iterable $items): void {
+                        if (!isTraversableOfInts($items)) {
+                            /** @psalm-check-type-exact $items = Traversable<int, int|string>|array<int, int|string> */;
+                        }
+                    }
+
+                    function sum(int $a, int $b): void {
+                        $sum = $a + $b;
+
+                        if (!isPositive($sum)) {
+                            /** @psalm-check-type-exact $sum = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'identicalKeyedArraysWithAnOptionalKeyOfOverlappingTypes' => [
                 'code' => '<?php
                     /** @param array{a?: int|string} $x */
