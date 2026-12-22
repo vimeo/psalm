@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<psalm errorLevel="1" phpVersion="8.2" cacheDirectory="cache" findUnusedCode="false" runTaintAnalysis="false">
+    <projectFiles>
+        <directory name="src" />
+    </projectFiles>
+    <plugins>
+        <pluginClass class="Billing\Plugin\Plugin" />
+    </plugins>
+</psalm>
