@@ -616,7 +616,11 @@ final class UnsetAnalyzer
                     && isset($context->vars_in_scope[$bound_var_id])
                     && $context->getReferencedVarId($bound_var_id) === $referenced_id
                 ) {
-                    self::forgetElement($context, $bound_var_id, $offsets);
+                    if ($offsets !== null) {
+                        $context->remove($bound_var_id . $offsets);
+                        $context->removeVarFromConflictingClauses($bound_var_id . $offsets);
+                    }
+
                     self::updateArraysHoldingItem($statements_analyzer, $context, $bound_var_id, $path, false);
                 }
             }
@@ -627,16 +631,9 @@ final class UnsetAnalyzer
                 self::removeFromBoundArray($statements_analyzer, $context, $target_id, $path, true);
             }
 
-            self::forgetElement($context, $target_id, $offsets);
+            // an item bound by reference stays so where the array is not the one written
+            $context->forgetDescendantsOf($target_id);
             self::updateArraysHoldingItem($statements_analyzer, $context, $target_id, $path, true);
-        }
-    }
-
-    private static function forgetElement(Context $context, string $array_id, ?string $offsets): void
-    {
-        if ($offsets !== null) {
-            $context->remove($array_id . $offsets);
-            $context->removeVarFromConflictingClauses($array_id . $offsets);
         }
     }
 
