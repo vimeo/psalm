@@ -4173,6 +4173,28 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'variableGivenToTheSetHookOfTheParent' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set {
+                                $trimmed = trim($value);
+                                parent::$name::set($trimmed);
+                            }
+                            get => parent::$name::get();
+                        }
+                    }
+
+                    $bar = new Bar();
+                    $bar->name = "b";
+                    echo $bar->name;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'pipeUsesItsLeftHandSide' => [
                 'code' => '<?php
                     function f(string $s, string $u): int {
