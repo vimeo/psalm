@@ -1189,6 +1189,18 @@ final class OverlayEndToEndTest extends TestCase
         $this->skipWithoutServer();
         $c = '<?php namespace App; final class C { public function f(B $b): int { return $b->useA(new A()); } }';
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B, 'C.php' => $c]);
+        // what it includes includes another file
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<xi:include href="issues.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents(
+            $this->project . '/issues.xml',
+            '<issueHandlers xmlns="https://getpsalm.org/schema/config">'
+                . '<xi:include href="issue.xml" xmlns:xi="http://www.w3.org/2001/XInclude"/></issueHandlers>',
+        );
+        file_put_contents($this->project . '/issue.xml', self::getIssueHandler('info'));
         $this->recordReferences();
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
         $overlay = ['src/C.php' => str_replace('f(B $b): int', 'f(B $b): string', $c)];
@@ -1221,6 +1233,19 @@ final class OverlayEndToEndTest extends TestCase
         yield 'a file' => ['src/B.php', str_replace('final class', 'class', self::B), 'src/B.php changed'];
         yield 'a new file' => ['src/D.php', '<?php namespace App; final class D {}', 'src/D.php is new'];
         yield 'the config' => ['psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG), 'psalm.xml changed'];
+        yield 'a file the config includes' => [
+            'issue.xml',
+            self::getIssueHandler('suppress'),
+            'psalm.xml changed, or a file it includes',
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getIssueHandler(string $level): string
+    {
+        return '<InvalidReturnStatement xmlns="https://getpsalm.org/schema/config" errorLevel="' . $level . '"/>';
     }
 
     public function testPassesTakeTurnsWhereThereIsMemoryForOne(): void

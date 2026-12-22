@@ -83,7 +83,11 @@ final class Engine
         $config = $this->project_analyzer->getConfig();
         $snapshot_inputs = array_map(
             self::canonical(...),
-            [...ReferenceIndex::getInputFiles($config), ...$this->state->loaded_files],
+            [
+                ...ReferenceIndex::getInputFiles($config),
+                ...$this->state->loaded_files,
+                ...($config->source_filename !== null ? [$config->source_filename] : []),
+            ],
         );
 
         foreach (array_keys($request->overlays) as $path) {

@@ -1151,6 +1151,41 @@ final class Config
     }
 
     /**
+     * Whether the config file, with what it includes, no longer holds what this config was read from
+     *
+     * @internal
+     */
+    public function isFileChanged(): bool
+    {
+        if ($this->source_filename === null) {
+            return false;
+        }
+
+        $file_contents = @file_get_contents($this->source_filename);
+        if ($file_contents === false || $file_contents === '') {
+            return true;
+        }
+
+        // it may be half written
+        $prev_xml_internal_errors = libxml_use_internal_errors(true);
+        $hash = self::hashDocument(self::loadDomDocument(dirname($this->source_filename), $file_contents));
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev_xml_internal_errors);
+
+        return $hash !== $this->hash;
+    }
+
+    /**
+     * With what it includes through XInclude
+     *
+     * @psalm-pure
+     */
+    private static function hashDocument(DOMDocument $dom_document): string
+    {
+        return hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
+    }
+
+    /**
      * @param non-empty-string $file_contents
      */
     private static function loadDomDocument(string $base_dir, string $file_contents): DOMDocument
@@ -1533,8 +1568,7 @@ final class Config
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
 
         if (null !== $config_path) {
-            // with what it includes through XInclude
-            $config->hash = hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
+            $config->hash = self::hashDocument($dom_document);
 
             self::processConfigDeprecations(
                 $config,

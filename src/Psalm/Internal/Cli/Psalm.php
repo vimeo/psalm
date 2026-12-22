@@ -308,8 +308,6 @@ final class Psalm
 
         Perf\Collector::step('config');
 
-        $loaded_stamps = $overlay_mode ? ProjectState::stampConfigFile($path_to_config, $current_dir) : [];
-
         [$config, $init_source_dir] = self::initConfig(
             $current_dir,
             $args,
@@ -441,9 +439,10 @@ final class Psalm
         }
 
         if ($overlay_mode) {
-            $loaded_stamps += ProjectState::stampBaseline($options, $config);
+            $loaded_stamps = ProjectState::stampBaseline($options, $config);
             $issue_baseline = self::readBaselineForOverlays($options, $config);
         } else {
+            $loaded_stamps = [];
             $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
         }
 

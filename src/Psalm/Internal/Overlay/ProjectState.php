@@ -33,7 +33,7 @@ final class ProjectState
      * @param array<string, ?string> $stamps see ReferenceIndex
      * @param array<string, int> $change_times of the files that changed last before they were verified
      * @param array<string, string> $project_files with the extra files
-     * @param list<string> $loaded_files the config, the baseline and composer.lock
+     * @param list<string> $loaded_files the baseline and composer.lock
      */
     private function __construct(
         public readonly string $identity,
@@ -48,8 +48,8 @@ final class ProjectState
      * @param ReferenceIndex $index verified to describe the project as it is
      * @param array<string, string> $project_files with the extra files
      * @param int $verified_at when the verification started
-     * @param array<string, ?string> $loaded_stamps of the config, the baseline and composer.lock, taken before Psalm
-     *      read them: older than what it read is a change, newer would be a stale answer
+     * @param array<string, ?string> $loaded_stamps of the baseline and composer.lock, taken before Psalm read them:
+     *      older than what it read is a change, newer would be a stale answer
      */
     public static function take(
         Config $config,
@@ -79,18 +79,6 @@ final class ProjectState
             $project_files,
             array_keys($loaded_stamps),
         );
-    }
-
-    /**
-     * Before Psalm reads the config: an edit while it loads, or while Psalm waits for a cache, is a change
-     *
-     * @return array<string, ?string>
-     */
-    public static function stampConfigFile(?string $path_to_config, string $current_dir): array
-    {
-        $path = $path_to_config ?? Config::locateConfigFile($current_dir);
-
-        return $path !== null ? ReferenceIndex::stampFiles([$path]) : [];
     }
 
     /**
@@ -130,6 +118,10 @@ final class ProjectState
     public function getChange(array $project_files, Config $config): ?string
     {
         clearstatcache();
+
+        if ($config->isFileChanged()) {
+            return (string) $config->source_filename . ' changed, or a file it includes';
+        }
 
         foreach ($this->stamps as $file => $stamp) {
             // hashing every file would take a tenth of the time of a request
