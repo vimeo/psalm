@@ -40,8 +40,7 @@ final class Job
 
     public ?OverlayFailure $failure = null;
 
-    /** @var Strategy::*|null */
-    public ?string $strategy = null;
+    public ?Strategy $strategy = null;
 
     /** @var list<string>|null */
     public ?array $files = null;
@@ -123,9 +122,9 @@ final class Job
 
         $pass = static function (Closure $send) use ($engine, $request): void {
             [$strategy, $files, $removed] = $engine->chooseFiles($request);
-            $send(['strategy' => $strategy, 'files' => $files, 'removed' => $removed]);
+            $send(['strategy' => $strategy->value, 'files' => $files, 'removed' => $removed]);
 
-            if ($strategy !== Strategy::FRESH) {
+            if ($strategy !== Strategy::Fresh) {
                 $send(['issues' => $engine->analyze($files, $request->whole_project)]);
             }
         };
@@ -281,8 +280,16 @@ final class Job
             return;
         }
 
-        /** @var array{strategy: Strategy::*, files: list<string>, removed: Removed} $frame */
-        $this->strategy = $frame['strategy'];
+        /** @var array{strategy: string, files: list<string>, removed: Removed} $frame */
+        $this->strategy = Strategy::tryFrom($frame['strategy']);
+        if ($this->strategy === null) {
+            $this->fail(new OverlayFailure(
+                OverlayFailure::WORKER_FAILED,
+                'A worker answered with an unknown strategy: ' . $frame['strategy'],
+            ));
+
+            return;
+        }
         $this->onFilesChosen($frame['files'], $frame['removed']);
     }
 
@@ -294,7 +301,7 @@ final class Job
     {
         $this->files = $files;
 
-        if ($this->strategy === Strategy::FRESH) {
+        if ($this->strategy === Strategy::Fresh) {
             // the process that chose the files scanned the project as it is first
             $this->overlay_worker?->kill();
             $this->overlay_worker = null;

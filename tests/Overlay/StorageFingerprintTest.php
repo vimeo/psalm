@@ -43,7 +43,7 @@ final class StorageFingerprintTest extends TestCase
      * @param list<string> $members
      */
     #[DataProvider('provideOverlays')]
-    public function testClassification(string $overlay, string $strategy, array $members = []): void
+    public function testClassification(string $overlay, Strategy $strategy, array $members = []): void
     {
         $file_path = self::$src_dir_path . 'A.php';
         $this->addFile($file_path, self::ORIGINAL);
@@ -58,60 +58,60 @@ final class StorageFingerprintTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: string, 2?: list<string>}>
+     * @return iterable<string, array{0: string, 1: Strategy, 2?: list<string>}>
      * @psalm-pure
      */
     public static function provideOverlays(): iterable
     {
         yield 'positions only' => [
             "<?php\n// a comment that moves everything\n\n" . substr(self::ORIGINAL, 6),
-            Strategy::BODY,
+            Strategy::Body,
         ];
 
         yield 'a method body' => [
             str_replace('return $f($i);', 'return $f($i + 1);', self::ORIGINAL),
-            Strategy::BODY,
+            Strategy::Body,
         ];
 
         yield 'a closure moved inside a body' => [
             str_replace('$f = fn', "\n\n        \$f = fn", self::ORIGINAL),
-            Strategy::BODY,
+            Strategy::Body,
         ];
 
         yield 'the visibility of a method' => [
             str_replace('public function foo', 'protected function foo', self::ORIGINAL),
-            Strategy::VISIBILITY,
+            Strategy::Visibility,
             ['func app\a::foo', 'return app\a::foo'],
         ];
 
         yield 'a return type' => [
             str_replace('): int' . "\n", '): ?int' . "\n", self::ORIGINAL),
-            Strategy::SIGNATURE,
+            Strategy::Signature,
         ];
 
         yield 'an interface' => [
             str_replace("class B\n", "class B implements \\Countable\n", self::ORIGINAL),
-            Strategy::DECLARATIONS,
+            Strategy::Declarations,
         ];
 
         yield 'a parameter default naming a constant of another class' => [
             str_replace('int $i = B::Y', 'int $i = 2', self::ORIGINAL),
-            Strategy::SIGNATURE,
+            Strategy::Signature,
         ];
 
         yield 'an added method' => [
             str_replace('public const X = 1;', "public const X = 1;\n    public function bar(): void {}", self::ORIGINAL),
-            Strategy::DECLARATIONS,
+            Strategy::Declarations,
         ];
 
         yield 'a removed class' => [
             str_replace("class B\n{\n    public const Y = 1;\n}\n", '', self::ORIGINAL),
-            Strategy::FRESH,
+            Strategy::Fresh,
         ];
 
         yield 'the value of a class constant' => [
             str_replace('public const X = 1;', 'public const X = 2;', self::ORIGINAL),
-            Strategy::FRESH,
+            Strategy::Fresh,
         ];
     }
 
@@ -129,8 +129,8 @@ final class StorageFingerprintTest extends TestCase
             [$file_path => '<?php function helper(int $i): string { return (string) $i; }'],
         );
 
-        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
-        $this->assertSame([Strategy::FRESH, []], Pass::classify($signatures, [$file_path]));
+        $this->assertSame([Strategy::Signature, []], Pass::classify($signatures, []));
+        $this->assertSame([Strategy::Fresh, []], Pass::classify($signatures, [$file_path]));
     }
 
     public function testAClassNamedLikeAnAnonymousClassIsNotAPosition(): void
@@ -148,6 +148,6 @@ final class StorageFingerprintTest extends TestCase
             [$file_path => str_replace('foo_php_1_2', 'foo_php_1_3', $original)],
         );
 
-        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
+        $this->assertSame([Strategy::Signature, []], Pass::classify($signatures, []));
     }
 }

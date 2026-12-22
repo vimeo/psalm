@@ -28,7 +28,7 @@ use const JSON_UNESCAPED_UNICODE;
  *
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-type Envelope = array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
- *     not_checked: list<string>, not_modelled: list<string>, strategy: Strategy::*}
+ *     not_checked: list<string>, not_modelled: list<string>, strategy: value-of<Strategy>}
  * @internal
  */
 final class Protocol
@@ -163,7 +163,6 @@ final class Protocol
      * @param list<string> $analyzed_files
      * @param list<string> $not_checked
      * @param list<string> $not_modelled
-     * @param Strategy::* $strategy
      * @return Envelope
      * @psalm-pure
      */
@@ -172,7 +171,7 @@ final class Protocol
         array $analyzed_files,
         array $not_checked,
         array $not_modelled,
-        string $strategy,
+        Strategy $strategy,
     ): array {
         return [
             'protocol' => self::VERSION,
@@ -180,7 +179,7 @@ final class Protocol
             'analyzed_files' => $analyzed_files,
             'not_checked' => $not_checked,
             'not_modelled' => $not_modelled,
-            'strategy' => $strategy,
+            'strategy' => $strategy->value,
         ];
     }
 

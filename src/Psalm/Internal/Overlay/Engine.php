@@ -51,7 +51,7 @@ final class Engine
     /**
      * Builds the snapshot: what check() scans, nothing populated, no taint analysis
      *
-     * @param array<string, string> $overlays registered before anything is scanned (Strategy::FRESH)
+     * @param array<string, string> $overlays registered before anything is scanned (Strategy::Fresh)
      * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
      */
@@ -106,7 +106,7 @@ final class Engine
     /**
      * The overlay pass up to the choice of the files to analyse, in a process that is not usable afterwards
      *
-     * @return array{Strategy::*, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
+     * @return array{Strategy, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
      * @throws OverlayFailure
      */
     public function chooseFiles(Request $request): array
@@ -133,18 +133,18 @@ final class Engine
             if (IssueBuffer::getIssuesDataForFile($path)) {
                 // the scan reports some issues itself (a method declared twice, a syntax error): those of the file as
                 // it is on disk are still there, next to those of the overlay
-                $strategy = Strategy::FRESH;
+                $strategy = Strategy::Fresh;
             }
         }
 
-        if ($strategy === Strategy::FRESH) {
+        if ($strategy === Strategy::Fresh) {
             // another process loads the project as it is now, and would fail for a reason of its own
             $this->requireUnchangedProject();
         }
 
         if ($request->whole_project) {
             // every project file, in a fresh process too when the scan registered what changed
-            $strategy = $strategy === Strategy::FRESH ? Strategy::FRESH : Strategy::WHOLE_PROJECT;
+            $strategy = $strategy === Strategy::Fresh ? Strategy::Fresh : Strategy::WholeProject;
             $members = [];
         }
 
@@ -223,7 +223,6 @@ final class Engine
      * Reads no file: each pass has found the project unchanged after it read the last one, see analyze()
      *
      * @param array<string, string> $originals see readOriginals()
-     * @param Strategy::* $strategy
      * @param list<string> $files
      * @param list<IssueArray> $base_issues
      * @param list<IssueArray> $overlay_issues
@@ -232,7 +231,7 @@ final class Engine
     public function buildEnvelope(
         Request $request,
         array $originals,
-        string $strategy,
+        Strategy $strategy,
         array $files,
         array $base_issues,
         array $overlay_issues,
