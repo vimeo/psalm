@@ -5211,7 +5211,7 @@ final class ClosureTest extends TestCase
 
                     abstract class A
                     {
-                        public function foo(int $i): string
+                        public static function foo(int $i): string
                         {
                             return (string) $i;
                         }

@@ -358,6 +358,51 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
     }
 
+    public function testPseudoMethodsOfAStubAreNotOverloadsOfThoseOfTheClassItStubs(): void
+    {
+        $this->addFile(
+            'Base.php',
+            '<?php
+                /**
+                 * @method static int foo()
+                 * @method int bar()
+                 */
+                class Base {
+                    public static function __callStatic(string $name, array $args) {
+                        return null;
+                    }
+
+                    public function __call(string $name, array $args) {
+                        return null;
+                    }
+                }',
+        );
+
+        $this->addStubFile(
+            'base.phpstub',
+            '<?php
+                /**
+                 * @method static string foo()
+                 * @method string bar()
+                 */
+                class Base {}',
+        );
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $foo = Base::foo();
+                $bar = (new Base)->bar();',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
+        $this->assertSame('string', (string) $context->vars_in_scope['$bar']);
+    }
+
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdIsInherited(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {

@@ -982,6 +982,34 @@ final class PureAnnotationTest extends TestCase
                         return Child::name();
                     }',
             ],
+            'magicStaticMethodCostsWhatTheMethodItRefinesDoesWithTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        public static function show(mixed $value): string {
+                            if (is_array($value)) { echo "array"; }
+                            return "a";
+                        }
+
+                        /** @psalm-capabilities write-refs */
+                        public static function set(int &$value): string { $value = 1; return "a"; }
+                    }
+
+                    /**
+                     * @method static non-empty-string show(mixed $value)
+                     * @method static non-empty-string set(int &$value)
+                     */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function show(): string { return Child::show(1); }
+
+                    /** @psalm-pure */
+                    function set(): string { $value = 0; return Child::set($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
                     /**
@@ -1139,6 +1167,26 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAMethodRunningAnImpureClosure' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param Closure[_](): int $f
+                         * @psalm-pure
+                         */
+                        public static function run(Closure $f): int { return $f(); }
+                    }
+
+                    /** @method static positive-int run(Closure $f) */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function run(): int
+                    {
+                        return Child::run(function (): int { echo "a"; return 1; });
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'magicStaticMethodThatRefinesAnImpureMethod' => [
                 'code' => '<?php

@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MagicCallTaints;
@@ -60,6 +61,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_find;
 use function count;
 use function in_array;
 use function ltrim;
@@ -186,10 +188,7 @@ final class AtomicStaticCallAnalyzer
 
                 return;
             }
-        } elseif ($lhs_type_part instanceof TTemplateParam
-            && !$lhs_type_part->as->isMixed()
-            && !$lhs_type_part->as->hasObject()
-        ) {
+        } elseif ($lhs_type_part instanceof TTemplateParam) {
             $intersection_types = $lhs_type_part->extra_types;
             $bound = $lhs_type_part->as;
 
@@ -201,19 +200,27 @@ final class AtomicStaticCallAnalyzer
                 $bound = $outer_template->as;
             }
 
+            $bound_object = $bound->getSingleAtomic();
+
             if ($bound->isMixed() || $bound->hasObject()) {
-                self::handleNonObjectCall(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $lhs_type_part,
-                    $ignore_nullable_issues,
+                // `T&A`, as `$t instanceof A` gives
+                $bound_object = array_find(
+                    $intersection_types,
+                    static fn(Atomic $type): bool => $type instanceof TNamedObject,
                 );
 
-                return;
-            }
+                if ($bound_object === null) {
+                    self::handleNonObjectCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $ignore_nullable_issues,
+                    );
 
-            $bound_object = $bound->getSingleAtomic();
+                    return;
+                }
+            }
 
             if (!$bound_object instanceof TNamedObject
                 || ($bound !== $lhs_type_part->as && !$bound->isSingleAtomic())
@@ -613,6 +620,8 @@ final class AtomicStaticCallAnalyzer
             $self_fq_class_name = $stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']
                 ? (string) $statements_analyzer->getFQCLN()
                 : $fq_class_name;
+            // getMethodReturnType() sets $self_fq_class_name to the class declaring the method
+            $called_fq_class_name = $self_fq_class_name;
             $declaring_class_storage = $class_storage;
 
             if ($found_method_and_class_storage) {
@@ -736,6 +745,7 @@ final class AtomicStaticCallAnalyzer
                         $class_storage,
                         $closure,
                         $method_template_types,
+                        $called_fq_class_name,
                         $self_fq_class_name,
                         $inferred_template_result,
                     ),
@@ -778,11 +788,9 @@ final class AtomicStaticCallAnalyzer
         }
 
         if (!$method_visible || $found_method_and_class_storage) {
-            $callee_capabilities = match (true) {
-                $method_visible => self::getMethodCapabilities($codebase, $method_id),
-                $callstatic_method_exists => self::getCallStaticCapabilities($codebase, $fq_class_name),
-                default => null,
-            };
+            $callstatic_capabilities = $callstatic_method_exists
+                ? self::getCallStaticCapabilities($codebase, $fq_class_name)
+                : null;
 
             if ($callstatic_method_exists) {
                 $return_type_provider = $codebase->methods->return_type_provider;
@@ -869,7 +877,9 @@ final class AtomicStaticCallAnalyzer
                             : null,
                     );
 
-                    $callee_capabilities ??= Capabilities::NONE;
+                    $callee_capabilities = $method_visible
+                        ? self::getRefinedMethodCapabilities($statements_analyzer, $stmt, $context, $method_id, $args)
+                        : $callstatic_capabilities ?? Capabilities::NONE;
                     NewAnalyzer::addCalleeCapabilities($stmt, $callee_capabilities);
 
                     $statements_analyzer->signalMutation(
@@ -910,7 +920,7 @@ final class AtomicStaticCallAnalyzer
                     $lhs_type_part,
                     $pseudo_method_storage,
                     $context,
-                    $callee_capabilities,
+                    $callstatic_capabilities,
                     $method_visible,
                 ) === false
                 ) {
@@ -1139,7 +1149,8 @@ final class AtomicStaticCallAnalyzer
 
         if (!$is_static
             && (($stmt->class instanceof PhpParser\Node\Name && $stmt->class->toString() === 'parent')
-                || ($context->self && $codebase->classExtends($context->self, $method_id->fq_class_name)))
+                || ($context->self !== null
+                    && $codebase->classExtends($context->self, $method_id->fq_class_name)))
         ) {
             return false;
         }
@@ -1354,7 +1365,7 @@ final class AtomicStaticCallAnalyzer
 
     /**
      * @param  list<PhpParser\Node\Arg> $args
-     * @param CapabilitySet|null $callee_capabilities what the method the call runs does, null if none
+     * @param CapabilitySet|null $callstatic_capabilities null without a `__callStatic`
      * @param bool $method_visible Whether the call reaches a real method instead of `__callStatic`
      * @return false|null
      */
@@ -1369,7 +1380,7 @@ final class AtomicStaticCallAnalyzer
         Atomic $lhs_type_part,
         MethodStorage $pseudo_method_storage,
         Context $context,
-        ?int $callee_capabilities,
+        ?int $callstatic_capabilities,
         bool $method_visible,
     ): ?bool {
         $codebase = $statements_analyzer->codebase;
@@ -1391,6 +1402,10 @@ final class AtomicStaticCallAnalyzer
         }
 
         [$pseudo_method_storage, $template_result] = $analyzed;
+
+        $callee_capabilities = $method_visible
+            ? self::getRefinedMethodCapabilities($statements_analyzer, $stmt, $context, $method_id, $args)
+            : $callstatic_capabilities;
 
         // what the method or `__callStatic` the call runs does, and what the purity
         // templates of the pseudo-method (`@method static int run(Closure[_](): int $f)`) are bound to
@@ -1416,9 +1431,14 @@ final class AtomicStaticCallAnalyzer
 
         $method_storage = null;
 
-        // a method the caller can't access takes none of the arguments: __callStatic() does
-        if ($method_visible && $statements_analyzer->data_flow_graph && $codebase->methods->hasStorage($method_id)) {
+        if ($statements_analyzer->data_flow_graph && $codebase->methods->hasStorage($method_id)) {
             $method_storage = $codebase->methods->getStorage($method_id);
+
+            // __callStatic() takes the arguments instead of a method the caller can't access, but may pass them on to
+            // it: only their taints matter then
+            $edits_before = !$method_visible && $callstatic_capabilities !== null
+                ? IssueBuffer::startDiscardedRecording()
+                : null;
 
             if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
@@ -1438,6 +1458,10 @@ final class AtomicStaticCallAnalyzer
                     new CodeLocation($statements_analyzer, $stmt),
                     $context,
                 );
+            }
+
+            if ($edits_before !== null) {
+                IssueBuffer::stopDiscardedRecording($edits_before);
             }
         }
 
@@ -1566,7 +1590,8 @@ final class AtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         TClosure $closure,
         array $method_template_types,
-        string $self_fq_class_name,
+        string $called_fq_class_name,
+        ?string $self_fq_class_name,
         ?TemplateResult $inferred_template_result,
     ): Union {
         $codebase = $statements_analyzer->codebase;
@@ -1576,7 +1601,7 @@ final class AtomicStaticCallAnalyzer
             $stmt,
             $lhs_type_part,
             $context,
-            $self_fq_class_name,
+            $called_fq_class_name,
             $class_storage,
             $closure,
         );
@@ -1780,21 +1805,72 @@ final class AtomicStaticCallAnalyzer
      */
     private static function getCallStaticCapabilities(Codebase $codebase, string $fq_class_name): int
     {
-        return self::getMethodCapabilities($codebase, new MethodIdentifier($fq_class_name, '__callstatic'));
-    }
-
-    /**
-     * @return CapabilitySet
-     * @psalm-capabilities read-props
-     */
-    private static function getMethodCapabilities(Codebase $codebase, MethodIdentifier $method_id): int
-    {
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($fq_class_name, '__callstatic'),
+        );
 
         if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
             return Capabilities::ALL;
         }
 
         return $codebase->methods->getStorage($declaring_method_id)->capabilities;
+    }
+
+    /**
+     * What a call of the method that a `@method static` refines does, with the arguments analysed already
+     *
+     * @param  list<PhpParser\Node\Arg> $args
+     * @return CapabilitySet
+     */
+    private static function getRefinedMethodCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        array $args,
+    ): int {
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return Capabilities::ALL;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $template_result = new TemplateResult($method_storage->template_types ?? [], []);
+
+        if ($method_storage->conditional_capabilities !== [] || $method_storage->purity_from_templates !== []) {
+            // binds the templates its capabilities depend on; the arguments are checked against the `@method`
+            $edits_before = IssueBuffer::startDiscardedRecording();
+
+            ArgumentsAnalyzer::checkArgumentsMatch(
+                $statements_analyzer,
+                $args,
+                $method_id,
+                $method_storage->params,
+                $method_storage,
+                null,
+                $template_result,
+                new CodeLocation($statements_analyzer, $stmt),
+                $context,
+            );
+
+            IssueBuffer::stopDiscardedRecording($edits_before);
+        }
+
+        return ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            CallPurityResolver::getCallCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $method_storage,
+                CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result),
+                $template_result,
+                args: $args,
+            ),
+            $method_storage->params,
+            $args,
+        );
     }
 }
