@@ -33,7 +33,6 @@ use Psalm\Type\Union;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
-use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function count;
@@ -165,9 +164,9 @@ final class TernaryAnalyzer
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1)
-            + array_filter($assigned_in_conditional_var_ids);
+            + $assigned_in_conditional_var_ids;
 
-        if ($else_rederived_var_ids !== [] && $pre_condition_context !== null) {
+        if ($pre_condition_context !== null) {
             IfAnalyzer::addConditionallyAssignedVarsToContext(
                 $statements_analyzer,
                 $stmt->cond,
@@ -183,10 +182,7 @@ final class TernaryAnalyzer
                 return false;
             }
 
-            $context->cond_referenced_var_ids = [
-                ...$context->cond_referenced_var_ids,
-                ...$if_context->cond_referenced_var_ids,
-            ];
+            $context->cond_referenced_var_ids += $if_context->cond_referenced_var_ids;
         }
 
         $t_else_context->clauses = $if_scope->addNegatedClauses(
@@ -209,12 +205,14 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->else),
             );
 
-            $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                $t_else_context->clauses,
-                $changed_var_ids,
-                $t_else_context->vars_in_scope,
-                $statements_analyzer,
-            )[0];
+            if ($changed_var_ids) {
+                $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+                    $t_else_context->clauses,
+                    $changed_var_ids,
+                    $t_else_context->vars_in_scope,
+                    $statements_analyzer,
+                )[0];
+            }
         }
 
         $else_start_vars = $t_else_context->vars_in_scope;
@@ -250,7 +248,7 @@ final class TernaryAnalyzer
                 $stmt->else,
                 $else_start_vars,
                 $else_start_assigned_var_ids,
-                $assigned_in_conditional_var_ids + $else_rederived_var_ids,
+                $else_rederived_var_ids,
                 $statements_analyzer,
             );
         }
@@ -266,7 +264,9 @@ final class TernaryAnalyzer
             $pre_cond_remove_vars,
         );
 
-        return self::setResultType($statements_analyzer, $stmt, $context);
+        self::setResultType($statements_analyzer, $stmt, $context);
+
+        return true;
     }
 
     /**
@@ -337,7 +337,7 @@ final class TernaryAnalyzer
         $if_scope->assigned_var_ids = $assigned_var_ids;
 
         if (count($branches) > 1) {
-            // what both branches only know from the condition isn't kept
+            // what both branches only know from the condition (`isset($a['k'])`) isn't kept: it was only checked
             foreach ($if_scope->new_vars ?? [] as $var_id => $_) {
                 foreach ($branches as $branch) {
                     if (($branch->start_vars[$var_id] ?? null) !== ($branch->context->vars_in_scope[$var_id] ?? null)) {
@@ -350,11 +350,13 @@ final class TernaryAnalyzer
 
             self::mergeChangedVars($statements_analyzer, $context, $branches, $assigned_var_ids);
         } else {
-            $context->vars_in_scope = [
-                ...$context->vars_in_scope,
-                ...$branches[0]->context->getRedefinedVars($context->vars_in_scope),
-                ...array_intersect_key($branches[0]->context->vars_in_scope, $assigned_var_ids),
-            ];
+            $branch_vars = $branches[0]->context->vars_in_scope;
+            $changed_vars = $branches[0]->context->getRedefinedVars($context->vars_in_scope)
+                + array_intersect_key($assigned_var_ids, $branch_vars);
+
+            foreach ($changed_vars as $var_id => $_) {
+                $context->vars_in_scope[$var_id] = $branch_vars[$var_id];
+            }
         }
 
         // an enclosing ternary needs to know them too
@@ -362,7 +364,9 @@ final class TernaryAnalyzer
             $assigned_var_ids = array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope);
         }
 
-        $context->assigned_var_ids = [...$context->assigned_var_ids, ...$assigned_var_ids];
+        foreach ($assigned_var_ids as $var_id => $assigned_at) {
+            $context->assigned_var_ids[$var_id] = $assigned_at;
+        }
 
         IfElseAnalyzer::addNewVars(
             $statements_analyzer,
@@ -375,16 +379,10 @@ final class TernaryAnalyzer
 
         foreach ($if_scope->end_contexts as $branch_context) {
             $context->mergeVariableChecks($branch_context);
-            $context->vars_possibly_in_scope = [
-                ...$context->vars_possibly_in_scope,
-                ...$branch_context->vars_possibly_in_scope,
-            ];
+            $context->vars_possibly_in_scope += $branch_context->vars_possibly_in_scope;
             // an enclosing ternary needs to know what either branch possibly assigned
             $context->possibly_assigned_var_ids += $branch_context->possibly_assigned_var_ids;
-            $context->cond_referenced_var_ids = [
-                ...$context->cond_referenced_var_ids,
-                ...$branch_context->cond_referenced_var_ids,
-            ];
+            $context->cond_referenced_var_ids += $branch_context->cond_referenced_var_ids;
         }
 
         // every way past the ternary goes through one of its branches
@@ -416,7 +414,7 @@ final class TernaryAnalyzer
     /**
      * Merges into the outer context the variables it has that one of the two branches, or both, changed
      *
-     * @param list<TernaryBranch> $branches
+     * @param non-empty-list<TernaryBranch> $branches
      * @param array<string, int> $assigned_var_ids the variables both branches assign
      */
     private static function mergeChangedVars(
@@ -425,11 +423,12 @@ final class TernaryAnalyzer
         array $branches,
         array $assigned_var_ids,
     ): void {
+        /** @var array<string, non-empty-list<TernaryBranch>> $branches_by_var_id */
         $branches_by_var_id = [];
 
         foreach ($branches as $branch) {
             $changed_vars = $branch->context->getRedefinedVars($context->vars_in_scope)
-                + array_intersect_key($branch->context->vars_in_scope, $assigned_var_ids, $context->vars_in_scope);
+                + array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope, $context->vars_in_scope);
 
             foreach ($changed_vars as $var_id => $_) {
                 $branches_by_var_id[$var_id][] = $branch;
@@ -451,17 +450,21 @@ final class TernaryAnalyzer
             }
 
             // when both branches change it and none leaves it mixed, the union of their types is all it can be
-            $keeps_outer_type = $only_narrowed || ($keeps_outer_mixed && ($has_mixed || !$changed_in_both));
-            $type = $changed_in_both && !$keeps_outer_type ? null : $outer_type;
+            if ($only_narrowed || ($keeps_outer_mixed && ($has_mixed || !$changed_in_both))) {
+                $type = $outer_type;
 
-            foreach ($changing_branches as $branch) {
-                $branch_type = $branch->context->vars_in_scope[$var_id];
-                $type = $keeps_outer_type && $type
-                    ? $type->addParentNodes($branch_type->parent_nodes)
-                    : Type::combineUnionTypes($type, $branch_type);
+                foreach ($changing_branches as $branch) {
+                    $type = $type->addParentNodes($branch->context->vars_in_scope[$var_id]->parent_nodes);
+                }
+            } else {
+                $type = $changed_in_both ? null : $outer_type;
+
+                foreach ($changing_branches as $branch) {
+                    $type = Type::combineUnionTypes($type, $branch->context->vars_in_scope[$var_id]);
+                }
             }
 
-            $context->vars_in_scope[$var_id] = $type ?? $outer_type;
+            $context->vars_in_scope[$var_id] = $type;
         }
     }
 
@@ -513,13 +516,11 @@ final class TernaryAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
-    ): bool {
+    ): void {
         $lhs_type = null;
         $stmt_cond_type = $statements_analyzer->node_data->getType($stmt->cond);
         if ($stmt->if) {
-            if ($stmt_if_type = $statements_analyzer->node_data->getType($stmt->if)) {
-                $lhs_type = $stmt_if_type;
-            }
+            $lhs_type = $statements_analyzer->node_data->getType($stmt->if);
         } elseif ($stmt_cond_type) {
             $if_return_type_reconciled = AssertionReconciler::reconcile(
                 new Truthy(),
@@ -536,29 +537,23 @@ final class TernaryAnalyzer
         }
 
         if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            if ($stmt_cond_type !== null && $stmt_cond_type->isFromTypeVariable()) {
+            $stmt_type = match (true) {
+                $stmt_cond_type?->isAlwaysFalsy() => $stmt_else_type,
+                $stmt_cond_type?->isAlwaysTruthy() => $lhs_type,
+                default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+            };
+
+            if ($stmt_cond_type?->isFromTypeVariable()) {
                 // its type doesn't tell which of them the value is
-                $stmt_type = match (true) {
-                    $stmt_cond_type->isAlwaysFalsy() => $stmt_else_type,
-                    $stmt_cond_type->isAlwaysTruthy() => $lhs_type,
-                    default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
-                };
                 $stmt_type = $stmt_type->addParentNodes([
                     ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
                     ...$stmt_else_type->parent_nodes,
-                ]);
-                $statements_analyzer->node_data->setType($stmt, $stmt_type->setFromTypeVariable(true));
-            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
-                $statements_analyzer->node_data->setType($stmt, $stmt_else_type);
-            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysTruthy()) {
-                $statements_analyzer->node_data->setType($stmt, $lhs_type);
-            } else {
-                $statements_analyzer->node_data->setType($stmt, Type::combineUnionTypes($lhs_type, $stmt_else_type));
+                ])->setFromTypeVariable(true);
             }
         } else {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            $stmt_type = Type::getMixed();
         }
 
-        return true;
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
     }
 }

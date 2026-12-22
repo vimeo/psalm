@@ -5072,6 +5072,22 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['UnusedVariable'],
                 'php_version' => '8.0',
             ],
+            'mixedVariableABranchOfATernaryAssignsKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /** @var mixed */
+                    $m = $GLOBALS["m"];
+                    rand(0, 1) ? ($m = 1) : 2;
+
+                    /** @var array<string, mixed> */
+                    $a = $GLOBALS["a"];
+                    isset($a["k"]) ? 1 : ($a["k"] = 1);
+                    $v = $a["k"];',
+                'assertions' => [
+                    '$m===' => '1|mixed',
+                    '$v===' => '1|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'coalesceWithThrowNarrowsAnArrayOffsetAndACallArgument' => [
                 'code' => '<?php
                     /** @var array{k?: string} $arr */
