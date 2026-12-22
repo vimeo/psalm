@@ -474,7 +474,7 @@ final class CastAnalyzer
                         || $bound_type instanceof TObjectWithProperties
                         || $bound_type instanceof TCallableObject
                         || $bound_type instanceof TTemplateParam
-                        ? [...$other_types, $bound_type->setIntersectionTypes([]), ...$bound_type->extra_types]
+                        ? [...$other_types, $bound_type->getKey() => $bound_type]
                         : $other_types,
                 );
             }
@@ -1356,44 +1356,36 @@ final class CastAnalyzer
     ): Union {
         $permissible_atomic_types = [];
 
-        $types = [];
-
-        foreach ($operand_type?->getAtomicTypes() ?? [] as $type) {
-            $bound_types = self::readTemplateBounds([$type]);
+        foreach ($operand_type?->getAtomicTypes() ?? [] as $operand_atomic) {
+            $bound_types = self::readTemplateBounds([$operand_atomic]);
 
             // the cast keeps a template that is always an array, and puts one that is always a scalar in a list
-            if (array_all($bound_types, self::isArray(...))
-                || array_all($bound_types, static fn(Atomic $bound_type): bool => $bound_type instanceof Scalar)
-            ) {
-                $types[] = [$type, $bound_types[0]];
-            } else {
-                foreach ($bound_types as $bound_type) {
-                    $types[] = [$bound_type, $bound_type];
-                }
-            }
-        }
+            $is_array = array_all($bound_types, self::isArray(...));
+            $is_scalar = array_all($bound_types, static fn(Atomic $bound_type): bool => $bound_type instanceof Scalar);
 
-        foreach ($types as [$type, $bound_type]) {
-            if ($bound_type instanceof Scalar
-                // a closure has no properties: it becomes the only element
-                || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
-            ) {
-                $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
-            } elseif ($type instanceof TNull) {
-                $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
-            } elseif (self::isArray($bound_type)) {
-                $permissible_atomic_types[] = $type;
-            } elseif ($type instanceof TObjectWithProperties) {
-                $permissible_atomic_types[] = $type->properties === []
-                    ? Type::getArrayAtomic()
-                    : TKeyedArray::make(
-                        $type->properties,
-                        null,
-                        [Type::getArrayKey(), Type::getMixed()],
-                    );
-            } else {
-                $permissible_atomic_types = [];
-                break;
+            foreach ($is_array || $is_scalar ? [$operand_atomic] : $bound_types as $type) {
+                if ($is_scalar
+                    || $type instanceof Scalar
+                    // a closure has no properties: it becomes the only element
+                    || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
+                ) {
+                    $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
+                } elseif ($is_array || self::isArray($type)) {
+                    $permissible_atomic_types[] = $type;
+                } elseif ($type instanceof TNull) {
+                    $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
+                } elseif ($type instanceof TObjectWithProperties) {
+                    $permissible_atomic_types[] = $type->properties === []
+                        ? Type::getArrayAtomic()
+                        : TKeyedArray::make(
+                            $type->properties,
+                            null,
+                            [Type::getArrayKey(), Type::getMixed()],
+                        );
+                } else {
+                    $permissible_atomic_types = [];
+                    break 2;
+                }
             }
         }
 
