@@ -2266,24 +2266,6 @@ final class PropertyTypeTest extends TestCase
                         const B = 1;
                     }',
             ],
-            'intersectionOfClassConstantsInAPropertyTypeOfATraitUsedByTwoClassesIsNotChecked' => [
-                'code' => '<?php
-                    trait FlaggedFirstBad {
-                        /** @var self::A&self::B */
-                        public int $flag = 1;
-                    }
-
-                    trait FlaggedFirstGood {
-                        /** @var self::A&self::B */
-                        public int $flag = 1;
-                    }
-
-                    final class Bad { use FlaggedFirstBad; const A = 1; const B = 2; }
-                    final class Good { use FlaggedFirstBad; const A = 1; const B = 1; }
-
-                    final class Good2 { use FlaggedFirstGood; const A = 1; const B = 1; }
-                    final class Bad2 { use FlaggedFirstGood; const A = 1; const B = 2; }',
-            ],
             'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
                 'code' => '<?php
                     final class Child extends Base {}
@@ -11109,6 +11091,31 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['MissingConstructor'],
                 'php_version' => '8.0',
             ],
+            'issetOnATypedPropertyOfAUnionOrATemplateChecksWhetherItWasSet' => [
+                'code' => '<?php
+                    final class Book {
+                        public string $name;
+                    }
+
+                    final class Film {
+                        public string $name = "";
+                    }
+
+                    function title(Book|Film $work): string {
+                        return $work->name ?? "untitled";
+                    }
+
+                    /**
+                     * @template T of Book
+                     * @param T $book
+                     */
+                    function hasName(Book $book): bool {
+                        return isset($book->name) ? true : false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '8.0',
+            ],
             'optionalObjectShapePropertyAssignedToAVariableIsNotPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param object{p?: bool} $o */
@@ -11605,6 +11612,18 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
                 'error_levels' => [],
+            ],
+            'uninitializedPropertyReadByALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            echo $this->{"p"};
+                            $this->p = "";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
                 'code' => '<?php

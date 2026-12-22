@@ -1646,6 +1646,54 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
     }
 
+    /** @param list<string> $paths */
+    #[DataProvider('providerCheckedPaths')]
+    public function testRunWithOneThreadDoesNotLoadThePhpParserOfTheProjectAutoloader(array $paths): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        // FuncCall as php-parser 5.6 has it, found before the one of Psalm like the one rector/rector bundles
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (\$class === 'PhpParser\\\\Node\\\\Expr\\\\FuncCall') {\n"
+                . "        require __DIR__ . '/FuncCall.php';\n    }\n}, true, true);\n",
+        );
+        file_put_contents(self::$tmpDir . '/FuncCall.php', <<<'PHP'
+            <?php
+            namespace PhpParser\Node\Expr;
+
+            class FuncCall extends \PhpParser\Node\Expr
+            {
+                public function __construct(public $name, public array $args = [], array $attributes = [])
+                {
+                    $this->attributes = $attributes;
+                }
+
+                public function getSubNodeNames(): array { return ['name', 'args']; }
+                public function getType(): string { return 'Expr_FuncCall'; }
+                public function isFirstClassCallable(): bool { return false; }
+                public function getArgs(): array { return $this->args; }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nclass_alias(ArrayObject::class, 'Items');\n");
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--threads=1', ...$paths],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function testThreadedAnalysisKeepsTheParameterUsesOfEveryWorker(): void
