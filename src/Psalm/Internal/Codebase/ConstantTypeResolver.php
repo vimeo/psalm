@@ -242,11 +242,6 @@ final class ConstantTypeResolver
      */
     private static function resolveArithmeticOp(string $operator, Union $left_type, Union $right_type): Union
     {
-        // an operand that throws leaves no value
-        if ($left_type->isNever() || $right_type->isNever()) {
-            return Type::getNever();
-        }
-
         $left = new ConstFetch(new Name('left'));
         $right = new ConstFetch(new Name('right'));
 
@@ -435,17 +430,26 @@ final class ConstantTypeResolver
         $left_type = self::resolveUnion($classlikes, $c->left, $statements_analyzer, $visited_constant_ids);
 
         // as in PHP, the right operand is not evaluated unless the left one is null: it may refer back to the constant
-        if ($c->operator === BinaryOp\Coalesce::class && !$left_type->isNullable()) {
+        if ($left_type->isNever() || ($c->operator === BinaryOp\Coalesce::class && !$left_type->isNullable())) {
             return $left_type;
         }
 
         $right_type = self::resolveUnion($classlikes, $c->right, $statements_analyzer, $visited_constant_ids);
 
+        if ($c->operator !== BinaryOp\Coalesce::class && $right_type->isNever()) {
+            return $right_type;
+        }
+
         switch ($c->operator) {
             case BinaryOp\Coalesce::class:
-                return $left_type->isNull()
-                    ? $right_type
-                    : Type::combineUnionTypes($left_type->getBuilder()->removeType('null')->freeze(), $right_type);
+                if ($left_type->isNull()) {
+                    return $right_type;
+                }
+
+                $left_builder = $left_type->getBuilder();
+                $left_builder->removeType('null');
+
+                return Type::combineUnionTypes($left_builder->freeze(), $right_type);
 
             case BinaryOp\Concat::class:
                 // an operand of a union type gives the result of each of its types
@@ -482,8 +486,15 @@ final class ConstantTypeResolver
         return self::resolveArithmeticOp($c->operator, $left_type, $right_type);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function resolveBitwiseNot(Union $operand_type): Union
     {
+        if ($operand_type->isNever()) {
+            return $operand_type;
+        }
+
         $result_types = [];
 
         foreach ($operand_type->getAtomicTypes() as $operand) {
@@ -509,6 +520,10 @@ final class ConstantTypeResolver
         array $visited_constant_ids,
     ): Union {
         $cond_type = self::resolveUnion($classlikes, $c->cond, $statements_analyzer, $visited_constant_ids);
+
+        if ($cond_type->isNever()) {
+            return $cond_type;
+        }
 
         // as in PHP, only the branch taken is evaluated: the other one may refer back to the constant
         if ($cond_type->isAlwaysTruthy()) {

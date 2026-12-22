@@ -218,15 +218,20 @@ final class ArithmeticOpAnalyzer
             self::reportInvalidOperand($statements_source, $left, $invalid_left_message, $has_valid_left_operand);
             self::reportInvalidOperand($statements_source, $right, $invalid_right_message, $has_valid_right_operand);
 
-            if ($string_increment_message !== null && $statements_source) {
-                IssueBuffer::maybeAdd(
-                    new StringIncrement(
-                        $string_increment_message,
-                        new CodeLocation($statements_source, $left),
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            }
+            self::reportStringIncrement($statements_source, $left, $string_increment_message);
+        }
+    }
+
+    private static function reportStringIncrement(
+        ?StatementsSource $statements_source,
+        PhpParser\Node\Expr $operand,
+        ?string $message,
+    ): void {
+        if ($message !== null && $statements_source) {
+            IssueBuffer::maybeAdd(
+                new StringIncrement($message, new CodeLocation($statements_source, $operand)),
+                $statements_source->getSuppressedIssues(),
+            );
         }
     }
 

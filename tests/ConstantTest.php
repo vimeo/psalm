@@ -5444,6 +5444,20 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull', 'TypeDoesNotContainType'],
             ],
+            'coalesceOfANullableConstantOfAnotherClass' => [
+                'code' => '<?php
+                    final class B {
+                        const X = A::LIMIT ?? 10;
+                    }
+                    final class A {
+                        const LIMIT = PHP_VERSION_ID > 80000 ? null : 3;
+                    }
+                    $x = B::X;
+                ',
+                'assertions' => [
+                    '$x===' => '3|10',
+                ],
+            ],
             'operationsNextToAMagicConstantKeepTheirTypes' => [
                 'code' => '<?php
                     final class A {
@@ -7787,6 +7801,20 @@ final class ConstantTest extends TestCase
                 'code' => '<?php
                     final class B {
                         const X = 1 % A::ZERO;
+                    }
+
+                    final class A {
+                        const ZERO = 0;
+                    }
+
+                    $x = B::X;
+                    echo $x;',
+                'error_message' => 'NoValue',
+            ],
+            'classConstantOfAnOperandThatThrows' => [
+                'code' => '<?php
+                    final class B {
+                        const X = 1 % A::ZERO ? 1 : 2;
                     }
 
                     final class A {

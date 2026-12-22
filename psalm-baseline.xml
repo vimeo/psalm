@@ -943,14 +943,6 @@
       <code><![CDATA[addSink]]></code>
     </PossiblyUnusedMethod>
   </file>
-  <file src="src/Psalm/Internal/Codebase/ConstantTypeResolver.php">
-    <InvalidOperand>
-      <code><![CDATA[$left->value * $right->value]]></code>
-      <code><![CDATA[$left->value + $right->value]]></code>
-      <code><![CDATA[$left->value - $right->value]]></code>
-      <code><![CDATA[$left->value / $right->value]]></code>
-    </InvalidOperand>
-  </file>
   <file src="src/Psalm/Internal/Codebase/Functions.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$stubbed_functions]]></code>
