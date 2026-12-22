@@ -8866,6 +8866,54 @@ final class MethodCallTest extends TestCase
                     }
                 PHP,
             ],
+            'magicGetterThatReturnsTheSameEachTimeIsMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    /** @method ?int size() */
+                    final class PureMagic {
+                        /** @psalm-pure */
+                        public function __call(string $name, array $args): ?int { return strlen($name) > 3 ? 1 : null; }
+                    }
+
+                    function f(PureMagic $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                    function g(Text|PureMagic $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverTypesOfTheDocblockAreNotCertainAfterACallOneOfThemDoesNotHave' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+                    final class Blank {}
+
+                    /** @param Text|Blank $t */
+                    function f($t): void {
+                        $t->id();
+                        if (!$t instanceof Text && !$t instanceof Blank) {
+                            throw new Exception();
+                        }
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [
+                    'PossiblyUndefinedMethod',
+                    'DocblockTypeContradiction',
+                    'RedundantConditionGivenDocblockType',
+                ],
+            ],
             'getterOfEachReceiverThatReturnsTheSameEachTimeIsMemoized' => [
                 'code' => <<<'PHP'
                     <?php
@@ -11343,6 +11391,28 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'error_message' => 'TooManyArguments',
                 'error_levels' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnAnotherMemberOfAnIntersectionIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    interface Named {}
+                    class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    /** @param Text|(Named&Stream) $t */
+                    function f(object $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'unchainedInferredInferredMutationFreeMethodCallDontMemoize' => [

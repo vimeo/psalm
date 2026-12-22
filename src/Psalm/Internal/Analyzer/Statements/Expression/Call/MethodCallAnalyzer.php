@@ -291,10 +291,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
             self::reportMissingMethod($statements_analyzer, $stmt, $result);
         }
 
-        // no type of the receiver has the method
-        if (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
-            && !$result->existent_method_ids
-            && !$result->has_mixed_method_call
+        $misses_method = $result->non_existent_class_method_ids || $result->non_existent_interface_method_ids;
+
+        // what the call returns is unknown when no type of the receiver has the method, or when a subclass of one that
+        // doesn't may have it, and return anything
+        if ($misses_method
+            && ((!$result->existent_method_ids && !$result->has_mixed_method_call)
+                || self::canASubclassHaveTheMissingMethod($codebase, $result))
         ) {
             return true;
         }
@@ -313,11 +316,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         $stmt_type = $result->return_type;
-
-        // a subclass may have the method, and return anything
-        if ($stmt_type !== null && self::canASubclassHaveTheMissingMethod($codebase, $result)) {
-            $stmt_type = Type::getMixed()->setParentNodes($stmt_type->parent_nodes);
-        }
 
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
         if ($receiver_state !== NullsafeChainState::None
@@ -365,7 +363,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($lhs_var_id && $real_method_call) {
-            self::narrowReceiverAfterCall($statements_analyzer, $stmt, $context, $class_type, $lhs_var_id, $result);
+            self::narrowReceiverAfterCall(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $class_type,
+                $lhs_var_id,
+                $result,
+                $result->has_mixed_method_call || $misses_method,
+            );
         }
 
         return true;
@@ -440,6 +446,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
     }
 
+    /**
+     * @param bool $keep_docblock_types whether the call doesn't tell that the other types are the ones the docblock
+     *      gives: that of a template, or a class without the method
+     */
     private static function narrowReceiverAfterCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
@@ -447,14 +457,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
         Union $class_type,
         string $lhs_var_id,
         AtomicMethodCallAnalysisResult $result,
+        bool $keep_docblock_types,
     ): void {
-        // null and false have no method, so any further calls must have worked on the other types; the type of a
-        // template is still its docblock's
+        // null and false have no method, so any further calls must have worked on the other types
         if (!$class_type->isMixed()
             && !$result->invalid_method_call_types
             && ($class_type->isNullable()
                 || $class_type->isFalsable()
-                || ($class_type->from_docblock && !$result->has_mixed_method_call))
+                || ($class_type->from_docblock && !$keep_docblock_types))
             // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
             // was called on
             && !FormulaGenerator::argumentsMayReassign(
@@ -477,7 +487,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$lhs_var_id] = self::getReceiverTypeAfterCall(
                 $class_type,
                 $statements_analyzer->codebase,
-                $result->has_mixed_method_call,
+                $keep_docblock_types,
             );
         }
     }
@@ -648,9 +658,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
     /**
      * The types of the receiver a method can be called on
-     *
-     * @param bool $keep_docblock_types whether the call doesn't tell that the other types are the ones the docblock
-     *      gives
      */
     private static function getReceiverTypeAfterCall(
         Union $class_type,
