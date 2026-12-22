@@ -44,6 +44,17 @@ final class TryScope
     public array $overwritten_parent_nodes = [];
 
     /**
+     * What the variables hold before each statement of the body that may throw, which a catch can see even if the body
+     * assigns them again later
+     *
+     * @var array<string, Union>
+     */
+    public array $thrown_types = [];
+
+    /** an exception thrown in the body or a catch goes through the finally, which may assign the variables */
+    public bool $has_finally = false;
+
+    /**
      * When the catches take every exception, what the variables hold where the body may throw: only a catch that does
      * not assign them leaves it to a finally
      *
@@ -114,6 +125,22 @@ final class TryScope
         }
 
         $this->outer?->addChanges($parent_remove_vars);
+    }
+
+    /**
+     * The nodes a variable had before a write in this try: an exception could be thrown at any point, so the catches
+     * and the finally of this try and of the ones around it use them too
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    public function addOverwrittenNodes(string $var_id, array $parent_nodes): void
+    {
+        for ($try_scope = $this; $try_scope !== null; $try_scope = $try_scope->outer) {
+            foreach ($parent_nodes as $node_id => $node) {
+                $try_scope->overwritten_parent_nodes[$var_id][$node_id] = $node;
+            }
+        }
     }
 
     /**

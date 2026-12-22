@@ -88,7 +88,7 @@ final class BuiltinCallArguments
         $function_id = strtolower($function_name->toString());
 
         if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
-            $functions = $statements_analyzer->getCodebase()->functions;
+            $functions = $statements_analyzer->codebase->functions;
             $qualified_id = strtolower(
                 $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
             );
@@ -137,7 +137,7 @@ final class BuiltinCallArguments
             return self::takeReferencesToLiterals($function_id, $unpacked_args) ? null : $unpacked_args;
         }
 
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_00_00
             // the arguments are analysed, and evaluated, in their order
             || self::dependOnTheirOrder($statements_analyzer, $unpacked_args)
         ) {
@@ -399,6 +399,11 @@ final class BuiltinCallArguments
         $args = [];
 
         foreach ($keys as $key => $value) {
+            // no parameter has an empty name
+            if ($key === '') {
+                return null;
+            }
+
             $args[] = new VirtualArg(
                 $value,
                 false,

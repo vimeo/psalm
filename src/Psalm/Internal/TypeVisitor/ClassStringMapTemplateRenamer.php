@@ -74,6 +74,8 @@ final class ClassStringMapTemplateRenamer extends MutableTypeVisitor
                 $type->as_type,
                 $type->defining_class,
                 $type->from_docblock,
+                $type->is_interface,
+                $type->is_enum,
             ),
             $type instanceof TTemplatePropertiesOf => new TTemplatePropertiesOf(
                 $this->new_name,

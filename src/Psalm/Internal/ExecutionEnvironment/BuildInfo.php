@@ -40,10 +40,14 @@ final class BuildInfo
      */
     public function toArray(): array
     {
+        // Shepherd compares the branch with the default one when no CI_PR_REPO_* is sent, so a pull request from an
+        // unknown repository, like a deleted fork, sends none
+        $is_from_unknown_repository = $this->pullRequest !== null && $this->pullRequest->head === null;
+
         $values = [
             'CI_REPO_OWNER' => $this->repository?->owner,
             'CI_REPO_NAME' => $this->repository?->name,
-            'CI_BRANCH' => $this->branch,
+            'CI_BRANCH' => $is_from_unknown_repository ? null : $this->branch,
             'CI_PR_NUMBER' => $this->pullRequest?->number,
             'CI_PR_REPO_OWNER' => $this->pullRequest?->head?->owner,
             'CI_PR_REPO_NAME' => $this->pullRequest?->head?->name,

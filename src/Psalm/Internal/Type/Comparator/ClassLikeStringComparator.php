@@ -129,17 +129,44 @@ final class ClassLikeStringComparator
             return false;
         }
 
+        // a class-string of a template is one of the template whatever an assertion narrowed it to: the class of the
+        // bound it is named after (`as`) is only the first of the bound when that has several (`T of A|B`)
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && $container_type_part->narrowed_bounds === null
+            && $container_type_part->template_bound === null
+            && $input_type_part->template_bound === null
+            && $input_type_part->param_name === $container_type_part->param_name
+            && $input_type_part->defining_class === $container_type_part->defining_class
+            // each class-string-map declares its own template, whatever it is named
+            && $input_type_part->defining_class !== 'class-string-map'
+        ) {
+            return true;
+        }
+
+        // the class-string of a template is that of another one only if an object of the template is one of the other
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && !AtomicTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part->getTemplateParam(),
+                $container_type_part->getTemplateParam(),
+                $allow_interface_equality,
+            )
+        ) {
+            return false;
+        }
+
         $is_unbounded = $container_type_part instanceof TClassString
             && $container_type_part->as === 'object'
             && !$container_type_part->as_type;
 
-        // a class name is not the name of an enum, nor of an interface when there is no bound
+        // a class name is not the name of an enum, nor of an interface
         if ($container_type_part instanceof TClassString
             && $input_type_part instanceof TLiteralClassString
             && (($container_type_part->is_enum
                     && !$codebase->classlikes->enumExists($input_type_part->value))
-                || ($is_unbounded
-                    && $container_type_part->is_interface
+                || ($container_type_part->is_interface
                     && !$codebase->classlikes->interfaceExists($input_type_part->value)))
         ) {
             return false;

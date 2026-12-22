@@ -55,6 +55,9 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
         'I' => ['0', '1'],
     ];
 
+    /** @var array<int, array<string, bool>> whether a format is numeric, by analysed PHP version and format */
+    private static array $numeric_formats = [];
+
     /**
      * @psalm-pure
      */
@@ -119,7 +122,9 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
                     $formatted_types[] = Type::getAtomicStringFromLiteral($value);
                 }
             } else {
-                $formatted_types[] = self::isNumericFormat($format, $analysis_php_version_id)
+                $is_numeric = self::$numeric_formats[$analysis_php_version_id][$format]
+                    ??= self::isNumericFormat($format, $analysis_php_version_id);
+                $formatted_types[] = $is_numeric
                     ? new TNumericString()
                     : new TNonEmptyString();
             }

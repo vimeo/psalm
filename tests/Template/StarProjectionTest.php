@@ -3626,6 +3626,37 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int, but \'bad\' provided',
             ],
+            'starProjectionKeepsTheReceiverArgumentOfANullableIndexedAccessParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{fixed: int|string}
+                     * @template U
+                     */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: int}, *> $h */
+                    function f(Holder $h): void {
+                        $h->set("bad");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int|null, but \'bad\' provided',
+            ],
+            'starProjectionOfTheBaseOfAnOffsetAccessParamTakesNothing' => [
+                'code' => '<?php
+                    /** @template T of array{fixed: int} */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<*> $h */
+                    function f(Holder $h): void {
+                        $h->set(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Argument 1 of Holder::set expects never, but 1 provided',
+            ],
             'starProjectionBareParamRejectsAConcreteArgument' => [
                 // a `*` and a bare `Box` both leave the argument unknown, a `Box<stdClass>` is not a bare `Box`: the
                 // bare class taking any argument is a separate later change (see `Omitted`)
@@ -4680,6 +4711,38 @@ final class StarProjectionTest extends TestCase
                         $any->set(new ArrayObject());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never, but ArrayObject[pure]<`_0:never, `_1:never> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIntersectionWithATemplateWrittenLastIsNever' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @param Countable&T $value */
+                        public function set(object $value): void {}
+                    }
+
+                    /** @param Box<*> $any */
+                    function f(Box $any): void {
+                        $any->set(new SplObjectStorage());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionClassStringOfAnIntersectionWithATemplateWrittenLastIsNever' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @param class-string<Countable&T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @param Box<*> $any */
+                    function f(Box $any): void {
+                        $any->set(ArrayObject::class);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

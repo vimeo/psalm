@@ -7,11 +7,13 @@ namespace Psalm\Tests;
 use ArrayAccess;
 use Countable;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -26,11 +28,13 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -39,16 +43,19 @@ use ReflectionParameter;
 use Stringable;
 use Traversable;
 
+use function array_column;
 use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function implode;
 use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
 use function str_repeat;
 use function stripos;
+use function strpos;
 use function unserialize;
 
 use const PHP_INT_MAX;
@@ -251,6 +258,13 @@ final class TypeParseTest extends TestCase
         yield 'union with a callable' => ['int|callable(int'];
         yield 'union with a trailing comma' => ['int|array<int, string,'];
         yield 'nested in a generic' => ['array<int, list<string>'];
+        yield 'generic in an encapsulation' => ['(int|array<int)'];
+        yield 'generic with a trailing comma in an encapsulation' => ['(int|array<int,)'];
+        yield 'generic in a callable parameter' => ['callable(array<int): void'];
+        yield 'generic with a trailing comma in a callable parameter' => ['callable(array<int,): void'];
+        yield 'list before a callable parameter name' => ['callable(list<int $y): void'];
+        yield 'generic before a method parameter name' => ['bad(int|array<int $x)'];
+        yield 'shape before a method parameter name' => ['bad(array{a: int $x)'];
     }
 
     #[DataProvider('unterminatedBracketInsideAnotherTypeProvider')]
@@ -271,6 +285,8 @@ final class TypeParseTest extends TestCase
         yield 'nullable' => ['?array{a: int}', 'array{a: int}|null'];
         yield 'union with a callable' => ['int|callable(int): string', 'callable[impure](int):string|int'];
         yield 'nested in a generic' => ['array<int, list<string>>', 'array<int, list<string>>'];
+        yield 'generic in an encapsulation' => ['(int|array<int>)', 'array<array-key, int>|int'];
+        yield 'generic in a callable parameter' => ['callable(array<int>): void', 'callable[impure](array<array-key, int>):void'];
     }
 
     #[DataProvider('closedBracketInsideAnotherTypeProvider')]
@@ -294,8 +310,23 @@ final class TypeParseTest extends TestCase
     public static function trailingCommaProvider(): iterable
     {
         yield 'generic' => ['array<int, string,>', 'array<int, string>'];
-        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
         yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+        yield 'nullable callable' => ['?callable(int,): string', 'callable[impure](int):string|null'];
+        yield 'callable without a return type in a generic' => [
+            'array<int, callable(int,)>',
+            'array<int, callable[impure](int)>',
+        ];
+        yield 'callable in a shape' => ['array{a: callable(int,): string}', 'array{a: callable[impure](int):string}'];
+        yield 'callable in parentheses' => ['(callable(int,): string)|int', 'callable[impure](int):string|int'];
+        yield 'callable parameter of a callable' => [
+            'callable(callable(int,): string $x,): int',
+            'callable[impure](callable[impure](int):string):int',
+        ];
+        yield 'callable returned by a callable' => [
+            'callable(int,): callable(string,): int',
+            'callable[impure](int):callable[impure](string):int',
+        ];
+        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
     }
 
     /**
@@ -636,6 +667,79 @@ final class TypeParseTest extends TestCase
         $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array<string, int>&array{a: int}')->getId());
     }
 
+    #[DataProvider('providerIntersectionOfArrays')]
+    public function testIntersectionOfArrays(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerIntersectionOfArrays(): iterable
+    {
+        yield 'lists' => ['list<int>&non-empty-list<int>', 'non-empty-list<int>'];
+        yield 'same lists' => ['list<int>&list<int>', 'list<int>'];
+        yield 'lists of different values' => ['list<int|string>&list<int>', 'list<int>'];
+        yield 'list and non-empty array' => ['list<int>&non-empty-array<int>', 'non-empty-list<int>'];
+        yield 'non-empty array and list' => ['non-empty-array<int>&list<int>', 'non-empty-list<int>'];
+        yield 'list and non-empty array of narrower values' => [
+            'list<int|string>&non-empty-array<int>',
+            'non-empty-list<int>',
+        ];
+        yield 'mixed list and non-empty array' => ['list<mixed>&non-empty-array<int>', 'non-empty-list<int>'];
+        yield 'array and list of wider values' => ['array<int>&list<int|string>', 'list<int>'];
+        yield 'list and array of other values' => ['list<int>&array<string>', 'array<never, never>'];
+        yield 'list shapes' => ['list{int, int}&list{0: int, 1: int, 2?: int}', 'list{0: int, 1: int, 2?: int}'];
+        yield 'list and shape of its first item' => ['list<int>&array{0: int}', 'non-empty-list<int>'];
+        yield 'list and shape without its first item' => [
+            'list<int>&array{1: int}',
+            'array{0?: int, 1: int, ...<int<0, max>, int>}',
+        ];
+        yield 'open shape and sealed shape' => [
+            'array{a: int, ...<string, string>}&array{b: int}',
+            'array{a: int, b: int, ...<string, string>}',
+        ];
+        yield 'open shapes' => [
+            'array{a: int, ...<string, int|string>}&array{b: int, ...<array-key, string>}',
+            'array{a: int, b: int, ...<string, string>}',
+        ];
+        yield 'open shapes without a common other key' => [
+            'array{a: int, ...<string, int>}&array{b: int, ...<string, string>}&array{c: int, ...<string, string>}',
+            'array{a: int, b: int, c: int}',
+        ];
+        yield 'open shapes whose other values have no known intersection' => [
+            'array{a: int, ...<string, int>}&array{b: int, ...<string, A::B>}',
+            'array{a: int, b: int, ...<string, int>}',
+        ];
+        yield 'shapes around a generic array' => [
+            'array{a: int}&array<string, int>&array{b: int}',
+            'array{a: int, b: int, ...<string, int>}',
+        ];
+        yield 'shape between generic arrays' => [
+            'array<string, int|string>&array{a: int}&array<array-key, int>',
+            'array{a: int, ...<string, int>}',
+        ];
+        yield 'class-string key' => ['array{A::class: int}&array{b: int}', 'array{A::class: int, b: int}'];
+    }
+
+    public function testIntersectionOfAListAndANonEmptyArrayWithOtherKeys(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&non-empty-array<string, int>');
+    }
+
+    public function testIntersectionOfObjects(): void
+    {
+        $this->assertSame('object', Type::parseString('object&object')->getId());
+        $this->assertSame('static', Type::parseString('object&static')->getId());
+        $this->assertSame('static&object{a:int}', Type::parseString('object{a: int}&static')->getId());
+        $this->assertSame('static&object{a:int}', Type::parseString('static&object{a: int}')->getId());
+        $this->assertSame('static&callable-object', Type::parseString('callable-object&static')->getId());
+    }
+
     public function testIntersectionOfAGenericArrayAndAShapeWithAKeyItDoesNotAllow(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -667,6 +771,10 @@ final class TypeParseTest extends TestCase
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
     {
         $this->assertSame('array{a: int}', (string) Type::parseString('array{a: int}&array{a: mixed}'));
+        $this->assertSame(
+            'array{a: non-empty-mixed}',
+            (string) Type::parseString('array{a: mixed}&array{a: non-empty-mixed}'),
+        );
     }
 
     public function testIntersectionOfTKeyedArrayWithPossiblyUndefinedMergedProperties(): void
@@ -843,10 +951,24 @@ final class TypeParseTest extends TestCase
         $this->assertSame("'1e3'", Type::parseString("('1e3'|'1E3')&lowercase-string&numeric-string")->getId());
     }
 
-    public function testIntersectionOfLiteralStringAndNonFalsyStringRejected(): void
+    public function testIntersectionOfLiteralStringAndNonFalsyString(): void
     {
-        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and non-falsy-string');
-        Type::parseString('literal-string&non-falsy-string');
+        foreach ([
+            'literal-string&non-falsy-string',
+            'non-falsy-string&literal-string',
+            'non-empty-literal-string&non-falsy-string',
+            'literal-string&non-empty-string&non-falsy-string',
+        ] as $type) {
+            $this->assertSame('literal-string&non-falsy-string', Type::parseString($type)->getId(), $type);
+        }
+
+        $this->assertSame("'a'", Type::parseString("(''|'0'|'a')&literal-string&non-falsy-string")->getId());
+    }
+
+    public function testIntersectionOfLiteralStringAndLowercaseStringRejected(): void
+    {
+        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and lowercase-string');
+        Type::parseString('literal-string&lowercase-string');
     }
 
     public function testIntersectionOfObjectAndScalarRejected(): void
@@ -922,6 +1044,30 @@ final class TypeParseTest extends TestCase
     public function testIntersectionOfNumericAndString(): void
     {
         $this->assertSame('numeric-string', Type::parseString('numeric&string')->getId());
+    }
+
+    public function testIntersectionOfClassStringsKeepsTheirKind(): void
+    {
+        $this->assertSame(
+            'interface-string<Countable>',
+            Type::parseString('interface-string&class-string<Countable>')->getId(),
+        );
+        $this->assertSame('enum-string<UnitEnum>', Type::parseString('class-string<UnitEnum>&enum-string')->getId());
+        $this->assertSame('interface-string', Type::parseString('class-string&interface-string')->getId());
+    }
+
+    public function testIntersectionOfAnInterfaceStringAndAnEnumStringRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('interface-string<UnitEnum>&enum-string<UnitEnum>');
+    }
+
+    public function testIntersectionOfAnEnumStringAndAnInterfaceStringRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('enum-string&interface-string');
     }
 
     public function testIntersectionOfScalarsContainingEachOther(): void
@@ -1104,6 +1250,32 @@ final class TypeParseTest extends TestCase
         $this->assertSame('class-string<A>|class-string<B>', (string) Type::parseString('class-string<A>|class-string<B>'));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function tooManyTemplateParamsProvider(): iterable
+    {
+        yield 'non-empty-list' => ['non-empty-list<int, string>', 'non-empty-list'];
+        yield 'class-string' => ['class-string<Exception, Error>', 'class-string'];
+        yield 'class-string with stars' => ['class-string<*, *>', 'class-string'];
+        yield 'interface-string' => ['interface-string<Countable, Traversable>', 'interface-string'];
+        yield 'enum-string' => ['enum-string<A, B>', 'enum-string'];
+        yield 'int-mask-of with a union' => ['int-mask-of<1|2, 4>', 'int-mask-of'];
+        yield 'int-mask-of with class constants' => ['int-mask-of<A::*, B::*>', 'int-mask-of'];
+        yield 'arraylike-object' => ['arraylike-object<int, string, bool>', 'arraylike-object'];
+        yield 'associative-array' => ['associative-array<int, string, bool>', 'associative-array'];
+    }
+
+    #[DataProvider('tooManyTemplateParamsProvider')]
+    public function testTooManyTemplateParamsAreRejected(string $type, string $name): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Too many template parameters for ' . $name);
+
+        Type::parseString($type);
+    }
+
     public function testInvalidType(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -1212,8 +1384,13 @@ final class TypeParseTest extends TestCase
 
     public function testTKeyedArrayWithClassConstantKey(): void
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('array{self::FOO: string}');
+        $this->assertSame('array{self::FOO: string}', Type::parseString('array{self::FOO: string}')->getId());
+        $this->assertSame(
+            'array{Foo::A: int, b?: string, ...<string, int>}',
+            Type::parseString('array{Foo::A: int, b?: string, ...<string, int>}')->getId(),
+        );
+        $this->assertSame('object{Foo::A?: int}', Type::parseString('object{Foo::A?: int}')->getId());
+        $this->assertCount(2, Type::parseString('array{Foo::A: int}|array{Foo::B: int}')->getAtomicTypes());
     }
 
     public function testTKeyedArrayWithQuotedClassConstantKey(): void
@@ -1252,8 +1429,42 @@ final class TypeParseTest extends TestCase
         yield 'union without a right side' => ['int|', 'Missing type after |'];
         yield 'intersection without a right side' => ['A&', 'Missing type after &'];
         yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
+        yield 'shape closed by the bracket of a generic' => ['list<array{a: int>', 'Cannot parse generic type'];
+        yield 'parenthesis closed by the bracket of a generic' => ['list<(int>', 'Cannot parse generic type'];
+        yield 'generic closed by the brace of a shape' => ['array{a: list<int}', 'Cannot parse array type'];
+        yield 'generic closed by the bracket of an offset' => ["array{a: int}[list<'a']", 'Unexpected token ]'];
+        yield 'comma in parentheses' => ['array<(int, string)>', 'Cannot parse comma in non-generic/array type'];
+        yield 'unterminated purity in a union' => ['int|Closure[pure', 'Unterminated bracket'];
+        yield 'variance without its argument' => ['Foo<int, covariant>', 'Cannot parse generic type'];
+        yield 'type after parentheses' => ['(int)string', 'Unexpected string after a type, an operator is missing'];
+        yield 'parentheses after parentheses' => ['(int)(string)', 'Unrecognised token ('];
+        yield 'array suffix after an operator' => ['int|[]', 'Unexpected token ['];
+        yield 'ellipsis after a shape' => ['array{a: int}...', 'Unexpected token ...'];
+        yield 'generic ellipsis after a shape' => ['array{a: int}...<int>', 'Unexpected token ...'];
+        yield 'ellipsis after a callable' => ['callable(int)...', 'Unexpected token ...'];
+        yield 'ellipsis in an open generic' => ['callable(array<int...)', 'Unexpected token ...'];
+        yield 'return type of an open callable' => ['callable(int,: string', 'Unexpected token :'];
+        yield 'union after an open shape' => ['array{a: array{b: int,|string}', 'Unexpected token |'];
+        yield 'intersection after an open shape' => ['array{a: array{b: int,&Foo}', 'Unexpected token &'];
+        yield 'conditional in the condition of another' => [
+            '(T is U is int ? true : bool ? float : string)',
+            'Unexpected token ? after a type',
+        ];
+        yield 'condition on a shape' => ['array<int, array{a: int} is string>', 'Unexpected token is'];
+        yield 'condition without its types' => ['T is int', 'Invalid conditional, expected ? after is'];
         yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
         yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
+        yield 'offset after an operator' => ["int|['a']", 'Unexpected token ['];
+        yield 'offset in an open generic' => ["array<['a']>", 'Unexpected token ['];
+        yield 'two offsets' => ["array{a: int}['a', 'b']", "A type takes one offset in brackets, as array{a: int}['a']"];
+        yield 'offset ending with a comma' => ["array{a: int}['a',]", 'Unexpected token ]'];
+        yield 'unterminated offset' => ["array{a: int}['a'", 'Unterminated offset brackets'];
+        yield 'offset of a class' => ["Foo['a']", 'an offset is read from a template, a type alias or an array type'];
+        yield 'offset of a keyword without type arguments' => ['list[0]', 'or an array type, as list<int>[0]'];
+        yield 'offset by the template of a callable' => [
+            'callable<U>(U): array{a: int}[U]',
+            'An indexed access cannot use the template of a callable type',
+        ];
         yield 'second string literal' => ["'a''b'", "Unexpected 'b' after 'a'"];
         yield 'trailing namespace separator' => ['Foo\\', 'Invalid type'];
         yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
@@ -2497,6 +2708,65 @@ final class TypeParseTest extends TestCase
         Type::parseString('string...');
     }
 
+    public function testVariadicShapeOfACallable(): void
+    {
+        $this->assertSame(
+            'callable[impure](array{a: int}...):void',
+            (string) Type::parseString('callable(array{a: int}...): void'),
+        );
+    }
+
+    public function testTokensKeepSpacesOnRequest(): void
+    {
+        $type = 'array<int, \Foo>';
+
+        $without_spaces = TypeTokenizer::tokenize($type);
+        $with_spaces = TypeTokenizer::tokenize($type, false);
+
+        $this->assertSame('array<int,\Foo>', implode('', array_column($without_spaces, 0)));
+        $this->assertSame($type, implode('', array_column($with_spaces, 0)));
+        $this->assertSame($without_spaces, TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeAfterKeywordProvider(): iterable
+    {
+        yield 'is' => ['(T is Foo ? int : string)', 'Foo'];
+        yield 'is not' => ['(T is  not  Foo ? int : string)', 'Foo'];
+        yield 'as' => ['class-string-map<T as Foo, T>', 'Foo'];
+        yield 'of' => ['callable<T of Foo>(T): T', 'Foo'];
+        yield 'super' => ['callable<T super Foo>(T): T', 'Foo'];
+        yield 'the keyword itself' => ['(T is Foo ? int : string)', 'is'];
+        yield '$this' => ['(T is $this ? int : string)', '$this'];
+        yield 'literal' => ["(T is 'a' ? int : string)", "'a'"];
+    }
+
+    #[DataProvider('typeAfterKeywordProvider')]
+    public function testTokenAfterKeywordHasItsOffset(string $type, string $token): void
+    {
+        $this->assertContains([$token, strpos($type, $token)], TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function keywordWithoutTypeProvider(): iterable
+    {
+        yield 'at the end' => ['T is '];
+        yield 'before a parameter name' => ['(T is $x ? int : string)'];
+    }
+
+    #[DataProvider('keywordWithoutTypeProvider')]
+    public function testKeywordWithoutType(string $type): void
+    {
+        $this->expectExceptionObject(new TypeParseTreeException('Missing type after is'));
+        TypeTokenizer::getFullyQualifiedTokens($type, new Aliases());
+    }
+
     public function testBadFullStop(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -2513,6 +2783,29 @@ final class TypeParseTest extends TestCase
             $this->fail('The type should not parse');
         } catch (TypeParseTreeException) {
         }
+
+        $this->assertSame(0, gc_collect_cycles());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function typeWithNodesOutsideOfTheChildrenProvider(): iterable
+    {
+        yield 'conditional' => ['(T is array<int, string> ? int : string)'];
+        yield 'conditional on a generic' => ['(value-of<T> is string ? int : string)'];
+        yield 'purity of a callable' => ['list<Closure[pure](int): string>'];
+        yield 'purity and templates of a callable' => ['list<Closure[pure]<T>(T): T>'];
+    }
+
+    #[DataProvider('typeWithNodesOutsideOfTheChildrenProvider')]
+    public function testParsedTypeLeavesNoReferenceCycles(string $type): void
+    {
+        $tokens = TypeTokenizer::tokenize($type);
+        gc_collect_cycles();
+
+        (new ParseTreeCreator($tokens))->create();
 
         $this->assertSame(0, gc_collect_cycles());
     }
@@ -2720,6 +3013,73 @@ final class TypeParseTest extends TestCase
         $this->assertSame($id, Type::parseString($id, null, $template_type_map)->getId());
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerOffsetAccess(): iterable
+    {
+        yield 'shape by a literal' => ["array{a: int, b: string}['a']", "array{a: int, b: string}['a']"];
+        yield 'list by an int' => ['list<string>[0]', 'list<string>[0]'];
+        yield 'union by a template' => [
+            '(array{a: int, b: string}|array{a: float, b: bool})[K]',
+            '(array{a: float, b: bool}|array{a: int, b: string})[K]',
+        ];
+        yield 'nullable template' => ["(?T)['a']", "(T|null)['a']"];
+        yield 'template intersected' => ["(T&Countable)['a']", "(T&Countable)['a']"];
+        yield 'template in parentheses' => ['(T)[K]', 'T[K]'];
+        yield 'chained' => ["array{a: array{b: int}}['a']['b']", "array{a: array{b: int}}['a']['b']"];
+        yield 'chained on a template' => ["T[K]['b']", "T[K]['b']"];
+        yield 'class constant' => ["Foo\\Baz::BAR['a']", "Foo\\Baz::BAR['a']"];
+        yield 'offset then array' => ["array{a: int}['a'][]", "array<array-key, array{a: int}['a']>"];
+        yield 'array then offset' => ['int[][0]', 'array<array-key, int>[0]'];
+        yield 'offset of a union member' => ["int|array{a: int}['a']", "array{a: int}['a']|int"];
+        yield 'nullable offset access' => ["?array{a: int}['a']", "array{a: int}['a']|null"];
+        yield 'offset by many literals' => [
+            "array{a: int, b: int, c: int, d: string}['a'|'b'|'c'|'d']",
+            "array{a: int, b: int, c: int, d: string}['a'|'b'|'c'|'d']",
+        ];
+        yield 'offset by a long literal' => [
+            "array<string, int>['" . str_repeat('a', 90) . "']",
+            "array<string, int>['" . str_repeat('a', 90) . "']",
+        ];
+        yield 'offset by a nullable template' => ['array{a: int}[?K]', 'array{a: int}[K|null]'];
+        yield 'callable return' => ['callable(): list<int>[0]', 'callable[impure]():list<int>[0]'];
+        yield 'callable in parentheses' => ['(callable(): list<int>)[0]', '(callable[impure]():list<int>)[0]'];
+        yield 'in a generic' => ["array<string, array{a: int}['a']>", "array<string, array{a: int}['a']>"];
+        yield 'in an offset' => ["T[array{a: 'x'}['a']]", "T[array{a: 'x'}['a']]"];
+    }
+
+    #[DataProvider('providerOffsetAccess')]
+    public function testOffsetAccess(string $type, string $expected_id): void
+    {
+        $template_type_map = [
+            'T' => ['fn-foo' => Type::getArray()],
+            'K' => ['fn-foo' => Type::getArrayKey()],
+        ];
+
+        $parsed = Type::parseString($type, null, $template_type_map);
+        $id = $parsed->getId();
+
+        $this->assertSame($expected_id, $id);
+        $this->assertTrue($parsed->equals(Type::parseString($id, null, $template_type_map)));
+
+        // as a docblock is read, where a leading backslash marks a fully qualified name
+        $namespaced = $parsed->toNamespacedString(null, [], null, false);
+        $this->assertTrue(
+            $parsed->equals(TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens($namespaced, new Aliases(), $template_type_map),
+                null,
+                $template_type_map,
+            )),
+            $namespaced,
+        );
+
+        $unserialized = unserialize(serialize($parsed));
+        $this->assertInstanceOf(Union::class, $unserialized);
+        $this->assertTrue($parsed->equals($unserialized));
+    }
+
     public function testValueOfClassConstant(): void
     {
         $this->assertSame(
@@ -2742,6 +3102,41 @@ final class TypeParseTest extends TestCase
             'class-string-map<T as Foo, T>',
             Type::parseString('class-string-map<T of Foo, T>')->getId(false),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function templateBoundOutsideTheClassStringMapTemplateProvider(): iterable
+    {
+        yield 'list' => [
+            'list<T of A>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in list: '
+                . 'declare the template with @template T of A',
+        ];
+        yield 'class' => [
+            'Foo<T of Bar>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in Foo: '
+                . 'declare the template with @template T of Bar',
+        ];
+        yield 'as in the value of an array' => [
+            'array<string, T as int>',
+            'A template bound is only allowed in the first parameter of class-string-map, not in array: '
+                . 'declare the template with @template T as int',
+        ];
+        yield 'value of a class-string-map' => [
+            'class-string-map<string, T of Foo>',
+            'Only the first parameter of class-string-map can declare a template: class-string-map<T of Foo, ...>',
+        ];
+    }
+
+    #[DataProvider('templateBoundOutsideTheClassStringMapTemplateProvider')]
+    public function testTemplateBoundOutsideTheClassStringMapTemplateIsInvalid(string $type, string $message): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage($message);
+        Type::parseString($type);
     }
 
     public function testVeryLargeType(): void
@@ -3381,6 +3776,11 @@ final class TypeParseTest extends TestCase
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
     }
 
+    public function testInterfaceStringOfAnInterfaceKeepsItsKind(): void
+    {
+        self::assertSame('interface-string<Countable>', Type::parseString('interface-string<Countable>')->getId());
+    }
+
     public function testCallableObjectParsesBackFromItsNamespacedString(): void
     {
         foreach ([
@@ -3408,6 +3808,19 @@ final class TypeParseTest extends TestCase
             self::assertSame('callable-object', $phpdoc);
             self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
         }
+    }
+
+    public function testClassStringOfATemplateKeepsItsKind(): void
+    {
+        $template_type_map = ['T' => ['fn-foo' => Type::getObject()]];
+
+        $interface_string = Type::parseString('interface-string<T>', null, $template_type_map);
+        self::assertSame('interface-string<T:fn-foo as object>', $interface_string->getId());
+        self::assertSame('interface-string<T>', $interface_string->toNamespacedString(null, [], null, true));
+
+        $enum_string = Type::parseString('enum-string<T>', null, $template_type_map);
+        self::assertSame('enum-string<T:fn-foo as object>', $enum_string->getId());
+        self::assertSame('enum-string<T>', $enum_string->toNamespacedString(null, [], null, true));
     }
 
     /**
@@ -3461,6 +3874,32 @@ final class TypeParseTest extends TestCase
         /** @var Union $unserialized */
         $unserialized = unserialize(serialize($type));
         self::assertTrue($type->equals($unserialized), 'serialize() round trip');
+    }
+
+    public function testUnserializedRecursiveUnionIsStillUnfolded(): void
+    {
+        $type = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+        $unserialized = unserialize(serialize($type));
+
+        self::assertInstanceOf(Union::class, $unserialized);
+        self::assertCount(2, $unserialized->getRecursiveParts() ?? []);
+        self::assertSame($type->getId(), $unserialized->getId());
+        self::assertTrue($unserialized->from_docblock);
+        self::assertCount(1, $unserialized->getLiteralStrings());
+        self::assertCount(2, $unserialized->getAtomicTypes());
+    }
+
+    public function testSetFromDocblockOfRecursiveUnions(): void
+    {
+        $recursive = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
+
+        $type = $recursive->setFromDocblock(false);
+        self::assertFalse($type->from_docblock);
+        self::assertCount(2, $type->getRecursiveParts() ?? []);
+
+        $list = (new Union([Type::getListAtomic($recursive)]))->setFromDocblock(false)->getArray();
+        self::assertInstanceOf(TKeyedArray::class, $list);
+        self::assertFalse($list->getGenericValueType()->from_docblock);
     }
 
     public function testStarProjectionNextToTemplate(): void
@@ -3705,12 +4144,56 @@ final class TypeParseTest extends TestCase
         self::assertSame('Foo&\Countable', $same_classes->toPhpString('Ns', [], null, 8_02_00));
     }
 
+    public function testUnionWithIterableDeclaresNoTraversable(): void
+    {
+        $countable = ['Countable' => new TNamedObject('Countable')];
+        $traversable = ['Traversable' => new TNamedObject('Traversable')];
+        $iterable = new TIterable([Type::getMixed(), Type::getInt()]);
+
+        foreach ([
+            new TNamedObject('Traversable', false, false, $countable),
+            new TNamedObject('Countable', false, false, $traversable),
+        ] as $intersection) {
+            $type = new Union([$intersection, $iterable]);
+            self::assertSame('iterable', $type->toPhpString(null, [], null, 8_02_00));
+        }
+
+        $iterator = new Union([new TNamedObject('Iterator', false, false, $countable), $iterable]);
+        self::assertSame('(\Iterator&\Countable)|iterable', $iterator->toPhpString('Ns', [], null, 8_02_00));
+    }
+
     public function testStaticGenericObjectIsDeclaredSelfBeforePhp8(): void
     {
         $type = new Union([new TGenericObject('Ns\Foo', [Type::getInt()], false, true)]);
 
         self::assertSame('self', $type->toPhpString('Ns', [], 'Ns\Foo', 7_04_00));
         self::assertSame('static', $type->toPhpString('Ns', [], 'Ns\Foo', 8_00_00));
+    }
+
+    public function testObjectShapeKeepsItsIntersectionsInNamespacedString(): void
+    {
+        $this->assertSame(
+            'object{a:int}&I',
+            Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, false),
+        );
+        $this->assertSame('object', Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, true));
+    }
+
+    public function testNamespacedStringOfAnObjectShapeWithMethodsParsesBack(): void
+    {
+        // an object shape gets methods from method_exists() only, a docblock cannot write them
+        $shapes = [
+            new TObjectWithProperties(['a' => Type::getInt()], ['foo' => 'foo']),
+            (new TObjectWithProperties([], ['foo' => 'foo']))->addIntersectionType(new TNamedObject('Countable')),
+        ];
+
+        foreach ($shapes as $shape) {
+            $string = $shape->toNamespacedString(null, [], null, false);
+            $this->assertSame($string, Type::parseString($string)->toNamespacedString(null, [], null, false));
+        }
+
+        $this->assertSame('object{a:int}', $shapes[0]->toNamespacedString(null, [], null, false));
+        $this->assertSame('object{}&Countable', $shapes[1]->toNamespacedString(null, [], null, false));
     }
 
     public function testConditionalKeepsItsTypesInNamespacedString(): void
@@ -3757,6 +4240,31 @@ final class TypeParseTest extends TestCase
         yield 'object before PHP 7.2' => ['object', 7_01_00, null, false];
         yield 'object shape before PHP 7.2' => ['object{a: int}', 7_01_00, null, false];
         yield 'object shape' => ['object{a: int}', 7_02_00, 'object', false];
+        yield 'object shape and class' => ['object{a: int}|stdClass', 8_00_00, 'object', false];
+        yield 'object shape, class, null and false' => [
+            'object{a: int}|stdClass|null|false',
+            8_00_00,
+            'object|false|null',
+            false,
+        ];
+        yield 'object shape and static' => ['object{a: int}|static', 8_00_00, 'object', false];
+        yield 'object shape and Closure' => ['object{a: int}|Closure', 8_00_00, 'object', false];
+        yield 'object shape and intersection before PHP 8.2' => [
+            'object{a: int}|(Iterator&Countable)',
+            8_01_00,
+            'object',
+            false,
+        ];
+        yield 'object shape and intersection' => ['object{a: int}|(Iterator&Countable)', 8_02_00, 'object', false];
+        yield 'object shape and other types' => [
+            'object{a: int}|stdClass|array<int>|callable|string',
+            8_00_00,
+            'array|object|callable|string',
+            false,
+        ];
+        yield 'callable-object and class' => ['callable-object|stdClass', 8_00_00, 'object', false];
+        yield 'object shape and iterable' => ['object{a: int}|iterable', 8_00_00, 'object|iterable', false];
+        yield 'array shape and iterable' => ['array{a: int}|iterable', 8_00_00, 'iterable', false];
         yield 'array-key before PHP 8' => ['array-key', 7_04_00, null, false];
         yield 'array-key' => ['array-key', 8_00_00, 'int|string', true];
         yield 'nullable array-key' => ['array-key|null', 8_00_00, 'int|string|null', true];
@@ -3776,6 +4284,52 @@ final class TypeParseTest extends TestCase
         yield 'string|false' => ['string|false', 8_02_00, 'string|false', true];
         yield 'string|false before PHP 8.2' => ['string|false', 8_00_00, 'string|false', true];
         yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
+    }
+
+    /**
+     * @return iterable<string, array{string, int, bool}>
+     * @psalm-pure
+     */
+    public static function nativeDeclarationProvider(): iterable
+    {
+        foreach ([
+            'iterable' => [7_00_00, 7_01_00],
+            'void' => [7_00_00, 7_01_00],
+            'object' => [7_01_00, 7_02_00],
+            'false' => [7_04_00, 8_00_00],
+            'mixed' => [7_04_00, 8_00_00],
+            'never' => [8_00_00, 8_01_00],
+            'true' => [8_01_00, 8_02_00],
+        ] as $name => [$version_before, $version]) {
+            yield "$name before it is a native type" => [$name, $version_before, true];
+            yield "native $name" => [$name, $version, false];
+        }
+
+        yield 'null' => ['null', 7_00_00, false];
+        yield 'numeric' => ['numeric', 8_05_00, true];
+        yield 'resource' => ['resource', 8_05_00, true];
+        yield 'scalar' => ['scalar', 8_05_00, true];
+    }
+
+    #[DataProvider('nativeDeclarationProvider')]
+    public function testNativeDeclaration(string $name, int $php_version_id, bool $is_class): void
+    {
+        $type = Type::parseString($name, $php_version_id)->getSingleAtomic();
+
+        self::assertSame($is_class, $type instanceof TNamedObject);
+        self::assertNotInstanceOf(TNamedObject::class, Type::parseString($name)->getSingleAtomic());
+    }
+
+    public function testReplaceClassBoundingTheTemplateOfAClassString(): void
+    {
+        $type = Type::parseString(
+            'class-string<T>',
+            null,
+            ['T' => ['Foo' => new Union([new TNamedObject('OldName')])]],
+        )->replaceClassLike('OldName', 'NewName');
+
+        $this->assertSame('class-string<T:Foo as NewName>', $type->getId());
+        $this->assertSame('class-string<T>', $type->toNamespacedString(null, [], null, false));
     }
 
     #[DataProvider('nativeTypeProvider')]

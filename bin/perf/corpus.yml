@@ -5,7 +5,7 @@
 # Project: repo (https URL), ref (commit SHA, never a branch), tag (release of ref), timeout (s per run),
 #   exercises (shown in the report), composer (false skips the install), before_install / after_install (shell),
 #   psalm.dirs / ignore / attributes / extensions (generate psalm-perf.xml; attributes override the fixed ones,
-#   errorLevel defaults to 1).
+#   errorLevel defaults to 1; a path ending in .php is a file, any other a directory).
 
 php: "8.6"
 install_timeout: 180
@@ -61,8 +61,8 @@ projects:
 
   drupal:
     repo: https://github.com/drupal/drupal
-    ref: "2d587c53511e71c16663b4b9d5ef12e67f18e1be"
-    tag: 11.4.14
+    ref: "6edef97e83576d6f2288d4e399cd6a59ebd1882d"
+    tag: 11.4.15
     timeout: 600
     exercises: custom file extensions (.module/.inc/.install), procedural hooks plus OOP services, plugin/annotation/attribute discovery, dynamic entity APIs, large taint graph
     psalm:
@@ -128,7 +128,8 @@ projects:
   # visibility (symfony 8.2: 12 hooked properties in about 5100 files) and no PHP 8.5 features.
   tempest:
     repo: https://github.com/tempestphp/tempest-framework
-    ref: "8fe1705c919fd032498f3f6d6853c046294b9615"
+    # The 3.x branch after v3.21.0: that release requires a nette/php-generator version with a security advisory.
+    ref: "54b2aa8a9bf4d3cc9b555945f333da0ff4b263ee"
     tag: v3.21.0
     timeout: 120
     exercises: PHP 8.5 framework (about 1600 files), 260 hooked properties, 95 of them on interfaces, 240 asymmetric visibility properties, Uri extension, clone with, array_first/array_last, readonly classes
@@ -154,6 +155,8 @@ projects:
     exercises: psalm-assert type narrowing, pure/immutable annotations, static-analysis fixture files
     psalm:
       dirs: [src, tests/static-analysis]
+      # Uses Psalm's classes: Psalm would scan its own source, and the project's figures would follow its size.
+      ignore: [src/PsalmPlugin.php]
       attributes: {phpVersion: "8.2"}
 
   guzzle-promises:

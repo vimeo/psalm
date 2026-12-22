@@ -12,9 +12,11 @@ use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
 interface AfterFunctionLikeAnalysisInterface
 {
     /**
-     * Called after a statement has been checked
+     * Called after a function-like has been checked
      *
-     * @return null|false
+     * @return null|false Whether to continue
+     *  + `null` continues with next event handler
+     *  + `false` stops event handling & skips the checks of the function-like's attributes
      */
     public static function afterStatementAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool;
 }

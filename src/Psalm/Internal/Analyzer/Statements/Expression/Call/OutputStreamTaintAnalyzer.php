@@ -165,7 +165,7 @@ final class OutputStreamTaintAnalyzer
         foreach (FunctionCallReturnTypeFetcher::getTaintsRemovedBySprintfFormats(
             ConcatAnalyzer::getLiteralValues($format_type),
             $format_args,
-            $statements_analyzer->getCodebase()->getInputTaints(),
+            $statements_analyzer->codebase->getInputTaints(),
             $function_id === 'vfprintf',
         ) as $index => $taints) {
             $removed_taints[$offsets[$index]] = $taints;
@@ -259,7 +259,7 @@ final class OutputStreamTaintAnalyzer
 
         $graph->addSink($sink);
 
-        $type_removed_taints = $arg_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $type_removed_taints = $arg_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
         foreach ($arg_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $sink, 'arg', 0, $type_removed_taints);

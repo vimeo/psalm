@@ -8,7 +8,6 @@ use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -19,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ConditionExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Scalar\VirtualString;
@@ -31,7 +31,6 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -40,6 +39,7 @@ use Psalm\Type\Union;
 use function array_map;
 use function array_merge;
 use function count;
+use function strtolower;
 
 /**
  * @internal
@@ -79,19 +79,17 @@ final class MissingMethodCallHandler
         ));
 
         if ($resolved_storage->return_type !== null) {
-            $resolved_storage->return_type = $resolve_return_type
-                ? $expand($resolved_storage->return_type)
-                : self::expandConditionsOfReturnType(
-                    $resolved_storage->return_type,
-                    $expand,
-                    static fn(Union $condition): bool => TypeExpander::hasLateStaticConstant(
-                        $codebase,
-                        $condition,
-                        $defining_class_storage->name,
-                        $static_type,
-                        $final,
-                    ),
-                );
+            if ($resolve_return_type) {
+                $resolved_storage->return_type = $expand($resolved_storage->return_type);
+            } else {
+                (new ConditionExpander(
+                    $codebase,
+                    $defining_class_storage->name,
+                    $static_type,
+                    $defining_class_storage->parent_class,
+                    $final,
+                ))->traverse($resolved_storage->return_type);
+            }
         }
 
         if ($resolved_storage->template_types !== null) {
@@ -105,39 +103,11 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * What a conditional return type tests is about the params, its results stay as written
+     * A call going through `__call()`
      *
-     * @psalm-capabilities read-props
-     * @param Closure[_](Union): Union $expand
-     * @param Closure[_](Union): bool $is_widened whether $expand widens the condition
-     */
-    private static function expandConditionsOfReturnType(Union $type, Closure $expand, Closure $is_widened): Union
-    {
-        $atomics = [];
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TConditional) {
-                if ($is_widened($atomic->conditional_type)) {
-                    $atomic = $atomic->setIsConditionWidened();
-                }
-
-                $atomic = $atomic->setTypes(
-                    $expand($atomic->as_type),
-                    $expand($atomic->conditional_type),
-                    self::expandConditionsOfReturnType($atomic->if_type, $expand, $is_widened),
-                    self::expandConditionsOfReturnType($atomic->else_type, $expand, $is_widened),
-                );
-            }
-
-            $atomics[] = $atomic;
-        }
-
-        return $type->setTypes($atomics);
-    }
-
-    /**
      * @param array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null $mixin
      *     the mixin, bound for the receiver, whose `@method` the call goes to
+     * @param TNamedObject|TTemplateParam $static_type what `static` is in what the method returns
      * @param bool $return_type_provider_asked whether the return type provider of the class was asked already, for
      *     $provided_return_type
      */
@@ -145,24 +115,28 @@ final class MissingMethodCallHandler
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
         MethodIdentifier $method_id,
         ClassLikeStorage $class_storage,
         Context $context,
-        Config $config,
         ?Union $all_intersection_return_type,
         AtomicMethodCallAnalysisResult $result,
-        ?Atomic $lhs_type_part,
+        TNamedObject $lhs_type_part,
+        Atomic $static_type,
         ?string $lhs_var_id,
         ?array $mixin,
-        ?Union $provided_return_type = null,
-        bool $return_type_provider_asked = false,
-        bool $runs_on_mixin = false,
+        ?Union $provided_return_type,
+        bool $return_type_provider_asked,
+        bool $runs_on_mixin,
     ): ?AtomicCallContext {
-        $fq_class_name = $method_id->fq_class_name;
-        $method_name_lc = $method_id->method_name;
-
         $pseudo_method_class_storage = $mixin['storage'] ?? $class_storage;
         $mixin_type = $mixin['type'] ?? null;
+
+        $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
+            $codebase,
+            $pseudo_method_class_storage,
+            $method_id->method_name,
+        );
 
         if ($stmt->isFirstClassCallable()) {
             self::handleFirstClassCallable(
@@ -172,203 +146,156 @@ final class MissingMethodCallHandler
                 $method_id,
                 $class_storage,
                 $pseudo_method_class_storage,
+                $found_method_and_class_storage,
                 $context,
-                $config,
                 $result,
                 $lhs_type_part,
+                $static_type,
                 $mixin_type,
             );
 
             return null;
         }
 
-        $result->magic_call_classes[(string) $method_id] = $fq_class_name;
-
-        $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
-            $codebase,
-            $pseudo_method_class_storage,
-            $method_name_lc,
-        );
+        $result->magic_call_classes[(string) $method_id] = $method_id->fq_class_name;
 
         // Merged before the return type provider short-circuit, which would skip it otherwise
         if ($found_method_and_class_storage && !$context->isSuppressingExceptions($statements_analyzer)) {
             $context->mergeFunctionExceptions(
                 $found_method_and_class_storage[0],
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $statements_analyzer->getCodebase(),
+                new CodeLocation($statements_analyzer, $stmt_name),
+                $codebase,
             );
         }
 
-        if ($return_type_provider_asked || $codebase->methods->return_type_provider->has($fq_class_name)) {
-            $return_type_candidate = $return_type_provider_asked
-                ? $provided_return_type
-                : $codebase->methods->return_type_provider->getReturnType(
-                    $statements_analyzer,
-                    $method_id->fq_class_name,
-                    $method_id->method_name,
-                    $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
-                );
-
-            if ($return_type_candidate) {
-                if ($all_intersection_return_type) {
-                    $return_type_candidate = Type::intersectUnionTypes(
-                        $all_intersection_return_type,
-                        $return_type_candidate,
-                        $codebase,
-                    ) ?? Type::getMixed();
-                }
-
-                $result->return_type = Type::combineUnionTypes(
-                    $return_type_candidate,
-                    $result->return_type,
-                    $codebase,
-                );
-
-                $result->has_valid_method_call_type = true;
-                $result->existent_method_ids[$method_id->__toString()] = true;
-
-                self::checkMagicCallArgs(
-                    $statements_analyzer,
-                    $codebase,
-                    $stmt,
-                    $method_id,
-                    $context,
-                    $found_method_and_class_storage !== null
-                        ? static fn(): array => self::analyzePseudoMethodArgs(
-                            $statements_analyzer,
-                            $codebase,
-                            $stmt,
-                            $method_id,
-                            $context,
-                            $class_storage,
-                            $pseudo_method_class_storage,
-                            $found_method_and_class_storage[0],
-                            $found_method_and_class_storage[1],
-                            $lhs_type_part,
-                            $mixin_type,
-                        )
-                        : null,
-                );
-
-                $call_template_params = ClassTemplateParamCollector::addMagicCallParams(
-                    $codebase,
-                    [],
-                    $class_storage,
-                    $lhs_type_part,
-                    $lhs_var_id === '$this',
-                );
-
-                self::analyzeMagicCallPurity(
-                    $statements_analyzer,
-                    $codebase,
-                    $stmt,
-                    $lhs_var_id,
-                    $class_storage->name . '::' . $method_id->method_name,
-                    $method_id,
-                    [],
-                    $class_storage,
-                    $context,
-                    $config,
-                    $result,
-                    new TemplateResult([], $call_template_params),
-                    $call_template_params,
-                    [],
-                    $runs_on_mixin,
-                );
-
-                return null;
-            }
+        if (!$return_type_provider_asked) {
+            $provided_return_type = MethodCallReturnTypeFetcher::getReturnTypeOfProvider(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+            );
         }
 
-        if ($found_method_and_class_storage) {
-            $result->has_valid_method_call_type = true;
-            $result->existent_method_ids[$method_id->__toString()] = true;
+        if (!$provided_return_type && $mixin === null && $found_method_and_class_storage) {
+            $provided_return_type = self::getReturnTypeOfDeclaringClassProvider(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $stmt_name,
+                $method_id,
+                $found_method_and_class_storage[1]->name,
+                $context,
+                $lhs_type_part,
+            );
+        }
 
-            [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
+        $analyze_pseudo_method_args = $found_method_and_class_storage
+            ? static fn(): array => self::analyzePseudoMethodArgs(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $stmt_name,
+                $method_id,
+                $context,
+                $pseudo_method_class_storage,
+                $found_method_and_class_storage[0],
+                $found_method_and_class_storage[1],
+                $lhs_type_part,
+                $mixin_type,
+            )
+            : null;
 
-            [$pseudo_method_storage, $template_result, $found_generic_params] = self::analyzePseudoMethodArgs(
+        if ($provided_return_type) {
+            self::addReturnType($codebase, $result, $provided_return_type, $all_intersection_return_type);
+            self::markMethodFound($result, $method_id);
+
+            self::checkMagicCallArgs(
                 $statements_analyzer,
                 $codebase,
                 $stmt,
                 $method_id,
                 $context,
-                $class_storage,
-                $pseudo_method_class_storage,
-                $pseudo_method_storage,
-                $defining_class_storage,
-                $lhs_type_part,
-                $mixin_type,
+                $analyze_pseudo_method_args,
             );
+
+            $call_template_params = ClassTemplateParamCollector::addMagicCallParams(
+                $codebase,
+                [],
+                $class_storage,
+                $lhs_type_part,
+                $lhs_var_id === '$this',
+            );
+
+            self::analyzeMagicCallPurity(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $lhs_var_id,
+                $class_storage->name . '::' . $method_id->method_name,
+                $method_id,
+                [],
+                $class_storage,
+                $context,
+                $result,
+                new TemplateResult([], $call_template_params),
+                $call_template_params,
+                [],
+                $runs_on_mixin,
+            );
+
+            return null;
+        }
+
+        if ($found_method_and_class_storage && $analyze_pseudo_method_args) {
+            self::markMethodFound($result, $method_id);
+
+            [$pseudo_method_storage, $template_result, $found_generic_params] = $analyze_pseudo_method_args();
 
             self::analyzePseudoMethodPurity(
                 $statements_analyzer,
                 $codebase,
                 $stmt,
+                $stmt_name,
                 $lhs_var_id,
                 $method_id,
                 $pseudo_method_storage,
                 $class_storage,
                 $context,
-                $config,
                 $result,
                 $template_result,
-                ClassTemplateParamCollector::addMagicCallParams(
-                    $codebase,
-                    $found_generic_params,
-                    $class_storage,
-                    $lhs_type_part,
-                    $lhs_var_id === '$this',
-                ),
+                $found_generic_params,
+                $lhs_type_part,
                 $runs_on_mixin,
             );
 
             if ($pseudo_method_storage->return_type) {
-                $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
-                    $pseudo_method_storage->return_type,
-                    $template_result,
-                    $method_id,
-                    count($stmt->getArgs()),
+                self::addReturnType(
                     $codebase,
-                );
-
-                $return_type_candidate = TypeExpander::expandUnion(
-                    $codebase,
-                    $return_type_candidate,
-                    $defining_class_storage->name,
-                    $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $fq_class_name,
-                    $defining_class_storage->parent_class,
-                    true,
-                    false,
-                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
-                );
-
-                if ($all_intersection_return_type) {
-                    $return_type_candidate = Type::intersectUnionTypes(
-                        $all_intersection_return_type,
-                        $return_type_candidate,
+                    $result,
+                    self::getPseudoMethodReturnType(
                         $codebase,
-                    ) ?? Type::getMixed();
-                }
-
-                $result->return_type = Type::combineUnionTypes(
-                    $return_type_candidate,
-                    $result->return_type,
-                    $codebase,
+                        $stmt,
+                        $method_id,
+                        $pseudo_method_storage->return_type,
+                        $template_result,
+                        $found_method_and_class_storage[1],
+                        $class_storage,
+                        $static_type,
+                    ),
+                    $all_intersection_return_type,
                 );
 
                 return null;
             }
-        } elseif ($all_intersection_return_type === null && $class_storage->hasSealedMethods($config)) {
+        } elseif ($all_intersection_return_type === null && $class_storage->hasSealedMethods($codebase->config)) {
             $result->non_existent_magic_method_ids[] = $method_id->__toString();
 
             return null;
         }
 
-        $result->has_valid_method_call_type = true;
-        $result->existent_method_ids[$method_id->__toString()] = true;
+        self::markMethodFound($result, $method_id);
 
         // the call of __call() itself
         unset($result->magic_call_classes[(string) $method_id]);
@@ -385,10 +312,11 @@ final class MissingMethodCallHandler
         );
 
         return new AtomicCallContext(
-            new MethodIdentifier($fq_class_name, '__call'),
+            new MethodIdentifier($method_id->fq_class_name, '__call'),
             [
+                // PHP passes the name as the call writes it
                 new VirtualArg(
-                    new VirtualString($method_name_lc),
+                    new VirtualString($stmt_name->name),
                     false,
                     false,
                     $stmt->getAttributes(),
@@ -406,6 +334,71 @@ final class MissingMethodCallHandler
         );
     }
 
+    private static function markMethodFound(AtomicMethodCallAnalysisResult $result, MethodIdentifier $method_id): void
+    {
+        $result->has_valid_method_call_type = true;
+        $result->existent_method_ids[(string) $method_id] = true;
+    }
+
+    /**
+     * Adds what a method returns, narrowed by what the other members of an intersection receiver return, to what it
+     * returns for the other types of the receiver
+     */
+    private static function addReturnType(
+        Codebase $codebase,
+        AtomicMethodCallAnalysisResult $result,
+        Union $return_type,
+        ?Union $all_intersection_return_type,
+    ): void {
+        if ($all_intersection_return_type) {
+            $return_type = Type::intersectUnionTypes(
+                $all_intersection_return_type,
+                $return_type,
+                $codebase,
+            ) ?? Type::getMixed();
+        }
+
+        $result->return_type = Type::combineUnionTypes($return_type, $result->return_type, $codebase);
+    }
+
+    /**
+     * As for a method the class inherits, the provider of the class declaring the `@method` comes after its own
+     */
+    private static function getReturnTypeOfDeclaringClassProvider(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
+        MethodIdentifier $method_id,
+        string $declaring_class_name,
+        Context $context,
+        TNamedObject $lhs_type_part,
+    ): ?Union {
+        $return_type_provider = $codebase->methods->return_type_provider;
+
+        if (strtolower($declaring_class_name) === strtolower($method_id->fq_class_name)
+            || !$return_type_provider->has($declaring_class_name)
+        ) {
+            return null;
+        }
+
+        return $return_type_provider->getReturnType(
+            $statements_analyzer,
+            $declaring_class_name,
+            $method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer, $stmt_name),
+            $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+            $method_id->fq_class_name,
+            $method_id->method_name,
+        );
+    }
+
+    /**
+     * @param array{MethodStorage, ClassLikeStorage}|null $found_method_and_class_storage
+     * @param TNamedObject|TTemplateParam $static_type
+     */
     private static function handleFirstClassCallable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -413,73 +406,103 @@ final class MissingMethodCallHandler
         MethodIdentifier $method_id,
         ClassLikeStorage $class_storage,
         ClassLikeStorage $pseudo_method_class_storage,
+        ?array $found_method_and_class_storage,
         Context $context,
-        Config $config,
         AtomicMethodCallAnalysisResult $result,
-        ?Atomic $lhs_type_part,
+        TNamedObject $lhs_type_part,
+        Atomic $static_type,
         ?TNamedObject $mixin_type,
     ): void {
-        $method_name_lc = $method_id->method_name;
+        if (!$found_method_and_class_storage && $class_storage->hasSealedMethods($codebase->config)) {
+            $result->non_existent_magic_method_ids[] = $method_id->__toString();
+            $result->return_type = Type::combineUnionTypes(Type::getClosure(), $result->return_type, $codebase);
 
-        $found_method_and_class_storage = isset($pseudo_method_class_storage->pseudo_methods[$method_name_lc])
-            ? self::findPseudoMethodAndClassStorages($codebase, $pseudo_method_class_storage, $method_name_lc)
+            return;
+        }
+
+        // PHP creates the callable of a method the class forwards to `__call`
+        self::markMethodFound($result, $method_id);
+
+        $call_method_id = new MethodIdentifier($method_id->fq_class_name, '__call');
+        $call_declaring_id = $codebase->methods->getDeclaringMethodId($call_method_id);
+        $call_storage = $call_declaring_id !== null && $codebase->methods->hasStorage($call_declaring_id)
+            ? $codebase->methods->getStorage($call_declaring_id)
             : null;
+        $call_self_class = $method_id->fq_class_name;
+
+        $closure_type = $call_storage !== null && $call_declaring_id !== null
+            ? self::getFirstClassCallableType(
+                $statements_analyzer,
+                $codebase,
+                $context,
+                $stmt,
+                $call_method_id,
+                new TClosure(
+                    null,
+                    $codebase->getMethodReturnType($call_method_id, $call_self_class),
+                    $call_storage->capabilities,
+                ),
+                $call_storage->template_types ?? [],
+                $codebase->classlike_storage_provider->get($call_declaring_id->fq_class_name),
+                $class_storage,
+                $lhs_type_part,
+                $static_type,
+                true,
+            )
+            : Type::getClosure();
 
         if ($found_method_and_class_storage) {
-            $result->has_valid_method_call_type = true;
-            $result->existent_method_ids[$method_id->__toString()] = true;
-            $result->return_type = self::createFirstClassCallableReturnType(
+            [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
+
+            // `static` in the params is the mixin, as in a call
+            if ($mixin_type !== null) {
+                $pseudo_method_storage = self::resolveStaticInParams(
+                    $codebase,
+                    $pseudo_method_storage,
+                    $defining_class_storage,
+                    $mixin_type,
+                    $pseudo_method_class_storage->final,
+                    false,
+                );
+            }
+
+            $pseudo_method_closure_type = self::getFirstClassCallableType(
                 $statements_analyzer,
                 $codebase,
                 $context,
                 $stmt,
                 $method_id,
                 new TClosure(
-                    $found_method_and_class_storage[0]->params,
-                    $found_method_and_class_storage[0]->return_type,
-                    $found_method_and_class_storage[0]->capabilities,
+                    $pseudo_method_storage->params,
+                    $pseudo_method_storage->return_type,
+                    // calling the closure runs `__call`, and what the purity templates of the `@method` stand for
+                    $call_storage === null || $pseudo_method_storage->purity_from_templates !== []
+                        ? $pseudo_method_storage->capabilities
+                        : $call_storage->capabilities,
                 ),
-                $found_method_and_class_storage[0]->template_types ?? [],
-                $found_method_and_class_storage[1],
+                $pseudo_method_storage->template_types ?? [],
+                $defining_class_storage,
                 $pseudo_method_class_storage,
                 $mixin_type ?? $lhs_type_part,
+                $static_type,
+                $mixin_type === null,
             );
-        } elseif (!$class_storage->hasSealedMethods($config)) {
-            // PHP creates the callable of a method the class forwards to `__call`
-            $result->has_valid_method_call_type = true;
-            $result->existent_method_ids[$method_id->__toString()] = true;
 
-            $fq_class_name = $method_id->fq_class_name;
-            $call_method_id = new MethodIdentifier($fq_class_name, '__call');
-            $call_declaring_id = $codebase->methods->getDeclaringMethodId($call_method_id);
+            $pseudo_method_closure = $pseudo_method_closure_type->getSingleAtomic();
+            $call_closure = $closure_type->getSingleAtomic();
 
-            if ($call_declaring_id !== null && $codebase->methods->hasStorage($call_declaring_id)) {
-                $call_storage = $codebase->methods->getStorage($call_declaring_id);
-                $call_self_class = $fq_class_name;
-
-                $result->return_type = self::createFirstClassCallableReturnType(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $stmt,
-                    $call_method_id,
-                    new TClosure(
-                        null,
-                        $codebase->getMethodReturnType($call_method_id, $call_self_class),
-                        $call_storage->capabilities,
-                    ),
-                    $call_storage->template_types ?? [],
-                    $codebase->classlike_storage_provider->get($call_declaring_id->fq_class_name),
-                    $class_storage,
-                    $lhs_type_part,
-                );
-            } else {
-                $result->return_type = Type::getClosure();
-            }
-        } else {
-            $result->non_existent_magic_method_ids[] = $method_id->__toString();
-            $result->return_type = Type::getClosure();
+            // a `@method` without a return type returns what `__call` does, whose templates are its own
+            $closure_type = !$pseudo_method_storage->return_type
+                && $pseudo_method_closure instanceof TClosure
+                && $call_closure instanceof TClosure
+                    ? new Union([$pseudo_method_closure->replace(
+                        $pseudo_method_closure->params,
+                        $call_closure->return_type,
+                    )])
+                    : $pseudo_method_closure_type;
         }
+
+        $result->return_type = Type::combineUnionTypes($closure_type, $result->return_type, $codebase);
     }
 
     /**
@@ -494,15 +517,16 @@ final class MissingMethodCallHandler
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
         ?string $lhs_var_id,
         MethodIdentifier $method_id,
         MethodStorage $pseudo_method_storage,
         ClassLikeStorage $class_storage,
         Context $context,
-        Config $config,
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         array $found_generic_params,
+        TNamedObject $lhs_type_part,
         bool $runs_on_mixin,
     ): void {
         $cased_method_id = $class_storage->name . '::'
@@ -520,7 +544,7 @@ final class MissingMethodCallHandler
                 $context,
                 'method ' . $cased_method_id,
                 ImpureMethodCall::class,
-                $stmt->name,
+                $stmt_name,
             );
 
             return;
@@ -536,10 +560,15 @@ final class MissingMethodCallHandler
             $pseudo_method_storage->params,
             $class_storage,
             $context,
-            $config,
             $result,
             $template_result,
-            $found_generic_params,
+            ClassTemplateParamCollector::addMagicCallParams(
+                $codebase,
+                $found_generic_params,
+                $class_storage,
+                $lhs_type_part,
+                $lhs_var_id === '$this',
+            ),
             $pseudo_method_storage->purity_from_templates,
             $runs_on_mixin,
         );
@@ -563,7 +592,6 @@ final class MissingMethodCallHandler
         array $params,
         ClassLikeStorage $class_storage,
         Context $context,
-        Config $config,
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         array $found_generic_params,
@@ -592,7 +620,7 @@ final class MissingMethodCallHandler
             $call_storage,
             $class_storage,
             $context,
-            $config,
+            $codebase->config,
             $result,
             $template_result,
             $found_generic_params,
@@ -610,13 +638,13 @@ final class MissingMethodCallHandler
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
         MethodIdentifier $method_id,
         Context $context,
-        ClassLikeStorage $class_storage,
         ClassLikeStorage $pseudo_method_class_storage,
         MethodStorage $pseudo_method_storage,
         ClassLikeStorage $defining_class_storage,
-        ?Atomic $lhs_type_part,
+        TNamedObject $lhs_type_part,
         ?TNamedObject $mixin_type,
     ): array {
         $method_name_lc = $method_id->method_name;
@@ -624,10 +652,6 @@ final class MissingMethodCallHandler
         // `static` in the params is the object the method is called on, as for a declared method: the mixin
         // for a method of a mixin
         $static_type = $mixin_type ?? $lhs_type_part;
-        $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
-        // a return type that binds `static` to the object is expanded after the conditions are resolved
-        $resolve_return_type = $mixin_type === null
-            && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
 
         $pseudo_method_storage = self::selectOverload(
             $statements_analyzer,
@@ -636,16 +660,15 @@ final class MissingMethodCallHandler
             $context,
             $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
             $pseudo_method_storage,
-            $static_type instanceof Atomic\TNamedObject
-                ? static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
-                    $codebase,
-                    $storage,
-                    $defining_class_storage,
-                    $static_type,
-                    $static_is_final,
-                    $resolve_return_type,
-                )
-                : null,
+            static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
+                $codebase,
+                $storage,
+                $defining_class_storage,
+                $static_type,
+                $pseudo_method_class_storage->final,
+                // expanded once its templates are replaced
+                false,
+            ),
         );
 
         // the templates of a mixin's `@method` are those of the mixin, `$this` and static stay the class
@@ -654,7 +677,7 @@ final class MissingMethodCallHandler
             $defining_class_storage,
             $pseudo_method_class_storage,
             $method_name_lc,
-            $mixin_type ?? $lhs_type_part,
+            $static_type,
             $mixin_type === null
                 && !$statements_analyzer->isStatic()
                 && $method_id->fq_class_name === $context->self,
@@ -670,11 +693,11 @@ final class MissingMethodCallHandler
             $template_result,
             $codebase,
             $pseudo_method_class_storage,
-            $mixin_type ?? $lhs_type_part,
+            $static_type,
             $found_generic_params,
         );
 
-        ArgumentsAnalyzer::analyze(
+        if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
             $stmt->getArgs(),
             $pseudo_method_storage->params,
@@ -683,21 +706,52 @@ final class MissingMethodCallHandler
             $template_result->template_types !== [] || $template_result->lower_bounds !== []
                 ? $template_result
                 : null,
-        );
-
-        ArgumentsAnalyzer::checkArgumentsMatch(
-            $statements_analyzer,
-            $stmt->getArgs(),
-            null,
-            $pseudo_method_storage->params,
-            $pseudo_method_storage,
-            null,
-            $template_result,
-            new CodeLocation($statements_analyzer, $stmt),
-            $context,
-        );
+        ) !== false) {
+            ArgumentsAnalyzer::checkArgumentsMatch(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                $pseudo_method_storage->params,
+                $pseudo_method_storage,
+                null,
+                $template_result,
+                new CodeLocation($statements_analyzer, $stmt_name),
+                $context,
+            );
+        }
 
         return [$pseudo_method_storage, $template_result, $found_generic_params ?? []];
+    }
+
+    /**
+     * @param TNamedObject|TTemplateParam $static_type
+     */
+    private static function getPseudoMethodReturnType(
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        Union $return_type,
+        TemplateResult $template_result,
+        ClassLikeStorage $defining_class_storage,
+        ClassLikeStorage $class_storage,
+        Atomic $static_type,
+    ): Union {
+        return TypeExpander::expandUnion(
+            $codebase,
+            MethodCallReturnTypeFetcher::replaceTemplateTypes(
+                $return_type,
+                $template_result,
+                $method_id,
+                count($stmt->getArgs()),
+                $codebase,
+            ),
+            $defining_class_storage->name,
+            $static_type,
+            $defining_class_storage->parent_class,
+            true,
+            false,
+            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+        );
     }
 
     /**
@@ -716,7 +770,7 @@ final class MissingMethodCallHandler
         Context $context,
         ?Closure $analyze_pseudo_method_args = null,
     ): void {
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         if ($analyze_pseudo_method_args === null
             && $codebase->methods->getDeclaringMethodId($method_id) === null
@@ -777,179 +831,121 @@ final class MissingMethodCallHandler
     }
 
     /**
+     * A call of a method the class doesn't have, without a `__call()` to go through
+     *
      * @param array<string, bool> $all_intersection_existent_method_ids
+     * @param string $non_existent_method_id how an issue names the method
+     * @param TNamedObject|TTemplateParam $static_type what `static` is in what the method returns
      */
     public static function handleMissingOrMagicMethod(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
         MethodIdentifier $method_id,
         bool $is_interface,
         Context $context,
-        Config $config,
         ?Union $all_intersection_return_type,
         array $all_intersection_existent_method_ids,
-        ?string $intersection_method_id,
-        string $cased_method_id,
+        string $non_existent_method_id,
         AtomicMethodCallAnalysisResult $result,
-        ?Atomic $lhs_type_part,
+        TNamedObject $lhs_type_part,
+        Atomic $static_type,
     ): void {
-        $fq_class_name = $method_id->fq_class_name;
-        $method_name_lc = $method_id->method_name;
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
-        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $found_method_and_class_storage
+            = $is_interface || $codebase->config->use_phpdoc_method_without_magic_or_parent
+                ? self::findPseudoMethodAndClassStorages($codebase, $class_storage, $method_id->method_name)
+                : null;
 
-        $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
-            $codebase,
-            $class_storage,
-            $method_name_lc,
-        );
-
-        if (($is_interface || $config->use_phpdoc_method_without_magic_or_parent)
-            && $found_method_and_class_storage
-        ) {
-            $result->has_valid_method_call_type = true;
-            $result->existent_method_ids[$method_id->__toString()] = true;
+        if ($found_method_and_class_storage) {
+            self::markMethodFound($result, $method_id);
 
             [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
 
-            // `static` in the params is the object the method is called on
-            $pseudo_method_storage = self::selectOverload(
-                $statements_analyzer,
-                $codebase,
-                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
-                $context,
-                $stmt->isFirstClassCallable()
-                    ? null
-                    : $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
-                $pseudo_method_storage,
-                $lhs_type_part instanceof Atomic\TNamedObject
-                    ? static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
-                        $codebase,
-                        $storage,
-                        $defining_class_storage,
-                        $lhs_type_part,
-                        $class_storage->final,
-                        false,
-                    )
-                    : null,
-            );
-
             if ($stmt->isFirstClassCallable()) {
-                $result->return_type = self::createFirstClassCallableReturnType(
-                    $statements_analyzer,
+                self::addReturnType(
                     $codebase,
-                    $context,
-                    $stmt,
-                    $method_id,
-                    new TClosure(
-                        $pseudo_method_storage->params,
-                        $pseudo_method_storage->return_type,
-                        $pseudo_method_storage->capabilities,
+                    $result,
+                    self::getFirstClassCallableType(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $stmt,
+                        $method_id,
+                        new TClosure(
+                            $pseudo_method_storage->params,
+                            $pseudo_method_storage->return_type,
+                            $pseudo_method_storage->capabilities,
+                        ),
+                        $pseudo_method_storage->template_types ?? [],
+                        $defining_class_storage,
+                        $class_storage,
+                        $lhs_type_part,
+                        $static_type,
+                        true,
                     ),
-                    $pseudo_method_storage->template_types ?? [],
-                    $defining_class_storage,
-                    $class_storage,
-                    $lhs_type_part,
+                    // the closure of a member without the method says nothing
+                    $all_intersection_existent_method_ids ? $all_intersection_return_type : null,
                 );
+
                 return;
             }
 
-            $result->magic_call_classes[(string) $method_id] = $fq_class_name;
+            $result->magic_call_classes[(string) $method_id] = $method_id->fq_class_name;
 
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
                 $context->mergeFunctionExceptions(
                     $pseudo_method_storage,
-                    new CodeLocation($statements_analyzer, $stmt->name),
-                    $statements_analyzer->getCodebase(),
+                    new CodeLocation($statements_analyzer, $stmt_name),
+                    $codebase,
                 );
             }
 
-            $found_generic_params = ClassTemplateParamCollector::collect(
-                $codebase,
-                $defining_class_storage,
-                $class_storage,
-                $method_name_lc,
-                $lhs_type_part,
-                !$statements_analyzer->isStatic() && $method_id->fq_class_name === $context->self,
-            );
-
-            $template_result = new TemplateResult(
-                $pseudo_method_storage->template_types ?? [],
-                $found_generic_params ?? [],
-            );
-
-            ClassTemplateParamCollector::markStarBindings(
-                $template_result,
-                $codebase,
-                $class_storage,
-                $lhs_type_part,
-                $found_generic_params,
-            );
-
-            if (ArgumentsAnalyzer::analyze(
+            [$pseudo_method_storage, $template_result] = self::analyzePseudoMethodArgs(
                 $statements_analyzer,
-                $stmt->getArgs(),
-                $pseudo_method_storage->params,
-                (string) $method_id,
+                $codebase,
+                $stmt,
+                $stmt_name,
+                $method_id,
                 $context,
-                $template_result,
-            ) === false) {
-                return;
-            }
-
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                $pseudo_method_storage->params,
+                $class_storage,
                 $pseudo_method_storage,
+                $defining_class_storage,
+                $lhs_type_part,
                 null,
-                $template_result,
-                new CodeLocation($statements_analyzer, $stmt->name),
-                $context,
             );
 
             if ($pseudo_method_storage->return_type) {
-                $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
-                    $pseudo_method_storage->return_type,
-                    $template_result,
-                    $method_id,
-                    count($stmt->getArgs()),
+                self::addReturnType(
                     $codebase,
-                );
-
-                if ($all_intersection_return_type) {
-                    $return_type_candidate = Type::intersectUnionTypes(
-                        $all_intersection_return_type,
-                        $return_type_candidate,
+                    $result,
+                    self::getPseudoMethodReturnType(
                         $codebase,
-                    ) ?? Type::getMixed();
-                }
-
-                $return_type_candidate = TypeExpander::expandUnion(
-                    $codebase,
-                    $return_type_candidate,
-                    $defining_class_storage->name,
-                    $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $fq_class_name,
-                    $defining_class_storage->parent_class,
-                    true,
-                    false,
-                    $class_storage->final
-                        || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
+                        $stmt,
+                        $method_id,
+                        $pseudo_method_storage->return_type,
+                        $template_result,
+                        $defining_class_storage,
+                        $class_storage,
+                        $static_type,
+                    ),
+                    $all_intersection_return_type,
                 );
-
-                $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
-
-                return;
+            } else {
+                self::addReturnType(
+                    $codebase,
+                    $result,
+                    $all_intersection_return_type ?? Type::getMixed(),
+                    null,
+                );
             }
-
-            $result->return_type = Type::getMixed();
 
             return;
         }
 
-        if ($stmt->isFirstClassCallable()) {
+        if ($stmt->isFirstClassCallable() && !$all_intersection_existent_method_ids) {
             $result->non_existent_class_method_ids[] = $method_id->__toString();
             $result->return_type = Type::getClosure();
             return;
@@ -974,14 +970,10 @@ final class MissingMethodCallHandler
             return;
         }
 
-        if ((!$is_interface && !$config->use_phpdoc_method_without_magic_or_parent)
-            || !isset($class_storage->pseudo_methods[$method_name_lc])
-        ) {
-            if ($is_interface) {
-                $result->non_existent_interface_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            } else {
-                $result->non_existent_class_method_ids[] = $intersection_method_id ?: $cased_method_id;
-            }
+        if ($is_interface) {
+            $result->non_existent_interface_method_ids[] = $non_existent_method_id;
+        } else {
+            $result->non_existent_class_method_ids[] = $non_existent_method_id;
         }
     }
 
@@ -990,8 +982,10 @@ final class MissingMethodCallHandler
      * MethodCallReturnTypeFetcher::getFirstClassCallableType())
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
+     * @param TNamedObject $receiver_type the type giving the class templates: the mixin for a method of a mixin
+     * @param TNamedObject|TTemplateParam $static_type
      */
-    private static function createFirstClassCallableReturnType(
+    private static function getFirstClassCallableType(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         Context $context,
@@ -1001,15 +995,17 @@ final class MissingMethodCallHandler
         array $method_template_types,
         ClassLikeStorage $defining_class_storage,
         ClassLikeStorage $class_storage,
-        ?Atomic $lhs_type_part,
+        TNamedObject $receiver_type,
+        Atomic $static_type,
+        bool $may_be_self_call,
     ): Union {
         $found_generic_params = ClassTemplateParamCollector::collect(
             $codebase,
             $defining_class_storage,
             $class_storage,
             $method_id->method_name,
-            $lhs_type_part,
-            !$statements_analyzer->isStatic() && $method_id->fq_class_name === $context->self,
+            $receiver_type,
+            $may_be_self_call && !$statements_analyzer->isStatic() && $method_id->fq_class_name === $context->self,
         );
 
         $template_result = new TemplateResult([], $found_generic_params ?? []);
@@ -1017,7 +1013,7 @@ final class MissingMethodCallHandler
             $template_result,
             $codebase,
             $class_storage,
-            $lhs_type_part,
+            $receiver_type,
             $found_generic_params,
         );
 
@@ -1028,9 +1024,9 @@ final class MissingMethodCallHandler
             $template_result,
             $method_template_types,
             $defining_class_storage->name,
-            $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $method_id->fq_class_name,
+            $static_type,
             $defining_class_storage->parent_class,
-            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
+            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1052,23 +1048,24 @@ final class MissingMethodCallHandler
         MethodStorage $default,
         ?Closure $resolve = null,
     ): MethodStorage {
-        if ($resolve !== null) {
-            $default = $resolve($default);
-            $overloads = $overloads !== null ? array_map($resolve, $overloads) : null;
-        }
-
         if ($overloads === null) {
-            return $default;
+            return $resolve !== null ? $resolve($default) : $default;
         }
 
-        return OverloadSelector::select($statements_analyzer, $codebase, $args, $context, $overloads);
+        return OverloadSelector::select(
+            $statements_analyzer,
+            $codebase,
+            $args,
+            $context,
+            $resolve !== null ? array_map($resolve, $overloads) : $overloads,
+        );
     }
 
     /**
      * Try to find matching pseudo method over ancestors (including interfaces).
      *
-     * Returns the pseudo method if exists, with its defining class storage.
-     * If the method is not declared, null is returned.
+     * Returns the pseudo method if exists, with the storage of the class whose docblock declares it, which has its
+     * overloads and its templates. If the method is not declared, null is returned.
      *
      * @param ClassLikeStorage $static_class_storage The called class
      * @param lowercase-string $method_name_lc
@@ -1080,27 +1077,49 @@ final class MissingMethodCallHandler
         ClassLikeStorage $static_class_storage,
         string $method_name_lc,
     ): ?array {
-        if (isset($static_class_storage->declaring_pseudo_method_ids[$method_name_lc])) {
-            $method_id = $static_class_storage->declaring_pseudo_method_ids[$method_name_lc];
-            $class_storage = $codebase->classlikes->getStorageFor($method_id->fq_class_name);
+        $found_method_and_class_storage = self::findOwnOrInheritedPseudoMethod(
+            $codebase,
+            $static_class_storage,
+            $method_name_lc,
+        );
 
-            if ($class_storage && isset($class_storage->pseudo_methods[$method_name_lc])) {
-                return [$class_storage->pseudo_methods[$method_name_lc], $class_storage];
-            }
-        }
-
-        if ($pseudo_method_storage = $static_class_storage->pseudo_methods[$method_name_lc] ?? null) {
-            return [$pseudo_method_storage, $static_class_storage];
+        if ($found_method_and_class_storage !== null) {
+            return $found_method_and_class_storage;
         }
 
         foreach ($static_class_storage->class_implements as $fq_class_name => $_) {
-            $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+            $interface_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+            $found_method_and_class_storage = $interface_storage
+                ? self::findOwnOrInheritedPseudoMethod($codebase, $interface_storage, $method_name_lc)
+                : null;
 
-            if ($class_storage && isset($class_storage->pseudo_methods[$method_name_lc])) {
-                return [
-                    $class_storage->pseudo_methods[$method_name_lc],
-                    $class_storage,
-                ];
+            if ($found_method_and_class_storage !== null) {
+                return $found_method_and_class_storage;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param lowercase-string $method_name_lc
+     * @return array{MethodStorage, ClassLikeStorage}|null
+     * @psalm-mutation-free
+     */
+    private static function findOwnOrInheritedPseudoMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name_lc,
+    ): ?array {
+        $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name_lc] ?? null;
+        $declaring_class_storage = $declaring_method_id !== null
+            ? $codebase->classlikes->getStorageFor($declaring_method_id->fq_class_name)
+            : null;
+
+        // a plugin can add a `@method` without its declaring id
+        foreach ([$declaring_class_storage, $class_storage] as $storage) {
+            if (isset($storage->pseudo_methods[$method_name_lc])) {
+                return [$storage->pseudo_methods[$method_name_lc], $storage];
             }
         }
 

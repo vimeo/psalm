@@ -1,0 +1,65 @@
+<?php
+
+namespace Psalm {
+    /**
+     * Names the types of PHP that contain themselves. No such class exists at runtime: it only holds the aliases, which
+     * `@psalm-import-type` can import, so nothing can extend it, implement it or create one.
+     *
+     * RequestInput is a value of $_GET, $_POST, $_COOKIE and $_REQUEST: `?a[b][]=c` nests as many arrays as it wants.
+     * The arrays may be empty: PHP makes that of `?a[__Host-b]=c`, but refuses the name.
+     * UploadedSizes and UploadedErrors are what $_FILES gives for a field whose name nests arrays.
+     *
+     * @psalm-type RequestInput = string|array<int|non-empty-string, RequestInput>
+     * @psalm-type UploadedSizes = int<0, max>|array<int|non-empty-string, UploadedSizes>
+     * @psalm-type UploadedErrors = int<0, 8>|array<int|non-empty-string, UploadedErrors>
+     * @psalm-type VariableNames = string|array<array-key, VariableNames>
+     */
+    final class RecursiveTypes
+    {
+        private function __construct()
+        {
+        }
+    }
+}
+
+namespace {
+    if (PHP_VERSION_ID < 80000) {
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function parse_str(string $encoded_string, &$result = null): void
+        {
+        }
+
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function mb_parse_str(string $encoded_string, &$result = null): bool
+        {
+        }
+    } else {
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function parse_str(string $string, &$result): void
+        {
+        }
+
+        /**
+         * @param-out array<array-key, RequestInput> $result
+         */
+        function mb_parse_str(string $string, &$result): bool
+        {
+        }
+    }
+
+    /**
+     * @param VariableNames $var_name
+     * @param VariableNames ...$var_names
+     *
+     * @return array<string, mixed>
+     */
+    function compact($var_name, ...$var_names): array
+    {
+    }
+}

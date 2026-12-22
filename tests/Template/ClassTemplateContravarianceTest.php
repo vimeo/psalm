@@ -81,6 +81,24 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'sinkFitsAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template-contravariant T of Animal */
+                    interface Sink {}
+
+                    /** @param Sink<mixed> $_sink */
+                    function takesMixed(Sink $_sink): void {}
+
+                    /** @param Sink<Animal> $sink */
+                    function give(Sink $sink): void {
+                        takesMixed($sink);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
+            ],
             'psalmAndPhpstanTagForms' => [
                 'code' => '<?php
                     /** @psalm-template-contravariant T */
@@ -558,6 +576,40 @@ final class ClassTemplateContravarianceTest extends TestCase
                     . ' - Argument 1 of takesWideSink expects Sink<int|string>, but Sink<int> provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'narrowerSinkDoesNotFitAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template-contravariant T of Animal */
+                    interface Sink {}
+
+                    /** @param Sink<mixed> $_sink */
+                    function takesMixed(Sink $_sink): void {}
+
+                    /** @param Sink<Dog> $sink */
+                    function give(Sink $sink): void {
+                        takesMixed($sink);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'sinkOfATemplateDoesNotFitASinkOfAUnionWithIt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T
+                     * @param Sink<T> $sink
+                     * @return Sink<T|int>
+                     */
+                    function give(Sink $sink): Sink {
+                        return $sink;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'preventContravariantReturn' => [
                 'code' => '<?php

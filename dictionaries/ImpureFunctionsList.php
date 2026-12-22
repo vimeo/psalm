@@ -462,8 +462,6 @@ return [
     'wincache_unlock' => Capabilities::IO,
     'wincache_refresh_if_changed' => Capabilities::IO,
     'class_alias' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
-    'class_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
-    'enum_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
     // php environment
     'ini_set' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
     'ini_alter' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
@@ -1339,5 +1337,7 @@ return [
     'apache_setenv' => Capabilities::IO,
     // windows console
     'sapi_windows_cp_set' => Capabilities::IO,
+    'sapi_windows_generate_ctrl_event' => Capabilities::IO,
+    'sapi_windows_set_ctrl_handler' => Capabilities::IO,
     'sapi_windows_vt100_support' => Capabilities::IO,
 ];

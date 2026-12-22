@@ -17,8 +17,6 @@ use Psalm\StatementsSource;
 final class AddRemoveTaintsEvent
 {
     /**
-     * Called after an expression has been checked
-     *
      * @internal
      * @psalm-mutation-free
      */

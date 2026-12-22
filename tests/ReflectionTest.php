@@ -284,9 +284,9 @@ final class ReflectionTest extends TestCase
             'code' => <<<'PHP'
                 <?php
                 $a = new stdClass();
-                $b = (new ReflectionObject($a))->getAttributes(Override::class);
+                $b = (new ReflectionObject($a))->getAttributes(Attribute::class);
                 PHP,
-            'assertions' => ['$b===' => 'list<ReflectionAttribute<Override>>'],
+            'assertions' => ['$b===' => 'list<ReflectionAttribute<Attribute>>'],
         ];
         yield 'PHP80-ReflectionAttribute of a class is accepted for a ReflectionAttribute of a parent class' => [
             'code' => <<<'PHP'

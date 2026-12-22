@@ -8,8 +8,10 @@ use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 /**
+ * A step of the taint trace of an issue ({@see IssueData::$taint_trace}).
+ *
  * @psalm-immutable
- * @internal
+ * @api
  */
 final class DataFlowNodeData
 {
@@ -17,6 +19,7 @@ final class DataFlowNodeData
     use UnserializeMemoryUsageSuppressionTrait;
 
     /**
+     * @internal
      * @psalm-mutation-free
      */
     public function __construct(

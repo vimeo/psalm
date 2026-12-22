@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Type;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -21,24 +22,25 @@ use SplFixedArray;
 
 use function array_intersect_key;
 use function array_merge;
+use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
-use function str_starts_with;
 
 /**
  * @internal
  */
 final class SwitchAnalyzer
 {
+    /**
+     * @return null|false false when the analysis stopped
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
+    ): ?bool {
         $was_inside_conditional = $context->inside_conditional;
 
         $context->inside_conditional = true;
@@ -46,7 +48,7 @@ final class SwitchAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->cond, $context) === false) {
             $context->inside_conditional = $was_inside_conditional;
 
-            return;
+            return false;
         }
 
         $context->inside_conditional = $was_inside_conditional;
@@ -57,24 +59,6 @@ final class SwitchAnalyzer
             $statements_analyzer,
         );
 
-        $temporary_switch_var_id = null;
-
-        if (!$switch_var_id
-            && ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
-                || $stmt->cond instanceof PhpParser\Node\Expr\MethodCall
-                || $stmt->cond instanceof PhpParser\Node\Expr\StaticCall
-            )
-        ) {
-            $temporary_switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
-            $switch_var_id = $temporary_switch_var_id;
-
-            $condition_type = $statements_analyzer->node_data->getType($stmt->cond) ?? Type::getMixed();
-
-            $context->vars_in_scope[$switch_var_id] = $condition_type;
-        }
-
-        $original_context = clone $context;
-
         // the last statement always breaks, by default
         $last_case_exit_type = 'break';
 
@@ -83,6 +67,7 @@ final class SwitchAnalyzer
         $has_default = false;
 
         $case_action_map = [];
+        $has_fall_through = false;
 
         // the switches directly around this one are targets of `continue N` too, which leaves them like `break N`,
         // while a loop around them is left to the actions of the switch (a `continue` of it ends the case)
@@ -118,7 +103,34 @@ final class SwitchAnalyzer
             }
 
             $case_exit_types[$i] = $last_case_exit_type;
+            $has_fall_through = $has_fall_through
+                || ($i < count($stmt->cases) - 1 && !ScopeAnalyzer::leavesScope($case_actions));
         }
+
+        $temporary_switch_var_id = null;
+
+        // the comparisons of a case that falls through are analysed again with those of the next one, although the
+        // condition is evaluated once: the value of one that writes a variable (`$i++`) is kept aside
+        if (!$switch_var_id
+            && ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
+                || $stmt->cond instanceof PhpParser\Node\Expr\MethodCall
+                || $stmt->cond instanceof PhpParser\Node\Expr\StaticCall
+                || ($has_fall_through && FormulaGenerator::getAssignedVarIds(
+                    $stmt->cond,
+                    $context->self,
+                    $statements_analyzer->node_data,
+                ))
+            )
+        ) {
+            $temporary_switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
+            $switch_var_id = $temporary_switch_var_id;
+
+            $condition_type = $statements_analyzer->node_data->getType($stmt->cond) ?? Type::getMixed();
+
+            $context->vars_in_scope[$switch_var_id] = $condition_type;
+        }
+
+        $original_context = clone $context;
 
         $switch_scope = new SwitchScope();
 
@@ -133,7 +145,7 @@ final class SwitchAnalyzer
 
             /** @var string */
             $case_exit_type = $case_exit_types[$i];
-            if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'leave') {
+            if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'leave' && $case_exit_type !== 'continue') {
                 $all_options_returned = false;
             }
 
@@ -145,7 +157,6 @@ final class SwitchAnalyzer
 
             if (SwitchCaseAnalyzer::analyze(
                 $statements_analyzer,
-                $codebase,
                 $stmt,
                 $switch_var_id,
                 $case,
@@ -156,12 +167,16 @@ final class SwitchAnalyzer
                 $i === $l - 1,
                 $switch_scope,
             ) === false
+                || $statements_analyzer->analysis_stopped
             ) {
-                return;
+                $statements_analyzer->node_data->cache_assertions = $was_caching_assertions;
+
+                return false;
             }
         }
 
         $all_options_matched = $has_default;
+        $switch_var_exhausted = false;
 
         if (!$has_default && ($switch_scope->negated_clauses || $switch_scope->switch_var_negations)) {
             $entry_clauses = Algebra::simplifyCNF([
@@ -199,7 +214,11 @@ final class SwitchAnalyzer
                         && !self::mayBeChangedByTheConditions($var_id, $assigned_var_ids, $has_call)
                     ) {
                         $all_options_matched = true;
-                        break;
+
+                        if ($var_id === $switch_var_id) {
+                            $switch_var_exhausted = true;
+                            break;
+                        }
                     }
                 }
 
@@ -225,14 +244,24 @@ final class SwitchAnalyzer
 
         // only update vars if there is a default or all possible cases accounted for
         // if the default has a throw/return/continue, that should be handled above
+        // a value matching no case leaves the variables as they were
+        $assignment_offsets_before = $all_options_matched
+            ? []
+            : StatementsAnalyzer::getMixedAssignmentOffsets($context);
+
+        $case_writes = new BranchWrites($stmt->cases, $statements_analyzer);
+
         if ($all_options_matched) {
             foreach ($switch_scope->unknown_offsets as $var_id => $_) {
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
             }
 
-            if ($switch_scope->new_vars_in_scope) {
-                $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
-            }
+            self::addNewVarsInScope(
+                $case_writes,
+                $context,
+                $original_context,
+                $switch_scope,
+            );
 
             if ($switch_scope->redefined_vars) {
                 $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->redefined_vars);
@@ -246,7 +275,7 @@ final class SwitchAnalyzer
                     ) {
                         $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                             $statements_analyzer,
-                            $stmt,
+                            $case_writes,
                             $var_id,
                             $type,
                             $context->vars_in_scope[$var_id],
@@ -271,7 +300,7 @@ final class SwitchAnalyzer
                     if (isset($context->vars_in_scope[$var_id])) {
                         $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                             $statements_analyzer,
-                            $stmt,
+                            $case_writes,
                             $var_id,
                             $type,
                             $context->vars_in_scope[$var_id],
@@ -287,7 +316,7 @@ final class SwitchAnalyzer
                     } elseif (isset($context->vars_in_scope[$var_id])) {
                         $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                             $statements_analyzer,
-                            $stmt,
+                            $case_writes,
                             $var_id,
                             $type,
                             $context->vars_in_scope[$var_id],
@@ -306,8 +335,18 @@ final class SwitchAnalyzer
             }
         }
 
-        if ($switch_scope->new_assigned_var_ids) {
-            $context->assigned_var_ids += $switch_scope->new_assigned_var_ids;
+        // each way out of the switch may leave a mixed variable with the value of another assignment
+        foreach ($switch_scope->mixed_assignment_offsets as $var_id => $offsets) {
+            unset($context->branch_assigned_var_offsets[$var_id]);
+
+            if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
+                && $context->vars_in_scope[$var_id]->hasMixed()
+            ) {
+                $context->branch_assigned_var_offsets[$var_id] = [
+                    $context->assigned_var_ids[$var_id],
+                    array_values(array_unique([...$offsets, ...$assignment_offsets_before[$var_id] ?? []])),
+                ];
+            }
         }
 
         // the offsets read on every way out of the cases, and, when a value may match no case, on the way past them
@@ -347,12 +386,37 @@ final class SwitchAnalyzer
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
 
-        //a switch can't return in all options without a default
-        $context->has_returned = $all_options_returned && $has_default;
+        // a switch returns in every option only when a case always matches: a default, or every value of what it
+        // switches on
+        $context->has_returned = $all_options_returned && ($has_default || $switch_var_exhausted);
 
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
         }
+
+        return null;
+    }
+
+    /**
+     * Gives the context the variables that the cases reaching the end of the switch type
+     */
+    private static function addNewVarsInScope(
+        BranchWrites $case_writes,
+        Context $context,
+        Context $original_context,
+        SwitchScope $switch_scope,
+    ): void {
+        if ($switch_scope->new_vars_in_scope === null) {
+            return;
+        }
+
+        $switch_scope->new_vars_in_scope = IfAnalyzer::typesOfCheckedMixedItems(
+            $switch_scope->new_vars_in_scope,
+            static fn(string $var_id): bool => $case_writes->mayAssignAsAWhole($var_id, true, true),
+            $original_context->vars_in_scope,
+        );
+
+        $context->vars_in_scope = array_merge($context->vars_in_scope, $switch_scope->new_vars_in_scope);
     }
 
     /**
@@ -360,13 +424,24 @@ final class SwitchAnalyzer
      */
     private static function addPossiblyRedefinedType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Switch_ $stmt,
+        BranchWrites $case_writes,
         string $var_id,
         Union $case_type,
         Union $type,
     ): Union {
-        if (IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
-            && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
+        if ($case_type === $type) {
+            return $type;
+        }
+
+        // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
+        // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`. A write at an offset of a mixed variable
+        // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
+                && !$case_writes->mayAssignAsAWhole($var_id))
+            || (!$case_type->possibly_undefined
+                && !$type->possibly_undefined
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
+                && !$case_writes->mayAssignAsAWhole($var_id, true))
         ) {
             return $type->addParentNodes($case_type->parent_nodes);
         }
@@ -418,15 +493,6 @@ final class SwitchAnalyzer
             return true;
         }
 
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            if ($var_id === $assigned_var_id
-                || str_starts_with($var_id, $assigned_var_id . '[')
-                || str_starts_with($var_id, $assigned_var_id . '->')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($assigned_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $assigned_var_ids);
     }
 }

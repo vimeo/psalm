@@ -23,7 +23,6 @@ use Amp\Serialization\Serializer;
 use Amp\Sync\ChannelException;
 use AssertionError;
 use Closure;
-use Generator;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Crash\CrashContext;
@@ -71,13 +70,6 @@ final class Pool
      */
     private array $paused_callbacks = [];
 
-    /**
-     * @psalm-pure
-     */
-    public function __serialize(): array
-    {
-        return [];
-    }
     /**
      * @param int<2, max> $threads
      */
@@ -349,7 +341,7 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
-        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+        return array_map(static fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
     }
 
     /**
@@ -395,50 +387,6 @@ final class Pool
     public static function createSerializer(): Serializer
     {
         return extension_loaded('igbinary') ? new IgbinarySerializer() : new NativeSerializer();
-    }
-
-    /**
-     * Runs a task on every worker and hands back the results as they arrive.
-     *
-     * Each worker holds its whole analysis state until it is killed, so a worker is killed as soon as its result is
-     * received, before the result is unpacked. The pool cannot be used again afterwards.
-     *
-     * @template T
-     * @param Task<T, void, void> $task
-     * @return Generator<int, T, mixed, void>
-     */
-    public function runAllThenKill(Task $task): Generator
-    {
-        /**
-         * A generator, as Future::iterate() keeps the futures of an array, results included, until it ends
-         *
-         * @param list<Worker> $workers
-         * @return Generator<int, Future<string>, mixed, void>
-         */
-        $submit = static function (array $workers) use ($task): Generator {
-            foreach ($workers as $worker) {
-                $execution = $worker->submit(new ChunkedResultTask($task));
-                $future = async(self::receive(...), $execution)->finally($worker->kill(...));
-                // a failure is thrown when the loop below reaches it, or not at all if the caller stops first
-                $future->ignore();
-                yield $future;
-            }
-        };
-
-        try {
-            foreach (Future::iterate($submit($this->getAllWorkers())) as $future) {
-                $serialized = $future->await();
-                unset($future);
-
-                /** @var T */
-                $result = self::unserialize($serialized);
-                unset($serialized);
-                yield $result;
-            }
-        } finally {
-            $this->pool->kill();
-            $this->resumeCallbacks();
-        }
     }
 
     /**

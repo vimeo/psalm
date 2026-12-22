@@ -495,6 +495,23 @@ final class InternalAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'psalmInternalWithADescription' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @psalm-internal A\B
+                         * Only for the cache.
+                         */
+                        final class Foo {
+                            /** @psalm-internal A\B used by the cache */
+                            public static function warm(): void {}
+                        }
+                    }
+
+                    namespace A\B {
+                        \A\Foo::warm();
+                    }',
+            ],
             'internalToClassMethodWithCallSameNamespace' => [
                 'code' => '<?php
                     namespace A\B {
@@ -1122,6 +1139,35 @@ final class InternalAnnotationTest extends TestCase
                             return $this->p;
                         }
                     }',
+            ],
+            'internalPromotedPropertyOfGlobalTraitUsedByItsClass' => [
+                'code' => '<?php
+                    namespace {
+                        trait T {
+                            #[\Psalm\Internal]
+                            public int $declared = 0;
+
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                                #[\Psalm\Internal]
+                                public int $promotedWithAttribute = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace A {
+                        final class C {
+                            use \T;
+
+                            public function sum(): int {
+                                return $this->declared + $this->promoted + $this->promotedWithAttribute;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedAttributeClass'],
+                'php_version' => '8.1',
             ],
         ];
     }
@@ -2304,6 +2350,22 @@ final class InternalAnnotationTest extends TestCase
                         $f();
                     }',
                 'error_message' => 'The function a\foo is internal to A but called from Other',
+            ],
+            'functionInternalByItsAttribute' => [
+                'code' => '<?php
+                    namespace A {
+                        #[\Psalm\Internal]
+                        function foo(): void {}
+
+                        foo();
+                    }
+
+                    namespace B {
+                        \A\foo();
+                    }',
+                'error_message' => 'InternalFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+                'error_levels' => ['UndefinedAttributeClass'],
+                'php_version' => '8.0',
             ],
             'psalmInternalFunctionCalledFromParentNamespace' => [
                 'code' => '<?php

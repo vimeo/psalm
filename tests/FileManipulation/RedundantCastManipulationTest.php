@@ -129,6 +129,93 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['RedundantCast'],
                 'safe_types' => true,
             ],
+            'keepCastALaterLoopPassNeeds' => [
+                'input' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        $x = 0;
+                        foreach ($xs as $v) {
+                            echo (int) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        $x = 0;
+                        foreach ($xs as $v) {
+                            echo (int) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'keepStringCastALaterLoopPassNeeds' => [
+                'input' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $x = "";
+                        foreach ($xs as $v) {
+                            echo (string) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $x = "";
+                        foreach ($xs as $v) {
+                            echo (string) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'keepCastsOfOtherKindsALaterLoopPassNeeds' => [
+                'input' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $f = 1.5;
+                        $b = true;
+                        $o = new stdClass();
+                        $a = [];
+                        foreach ($xs as $v) {
+                            var_dump((float) $f, (bool) $b, (object) $o, (array) $a);
+                            $f = $v;
+                            $b = $v;
+                            $o = $v;
+                            $a = $v;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $f = 1.5;
+                        $b = true;
+                        $o = new stdClass();
+                        $a = [];
+                        foreach ($xs as $v) {
+                            var_dump((float) $f, (bool) $b, (object) $o, (array) $a);
+                            $f = $v;
+                            $b = $v;
+                            $o = $v;
+                            $a = $v;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
             'RemoveRedundantCastGivenDocblockType' => [
                 'input' => '<?php
                     /** @param int $test */
@@ -145,6 +232,60 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
 
                 ',
                 'php_version' => '5.6',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+            ],
+            'keepCastGivenDocblockTypeALaterLoopPassNeeds' => [
+                'input' => '<?php
+                    /**
+                     * @param int $start
+                     * @param list<string> $xs
+                     */
+                    function f($start, array $xs): void {
+                        $x = $start;
+                        foreach ($xs as $v) {
+                            echo (int) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    /**
+                     * @param int $start
+                     * @param list<string> $xs
+                     */
+                    function f($start, array $xs): void {
+                        $x = $start;
+                        foreach ($xs as $v) {
+                            echo (int) $x;
+                            $x = $v;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+            ],
+            'keepObjectCastOfATemplateThatMayNotBeAnObject' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
+                    }
+                ',
+                'output' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
+                    }
+                ',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
                 'safe_types' => true,
             ],

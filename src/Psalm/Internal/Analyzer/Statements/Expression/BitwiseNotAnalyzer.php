@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -34,7 +35,6 @@ use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -91,7 +91,7 @@ final class BitwiseNotAnalyzer
                     } elseif (!$type_part instanceof TSingleLetter) {
                         // every byte is flipped, only the length is kept
                         $non_empty = AtomicTypeComparator::isContainedBy(
-                            $statements_analyzer->getCodebase(),
+                            $statements_analyzer->codebase,
                             $type_part,
                             new TNonEmptyString(),
                         );
@@ -158,9 +158,15 @@ final class BitwiseNotAnalyzer
                 // a TString and a TNonEmptyString share a key, so they are combined rather than put in a Union
                 $statements_analyzer->node_data->setType(
                     $stmt,
-                    TypeCombiner::combine($acceptable_types, $statements_analyzer->getCodebase()),
+                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase),
                 );
             }
+        }
+
+        // the value may be a string, whatever type the analysis knows
+        $result_type = $statements_analyzer->node_data->getType($stmt);
+        if ($result_type && $stmt_expr_type?->isFromTypeVariable()) {
+            $statements_analyzer->node_data->setType($stmt, $result_type->setFromTypeVariable(true));
         }
 
         self::addDataFlow($statements_analyzer, $stmt, $stmt->expr);
@@ -187,8 +193,24 @@ final class BitwiseNotAnalyzer
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
+                $input_taints = $statements_analyzer->codebase->getInputTaints();
+                // who chooses a string chooses the characters its ~ gives. The ~ of anything else is a number
+                // (see BinaryOpAnalyzer::addDataFlow())
+                $removed_taints = $result_type->getTaintsToRemove($input_taints);
+                if (!$stmt_value_type->isFromTypeVariable() && !CastAnalyzer::mayBeString($stmt_value_type)) {
+                    $removed_taints |= Type::getFloat()->getTaintsToRemove($input_taints);
+                }
+
                 foreach ($stmt_value_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $new_parent_node, 'bitwisenot', 0, TaintKind::ALL);
+                    $graph->addPath(
+                        $parent_node,
+                        $new_parent_node,
+                        'bitwisenot',
+                        0,
+                        $removed_taints,
+                        0,
+                        TaintShadows::ALL,
+                    );
                 }
             }
         }

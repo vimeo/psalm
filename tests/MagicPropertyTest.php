@@ -554,6 +554,29 @@ final class MagicPropertyTest extends TestCase
                     model()->name = "a";
                     open()->anything = 1;',
             ],
+            'unsetOfAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property ?string $s */
+                    final class M {
+                        private ?string $s = null;
+
+                        public function __get(string $n): ?string {
+                            return $n === "s" ? $this->s : null;
+                        }
+
+                        public function __unset(string $n): void {
+                            if ($n === "s") {
+                                $this->s = null;
+                            }
+                        }
+                    }
+
+                    function f(M $m): void {
+                        if ($m->s !== null) {
+                            unset($m->s);
+                        }
+                    }',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {
@@ -774,6 +797,53 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [
                     '$read===' => 'stdClass',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetterCalledDirectlyResolvesStaticAndTemplatesAsAFetchDoes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @property static $me
+                     * @property T $value
+                     */
+                    class Node {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    /** @extends Node<5> */
+                    final class Leaf extends Node {
+                        public int $size = 1;
+                    }
+
+                    function leafSize(Leaf $leaf): int {
+                        return $leaf->__get("me")->size;
+                    }
+
+                    $leaf = new Leaf();
+                    $me = $leaf->__get("me");
+                    $value = $leaf->__get("value");',
+                'assertions' => [
+                    '$me===' => 'Leaf&static',
+                    '$value===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterCalledWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: "bar", name: "foo");',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1522,6 +1592,23 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     echo $a->foo;',
             ],
+            'noSealPropertiesOfAClassWinsOverItsSealedParent' => [
+                'code' => '<?php
+                    /** @psalm-seal-properties */
+                    class SealedParent {
+                        public function __get(string $name): mixed { return $name; }
+                    }
+                    /** @psalm-no-seal-properties */
+                    class OpenChild extends SealedParent {}
+
+                    /** @psalm-suppress MixedAssignment */
+                    $value = (new OpenChild())->anything;',
+                'assertions' => [
+                    '$value' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
              * set anything we want on any variable name. The magic setter is trusted to figure
@@ -1929,6 +2016,39 @@ final class MagicPropertyTest extends TestCase
                     function getFoo(GetterSetter $o) : void {
                         $o->foo = "hello";
                     }',
+            ],
+            'magicPropertyOfAParentInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property-read string $name
+                     * @property T $value
+                     * @property int $id
+                     */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    /**
+                     * @extends Fields<float>
+                     * @property positive-int $id
+                     */
+                    interface FloatFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function read(FloatFields $fields): void {
+                        $name = $fields->name;
+                        /** @psalm-check-type-exact $name = string */;
+                        $value = $fields->value;
+                        /** @psalm-check-type-exact $value = float */;
+                        $id = $fields->id;
+                        /** @psalm-check-type-exact $id = int<1, max> */;
+                        $fields->value = 1.5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'psalmPropertyDocblock' => [
                 'code' => '<?php
@@ -3105,6 +3225,21 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'magicSetterInvalidAssignmentTypeWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: 5, name: "foo");',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'propertyDocblockAssignmentToMixed' => [
                 'code' => '<?php
                     /**
@@ -3203,6 +3338,24 @@ final class MagicPropertyTest extends TestCase
                         $o->bar = "hello";
                     }',
                 'error_message' => 'UndefinedMagicPropertyAssignment',
+            ],
+            'magicPropertyOfAParentInterfaceWrongTypeWrite' => [
+                'code' => '<?php
+                    /** @property int $id */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    interface ChildFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function write(ChildFields $fields): void {
+                        $fields->id = "one";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'psalmMagicInterfaceWrongPropertyWrite' => [
                 'code' => '<?php

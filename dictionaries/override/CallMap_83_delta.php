@@ -41,6 +41,19 @@ return array (
         'datetime' => 'string',
       ),
     ),
+    'datetime::modify' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|static',
+        'modifier' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'static',
+        'modifier' => 'string',
+      ),
+    ),
     'gc_status' => 
     array (
       'old' => 
@@ -393,6 +406,91 @@ return array (
       array (
         0 => 'true',
         'connection=' => 'PgSql\\Connection|null',
+      ),
+    ),
+    'pg_fetch_result' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|null|string',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|null|string',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_is_null' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_is_null\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int',
+        'field' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null',
+        'field' => 'int|string',
+      ),
+    ),
+    'pg_field_prtlen' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_prtlen\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int',
+        'field' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null',
+        'field' => 'int|string',
       ),
     ),
     'pg_trace' => 

@@ -5,20 +5,22 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntersection;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\TypeNode;
 use Psalm\Type\TypeVisitor;
 
 /**
- * Collects the intersections of a type that were deferred until the class constants and type aliases they refer to
- * are known
+ * Collects the intersections, offset accesses and shapes with class constant keys of a type that were deferred until
+ * the class constants and type aliases they refer to are known
  *
  * @internal
  */
 final class DeferredIntersectionCollector extends TypeVisitor
 {
     /**
-     * @var list<TIntersection>
+     * @var list<TIntersection|TIndexedAccess|TShapeWithConstantKeys>
      */
     private array $intersections = [];
 
@@ -28,7 +30,10 @@ final class DeferredIntersectionCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if (!$type instanceof TIntersection) {
+        if (!$type instanceof TIntersection
+            && !$type instanceof TIndexedAccess
+            && !$type instanceof TShapeWithConstantKeys
+        ) {
             return null;
         }
 
@@ -38,7 +43,7 @@ final class DeferredIntersectionCollector extends TypeVisitor
     }
 
     /**
-     * @return list<TIntersection>
+     * @return list<TIntersection|TIndexedAccess|TShapeWithConstantKeys>
      * @psalm-mutation-free
      */
     public function getIntersections(): array

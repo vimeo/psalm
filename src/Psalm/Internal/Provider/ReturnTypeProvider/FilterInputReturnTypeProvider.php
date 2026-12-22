@@ -68,21 +68,16 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $function_id   = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
-        $codebase      = $statements_analyzer->getCodebase();
+        $codebase      = $statements_analyzer->codebase;
 
         if (! isset($call_args[0]) || ! isset($call_args[1])) {
-            return FilterUtils::missingFirstArg($codebase);
+            return FilterUtils::getInvalidArgType($codebase);
         }
 
         $first_arg_type = $statements_analyzer->node_data->getType($call_args[0]->value);
         if ($first_arg_type && ! $first_arg_type->isInt()) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                // throws
-                return Type::getNever();
-            }
-
             // default option won't be used in this case
-            return Type::getNull();
+            return FilterUtils::getInvalidArgType($codebase);
         }
 
         $filter_int_used = FILTER_DEFAULT;
@@ -129,15 +124,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
-        [
-            $default,
-            $min_range,
-            $max_range,
-            $has_range,
-            $regexp,
-            $default_possibly_undefined,
-            $decimal,
-        ] = FilterUtils::getOptions(
+        $filter_options = FilterUtils::getOptions(
             $filter_int_used,
             $options,
             $statements_analyzer,
@@ -161,11 +148,11 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetTypeWithDefault(
             $flags_int_used,
             $throws_on_failure,
-            $default,
-            $default_possibly_undefined,
+            $filter_options->default,
+            $filter_options->default_possibly_undefined,
         );
 
-        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $filter_options->regexp === null) {
             if ($codebase->analysis_php_version_id >= 8_00_00) {
                 // throws
                 return Type::getNever();
@@ -210,16 +197,14 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         );
 
         // in all these cases it can fail or be not set, depending on whether the variable is set or not
-        $redundant_error_return_type = FilterUtils::checkRedundantFlags(
+        if (FilterUtils::checkRedundantFlags(
             $filter_int_used,
             $flags_int_used,
-            $fails_or_not_set_without_default_type,
             $statements_analyzer,
             $code_location,
             $codebase,
-        );
-        if ($redundant_error_return_type !== null) {
-            return $redundant_error_return_type;
+        )) {
+            return $fails_or_not_set_without_default_type;
         }
 
         if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
@@ -255,9 +240,9 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         FilterUtils::reportRedundantNullOnFailure(
+            $filter_int_used,
             $flags_int_used,
-            $default,
-            $default_possibly_undefined,
+            $filter_options,
             $input_type,
             $statements_analyzer,
             $code_location,
@@ -266,19 +251,13 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         return FilterUtils::getReturnType(
             $filter_int_used,
             $flags_int_used,
+            $filter_options,
             $input_type,
             $fails_type,
             $not_set_type,
             $statements_analyzer,
             $code_location,
-            $codebase,
             $function_id,
-            $has_range,
-            $min_range,
-            $max_range,
-            $regexp,
-            false,
-            $decimal,
         );
     }
 }

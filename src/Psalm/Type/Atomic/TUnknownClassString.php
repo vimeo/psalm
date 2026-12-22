@@ -19,13 +19,15 @@ final class TUnknownClassString extends TClassString
         public ?TObject $as_unknown_type,
         bool $is_loaded = false,
         bool $from_docblock = false,
+        bool $is_interface = false,
+        bool $is_enum = false,
     ) {
         parent::__construct(
             'object',
             null,
             $is_loaded,
-            false,
-            false,
+            $is_interface,
+            $is_enum,
             $from_docblock,
         );
     }

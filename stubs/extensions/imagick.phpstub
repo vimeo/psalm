@@ -383,7 +383,9 @@ class Imagick implements Iterator, Countable {
     public const IMAGE_TYPE_PALETTE_BILEVEL_ALPHA = 11;
     public const IMAGE_TYPE_TRUE_COLOR = 6;
     public const IMAGE_TYPE_TRUE_COLOR_ALPHA = 7;
+    /** @var int */
     public const IMAGICK_EXTNUM = 30801;
+    /** @var string */
     public const IMAGICK_EXTVER = '3.8.1';
     public const IMGTYPE_BILEVEL = 1;
     public const IMGTYPE_COLORSEPARATION = 8;
@@ -597,6 +599,7 @@ class Imagick implements Iterator, Countable {
     public const PREVIEW_THRESHOLD = 17;
     public const PREVIEW_UNDEFINED = 0;
     public const PREVIEW_WAVE = 26;
+    /** @var int */
     public const QUANTUM_RANGE = 65535;
     public const RENDERINGINTENT_ABSOLUTE = 3;
     public const RENDERINGINTENT_PERCEPTUAL = 2;

@@ -36,6 +36,25 @@ final class LegacySyntaxManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LegacySyntax', 'MissingReturnType'],
                 'safe_types' => true,
             ],
+            'replaceInDocblockLeftAsItIsWhenPsalterAddsANativeReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param list<empty> $a
+                     */
+                    function f(array $a, int $i) {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param array{} $a
+                     */
+                    function f(array $a, int $i): int {
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['LegacySyntax', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
             'keepSuppressedInDocblockRewrittenForMissingReturnType' => [
                 'input' => '<?php
                     /**

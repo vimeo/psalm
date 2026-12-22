@@ -17,6 +17,8 @@ use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\RuntimeCaches;
 
 use function count;
+use function libxml_get_errors;
+use function libxml_use_internal_errors;
 
 use const LIBXML_NOBLANKS;
 
@@ -213,6 +215,39 @@ bar&#13;
         );
 
         ErrorBaseline::read($this->fileProvider, $baselineFile);
+    }
+
+    public function testLoadShouldThrowExceptionWhenBaselineFileIsNotValidXml(): void
+    {
+        $baselineFile = 'baseline.xml';
+
+        $this->fileProvider->allows()->fileExists($baselineFile)->andReturns(true);
+        $this->fileProvider->allows()->getContents($baselineFile)->andReturns(
+            <<<'XML'
+                <?xml version="1.0" encoding="UTF-8"?>
+                <files>
+                <<<<<<< HEAD
+                  <file src="a.php"/>
+                =======
+                  <file src="b.php"/>
+                >>>>>>> other
+                </files>
+                XML,
+        );
+
+        $previous_internal_errors = libxml_use_internal_errors(false);
+
+        try {
+            ErrorBaseline::read($this->fileProvider, $baselineFile);
+            $this->fail('A baseline that is not valid XML should not be read');
+        } catch (ConfigException $exception) {
+            $this->assertStringStartsWith('baseline.xml is not valid XML: ', $exception->getMessage());
+            $this->assertStringEndsWith(' on line 3', $exception->getMessage());
+            $this->assertFalse(libxml_use_internal_errors(), 'the libxml setting of the caller is kept');
+            $this->assertSame([], libxml_get_errors());
+        } finally {
+            libxml_use_internal_errors($previous_internal_errors);
+        }
     }
 
     public function testLoadShouldThrowExceptionWhenBaselineFileDoesNotExist(): void
@@ -640,11 +675,7 @@ bar&#13;
 
         $this->assertSame([
             'sample/sample-file.php' => [
-                'MixedAssignment' => ['o' => 2, 's' => ['bar']],
-                'MixedOperand' => ['o' => 1, 's' => []],
-            ],
-            'sample/sample-file2.php' => [
-                'TypeCoercion' => ['o' => 1, 's' => []],
+                'MixedAssignment' => ['o' => 1, 's' => ['bar']],
             ],
         ], $remainingBaseline);
     }

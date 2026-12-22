@@ -5655,7 +5655,7 @@ return array (
   ),
   'datetime::modify' => 
   array (
-    0 => 'false|static',
+    0 => 'static',
     'modifier' => 'string',
   ),
   'datetime::setdate' => 
@@ -42598,7 +42598,7 @@ return array (
   array (
     0 => 'false|null|string',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_fetch_result\'1' => 
@@ -42619,14 +42619,14 @@ return array (
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_is_null\'1' => 
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_name' => 
@@ -42645,14 +42645,14 @@ return array (
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_prtlen\'1' => 
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_size' => 
@@ -48410,7 +48410,7 @@ return array (
     0 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'RoundingMode|int<0, max>',
+    'mode=' => 'RoundingMode|int<1, 4>',
   ),
   'rpm_close' => 
   array (
@@ -49054,6 +49054,18 @@ return array (
   array (
     0 => 'bool',
     'codepage' => 'int',
+  ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable[impure]|null',
+    'add=' => 'bool',
   ),
   'sapi_windows_vt100_support' => 
   array (

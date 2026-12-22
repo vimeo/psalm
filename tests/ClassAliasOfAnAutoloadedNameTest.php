@@ -13,6 +13,7 @@ use function assert;
 use function file_put_contents;
 use function getcwd;
 use function mkdir;
+use function realpath;
 use function substr;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -190,6 +191,54 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
                 echo $o->get();
                 echo (new Lib\OldName())->get();
                 return $o;
+            }');
+    }
+
+    /**
+     * The autoloader has loaded the alias, and has no file for its name. The analysis of the constructor needs the
+     * storage of the closure, which only a deep scan of the file creates.
+     */
+    public function testAClassExtendsAnAliasTheAutoloaderLoaded(): void
+    {
+        $path = $this->lib_dir . DIRECTORY_SEPARATOR . 'LoadedBase.php';
+        file_put_contents($path, '<?php
+            namespace PsalmTestAliasLib;
+            abstract class LoadedBase {
+                protected int $n;
+                public function __construct() {
+                    $increment = function (int $i): int { return $i + 1; };
+                    $this->n = $increment(1);
+                }
+            }
+            class_alias(LoadedBase::class, "PsalmTestAliasLib\OldLoadedBase");');
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $path;
+
+        $this->analyze('<?php
+            final class Kid extends PsalmTestAliasLib\OldLoadedBase {
+                private string $s;
+                public function __construct() {
+                    parent::__construct();
+                    $this->s = "s";
+                }
+                public function get(): string { return $this->s . (string) $this->n; }
+            }');
+
+        $this->assertTrue($this->project_analyzer->getCodebase()->scanner->getScannedFiles()[(string) realpath($path)]);
+    }
+
+    /**
+     * realpath() gives no path for it
+     */
+    public function testAClassOfAnArchive(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        assert($config instanceof TestConfig);
+        $config->composer_files['Lib\Packed'] = 'phar://' . __DIR__ . '/fixtures/class_in_an_archive.tar/Packed.php';
+
+        $this->analyze('<?php
+            function get(Lib\Packed $packed): int {
+                return $packed->get();
             }');
     }
 

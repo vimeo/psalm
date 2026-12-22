@@ -451,6 +451,17 @@ final class PhpDeprecationTest extends TestCase
                     $q = http_build_query(new stdClass());',
                 'error_message' => 'Passing an object as the data argument of http_build_query() is deprecated since PHP 8.6',
             ],
+            'templateBoundedByAnObjectPassedToHttpBuildQuery' => [
+                'code' => '<?php
+                    /**
+                     * @template T of stdClass
+                     * @param T $data
+                     */
+                    function f(stdClass $data): string {
+                        return http_build_query($data);
+                    }',
+                'error_message' => 'Passing an object as the data argument of http_build_query() is deprecated since PHP 8.6',
+            ],
             'objectPassedToDeflateInit' => [
                 'code' => '<?php
                     $c = deflate_init(ZLIB_ENCODING_DEFLATE, new stdClass());',
@@ -697,6 +708,15 @@ final class PhpDeprecationTest extends TestCase
                         $s->attach(new stdClass());
                     }',
                 'error_message' => 'The method SplObjectStorage::attach is deprecated since PHP 8.5, use SplObjectStorage::offsetSet',
+            ],
+            'methodOfAPdoDriverDeprecatedInPhp85' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $pdo->sqliteCreateFunction("f", "strtoupper");
+                    }',
+                'error_message' => 'The method PDO::sqliteCreateFunction is deprecated since PHP 8.5',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'constantDeprecatedInPhp81' => [
                 'code' => '<?php

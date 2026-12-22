@@ -58,7 +58,7 @@ final class DestructorAnalyzer
         string $what,
         PhpParser\Node $node,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
@@ -158,7 +158,7 @@ final class DestructorAnalyzer
                 : null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
             $separator = $var_id === null ? false : strpos($var_id, '::$');
@@ -266,7 +266,7 @@ final class DestructorAnalyzer
         string $fq_class_name,
         string $property_name,
     ): ?Union {
-        $storage_provider = $statements_analyzer->getCodebase()->classlike_storage_provider;
+        $storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
 
         if (!$storage_provider->has($fq_class_name)) {
             return null;
@@ -295,7 +295,7 @@ final class DestructorAnalyzer
         array $stmts,
         array $param_ids,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $candidates = [];
 

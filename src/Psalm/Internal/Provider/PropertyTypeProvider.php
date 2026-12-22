@@ -55,9 +55,7 @@ final class PropertyTypeProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'PropertyType')
-            : $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::wrap($c, 'PropertyType');
     }
 
     /**
@@ -75,11 +73,6 @@ final class PropertyTypeProvider
         ?StatementsSource $source = null,
         ?Context $context = null,
     ): ?Union {
-
-        if ($source) {
-            $source->addSuppressedIssues(['NonInvariantDocblockPropertyType']);
-        }
-
         foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $property_handler) {
             $event = new PropertyTypeProviderEvent(
                 $fq_classlike_name,

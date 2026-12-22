@@ -173,7 +173,7 @@ final class TaintValidations
      */
     private static function getCallKey(StatementsAnalyzer $statements_analyzer, Expr\CallLike $call): string
     {
-        $location = new CodeLocation($statements_analyzer->getSource(), $call);
+        $location = new CodeLocation($statements_analyzer, $call);
 
         return $location->file_path . ':' . $location->raw_file_start . '-' . $location->raw_file_end;
     }

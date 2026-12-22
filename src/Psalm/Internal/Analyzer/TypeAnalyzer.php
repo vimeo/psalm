@@ -31,11 +31,11 @@ final class TypeAnalyzer
 
         $result_types = [];
 
-        if (empty($new_types)) {
+        if ($new_types === []) {
             return $existing_types;
         }
 
-        if (empty($existing_types)) {
+        if ($existing_types === []) {
             return $new_types;
         }
 

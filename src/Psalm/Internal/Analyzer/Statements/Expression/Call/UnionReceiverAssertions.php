@@ -6,8 +6,12 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Closure;
 use PhpParser;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\StaticCall;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
@@ -33,12 +37,14 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_any;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_map;
 use function array_pop;
+use function strtolower;
 
 /**
  * The assertions of a call on one of several receiver types (`$a_or_b->check()`, `$a_or_b_class::check()`): each
@@ -47,6 +53,9 @@ use function array_pop;
  *
  * A closure given to the call is analysed for each receiver type too, with the parameter types that one gives it: a
  * condition, a cast or a call in it is only redundant if it is for each receiver type.
+ *
+ * The callables a call may run (`$closure_or_invokable(...)`) are its receiver types. One whose params are unknown
+ * gives the closure the parameter types it declares.
  *
  * @internal
  */
@@ -79,11 +88,25 @@ final class UnionReceiverAssertions
 
     private bool $is_new_receiver = true;
 
+    /** The variables of the callables a call may run (`$closure_or_invokable(...)`) */
+    private ?CallTargetsVars $callees_vars = null;
+
+    private bool $has_last_callee = false;
+
+    private bool $is_trial = false;
+
+    /**
+     * The issues in the closures given to a callee whose call is tried, that a single callee is enough to raise
+     *
+     * @var list<CodeIssue>
+     */
+    private array $trial_closure_issues = [];
+
     /**
      * @psalm-capabilities read-props
      */
     private function __construct(
-        private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
+        private readonly MethodCall|StaticCall|FuncCall $call,
         private readonly ?self $previous,
     ) {
         foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
@@ -96,7 +119,7 @@ final class UnionReceiverAssertions
     }
 
     public static function startCall(
-        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
+        MethodCall|StaticCall|FuncCall $call,
         Context $context,
         int $receiver_count,
         bool $has_several_bounds = false,
@@ -106,6 +129,10 @@ final class UnionReceiverAssertions
         }
 
         $receiver_assertions = new self($call, $context->union_receiver_assertions);
+
+        if ($call instanceof FuncCall) {
+            $receiver_assertions->callees_vars = CallTargetsVars::startCall($context, 2);
+        }
 
         $context->union_receiver_assertions = $receiver_assertions;
 
@@ -179,6 +206,50 @@ final class UnionReceiverAssertions
         $this->is_new_receiver = true;
     }
 
+    /**
+     * Starts the analysis of the arguments for one of the callables a call may run, from the variables the call starts
+     * with: the arguments are evaluated once
+     */
+    public function startCallee(Context $context): void
+    {
+        $this->startReceiver();
+        $this->callees_vars?->startTarget($context);
+    }
+
+    public function endCallee(Context $context): void
+    {
+        $this->callees_vars?->endTarget($context);
+    }
+
+    /**
+     * Starts the callee that the rest of the analysis of the call is for
+     */
+    public function startLastCallee(Context $context): void
+    {
+        $this->startCallee($context);
+        $this->has_last_callee = true;
+    }
+
+    /**
+     * Starts a callee whose call is tried while the issues are recorded, and dropped: the issues in the closures it
+     * is given are kept
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function startTrialCallee(): void
+    {
+        $this->startReceiver();
+        $this->is_trial = true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function endTrialCallee(): void
+    {
+        $this->is_trial = false;
+    }
+
     public function startArguments(StatementsAnalyzer $statements_analyzer): void
     {
         // the types the parameters had for the previous receiver type are not those of this one
@@ -188,7 +259,36 @@ final class UnionReceiverAssertions
             $traverser->traverse($this->closures);
         }
 
+        if ($this->is_new_receiver) {
+            $this->forgetInferredParamTypes($statements_analyzer);
+        }
+
         IssueBuffer::startUnrepeatedRecording();
+    }
+
+    /**
+     * A receiver or callee gives a closure the parameter types of its own params, or none: it leaves it the types it
+     * declares, not those another receiver or an earlier analysis of the call (a loop pass) gave it
+     */
+    private function forgetInferredParamTypes(StatementsAnalyzer $statements_analyzer): void
+    {
+        $file_path = $statements_analyzer->getFilePath();
+
+        foreach ($this->closures as $closure) {
+            try {
+                $closure_storage = $statements_analyzer->codebase->getClosureStorage(
+                    $file_path,
+                    strtolower($file_path)
+                        . ':' . $closure->getLine()
+                        . ':' . (int) $closure->getAttribute('startFilePos')
+                        . ':-:closure',
+                );
+            } catch (UnexpectedValueException) {
+                continue;
+            }
+
+            ClosureAnalyzer::resetInferredParamTypes($closure_storage);
+        }
     }
 
     public function endArguments(StatementsAnalyzer $statements_analyzer): void
@@ -207,6 +307,10 @@ final class UnionReceiverAssertions
 
             if ($kind === null) {
                 IssueBuffer::bubbleUp($recorded_issue);
+
+                if ($this->is_trial && $this->isInAClosure($recorded_issue, $statements_analyzer->getFilePath())) {
+                    $this->trial_closure_issues[] = $recorded_issue;
+                }
             } else {
                 $issues[IssueBuffer::getIssueLocationKey($kind, $recorded_issue)][] = $recorded_issue;
             }
@@ -370,6 +474,16 @@ final class UnionReceiverAssertions
     public function endCall(Context $context, Codebase $codebase): void
     {
         $context->union_receiver_assertions = $this->previous;
+
+        if ($this->has_last_callee) {
+            $this->callees_vars?->endTarget($context);
+        }
+
+        $this->callees_vars?->endCall($context, $codebase);
+
+        foreach ($this->trial_closure_issues as $issue) {
+            IssueBuffer::bubbleUp($issue);
+        }
 
         $this->reportClosureIssues();
 

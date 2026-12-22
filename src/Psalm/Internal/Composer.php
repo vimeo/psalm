@@ -53,6 +53,18 @@ final class Composer
             : $composer_json_path . '.lock';
     }
 
+    /**
+     * COMPOSER_VENDOR_DIR, which Composer reads before the vendor-dir of composer.json
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function getVendorDirFromEnvironment(): ?string
+    {
+        $vendor_dir = CliUtils::chosenByOperator(getenv('COMPOSER_VENDOR_DIR'));
+
+        return $vendor_dir === false || $vendor_dir === '' ? null : $vendor_dir;
+    }
+
     private static ?string $lockFile = null;
 
     public static function getLockFile(string $root): string

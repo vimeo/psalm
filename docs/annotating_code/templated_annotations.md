@@ -217,6 +217,16 @@ $users->save(1, new User()); // no issue
 $users->save(2, new DateTime()); // InvalidArgument
 ```
 
+Each tag also has a `@psalm-` spelling (`@psalm-extends`, `@psalm-implements`, `@psalm-use`), used when a docblock has several:
+
+```php
+/**
+ * @phpstan-extends Collection<int, object>
+ * @psalm-extends Collection<int, User>
+ */
+final class UserList extends Collection {} // Collection<int, User>
+```
+
 ### Static methods
 
 A class template can be used in the docblock of a static method. A call on a class that extends or implements the templated one takes what it binds the template to. A call naming the templated class itself infers the template from the arguments:
@@ -538,6 +548,14 @@ function countAnimals(Collection $animals): int {
 function f(Collection $dogs): void {
     addCat($dogs); // InvalidArgument
     countAnimals($dogs); // InvalidArgument
+}
+
+/**
+ * @template T of Animal
+ * @param Collection<T> $collection
+ */
+function g(Collection $collection): void {
+    addCat($collection); // InvalidArgument
 }
 ```
 

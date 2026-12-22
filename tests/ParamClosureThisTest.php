@@ -272,6 +272,37 @@ final class ParamClosureThisTest extends TestCase
                     }
                 ',
             ],
+            'bindInsideMethodOverridesCallerThisInArrowFunction' => [
+                'code' => '<?php
+                    class Bound {
+                        public string $name = "";
+                    }
+
+                    class Caller {
+                        private readonly ?int $name;
+
+                        public function __construct() {
+                            $this->name = 1;
+                        }
+
+                        public function go(): void {
+                            if ($this->name !== null) {
+                                $this->run(fn(): string => $this->name);
+                            }
+                        }
+
+                        /**
+                         * @param-closure-this Bound $cb
+                         */
+                        private function run(Closure $cb): void {
+                            $cb->call(new Bound());
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'traitSelfResolvesToUsingClass' => [
                 'code' => '<?php
                     trait RunsCallback {
@@ -395,6 +426,29 @@ final class ParamClosureThisTest extends TestCase
                             $this->run(function (): int {
                                 return $this->caller_prop;
                             });
+                        }
+
+                        /**
+                         * @param-closure-this Bound $cb
+                         */
+                        private function run(Closure $cb): void {
+                            $cb->call(new Bound());
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedThisPropertyFetch',
+            ],
+            'callerPropertyNotVisibleInsideBoundArrowFunction' => [
+                'code' => '<?php
+                    class Bound {
+                        public int $bound_prop = 0;
+                    }
+
+                    class Caller {
+                        public int $caller_prop = 1;
+
+                        public function go(): void {
+                            $this->run(fn(): int => $this->caller_prop);
                         }
 
                         /**

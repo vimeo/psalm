@@ -19,8 +19,6 @@ use Psalm\Storage\FunctionLikeStorage;
 final class AfterFunctionLikeAnalysisEvent
 {
     /**
-     * Called after a statement has been checked
-     *
      * @param FileManipulation[]   $file_replacements
      * @internal
      * @psalm-mutation-free

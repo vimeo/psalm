@@ -8,12 +8,8 @@ use InvalidArgumentException;
 use Override;
 use PhpParser;
 use PhpParser\Node\Stmt\Namespace_;
-use Psalm\CodeLocation;
-use Psalm\Context;
-use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function assert;
 use function count;
@@ -51,21 +47,20 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $this->file_path = $source->getFilePath();
         $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
+        $this->refreshAliases();
     }
 
     public function collectAnalyzableInformation(bool $analyze_statements): void
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
-            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
-        }
+        self::$public_namespace_constants[strtolower($this->namespace_name)] ??= [];
 
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                $this->collectAnalyzableClassLike($stmt);
+                $this->source->addClassLikeAnalyzer($stmt, $this);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_) {
                 $this->visitUse($stmt);
 
@@ -93,20 +88,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
                 // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
                 foreach (FileAnalyzer::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
-                    if (($conditional_stmt instanceof PhpParser\Node\Stmt\Class_
-                            || $conditional_stmt instanceof PhpParser\Node\Stmt\Enum_)
-                        && $conditional_stmt->name
-                        && $this->isScannedDeclaration($conditional_stmt)
-                    ) {
-                        $fq_class_name = Type::getFQCLNFromString(
-                            $conditional_stmt->name->name,
-                            $this->getAliases(),
-                        );
-                        $this->source->addConditionalClassAnalyzer(
-                            $fq_class_name,
-                            new ClassAnalyzer($conditional_stmt, $this, $fq_class_name),
-                        );
-                    }
+                    $this->source->addClassLikeAnalyzer($conditional_stmt, $this, true);
                 }
 
                 $leftover_stmts[] = $stmt;
@@ -114,69 +96,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         if ($leftover_stmts && $analyze_statements) {
-            $codebase = $this->getCodebase();
-            $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-            $file_context = $this->source->context;
-
-            if ($file_context !== null) {
-                $context = $file_context;
-            } else {
-                $context = new Context();
-                $context->is_global = true;
-                $context->defineGlobals();
-                $context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
-            }
-            $statements_analyzer->analyze($leftover_stmts, $context);
-
-            if ($statements_analyzer->owns_type_variable_tracker) {
-                $statements_analyzer->type_variable_tracker->reconcile(
-                    $codebase,
-                    new CodeLocation($this, $leftover_stmts[0]),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-    }
-
-    /**
-     * The scanner skips the declarations in a branch of an `if` it knows is not taken, so the class-like may have no
-     * storage, or the storage of a declaration in another branch
-     */
-    private function isScannedDeclaration(PhpParser\Node\Stmt\ClassLike $stmt): bool
-    {
-        if (!$stmt->name) {
-            return false;
-        }
-
-        $fq_class_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->getAliases()));
-        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
-
-        return $classlike_storage_provider->has($fq_class_name_lc)
-            && ClassLikeAnalyzer::isStorageDeclaration(
-                $classlike_storage_provider->get($fq_class_name_lc),
-                $stmt,
-                $this->getFilePath(),
-            );
-    }
-
-    public function collectAnalyzableClassLike(PhpParser\Node\Stmt\ClassLike $stmt): void
-    {
-        if (!$stmt->name) {
-            throw new UnexpectedValueException('Did not expect anonymous class here');
-        }
-
-        $fq_class_name = Type::getFQCLNFromString($stmt->name->name, $this->getAliases());
-
-        if ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
-            $this->source->addNamespacedClassAnalyzer(
-                $fq_class_name,
-                new ClassAnalyzer($stmt, $this, $fq_class_name),
-            );
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Interface_) {
-            $this->source->addNamespacedInterfaceAnalyzer(
-                $fq_class_name,
-                new InterfaceAnalyzer($stmt, $this, $fq_class_name),
-            );
+            $this->source->analyzeTopLevelStatements($this, $leftover_stmts);
         }
     }
 

@@ -98,7 +98,7 @@ final class StrReplaceReturnTypeProvider implements FunctionReturnTypeProviderIn
     /**
      * The number of elements of an array with a known size, if it has some
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getElementCount(?Union $type): ?int
     {

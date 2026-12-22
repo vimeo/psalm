@@ -14,14 +14,23 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
+use Psalm\Type\TaintKind;
 
+use function array_flip;
+use function array_map;
+use function array_search;
+use function array_values;
+use function file_put_contents;
 use function microtime;
 use function mkdir;
+use function range;
 use function scandir;
+use function serialize;
 use function sys_get_temp_dir;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_INT_SIZE;
 
 final class ProjectCacheProviderTest extends TestCase
 {
@@ -124,6 +133,7 @@ final class ProjectCacheProviderTest extends TestCase
 
         $read = null;
         $this->readOnlyProvider()->updateCustomTaints(
+            /** @return array{count: int, custom: array<int, string>, map: array<string, int>} */
             static function (?array $data) use (&$read): array {
                 $read = $data;
 
@@ -133,7 +143,44 @@ final class ProjectCacheProviderTest extends TestCase
 
         self::assertSame($stored, $read);
         self::assertSame($stored, $this->persistentProvider()->loadCustomTaints());
-        self::assertSame(['.', '..', 'custom_taints', 'custom_taints.lock'], scandir($this->cache_directory));
+        $name = 'custom_taints_' . TaintKind::BUILTIN_TAINT_COUNT;
+        self::assertSame(['.', '..', $name, $name . '.lock'], scandir($this->cache_directory));
+    }
+
+    public function testAMappingStoredWithFewerBuiltInTaintsIsNotRead(): void
+    {
+        // As a version of Psalm with a built-in taint less stored it, under the name of the mapping before the number
+        // of built-in taints was in it, with every slot taken: a custom taint has the bit of the last built-in taint,
+        // another the name of that taint, and the others the bits after them
+        $last_builtin = 1 << (TaintKind::BUILTIN_TAINT_COUNT - 1);
+        $builtin_name = array_search($last_builtin, TaintKind::TAINT_NAMES, true);
+        self::assertIsString($builtin_name);
+        $custom = [$last_builtin => 'graphql', 1 << TaintKind::BUILTIN_TAINT_COUNT => $builtin_name];
+        for ($bit = TaintKind::BUILTIN_TAINT_COUNT + 1; $bit < PHP_INT_SIZE * 8 - 1; $bit++) {
+            $custom[1 << $bit] = 'custom_' . $bit;
+        }
+        file_put_contents(
+            $this->cache_directory . DIRECTORY_SEPARATOR . 'custom_taints',
+            serialize(['count' => PHP_INT_SIZE * 8 - 1, 'custom' => $custom, 'map' => array_flip($custom)]),
+        );
+
+        $codebase = $this->runSharingTheCache()->getCodebase();
+
+        self::assertSame($last_builtin, $codebase->getOrRegisterTaint($builtin_name));
+        $bits = [];
+        foreach ($custom as $name) {
+            if ($name !== $builtin_name) {
+                $bits[$name] = $codebase->getOrRegisterTaint($name);
+            }
+        }
+        // the custom taints take the bits after the built-in ones, which are just enough
+        self::assertSame(
+            array_map(
+                static fn(int $bit): int => 1 << $bit,
+                range(TaintKind::BUILTIN_TAINT_COUNT, PHP_INT_SIZE * 8 - 2),
+            ),
+            array_values($bits),
+        );
     }
 
     private function runSharingTheCache(): ProjectAnalyzer

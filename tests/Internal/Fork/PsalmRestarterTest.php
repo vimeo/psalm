@@ -7,20 +7,21 @@ namespace Psalm\Tests\Internal\Fork;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function dirname;
 use function extension_loaded;
 use function file_get_contents;
 use function is_readable;
-use function json_encode;
-use function rmdir;
+use function json_decode;
 use function sys_get_temp_dir;
 use function trim;
 use function uniqid;
 use function var_export;
 
 use const DIRECTORY_SEPARATOR;
+use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_OS_FAMILY;
 
@@ -166,12 +167,30 @@ final class PsalmRestarterTest extends TestCase
 
         $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
 
-        $this->assertSame(
-            json_encode([$directory, '1']),
-            self::getFileCacheSettingsAfterRestart($directory, []),
+        [$file_cache, $validate_timestamps] = self::getFileCacheSettingsAfterRestart($directory, []);
+
+        $this->assertSame($directory, dirname($file_cache));
+        $this->assertSame('1', $validate_timestamps);
+        $this->assertDirectoryExists($file_cache);
+        // the next run with the same settings reads the code this one compiled
+        $this->assertSame($file_cache, self::getFileCacheSettingsAfterRestart($directory, [])[0]);
+        (new Filesystem())->remove($directory);
+    }
+
+    public function testARunWithOtherDisabledFunctionsKeepsItsCompiledCodeApart(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
+
+        // compiled code holds what function_exists('phpinfo') and ini_get('disable_functions') gave when it compiled
+        $this->assertNotSame(
+            self::getFileCacheSettingsAfterRestart($directory, [])[0],
+            self::getFileCacheSettingsAfterRestart($directory, [], ['-ddisable_functions=phpinfo'])[0],
         );
-        $this->assertDirectoryExists($directory);
-        rmdir($directory);
+        (new Filesystem())->remove($directory);
     }
 
     public function testTheRestartedProcessRevalidatesTheFileCacheOfTheUser(): void
@@ -181,19 +200,19 @@ final class PsalmRestarterTest extends TestCase
         }
 
         $this->assertSame(
-            json_encode([sys_get_temp_dir(), '1']),
+            [sys_get_temp_dir(), '1'],
             self::getFileCacheSettingsAfterRestart(null, ['file_cache' => sys_get_temp_dir()]),
         );
     }
 
     public function testTheRestartedProcessUsesNoFileCacheWithoutADirectory(): void
     {
-        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(null, []));
+        $this->assertSame(['', '0'], self::getFileCacheSettingsAfterRestart(null, []));
     }
 
     public function testTheRestartedProcessUsesNoFileCacheInADirectoryItCantCreate(): void
     {
-        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(__FILE__ . '/opcache', []));
+        $this->assertSame(['', '0'], self::getFileCacheSettingsAfterRestart(__FILE__ . '/opcache', []));
     }
 
     /**
@@ -262,17 +281,30 @@ final class PsalmRestarterTest extends TestCase
 
     /**
      * @param array<string, string> $settings
+     * @param list<string> $php_options
+     * @return array{string, string} opcache.file_cache and opcache.validate_timestamps
      */
-    private static function getFileCacheSettingsAfterRestart(?string $directory, array $settings): string
-    {
+    private static function getFileCacheSettingsAfterRestart(
+        ?string $directory,
+        array $settings,
+        array $php_options = [],
+    ): array {
         $command = '[PHP_BINARY, \'-r\', \'echo json_encode([ini_get("opcache.file_cache"),'
             . ' ini_get("opcache.validate_timestamps")]);\']';
 
-        return self::runWithOpcacheSettings(
-            $settings,
-            '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
-                . " \$this->restart($command); })"
-                . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+        /** @var array{string, string} */
+        return json_decode(
+            self::runWithOpcacheSettings(
+                $settings,
+                '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
+                    . " \$this->restart($command); })"
+                    . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+                [],
+                $php_options,
+            ),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
         );
     }
 
@@ -281,9 +313,14 @@ final class PsalmRestarterTest extends TestCase
      *
      * @param array<string, string> $settings
      * @param array<string, string|false> $env
+     * @param list<string> $php_options
      */
-    private static function runWithOpcacheSettings(array $settings, string $expression, array $env = []): string
-    {
+    private static function runWithOpcacheSettings(
+        array $settings,
+        string $expression,
+        array $env = [],
+        array $php_options = [],
+    ): string {
         $settings += [
             'enable' => '1',
             'enable_cli' => '1',
@@ -306,7 +343,11 @@ final class PsalmRestarterTest extends TestCase
         }
 
         $autoload = var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true);
-        $process = new Process([PHP_BINARY, ...$options, '-r', "require $autoload; echo $expression;"], null, $env);
+        $process = new Process(
+            [PHP_BINARY, ...$php_options, ...$options, '-r', "require $autoload; echo $expression;"],
+            null,
+            $env,
+        );
         $process->mustRun();
 
         return trim($process->getOutput());

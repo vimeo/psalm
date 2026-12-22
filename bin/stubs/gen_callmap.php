@@ -11,6 +11,7 @@ use Psalm\Tests\TestConfig;
 use Webmozart\Assert\Assert;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function Psalm\Internal\Stubs\normalizeCallMap;
 use function Psalm\Internal\Stubs\normalizeCallMapDelta;
 use function Psalm\Internal\Stubs\normalizeParameters;
@@ -174,9 +175,11 @@ $excludes = json_decode(
 
 $previous = null;
 $previousExtensions = [];
+$extensionsByVersion = [];
 foreach ($baseMaps as $version => &$baseMap) {
     /** @var array<string, string> $extensions */
     $extensions = require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
+    $extensionsByVersion[(int) $version] = $extensions;
     if ($previous !== null) {
         $unbuilt = $excludes[intdiv((int) $version, 10) . '.' . ((int) $version % 10)] ?? [];
         foreach ($baseMaps[$previous] as $func => $params) {
@@ -194,6 +197,7 @@ foreach ($baseMaps as $version => &$baseMap) {
     $previous = $version;
     $previousExtensions = $extensions;
 } unset($baseMap);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
 
 // Load+normalize hand-written diff maps
 $customMaps = [

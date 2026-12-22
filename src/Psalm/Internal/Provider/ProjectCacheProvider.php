@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider;
 use Closure;
 use Psalm\Config;
 use Psalm\Internal\CacheMode;
+use Psalm\Type\TaintKind;
 use Webmozart\Assert\Assert;
 
 use function bin2hex;
@@ -38,7 +39,11 @@ class ProjectCacheProvider
 {
     private const GOOD_RUN_NAME = 'good_run';
 
-    private const CUSTOM_TAINTS_NAME = 'custom_taints';
+    /**
+     * The custom taints take the bits after the built-in ones: a mapping stored when there were fewer built-in taints
+     * gives some of them to custom taints, so each number of built-in taints has its own
+     */
+    private const CUSTOM_TAINTS_NAME = 'custom_taints_' . TaintKind::BUILTIN_TAINT_COUNT;
 
     private CacheMode $mode = CacheMode::Persistent;
 

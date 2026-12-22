@@ -189,40 +189,13 @@ final class ClassTemplateParamCollector
                         && isset($e[$candidate_class_storage->name][$type_name])
                         && !isset($class_template_params[$type_name][$candidate_class_storage->name])
                     ) {
-                        // the arguments the object was created with replace the templates of its own class
-                        $resolved_type = null;
-
-                        if ($lhs_type_part instanceof TGenericObject
-                            && $static_class_storage->template_types !== null
-                        ) {
-                            $own_params = self::collect(
-                                $codebase,
-                                $static_class_storage,
-                                $static_class_storage,
-                                null,
-                                $lhs_type_part,
-                            );
-
-                            $resolved_type = self::resolveTemplateParam(
+                        $class_template_params[$type_name][$candidate_class_storage->name]
+                            = self::resolveExtendedTemplateParam(
                                 $codebase,
                                 $e[$candidate_class_storage->name][$type_name],
+                                $e,
                                 $static_class_storage,
                                 $lhs_type_part,
-                                $own_params !== null
-                                    ? new TemplateResult($static_class_storage->template_types, $own_params)
-                                    : null,
-                            );
-                        }
-
-                        $class_template_params[$type_name][$candidate_class_storage->name] = $resolved_type
-                            ?? new Union(
-                                self::expandType(
-                                    $codebase,
-                                    $e[$candidate_class_storage->name][$type_name],
-                                    $e,
-                                    $static_class_storage->name,
-                                    $static_class_storage->template_types,
-                                ),
                             );
                     }
                 }
@@ -521,7 +494,56 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * @psalm-external-mutation-free
+     * The arguments the object was created with replace the templates of its own class
+     *
+     * @param array<string, array<string, Union>> $e
+     */
+    private static function resolveExtendedTemplateParam(
+        Codebase $codebase,
+        Union $input_type_extends,
+        array $e,
+        ClassLikeStorage $static_class_storage,
+        ?Atomic $lhs_type_part,
+    ): Union {
+        if ($lhs_type_part instanceof TGenericObject
+            && $static_class_storage->template_types !== null
+        ) {
+            $own_params = self::collect(
+                $codebase,
+                $static_class_storage,
+                $static_class_storage,
+                null,
+                $lhs_type_part,
+            );
+
+            $resolved_type = self::resolveTemplateParam(
+                $codebase,
+                $input_type_extends,
+                $static_class_storage,
+                $lhs_type_part,
+                $own_params !== null
+                    ? new TemplateResult($static_class_storage->template_types, $own_params)
+                    : null,
+            );
+
+            if ($resolved_type !== null) {
+                return $resolved_type;
+            }
+        }
+
+        return new Union(
+            self::expandType(
+                $codebase,
+                $input_type_extends,
+                $e,
+                $static_class_storage->name,
+                $static_class_storage->template_types,
+            ),
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function resolveTemplateParam(
         Codebase $codebase,
@@ -578,14 +600,14 @@ final class ClassTemplateParamCollector
                     }
                 }
             } else {
-                if ($template_result !== null) {
-                    $type_extends_atomic = $type_extends_atomic->replaceTemplateTypesWithArgTypes(
-                        $template_result,
-                        $codebase,
-                    );
-                }
                 $output_type_extends = Type::combineUnionTypes(
-                    new Union([$type_extends_atomic]),
+                    $template_result !== null
+                        ? TemplateInferredTypeReplacer::replace(
+                            new Union([$type_extends_atomic]),
+                            $template_result,
+                            $codebase,
+                        )
+                        : new Union([$type_extends_atomic]),
                     $output_type_extends,
                 );
             }

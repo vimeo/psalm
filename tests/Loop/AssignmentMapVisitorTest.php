@@ -6,7 +6,6 @@ namespace Psalm\Tests\Loop;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 
@@ -24,10 +23,7 @@ final class AssignmentMapVisitorTest extends TestCase
         $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse('<?php ' . $body);
         self::assertNotNull($stmts);
 
-        $visitor = new AssignmentMapVisitor(null);
-        $traverser = new NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($stmts);
+        $visitor = AssignmentMapVisitor::collect($stmts, null, collects_feeding_var_ids: true);
 
         $feeding = array_keys($visitor->getFeedingVarIds());
         sort($feeding);
@@ -51,9 +47,21 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['$p->q->b = 1; $p->q = f(); $p->a = $p->q->b;', ['$p->q', '$p->q->b']];
         yield 'propertyOfAnObjectReassignedInTheReadingExpressionFeeds'
             => ['$p->b = 1; $x = [$p = f(), $p->b];', ['$p', '$p->b']];
+        yield 'propertyOfAnObjectReassignedByTheConditionReadingItFeeds'
+            => ['$p->b = 1; $a[($p = f()) ? ($p->b ? 1 : 2) : 0]++;', ['$p', '$p->b']];
         yield 'propertyOfAForeachValueFeeds'
             => ['$p->b = 1; foreach (f() as $p) { $p->a = $p->b; }', ['$p', '$p->b']];
         yield 'propertyOfAnObjectPassedToACallFeeds' => ['$p->b = 1; f($p); $p->a = $p->b;', ['$p', '$p->b']];
         yield 'propertyWrittenThroughAnOffsetFeeds' => ['$p[0]->b = 1; $p->a = $p[1]->b;', ['$p->b']];
+        yield 'variableReadByAConditionBeforeItsWriteFeeds'
+            => ['if ($a === 1) {} elseif ($b === 1) {} switch ($c) {} $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByAConditionAfterItsWriteDoesNotFeed' => ['$a = 1; if ($a === 1) {}', []];
+        yield 'variableReadByATernaryOrAMatchBeforeItsWriteFeeds'
+            => ['echo $a ? 1 : 2; echo match ($b) { 1, $c => 2, default => 3 }; $a = $b = $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByALogicalOperatorBeforeItsWriteFeeds' => ['$a && f(); f() or $b; $a = $b = 1;', ['$a', '$b']];
+        yield 'variableReadByACaseBeforeItsWriteFeeds'
+            => ['switch (true) { case $a === 1: break; case $b: break; } $a = $b = 1;', ['$a', '$b']];
+        yield 'variableReadByANestedLoopBeforeItsWriteFeeds'
+            => ['while ($a) {} for (; $b;) {} do {} while ($c); $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
     }
 }

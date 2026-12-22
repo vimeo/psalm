@@ -185,7 +185,7 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
 
                 // check if we have enough/too many arguments and a valid format
                 $initial_result = null;
-                while (count($dummy) > -1) {
+                while (true) {
                     $result = null;
                     try {
                         // before PHP 8, an uncatchable Warning is thrown if too few arguments are passed
@@ -347,12 +347,11 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             }
 
             // check for unions of either
-            $atomic_types = $type->getAtomicTypes();
-            if ($atomic_types === []) {
+            if ($type->isUnionEmpty()) {
                 continue;
             }
 
-            foreach ($atomic_types as $atomic_type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNonEmptyString
                     || $atomic_type instanceof TNonEmptyNonspecificLiteralString
                     || $atomic_type instanceof TClassString

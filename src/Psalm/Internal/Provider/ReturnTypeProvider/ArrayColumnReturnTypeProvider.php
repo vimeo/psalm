@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -13,6 +14,7 @@ use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
@@ -38,6 +40,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_slice;
 use function count;
 use function is_string;
 
@@ -57,10 +61,14 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give the rows or the value column; one in the place of the index is an unknown one
+        if (array_any(array_slice($call_args, 0, 2), static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer
             || count($call_args) < 2
         ) {
@@ -119,6 +127,10 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             && $first_arg_type->hasArray()
         ) {
             $input_array = $first_arg_type->getArray();
+            // an empty array has no rows to take a column from
+            if ($input_array instanceof TArray && $input_array->isEmptyArray()) {
+                return Type::getEmptyArray();
+            }
             if ($input_array instanceof TKeyedArray && !$input_array->fallback_params
                 && ($value_column_name !== null || $value_column_name_is_null)
                 && !($third_arg_type && !$key_column_name)
@@ -132,25 +144,48 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 // This incorrectly assumes that the array is sorted, may be problematic
                 // Will be fixed when order is enforced
                 $key = -1;
+                // without a column, every row is appended as it is, whatever its shape
+                $appends_rows = $value_column_name_is_null && $key_column_name === null;
+
                 foreach ($input_array->properties as $property) {
-                    $row_shape = self::getRowShape(
-                        $property,
-                        $statements_source,
-                        $context,
-                        $code_location,
-                    );
-                    if (!$row_shape) {
-                        continue;
-                    }
-                    if (!$row_shape instanceof TKeyedArray) {
-                        if ($row_shape instanceof TArray && $row_shape->isEmptyArray()) {
-                            continue;
+                    $row_shape = null;
+
+                    if (!$appends_rows) {
+                        $row_shape = self::getRowShape(
+                            $property,
+                            $statements_source,
+                            $context,
+                            $code_location,
+                        );
+
+                        if (!$row_shape) {
+                            // a named column is only read from a row that is an array or an object
+                            if ($value_column_name !== null
+                                && !$property->hasArray()
+                                && !$property->hasObjectType()
+                                && !$property->hasIterable()
+                                && !$property->hasMixed()
+                                && !$property->hasTemplate()
+                            ) {
+                                continue;
+                            }
+                            $ok = false;
+                            break;
                         }
-                        $ok = false;
-                        break;
+
+                        if (!$row_shape instanceof TKeyedArray) {
+                            if ($value_column_name !== null
+                                && $row_shape instanceof TArray
+                                && $row_shape->isEmptyArray()
+                            ) {
+                                continue;
+                            }
+                            $ok = false;
+                            break;
+                        }
                     }
 
-                    if ($value_column_name !== null) {
+                    if ($row_shape instanceof TKeyedArray && $value_column_name !== null) {
                         if (isset($row_shape->properties[$value_column_name])) {
                             $result_element_type = $row_shape->properties[$value_column_name];
                         } elseif ($row_shape->fallback_params) {
@@ -166,7 +201,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                     // array_column() skips a missing row, and a row without the value column
                     $possibly_undefined = $property->possibly_undefined || $result_element_type->possibly_undefined;
 
-                    if ($key_column_name !== null) {
+                    if ($row_shape instanceof TKeyedArray && $key_column_name !== null) {
                         if (isset($row_shape->properties[$key_column_name])) {
                             $result_key_type = $row_shape->properties[$key_column_name];
                             // a row without the index column is appended under the next int key
@@ -176,7 +211,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                             }
                             if ($result_key_type->isSingleIntLiteral()) {
                                 $key = $result_key_type->getSingleIntLiteral()->value;
-                                if ($is_list && $last_custom_key != $key-1) {
+                                if ($is_list && $last_custom_key !== $key-1) {
                                     $is_list = false;
                                 }
                                 $last_custom_key = $key;
@@ -228,11 +263,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 }
             }
 
-            if ($input_array instanceof TKeyedArray) {
-                $row_type = $input_array->getGenericValueType();
-            } elseif ($input_array instanceof TArray) {
-                $row_type = $input_array->type_params[1];
-            }
+            $row_type = ArrayType::infer($input_array)?->value;
 
             $row_shape = self::getRowShape(
                 $row_type,
@@ -241,8 +272,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 $code_location,
             );
 
-            $input_array_not_empty = $input_array instanceof TNonEmptyArray ||
-                ($input_array instanceof TKeyedArray && $input_array->isNonEmpty());
+            $input_array_not_empty = ArrayType::isNonEmpty($input_array);
         }
 
 
@@ -491,15 +521,9 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         $codebase = $statements_source->getCodebase();
 
         foreach ($array_type->getAtomicTypes() as $array_atomic) {
-            if ($array_atomic instanceof TArray) {
-                $row_types = $array_atomic->type_params[1]->getAtomicTypes();
-            } elseif ($array_atomic instanceof TKeyedArray) {
-                $row_types = $array_atomic->getGenericValueType()->getAtomicTypes();
-            } else {
-                continue;
-            }
+            $array = ArrayType::infer($array_atomic);
 
-            foreach ($row_types as $row_atomic) {
+            foreach ($array?->value->getAtomicTypes() ?? [] as $row_atomic) {
                 if (!$row_atomic instanceof TNamedObject
                     || !$codebase->classOrInterfaceExists($row_atomic->value)
                 ) {
