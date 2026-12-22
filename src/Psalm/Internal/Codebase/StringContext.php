@@ -15,6 +15,7 @@ use function ord;
 use function preg_match;
 use function preg_match_all;
 use function preg_split;
+use function strcspn;
 use function strlen;
 use function strpbrk;
 use function strspn;
@@ -60,6 +61,14 @@ final class StringContext
     private const HTML_UNQUOTED_VALUE = 7;
     private const HTML_SINGLE_QUOTED_VALUE = 8;
     private const HTML_DOUBLE_QUOTED_VALUE = 9;
+
+    /** The states in a start tag, outside quotes, that a space makes ready for another attribute */
+    private const HTML_BETWEEN_ATTRIBUTES = [
+        self::HTML_TAG => true,
+        self::HTML_ATTRIBUTE_NAME => true,
+        self::HTML_AFTER_ATTRIBUTE_NAME => true,
+        self::HTML_UNQUOTED_VALUE => true,
+    ];
 
     /**
      * the scheme of a URL value: decided (a path, a query, or a scheme of SAFE_SCHEMES), not started, started by the
@@ -153,18 +162,17 @@ final class StringContext
     }
 
     /**
-     * Where the values a sprintf() format formats are embedded, by index of their argument (1 for the first value),
-     * with any of $formats; with $values_in_array (vsprintf()), they are all in argument 1. A value without a
-     * position known in all the formats has none.
+     * The places where a sprintf() format puts the values it formats as strings, by index of their argument (1 for
+     * the first value), with any of $formats: a value formatted twice is in both. With $values_in_array (vsprintf()),
+     * they are all in argument 1, whose only context is what these places have in common.
      *
      * @param list<string> $formats
-     * @return array<int, self>
+     * @return array<int, non-empty-list<self>>
      * @psalm-pure
      */
     public static function getForFormatArguments(array $formats, bool $values_in_array): array
     {
         $contexts = [];
-        $unknown = false;
 
         foreach ($formats as $format) {
             $parts = preg_split(
@@ -176,7 +184,6 @@ final class StringContext
 
             $context = new self(self::SQL_OUTSIDE, self::HTML_TEXT);
             $next_arg = 1;
-            $format_contexts = [];
 
             foreach ($parts as $offset => $part) {
                 if ($offset % 2 === 0 || $part === '%%') {
@@ -186,26 +193,26 @@ final class StringContext
                 }
 
                 // `*` width or precision, taken from an argument, or an invalid conversion
-                if (!preg_match('~^%(?:(\d+)\$)?.*[bcdeEfFgGhHosuxX]$~s', $part, $matches)) {
-                    $unknown = true;
-
-                    break;
+                if (!preg_match('~^%(?:(\d+)\$)?.*([bcdeEfFgGhHosuxX])$~s', $part, $matches)) {
+                    return [];
                 }
 
-                $position = $matches[1] ?? '';
-                $arg = $values_in_array ? 1 : ($position !== '' ? (int) $position : $next_arg++);
-                $format_contexts[$arg] = isset($format_contexts[$arg])
-                    ? $format_contexts[$arg]->merge($context)
-                    : $context;
-                $context = $context->afterValue();
-            }
+                $arg = $matches[1] !== '' ? (int) $matches[1] : $next_arg++;
 
-            foreach ($format_contexts as $arg => $format_context) {
-                $contexts[$arg] = isset($contexts[$arg]) ? $contexts[$arg]->merge($format_context) : $format_context;
+                // a number is safe anywhere
+                if ($matches[2] === 's' || $matches[2] === 'c') {
+                    if ($values_in_array) {
+                        $contexts[1] = [isset($contexts[1]) ? $contexts[1][0]->merge($context) : $context];
+                    } else {
+                        $contexts[$arg][] = $context;
+                    }
+                }
+
+                $context = $context->afterValue();
             }
         }
 
-        return $unknown ? [] : $contexts;
+        return $contexts;
     }
 
     /**
@@ -249,27 +256,19 @@ final class StringContext
      */
     public function afterValue(): self
     {
-        return match ($this->html) {
-            self::HTML_BEFORE_VALUE => new self(
-                $this->sql,
-                self::HTML_UNQUOTED_VALUE,
-                $this->tag,
-                $this->attribute,
-                self::SCHEME_UNKNOWN,
-                $this->after_query,
-            ),
-            self::HTML_UNQUOTED_VALUE, self::HTML_SINGLE_QUOTED_VALUE, self::HTML_DOUBLE_QUOTED_VALUE => new self(
-                $this->sql,
-                $this->html,
-                $this->tag,
-                $this->attribute,
-                $this->scheme === self::SCHEME_DECIDED || $this->scheme === self::SCHEME_RUNNING_CODE
-                    ? $this->scheme
-                    : self::SCHEME_UNKNOWN,
-                $this->after_query,
-            ),
-            default => $this,
-        };
+        // the scheme is only open before and in the value of an attribute
+        if ($this->scheme === self::SCHEME_DECIDED || $this->scheme === self::SCHEME_RUNNING_CODE) {
+            return $this;
+        }
+
+        return new self(
+            $this->sql,
+            $this->html === self::HTML_BEFORE_VALUE ? self::HTML_UNQUOTED_VALUE : $this->html,
+            $this->tag,
+            $this->attribute,
+            self::SCHEME_UNKNOWN,
+            $this->after_query,
+        );
     }
 
     /**
@@ -325,7 +324,7 @@ final class StringContext
             $taints |= TaintKind::INPUT_HTML_ATTRIBUTE;
         }
 
-        if (($this->html === self::HTML_BEFORE_VALUE || $this->scheme !== self::SCHEME_DECIDED)
+        if ($this->scheme !== self::SCHEME_DECIDED
             && isset(self::SCRIPT_URL_ATTRIBUTES[$this->tag][$this->attribute])
         ) {
             $taints |= TaintKind::INPUT_URL_SCHEME;
@@ -345,6 +344,9 @@ final class StringContext
     }
 
     /**
+     * Where the string ends when it can end here or at $other. Two different places in the same start tag are both
+     * ready for its next attribute.
+     *
      * @psalm-mutation-free
      */
     public function merge(self $other): self
@@ -352,20 +354,27 @@ final class StringContext
         $same_html = $this->html === $other->html
             && $this->tag === $other->tag
             && $this->attribute === $other->attribute;
+        $between_attributes = !$same_html
+            && $this->html !== null
+            && $other->html !== null
+            && $this->tag === $other->tag
+            && isset(self::HTML_BETWEEN_ATTRIBUTES[$this->html], self::HTML_BETWEEN_ATTRIBUTES[$other->html]);
         $same_scheme = $this->scheme === $other->scheme && $this->scheme_start === $other->scheme_start;
 
         return new self(
             $this->sql === $other->sql ? $this->sql : null,
-            $same_html ? $this->html : null,
-            $same_html ? $this->tag : '',
+            match (true) {
+                $same_html => $this->html,
+                $between_attributes => self::HTML_AFTER_ATTRIBUTE_NAME,
+                default => null,
+            },
+            $same_html || $between_attributes ? $this->tag : '',
             $same_html ? $this->attribute : '',
             match (true) {
                 !$same_html => self::SCHEME_DECIDED,
                 $same_scheme => $this->scheme,
                 $this->scheme === self::SCHEME_RUNNING_CODE, $other->scheme === self::SCHEME_RUNNING_CODE
                     => self::SCHEME_RUNNING_CODE,
-                $this->scheme === self::SCHEME_DECIDED && $other->scheme === self::SCHEME_DECIDED
-                    => self::SCHEME_DECIDED,
                 default => self::SCHEME_UNKNOWN,
             },
             $this->after_query && $other->after_query,
@@ -447,7 +456,9 @@ final class StringContext
 
             switch ($state) {
                 case self::HTML_TEXT:
-                    if ($char !== '<') {
+                    $i += strcspn($text, '<', $i);
+
+                    if ($i === $length) {
                         break;
                     }
 
@@ -485,31 +496,21 @@ final class StringContext
                     break;
 
                 case self::HTML_TAG:
+                case self::HTML_ATTRIBUTE_NAME:
                 case self::HTML_AFTER_ATTRIBUTE_NAME:
                     if ($char === '>') {
                         $state = self::HTML_TEXT;
                     } elseif ($char === '/') {
                         $state = self::HTML_TAG;
-                    } elseif ($char === '=' && $state === self::HTML_AFTER_ATTRIBUTE_NAME) {
+                    } elseif ($char === '=' && $state !== self::HTML_TAG) {
                         $state = self::HTML_BEFORE_VALUE;
+                        $scheme = self::SCHEME_NOT_STARTED;
+                        $scheme_start = '';
                     } elseif (!$is_whitespace) {
+                        $attribute = ($state === self::HTML_ATTRIBUTE_NAME ? $attribute : '') . strtolower($char);
                         $state = self::HTML_ATTRIBUTE_NAME;
-                        $attribute = strtolower($char);
-                    }
-
-                    break;
-
-                case self::HTML_ATTRIBUTE_NAME:
-                    if ($char === '=') {
-                        $state = self::HTML_BEFORE_VALUE;
-                    } elseif ($is_whitespace) {
+                    } elseif ($state === self::HTML_ATTRIBUTE_NAME) {
                         $state = self::HTML_AFTER_ATTRIBUTE_NAME;
-                    } elseif ($char === '/') {
-                        $state = self::HTML_TAG;
-                    } elseif ($char === '>') {
-                        $state = self::HTML_TEXT;
-                    } else {
-                        $attribute .= strtolower($char);
                     }
 
                     break;
@@ -517,13 +518,11 @@ final class StringContext
                 case self::HTML_BEFORE_VALUE:
                     if ($char === '"' || $char === "'") {
                         $state = $char === '"' ? self::HTML_DOUBLE_QUOTED_VALUE : self::HTML_SINGLE_QUOTED_VALUE;
-                        $scheme = self::SCHEME_NOT_STARTED;
-                        $scheme_start = '';
                     } elseif ($char === '>') {
                         $state = self::HTML_TEXT;
                     } elseif (!$is_whitespace) {
                         $state = self::HTML_UNQUOTED_VALUE;
-                        [$scheme, $scheme_start] = self::afterSchemeCharacter(self::SCHEME_NOT_STARTED, '', $char);
+                        [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $char);
                     }
 
                     break;
@@ -546,14 +545,12 @@ final class StringContext
                         [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $char);
                     }
             }
+        }
 
-            if ($state !== self::HTML_UNQUOTED_VALUE
-                && $state !== self::HTML_SINGLE_QUOTED_VALUE
-                && $state !== self::HTML_DOUBLE_QUOTED_VALUE
-            ) {
-                $scheme = self::SCHEME_DECIDED;
-                $scheme_start = '';
-            }
+        // the states from HTML_BEFORE_VALUE on are those of an attribute value
+        if ($state < self::HTML_BEFORE_VALUE) {
+            $scheme = self::SCHEME_DECIDED;
+            $scheme_start = '';
         }
 
         return new self($sql, $state, $tag, $attribute, $scheme, $after_query, $scheme_start);
@@ -571,6 +568,10 @@ final class StringContext
         $scheme_start = '';
 
         for ($i = 0, $length = strlen($start); $i < $length; $i++) {
+            if ($scheme === self::SCHEME_DECIDED || $scheme === self::SCHEME_RUNNING_CODE) {
+                break;
+            }
+
             [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $start[$i]);
         }
 
