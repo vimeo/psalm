@@ -69,13 +69,9 @@ final class IssueDiffTest extends TestCase
     ): void {
         $keys = [];
         foreach ($recorded as $issue) {
-            $keys[ReferenceIndex::getIssueKey(
-                $issue['type'],
-                $issue['message'],
-                $issue['file_path'],
-                $issue['from'],
-                isset($issue['group']) ? '/project/vendor/V.php:10' : null,
-            )] = true;
+            /** @var string $place */
+            $place = $issue['group'] ?? $issue['file_path'] . ':' . $issue['from'];
+            $keys[ReferenceIndex::getIssueKey($issue['type'], $issue['message'], $place)] = true;
         }
         $old = str_repeat('x', 100);
 
@@ -151,6 +147,18 @@ final class IssueDiffTest extends TestCase
             [],
             [$grouped('a.php'), $direct],
             ['src/A.php Missing does not exist @70'],
+        ];
+
+        $of = static fn(string $file, int $declared_at): array => [
+            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50, 'x', 'src/' . $file),
+            'group' => self::FILE . ':' . $declared_at,
+        ];
+
+        yield 'an overlaid declaration that is where another one was does not make the issue of its calls new' => [
+            [$of('a.php', 10), $of('b.php', 20)],
+            [$of('a.php', 10), $of('b.php', 20)],
+            [$of('a.php', 20), $of('b.php', 30)],
+            [],
         ];
 
         yield 'an issue reported once for all calls that no call had is new' => [
@@ -813,6 +821,16 @@ final class IssueDiffTest extends TestCase
         yield 'key declared twice' => [
             "Key 'it's App\B' already exists on array",
             "Key '#' already exists on array",
+        ];
+
+        yield 'an empty literal, or one that ends like a type, before a type that starts with a literal' => [
+            "The inferred type '', '' does not match the declared return type ''a'|'b'' for App\K::f",
+            "The inferred type ''#' does not match the declared return type ''#' for App\K::f",
+        ];
+
+        yield 'a union of punctuation' => [
+            "Argument 1 of f expects 'a'|'b', but ','|':' provided",
+            "Argument 1 of f expects '#', but '#' provided",
         ];
 
         yield 'a quoted class is no literal' => [

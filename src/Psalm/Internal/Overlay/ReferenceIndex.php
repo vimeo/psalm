@@ -92,9 +92,7 @@ final class ReferenceIndex
                 $issues[self::getIssueKey(
                     $issue->type,
                     $issue->message,
-                    $issue->file_path,
-                    $issue->from,
-                    $issue->group_key,
+                    $issue->group_key ?? $issue->file_path . ':' . $issue->from,
                 )] = true;
             }
         }
@@ -103,19 +101,13 @@ final class ReferenceIndex
     }
 
     /**
-     * An issue at its place, or wherever it is for one that is reported once for all callers
-     *
-     * @param ?string $group see IssueBuffer::setIssueGroup()
+     * @param string $place path:offset of the issue, or the group of one that is reported once for all callers, see
+     *      IssueBuffer::setIssueGroup()
      * @psalm-pure
      */
-    public static function getIssueKey(
-        string $type,
-        string $message,
-        string $file_path,
-        int $from,
-        ?string $group,
-    ): string {
-        return hash('xxh3', $type . "\0" . $message . "\0" . ($group ?? $file_path . "\0" . $from));
+    public static function getIssueKey(string $type, string $message, string $place): string
+    {
+        return hash('xxh3', $type . "\0" . $message . "\0" . $place);
     }
 
     public function save(FileReferenceCacheProvider $cache): void

@@ -19,6 +19,7 @@ use function preg_replace_callback;
 use function str_replace;
 use function strlen;
 use function strrev;
+use function strrpos;
 use function strspn;
 use function strtolower;
 use function substr;
@@ -68,14 +69,17 @@ final class IssueDiff
         // A quote the message puts before a type is not the start of a literal. It is one if a type with literals and
         // a closing quote follow, as in ''/a'|App\S' and 'array{a: 'b'}', whatever the words before it. For a type
         // without literals only the words tell: 'string' after others than the ones listed is read as a literal.
+        // ','|':' could be read that way too. If the rest of the message is words and whole literals, they are literals,
+        // except where the first is empty or looks like the start of a type, as in '', '' and 'array{a: ', '}'.
         '~(?(DEFINE)(?<literal>\'[^\'\\\\]*+(?:\\\\[\'\\\\][^\'\\\\]*+)*+\''
-            . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++"))'
+            . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
+            . '(?<plain>(?:[^\'"\n]++|(?<![\w$\\\\>}\])*\'])(?&literal)(?=[|&,:>})\].;\s]|\z)|"[^"\n]*+")++(?=\n|\z)))'
             . '(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
             . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
             . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
             . '|(?<![\w$\\\\>}\])*])(?:'
-            . '(?<![|<{(&]|: )\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))'
-            . '(*SKIP)(*F)'
+            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'|\'[\w-]+[|<{(&])(?&plain))'
+            . '\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))(*SKIP)(*F)'
             . '|(?&literal)\'?+(?!\w|::class))'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
         // literals, bounds, offsets, lines and counts, but not the position of an argument
@@ -294,24 +298,18 @@ final class IssueDiff
      * @param IssueArray $issue
      * @param array<string, array{string, string}> $contents
      * @param array<array-key, true> $recorded
-     * @return ?string null for an issue the recording did not have, or in an overlaid file, where the place moves
+     * @return ?string null for an issue the recording did not have, or with a place in an overlaid file, where it moves
      * @psalm-pure
      */
     private static function getRecordedKey(array $issue, array $contents, array $recorded): ?string
     {
-        /** @var ?string $group see Pass::analyze() */
-        $group = $issue['group'] ?? null;
-        if (!$recorded || ($group === null && isset($contents[$issue['file_path']]))) {
+        /** @var string $place the group is a place too, see Pass::analyze() */
+        $place = $issue['group'] ?? $issue['file_path'] . ':' . $issue['from'];
+        if (!$recorded || isset($contents[substr($place, 0, (int) strrpos($place, ':'))])) {
             return null;
         }
 
-        $key = ReferenceIndex::getIssueKey(
-            $issue['type'],
-            $issue['message'],
-            $issue['file_path'],
-            $issue['from'],
-            $group,
-        );
+        $key = ReferenceIndex::getIssueKey($issue['type'], $issue['message'], $place);
 
         return isset($recorded[$key]) ? $key : null;
     }
