@@ -865,6 +865,17 @@ final class AttributeTest extends TestCase
                     }
                 ',
             ],
+            'suppressionOfAFunctionWithAnAttributeOnAParam' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function get(#[Attr] int $_a): object {
+                        return new Missing();
+                    }
+                ',
+            ],
             'invalidAttributeDoesntCrash' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidScalarArgument */
@@ -1512,6 +1523,61 @@ final class AttributeTest extends TestCase
                     class Bar {}
                 ',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'suppressionOfAClassWithAnAttributeEndsWithTheClass' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    #[Attr]
+                    class A {}
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAClassWithAnAttributeOnAPropertyEndsWithTheClass' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    class A {
+                        #[Attr]
+                        public int $a = 1;
+                    }
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAPropertyWithAnAttributeEndsWithTheProperty' => [
+                'code' => '<?php
+                    #[Attribute]
+                    class Attr {}
+
+                    class A {
+                        /** @psalm-suppress UndefinedClass */
+                        #[Attr]
+                        public int $a = 1;
+                    }
+
+                    class Other {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }
+                ',
+                'error_message' => 'UndefinedClass',
             ],
             'multipleAttributesShowErrors' => [
                 'code' => '<?php
