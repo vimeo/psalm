@@ -69,6 +69,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function max;
 use function reset;
 use function str_starts_with;
 use function strcspn;
@@ -191,6 +192,51 @@ final class TemplateStandinTypeReplacer
                             $source_input,
                         ];
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds recorded at the depth $depth of the union take
+     * the depth of the one `Box<T>` gives, which would hide them. They stay hidden when `Box` is invariant, as it pins
+     * the template, and when the bare template also takes what another atom does (`iterable<T>`, `Closure(): T`)
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     */
+    private static function keepBoundsBesideGenericObjects(
+        TemplateResult $template_result,
+        array $bound_sources,
+        int $depth,
+    ): void {
+        foreach ($bound_sources as $template_name => $sources_by_class) {
+            foreach ($sources_by_class as $defining_class => $sources_by_offset) {
+                $object_depth = $depth;
+                $shallow_bounds = [];
+
+                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                    $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
+
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    if ($source_atomic instanceof TGenericObject && $bound->equality_bound_classlike === null) {
+                        $object_depth = max($object_depth, $bound->appearance_depth);
+                    } elseif ($bound->appearance_depth === $depth
+                        && ($source_atomic instanceof TTemplateParam
+                            || $source_atomic instanceof TTemplateParamClass
+                            || $source_atomic instanceof TArray
+                            || $source_atomic instanceof TKeyedArray)
+                    ) {
+                        $shallow_bounds[] = $bound;
+                    } else {
+                        continue 2;
+                    }
+                }
+
+                foreach ($shallow_bounds as $bound) {
+                    $bound->appearance_depth = $object_depth;
                 }
             }
         }
@@ -543,6 +589,10 @@ final class TemplateStandinTypeReplacer
                 $atomic_input_type,
                 $bound_sources,
             );
+        }
+
+        if ($matched_input_type !== null) {
+            self::keepBoundsBesideGenericObjects($template_result, $bound_sources, $depth);
         }
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
@@ -1058,6 +1108,9 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($template_type) {
+                // a bound that is a class constant, an alias or properties-of is the array it stands for
+                $template_type = self::expandBound($codebase, $template_type, $template_result, $calling_class);
+
                 foreach ($template_type->getAtomicTypes() as $template_atomic) {
                     if (!$template_atomic instanceof TKeyedArray
                         && !$template_atomic instanceof TArray

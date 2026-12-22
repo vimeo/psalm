@@ -19,6 +19,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureStaticVariable;
+use Psalm\Issue\InvalidScope;
 use Psalm\Issue\ReferenceConstraintViolation;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
@@ -90,6 +91,16 @@ final class StaticAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
+            }
+
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as static variable',
+                    new CodeLocation($statements_analyzer, $var->var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
             }
 
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
