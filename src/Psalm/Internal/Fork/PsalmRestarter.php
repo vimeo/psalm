@@ -17,6 +17,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function getenv;
+use function getmypid;
 use function hash;
 use function implode;
 use function in_array;
@@ -25,6 +26,7 @@ use function ini_get_all;
 use function intdiv;
 use function is_dir;
 use function is_int;
+use function is_resource;
 use function is_writable;
 use function max;
 use function mkdir;
@@ -34,6 +36,7 @@ use function preg_replace;
 use function proc_close;
 use function proc_get_status;
 use function proc_open;
+use function proc_terminate;
 use function putenv;
 use function sapi_windows_set_ctrl_handler;
 use function serialize;
@@ -51,6 +54,7 @@ use const PHP_BINARY;
 use const PHP_EOL;
 use const PHP_OS_FAMILY;
 use const SIGINT;
+use const SIGTERM;
 
 /**
  * @internal
@@ -342,17 +346,26 @@ final class PsalmRestarter extends XdebugHandler
         set_time_limit(0);
         OverlayExitGuard::answered(255);
 
-        // Ctrl-C ends the restarted process, and this one answers for it. The restarted process would inherit SIG_IGN,
-        // but no handler
-        /** @psalm-pure */
-        $keep_running = static function (int $_): void {
-        };
+        // The restarted process answers a signal, and this one passes on what it gets. It would inherit SIG_IGN, but
+        // no handler
+        $process = null;
         if (function_exists('pcntl_signal')) {
-            pcntl_signal(SIGINT, $keep_running);
+            $forward = static function (int $signal) use (&$process): void {
+                if (!is_resource($process)) {
+                    OverlayExitGuard::failBySignal($signal);
+                }
+
+                proc_terminate($process, $signal);
+            };
+            pcntl_signal(SIGINT, $forward);
+            pcntl_signal(SIGTERM, $forward);
         } elseif (function_exists('sapi_windows_set_ctrl_handler')) {
-            sapi_windows_set_ctrl_handler($keep_running);
+            sapi_windows_set_ctrl_handler(/** @psalm-pure */ static function (int $_): void {
+            });
         }
 
+        // it stops once this process is gone: the caller may kill only the process it started
+        putenv(OverlayExitGuard::OWNER_ENV . '=' . getmypid());
         $process = @proc_open($command, [], $pipes);
         if ($process === false) {
             @unlink((string) $this->tmpIni);
@@ -369,7 +382,7 @@ final class PsalmRestarter extends XdebugHandler
         @unlink((string) $this->tmpIni);
 
         if ($status['signaled']) {
-            OverlayExitGuard::fail('worker_failed', 'Psalm was stopped by signal ' . $status['termsig']);
+            OverlayExitGuard::failBySignal($status['termsig']);
         }
 
         // Windows has no signals: a process that was stopped or crashed has another exit code

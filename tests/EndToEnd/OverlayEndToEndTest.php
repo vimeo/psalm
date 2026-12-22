@@ -12,6 +12,8 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 use Symfony\Component\Filesystem\Path;
+use Symfony\Component\Process\InputStream;
+use Symfony\Component\Process\Process;
 
 use function array_column;
 use function array_combine;
@@ -22,8 +24,11 @@ use function dirname;
 use function explode;
 use function extension_loaded;
 use function fclose;
+use function feof;
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function fread;
 use function function_exists;
 use function getenv;
 use function glob;
@@ -41,6 +46,7 @@ use function posix_kill;
 use function preg_match;
 use function preg_replace;
 use function proc_close;
+use function proc_get_status;
 use function proc_open;
 use function realpath;
 use function rmdir;
@@ -50,6 +56,8 @@ use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function stream_get_contents;
+use function stream_set_blocking;
+use function stream_socket_pair;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -65,6 +73,9 @@ use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_VERSION_ID;
+use const STREAM_IPPROTO_IP;
+use const STREAM_PF_UNIX;
+use const STREAM_SOCK_STREAM;
 
 /**
  * `psalm --overlay`, run as a process the way Infection runs it
@@ -642,26 +653,230 @@ final class OverlayEndToEndTest extends TestCase
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
+        $before = $this->cacheInventory();
 
-        $env = getenv();
-        foreach (self::agentEnvVarsToUnset() as $name => $_) {
-            unset($env[$name]);
-        }
-        $process = proc_open(
-            [PHP_BINARY, $this->psalm, '--overlay=src/A.php=src/A.php', '--output-format=json', '--no-progress'],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            $this->project,
-            $env,
-        );
-        assert(is_resource($process));
+        [$process, $pipes] = $this->open(['pipe', 'w'], ['--overlay=src/A.php=src/A.php']);
         // nobody reads the answer
-        fclose($pipes[0]);
         fclose($pipes[1]);
         $stderr = (string) stream_get_contents($pipes[2]);
         fclose($pipes[2]);
 
         $this->assertSame(255, proc_close($process), $stderr);
+        // no report of a crash either
+        $this->assertSame($before, $this->cacheInventory());
+    }
+
+    /**
+     * The answer is larger than a pipe holds
+     */
+    public function testTheDeadlineCountsUntilTheAnswerIsRead(): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process waits');
+        }
+
+        $this->writeLargeAnswer();
+
+        $start = microtime(true);
+        [$process, $pipes] = $this->open(
+            ['pipe', 'w'],
+            ['--overlay=src/A.php=mutant.php', '--overlay-timeout=4'],
+        );
+        do {
+            usleep(50_000);
+            $status = proc_get_status($process);
+        } while ($status['running'] && microtime(true) < $start + 10.0);
+        $stderr = (string) stream_get_contents($pipes[2]);
+
+        $this->assertFalse($status['running'], 'It waits for a reader');
+        $this->assertSame(255, $status['exitcode'], $stderr);
+        $this->assertStringContainsString('(timeout)', $stderr);
+    }
+
+    /**
+     * As the pipes of Node.js are: a write takes what fits
+     */
+    public function testAnAnswerIsWrittenWholeToANonBlockingOutput(): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs a socket as the output of a process');
+        }
+
+        $this->writeLargeAnswer();
+
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        assert($pair !== false);
+        [$reader, $output] = $pair;
+        stream_set_blocking($output, false);
+        [$process, $pipes] = $this->open($output, ['--overlay=src/A.php=mutant.php']);
+        fclose($output);
+        $answer = '';
+        while (!feof($reader)) {
+            usleep(1_000);
+            $answer .= (string) fread($reader, 8_192);
+        }
+        fclose($pipes[2]);
+
+        $this->assertSame(2, proc_close($process));
+        /** @var array{new_issues: list<array<string, mixed>>} $envelope */
+        $envelope = json_decode($answer, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(400, $envelope['new_issues']);
+    }
+
+    private function writeLargeAnswer(): void
+    {
+        $a = '<?php namespace App; final class A { public function f(): void { %s } }';
+        $this->writeFiles(['A.php' => sprintf($a, '')]);
+        file_put_contents($this->project . '/mutant.php', sprintf($a, str_repeat("\n echo strlen([]);", 400)));
+        $this->recordReferences();
+    }
+
+    /**
+     * @param resource|array{string, string} $output
+     * @param list<string> $arguments
+     * @return array{resource, array<int, resource>}
+     */
+    private function open(mixed $output, array $arguments): array
+    {
+        $env = getenv();
+        foreach (self::agentEnvVarsToUnset() as $name => $_) {
+            unset($env[$name]);
+        }
+        $process = proc_open(
+            [PHP_BINARY, $this->psalm, ...$arguments, '--output-format=json', '--no-progress', '--threads=1'],
+            [0 => ['pipe', 'r'], 1 => $output, 2 => ['pipe', 'w']],
+            $pipes,
+            $this->project,
+            $env,
+        );
+        assert(is_resource($process));
+        fclose($pipes[0]);
+        unset($pipes[0]);
+
+        return [$process, $pipes];
+    }
+
+    /**
+     * The caller stops the process it started, which may only wait for the one it restarted into
+     */
+    #[DataProvider('provideSignalsToTheCommand')]
+    public function testASignalStopsTheCommandWithWhatItStarted(int $signal, bool $restarts): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs signals');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlay=src/UseFn.php=src/UseFn.php',
+                '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [
+                ...self::agentEnvVarsToUnset(),
+                'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1',
+                'PSALM_TEST_SLOW' => 'hangs',
+            ],
+        );
+        $process->start();
+        $running = $this->waitForTheProject($process);
+
+        $this->assertSame($restarts, $running !== $process->getPid());
+        $process->signal($signal);
+        $process->wait();
+
+        if ($signal !== 9) {
+            // proc_close() returns the number of the signal for a process that one ended: 2 is not Ctrl-C then
+            $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+        }
+
+        $give_up = microtime(true) + 3.0;
+        while (posix_kill($running, 0) && microtime(true) < $give_up) {
+            usleep(50_000);
+        }
+        $is_running = posix_kill($running, 0);
+        posix_kill($running, 9);
+        $this->assertFalse($is_running, 'The process that analyses is still running');
+    }
+
+    /**
+     * @return iterable<string, array{int, bool}>
+     * @psalm-pure
+     */
+    public static function provideSignalsToTheCommand(): iterable
+    {
+        // the numbers, as Windows has no constants for them
+        yield 'SIGINT' => [2, false];
+        yield 'SIGTERM' => [15, false];
+        yield 'SIGINT, restarted' => [2, true];
+        yield 'SIGTERM, restarted' => [15, true];
+        yield 'SIGKILL, restarted' => [9, true];
+    }
+
+    /**
+     * PHP handles no signal while it waits in a function of its own
+     */
+    #[DataProvider('provideWhetherPsalmRestarts')]
+    public function testTheDeadlineStopsAProcessThatWaitsForItsInput(bool $restarts): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process waits');
+        }
+
+        $this->writeFiles(['A.php' => self::A]);
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--overlay-timeout=1',
+                '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => $restarts ? false : '1'],
+        );
+        // which nobody closes
+        $process->setInput(new InputStream());
+        $process->setTimeout(10.0);
+        $start = microtime(true);
+        $process->start();
+        // wait() throws for a process that a signal ended
+        while ($process->isRunning()) {
+            usleep(20_000);
+        }
+
+        $this->assertLessThan(4.0, microtime(true) - $start);
+        if ($restarts) {
+            $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+        } else {
+            $this->assertNotContains($process->getExitCode(), [0, 2]);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function provideWhetherPsalmRestarts(): iterable
+    {
+        yield 'restarted' => [true];
+        yield 'not restarted' => [false];
+    }
+
+    /**
+     * @return int the process that loads the project, see slowFunctions()
+     */
+    private function waitForTheProject(Process $process): int
+    {
+        $file = $this->project . '/running.txt';
+        $give_up = microtime(true) + 10.0;
+        while (!file_exists($file) && $process->isRunning() && microtime(true) < $give_up) {
+            usleep(20_000);
+        }
+        $this->assertFileExists($file, $process->getErrorOutput());
+
+        return (int) file_get_contents($file);
     }
 
     public function testDeadlineStopsTheFreshProcess(): void
@@ -1017,6 +1232,11 @@ final class OverlayEndToEndTest extends TestCase
                 );
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
+            if ($slow === "hangs" && ($restarted || getenv("PSALM_ALLOW_XDEBUG") === "1")) {
+                file_put_contents(dirname(__DIR__) . "/running.tmp", (string) getmypid());
+                rename(dirname(__DIR__) . "/running.tmp", dirname(__DIR__) . "/running.txt");
+                sleep(30);
+            }
             if ($slow === "restarted-exits" && $restarted) {
                 pcntl_exec("/bin/sh", ["-c", "exit 1"]);
             }
