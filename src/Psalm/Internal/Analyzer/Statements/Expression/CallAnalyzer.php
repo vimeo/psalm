@@ -712,7 +712,7 @@ abstract class CallAnalyzer
             $atomic_types[] = $atomic;
         }
 
-        return $changed ? $object_type->getBuilder()->setTypes($atomic_types)->freeze() : $object_type;
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
     }
 
     /**

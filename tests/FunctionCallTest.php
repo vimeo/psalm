@@ -7569,6 +7569,24 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mb_strtolowerOfAClassStringIsNonEmpty' => [
+                'code' => '<?php
+                    /** @var class-string $a */
+                    $a = stdClass::class;
+                    /** @var class-string<Countable>|non-empty-string $b */
+                    $b = Countable::class;
+                    /** @var class-string|string $c */
+                    $c = "";
+                    $d = mb_strtolower($a);
+                    $e = mb_strtolower($b);
+                    $f = mb_strtolower($c);
+                ',
+                'assertions' => [
+                    '$d===' => 'non-empty-lowercase-string',
+                    '$e===' => 'non-empty-lowercase-string',
+                    '$f===' => 'lowercase-string',
+                ],
+            ],
             'count_charsProducesArrayOrString' => [
                 'code' => '<?php
                     $a = count_chars("foo");
