@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
@@ -16,6 +17,8 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_keys;
 use function count;
 use function current;
 use function in_array;
@@ -144,8 +147,23 @@ final class ObjectComparator
                 }
             }
 
+            // a class that declares the methods method_exists() found
+            if (!$any_inputs_contained
+                && $intersection_container_type instanceof TObjectWithProperties
+                && $input_type_part instanceof TNamedObject
+                && $intersection_container_type->properties === []
+                && $intersection_container_type->methods !== []
+            ) {
+                $any_inputs_contained = array_all(
+                    array_keys($intersection_container_type->methods),
+                    static fn(string $method_name): bool => $codebase->methodExists(
+                        new MethodIdentifier($input_type_part->value, $method_name),
+                    ),
+                );
+            }
+
             // a class with the properties of the shape, or the __toString() of a stringable-object, as when the
-            // shape is alone; the other methods of a shape are not compared
+            // shape is alone
             if (!$any_inputs_contained
                 && $intersection_container_type instanceof TObjectWithProperties
                 && $input_type_part instanceof TNamedObject

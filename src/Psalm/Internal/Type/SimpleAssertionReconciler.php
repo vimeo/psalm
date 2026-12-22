@@ -79,6 +79,7 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
@@ -90,6 +91,7 @@ use function array_all;
 use function array_filter;
 use function array_is_list;
 use function array_keys;
+use function array_map;
 use function array_push;
 use function array_reverse;
 use function array_slice;
@@ -1166,6 +1168,51 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The class-string with the method in the classes it can name
+     */
+    private static function addMethodToClassString(
+        Codebase $codebase,
+        TClassString $type,
+        string $method_name,
+    ): TClassString {
+        if ($type->as_type === null || ($type instanceof TTemplateParamClass && $type->template_bound !== null)) {
+            return $type;
+        }
+
+        $add_method = static fn(TNamedObject $class): TNamedObject
+            => self::mayHaveUnknownMethod($codebase, $class, $method_name)
+                ? self::addMethodToIntersection($codebase, $class, $method_name)
+                : $class;
+
+        if (!$type instanceof TTemplateParamClass) {
+            return $type->setAs($type->as, $add_method($type->as_type));
+        }
+
+        $bounds = array_map($add_method, $type->narrowed_bounds ?? [$type->as_type]);
+
+        return new TTemplateParamClass(
+            $type->param_name,
+            $bounds[0]->value,
+            $bounds[0],
+            $type->defining_class,
+            $type->from_docblock,
+            $type->is_interface,
+            $type->is_enum,
+            narrowed_bounds: $bounds,
+        );
+    }
+
+    /**
+     * Whether an object of the class may have a method the class doesn't, from a child or a class we don't know: an
+     * enum has no child
+     */
+    private static function mayHaveUnknownMethod(Codebase $codebase, TNamedObject $class, string $method_name): bool
+    {
+        return !$codebase->classlikes->enumExists($class->value)
+            && !$codebase->methodExists($class->value . '::' . $method_name);
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -1222,14 +1269,30 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TString) {
                 // only the name of a class has a method, a literal may be one we don't know; a numeric string
                 // can't be one but stays as it was
-                $object_types[] = $type instanceof TClassString
-                    || $type instanceof TLiteralString
-                    || $type instanceof TNumericString
-                    ? $type
-                    : new TClassString();
+                $object_types[] = match (true) {
+                    $type instanceof TClassString => self::addMethodToClassString($codebase, $type, $method_name),
+                    $type instanceof TLiteralString, $type instanceof TNumericString => $type,
+                    // `get_class($a)` names the class of `$a`
+                    $type instanceof TDependentGetClass
+                        && $type->as_type->isSingleAtomic()
+                        && ($class = $type->as_type->getSingleAtomic()) instanceof TNamedObject
+                            => self::addMethodToClassString(
+                                $codebase,
+                                new TClassString($class->value, $class),
+                                $method_name,
+                            ),
+                    default => new TClassString(),
+                };
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
-                $object_types[] = $type;
+                $narrowed_template = $type->as->hasMixed()
+                    ? $type
+                    : self::narrowTemplateWithAssertion($assertion, $codebase, $type);
+
+                if ($narrowed_template !== null) {
+                    $object_types[] = $narrowed_template;
+                }
+
                 $redundant = false;
             } else {
                 $redundant = false;
