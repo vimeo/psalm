@@ -850,6 +850,43 @@ final class IssueDiffTest extends TestCase
             "The inherited return type 'int' for App\A::f is different to the implemented return type for App\B::f 'bool'",
         ];
 
+        yield 'types without quotes of an overload and its signature' => [
+            "The type 'a'|'b' of parameter \$x of an @psalm-overload of App\f is not accepted by its signature,"
+                . " which declares 'json'|'xml'",
+            "The type '#' of parameter \$x of an @psalm-overload of App\f is not accepted by its signature,"
+                . " which declares '#'",
+        ];
+
+        yield 'return types without quotes of an overload and its signature' => [
+            "The return type 'a'|'b' of an @psalm-overload of App\f is not contained by the declared one, 'json'",
+            "The return type '#' of an @psalm-overload of App\f is not contained by the declared one, '#'",
+        ];
+
+        yield 'return type without quotes' => [
+            "Not all code paths of App\f end in a return statement, return type 'json'|'xml' expected",
+            "Not all code paths of App\f end in a return statement, return type '#' expected",
+        ];
+
+        yield 'types without quotes of a constant' => [
+            "App\K::LIMIT with declared type 'a'|'b' cannot be assigned type 'json'",
+            "App\K::LIMIT '#' '#'",
+        ];
+
+        yield 'types without quotes of a static variable' => [
+            "\$cache of type 'a'|'b' cannot be assigned type 'json'",
+            "\$cache of '#' '#'",
+        ];
+
+        yield 'expected type without quotes after a literal' => [
+            "Argument 1 of App\f cannot be 'a', expecting 'json'|'xml'",
+            "Argument 1 of App\f cannot be '#', expecting '#'",
+        ];
+
+        yield 'templated classname' => [
+            "Invalid templated classname 'string'",
+            "Invalid templated classname 'string'",
+        ];
+
         yield 'expected type without quotes' => [
             "Argument 1 of f cannot be mixed, expecting 'a'|'b'",
             "Argument 1 of f cannot be mixed, expecting '#'",
