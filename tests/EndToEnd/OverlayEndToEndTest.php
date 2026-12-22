@@ -31,6 +31,7 @@ use function file_put_contents;
 use function flock;
 use function fopen;
 use function function_exists;
+use function fwrite;
 use function getenv;
 use function glob;
 use function hash_file;
@@ -48,6 +49,7 @@ use function posix_kill;
 use function preg_match;
 use function preg_replace;
 use function proc_close;
+use function proc_get_status;
 use function proc_open;
 use function realpath;
 use function rmdir;
@@ -56,6 +58,7 @@ use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function stream_get_contents;
+use function stream_select;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -700,9 +703,11 @@ final class OverlayEndToEndTest extends TestCase
             && function_exists('pcntl_fork');
     }
 
-    public function testServerAnswersPipelinedRequestsLargerThanThePipes(): void
+    /**
+     * @return string an overlay of src/A.php with 600 issues, more than a pipe holds
+     */
+    private function writeProjectWithLongAnswers(): string
     {
-        $this->skipWithoutServer();
         $methods = '';
         for ($i = 0; $i < 300; $i++) {
             $methods .= "    public function m$i(): int { return $i; }\n";
@@ -711,8 +716,104 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles(['A.php' => $a]);
         $this->recordReferences();
 
-        // each answer has 600 issues, each request a comment of 200 KB
-        $overlay = (string) preg_replace('/return (\d+);/', 'return "$1";', $a) . '// ' . str_repeat('x', 200_000);
+        return (string) preg_replace('/return (\d+);/', 'return "$1";', $a);
+    }
+
+    public function testTheServerEndsWithoutAClientThatReads(): void
+    {
+        $this->skipWithoutServer();
+        $overlay = $this->writeProjectWithLongAnswers();
+
+        $env = getenv();
+        foreach (self::agentEnvVarsToUnset() as $name => $_) {
+            unset($env[$name]);
+        }
+        $server = proc_open(
+            [PHP_BINARY, $this->psalm, '--overlay-server', '--no-progress'],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $this->project . '/stderr.txt', 'w']],
+            $pipes,
+            $this->project,
+            $env,
+        );
+        assert(is_resource($server));
+        fwrite($pipes[0], self::encodeMessage(self::analyzeMessage(1, ['src/A.php' => $overlay])));
+
+        // once the answer fills the pipe
+        $read = [$pipes[1]];
+        $write = $except = null;
+        $this->assertSame(1, stream_select($read, $write, $except, 60));
+        usleep(200_000);
+        fclose($pipes[0]);
+
+        $deadline = microtime(true) + 15.0;
+        do {
+            usleep(50_000);
+            $status = proc_get_status($server);
+        } while ($status['running'] && microtime(true) < $deadline);
+        if ($status['running']) {
+            posix_kill($status['pid'], 9);
+        }
+        fclose($pipes[1]);
+        proc_close($server);
+
+        $stderr = (string) file_get_contents($this->project . '/stderr.txt');
+        $this->assertSame([false, 0], [$status['running'], $status['exitcode']], $stderr);
+    }
+
+    public function testATimeoutOfYearsIsNoProblem(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+
+        $analyze = self::analyzeMessage(1, ['src/A.php' => self::A]);
+        $analyze['params']['timeout_ms'] = 101_000_000_000;
+        $this->assertArrayHasKey('result', $this->ask($server, $input, $analyze));
+        $this->stopServer($server, $input);
+    }
+
+    public function testNothingOutlivesAServerThatWasKilled(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        // the configuration given by its absolute path, so that the processes of the server can be found
+        $config = $this->project . '/psalm.xml';
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '-c', $config, '--overlay-server'], 'fresh');
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $input->write(self::encodeMessage(self::analyzeMessage(2, ['src/functions.php' => self::slowFunctions('string')])));
+        $this->waitForProcessesOf($config, true, $server, '--overlays-from=-');
+
+        $server->signal(9);
+        $this->waitForProcessesOf($config, false);
+        $this->assertSame('', $this->getProcessesOf($config));
+    }
+
+    /**
+     * Until a process of the project runs, or none does
+     */
+    private function waitForProcessesOf(
+        string $config,
+        bool $running,
+        ?Process $server = null,
+        string $argument = '',
+    ): void {
+        $deadline = microtime(true) + 10.0;
+        while (str_contains($this->getProcessesOf($config), $argument === '' ? $config : $argument) !== $running
+            && microtime(true) < $deadline
+        ) {
+            // the request reaches the server while its output is read
+            $this->server_output .= $server?->getIncrementalOutput() ?? '';
+            usleep(50_000);
+        }
+    }
+
+    public function testServerAnswersPipelinedRequestsLargerThanThePipes(): void
+    {
+        $this->skipWithoutServer();
+        $overlay = $this->writeProjectWithLongAnswers() . '// ' . str_repeat('x', 200_000);
         $requests = 8;
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', '--threads=2']);
         $lines = self::encodeMessage(['id' => 0, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
@@ -1230,12 +1331,7 @@ final class OverlayEndToEndTest extends TestCase
             'timeout_ms' => 30_000,
         ]]));
         // once the fresh process runs, and is still starting
-        $deadline = microtime(true) + 10.0;
-        while (!str_contains($this->getProcessesOf($config), '--overlays-from=-') && microtime(true) < $deadline) {
-            // the request reaches the server while its output is read
-            $this->server_output .= $server->getIncrementalOutput();
-            usleep(50_000);
-        }
+        $this->waitForProcessesOf($config, true, $server, '--overlays-from=-');
         $this->assertStringContainsString('--overlays-from=-', $this->getProcessesOf($config));
         $cancelled = $this->ask($server, $input, ['method' => '$/cancel', 'params' => ['id' => 2]]);
         $this->assertSame('cancelled', $cancelled['error']['data']['kind'] ?? null);

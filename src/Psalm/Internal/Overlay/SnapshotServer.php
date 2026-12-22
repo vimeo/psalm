@@ -12,7 +12,6 @@ use function array_shift;
 use function array_values;
 use function count;
 use function feof;
-use function fmod;
 use function fread;
 use function fwrite;
 use function implode;
@@ -26,7 +25,6 @@ use function max;
 use function microtime;
 use function min;
 use function serialize;
-use function stream_select;
 use function stream_set_blocking;
 use function strlen;
 use function strpos;
@@ -134,10 +132,8 @@ final class SnapshotServer
                 }
             }
 
-            $write = null;
-            $except = null;
-            $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
-            @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
+            $write = [];
+            OverlayProcess::wait($read, $write, $deadline);
 
             foreach ($read as $stream) {
                 if ($stream !== STDIN) {

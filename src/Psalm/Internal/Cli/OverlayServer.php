@@ -10,7 +10,6 @@ use function defined;
 use function extension_loaded;
 use function feof;
 use function fgets;
-use function fmod;
 use function fread;
 use function function_exists;
 use function fwrite;
@@ -21,12 +20,10 @@ use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function max;
 use function microtime;
 use function min;
 use function realpath;
 use function str_starts_with;
-use function stream_select;
 use function stream_set_blocking;
 use function strlen;
 use function strpos;
@@ -63,6 +60,9 @@ final class OverlayServer
 
     /** How long the answer of a snapshot that could not start stands, after each failure in a row */
     private const RETRY_DELAYS = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0];
+
+    /** How long a client that ended the server can take to read the rest of the answers */
+    private const DRAIN_SECONDS = 5.0;
 
     private ?OverlaySnapshotProcess $snapshot = null;
 
@@ -159,25 +159,10 @@ final class OverlayServer
                 }
             }
 
-            $except = null;
-            $timeout = $this->getTimeout();
-            $selected = $timeout === null
-                ? @stream_select($read, $write, $except, null)
-                : @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
-            if ($selected === false) {
-                continue;
-            }
+            OverlayProcess::wait($read, $write, $this->deadlines ? min($this->deadlines) : null);
 
-            if (in_array(STDOUT, $write, true)) {
-                $written = @fwrite(STDOUT, $this->output);
-                if ($written === false) {
-                    // the client is gone
-                    $this->stopSnapshot();
-                    stream_set_blocking(STDIN, true);
-                    OverlayExitGuard::answered(0);
-                    exit(0);
-                }
-                $this->output = substr($this->output, $written);
+            if (in_array(STDOUT, $write, true) && !$this->write()) {
+                $this->finish();
             }
 
             if ($snapshot !== null && $snapshot === $this->snapshot) {
@@ -215,16 +200,20 @@ final class OverlayServer
     }
 
     /**
-     * Seconds until the next deadline, null without one
+     * Writes what the client takes
+     *
+     * @return bool false if the client is gone
      */
-    private function getTimeout(): ?float
+    private function write(): bool
     {
-        $next = null;
-        foreach ($this->deadlines as $deadline) {
-            $next = $next === null ? $deadline : min($next, $deadline);
+        $written = @fwrite(STDOUT, $this->output);
+        if ($written === false) {
+            return false;
         }
 
-        return $next === null ? null : max(0.0, $next - microtime(true));
+        $this->output = substr($this->output, $written);
+
+        return true;
     }
 
     private function fromClient(string $line): void
@@ -496,15 +485,25 @@ final class OverlayServer
     }
 
     /**
-     * Writes what the client is still to read, and exits
+     * Gives the client a few seconds to read the rest of the answers, and exits
      */
     private function finish(): never
     {
         $this->stopSnapshot();
 
+        $deadline = microtime(true) + self::DRAIN_SECONDS;
+        while ($this->output !== '' && microtime(true) < $deadline) {
+            $read = [];
+            $write = [STDOUT];
+            OverlayProcess::wait($read, $write, $deadline);
+            if ($write && !$this->write()) {
+                break;
+            }
+        }
+
+        // the terminal, if it is one, stays as it is after this process
         stream_set_blocking(STDIN, true);
         stream_set_blocking(STDOUT, true);
-        @fwrite(STDOUT, $this->output);
 
         OverlayExitGuard::answered(0);
         exit(0);

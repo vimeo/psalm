@@ -34,7 +34,6 @@ use function ceil;
 use function defined;
 use function extension_loaded;
 use function file_get_contents;
-use function fmod;
 use function function_exists;
 use function fwrite;
 use function getenv;
@@ -45,7 +44,6 @@ use function is_string;
 use function json_decode;
 use function max;
 use function memory_get_usage;
-use function microtime;
 use function min;
 use function preg_match;
 use function serialize;
@@ -54,7 +52,6 @@ use function sprintf;
 use function str_replace;
 use function str_starts_with;
 use function stream_get_contents;
-use function stream_select;
 use function strpos;
 use function substr;
 use function time;
@@ -442,10 +439,8 @@ final class OverlayCommand
             // stream_select() does not work on pipes on Windows: poll() waits for them there
             $read = DIRECTORY_SEPARATOR === '/' ? $job->getStreams() : [];
             if ($read) {
-                $write = null;
-                $except = null;
-                $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
-                @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
+                $write = [];
+                OverlayProcess::wait($read, $write, $deadline);
             }
         } while (!$job->isDone());
 
