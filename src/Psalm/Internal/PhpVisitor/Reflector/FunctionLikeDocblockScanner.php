@@ -32,6 +32,7 @@ use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
@@ -1443,7 +1444,11 @@ final class FunctionLikeDocblockScanner
                     && !$storage_param->default_type->hasMixed()
                     && (!$storage_param->type || !$storage_param->type->hasMixed())
                 ) {
-                    $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type);
+                    $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type)
+                        ->setTypes(TypeCombiner::combineDeclared([
+                            ...array_values($new_param_type->getAtomicTypes()),
+                            ...array_values($storage_param->default_type->getAtomicTypes()),
+                        ])->getAtomicTypes());
                 }
 
                 // a part the native type has too is declared by the signature, not only by the docblock

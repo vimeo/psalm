@@ -1853,7 +1853,7 @@ final class TypeParser
             );
         }
 
-        $union = TypeCombiner::combine($atomic_types);
+        $union = TypeCombiner::combineDeclared($atomic_types);
 
         return $int_mask_bits !== null && IntMask::fits($union, $int_mask_bits)
             ? $union->setProperties(['int_mask_bits' => $int_mask_bits])
