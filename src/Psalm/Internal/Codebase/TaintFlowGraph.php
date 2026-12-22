@@ -3107,10 +3107,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
             }
         }
-        $this->secret_search = null;
 
         Perf\Collector::step('taint.prepare.incoming_paths');
-        $incoming = $compared_hashes !== [] && $this->hasETags() ? self::getOrigins($this->forward_edges) : null;
+        $incoming = $compared_hashes !== [] && $this->hasETags()
+            ? $this->secret_search?->getOrigins() ?? self::getOrigins($this->forward_edges)
+            : null;
+        $this->secret_search = null;
 
         // the paths only secrets take were followed above, and the graph hasn't changed since they were found
         Perf\Collector::step('taint.prepare.secret_paths');
@@ -4091,7 +4093,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @return array{string, ?string}
      * @psalm-pure
      */
-    private static function splitSpecializedId(string $id): array
+    public static function splitSpecializedId(string $id): array
     {
         $separator_pos = strpos($id, self::SPECIALIZATION_SEPARATOR);
 
