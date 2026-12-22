@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
+use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -68,7 +69,6 @@ use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function count;
-use function explode;
 use function in_array;
 use function strtolower;
 
@@ -1224,8 +1224,10 @@ final class AtomicPropertyFetchAnalyzer
         $graph->addPath(
             $var_node,
             $property_node,
-            'property-fetch'
-                . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
+            // each name $stmt can have has its fetch, between the same nodes: two nodes have one path
+            InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) === null
+                ? 'property-fetch'
+                : 'property-fetch-' . Properties::splitPropertyId($property_id)[1],
         );
 
         if ($var_type && $var_type->parent_nodes) {
@@ -1390,14 +1392,10 @@ final class AtomicPropertyFetchAnalyzer
         } else {
             $data_flow_graph->addPath($property_node, $localized_property_node, 'property-fetch');
 
-            if ($statements_analyzer->taint_flow_graph
-                && $stmt instanceof PropertyFetch
-                && $stmt->name instanceof PhpParser\Node\Identifier
-            ) {
+            if ($statements_analyzer->taint_flow_graph && $stmt instanceof PropertyFetch) {
                 // The object may have got its property through a parent class (see
                 // InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty())
-                [$fq_class_name] = explode('::$', $property_id, 2);
-                $prop_name = $stmt->name->name;
+                [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
                 $inheriting_node = $localized_property_node;
 
                 foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(

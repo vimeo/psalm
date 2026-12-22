@@ -25,6 +25,7 @@ use function explode;
 use function ltrim;
 use function str_starts_with;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 
@@ -49,6 +50,18 @@ final class Properties
         $this->property_existence_provider = new PropertyExistenceProvider();
         $this->property_visibility_provider = new PropertyVisibilityProvider();
         $this->property_type_provider = new PropertyTypeProvider();
+    }
+
+    /**
+     * @param string $property_id `Class::$name`
+     * @return array{string, string} the class and the name
+     * @psalm-pure
+     */
+    public static function splitPropertyId(string $property_id): array
+    {
+        $divider = (int) strpos($property_id, '::$');
+
+        return [substr($property_id, 0, $divider), substr($property_id, $divider + 3)];
     }
 
     /**

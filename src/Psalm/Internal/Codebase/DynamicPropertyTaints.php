@@ -33,7 +33,9 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_pop;
+use function array_unique;
 use function array_values;
+use function count;
 use function str_starts_with;
 
 /**
@@ -76,21 +78,18 @@ final class DynamicPropertyTaints
         $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
         $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
+        $object_path_types = [];
+        $property_nodes = [];
+
         foreach (self::getObjectTypes($object_type) as $atomic) {
             $class_storage = self::getClassStorage($statements_analyzer, $atomic);
 
             if ($class_storage === null) {
-                foreach ($object_type->parent_nodes as $parent_node) {
-                    foreach (self::getElementPathTypes('fetch', $names) as $path_type) {
-                        $graph->addPath($parent_node, $fetch_node, $path_type, $added_taints, $removed_taints);
-                    }
-                }
+                $object_path_types = [...$object_path_types, ...self::getElementPathTypes('fetch', $names)];
 
                 if ($atomic instanceof TObjectWithProperties) {
                     foreach ($atomic->properties as $property_type) {
-                        foreach ($property_type->parent_nodes as $parent_node) {
-                            $graph->addPath($parent_node, $fetch_node, '=', $added_taints, $removed_taints);
-                        }
+                        $property_nodes += $property_type->parent_nodes;
                     }
                 }
 
@@ -103,15 +102,7 @@ final class DynamicPropertyTaints
 
             if ($class_storage->specialize_instance) {
                 foreach ($names as [$is_exact, $known]) {
-                    foreach ($object_type->parent_nodes as $parent_node) {
-                        $graph->addPath(
-                            $parent_node,
-                            $fetch_node,
-                            $is_exact ? 'property-fetch-' . $known : 'property-fetch',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
+                    $object_path_types[] = $is_exact ? 'property-fetch-' . $known : 'property-fetch';
                 }
             } else {
                 $properties_node = $fetch_node;
@@ -159,6 +150,14 @@ final class DynamicPropertyTaints
                     $context,
                 )->parent_nodes ?? [];
             }
+        }
+
+        foreach ($object_type->parent_nodes as $parent_node) {
+            self::addPaths($graph, $parent_node, $fetch_node, $object_path_types, $added_taints, $removed_taints);
+        }
+
+        foreach ($property_nodes as $parent_node) {
+            $graph->addPath($parent_node, $fetch_node, '=', $added_taints, $removed_taints);
         }
 
         $taints = $added_taints & ~$removed_taints;
@@ -276,13 +275,40 @@ final class DynamicPropertyTaints
             $graph->addPath($parent_node, $object_node, '=');
         }
 
-        foreach ($object_path_types as $path_type) {
-            $graph->addPath($write_node, $object_node, $path_type);
-        }
+        self::addPaths($graph, $write_node, $object_node, $object_path_types);
 
         $context->vars_in_scope[$object_var_id] = $context->vars_in_scope[$object_var_id]->setParentNodes(
             [$object_node->id => $object_node],
         );
+    }
+
+    /**
+     * Adds a path of each type. Two nodes have one path: with several types, each path leads to a node of its own.
+     *
+     * @param list<string> $path_types
+     */
+    private static function addPaths(
+        TaintFlowGraph $graph,
+        DataFlowNode $from,
+        DataFlowNode $to,
+        array $path_types,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
+        $path_types = array_values(array_unique($path_types));
+
+        if (count($path_types) === 1) {
+            $graph->addPath($from, $to, $path_types[0], $added_taints, $removed_taints);
+
+            return;
+        }
+
+        foreach ($path_types as $path_type) {
+            $variant_node = DataFlowNode::getForPathVariant($from->id, $from, $path_type);
+            $graph->addNode($variant_node);
+            $graph->addPath($from, $variant_node, $path_type);
+            $graph->addPath($variant_node, $to, '=', $added_taints, $removed_taints);
+        }
     }
 
     /**
