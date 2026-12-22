@@ -1135,6 +1135,10 @@ final class SimpleAssertionReconciler extends Reconciler
 
     /**
      * The object with the method, or the same one if a type it is intersected with already has it
+     *
+     * @template T of TNamedObject|TCallableObject
+     * @param T $type
+     * @return T
      */
     private static function addMethodToIntersection(
         Codebase $codebase,
@@ -1171,13 +1175,21 @@ final class SimpleAssertionReconciler extends Reconciler
      * The class-string with the method in the classes it can name
      */
     private static function addMethodToClassString(
+        HasMethod $assertion,
         Codebase $codebase,
         TClassString $type,
-        string $method_name,
     ): TClassString {
-        if ($type->as_type === null || ($type instanceof TTemplateParamClass && $type->template_bound !== null)) {
+        if ($type->as_type === null) {
             return $type;
         }
+
+        if ($type instanceof TTemplateParamClass && $type->template_bound !== null) {
+            $template_bound = self::narrowTemplateWithAssertion($assertion, $codebase, $type->template_bound);
+
+            return $template_bound !== null ? $type->replaceTemplateBound(new Union([$template_bound])) : $type;
+        }
+
+        $method_name = $assertion->method;
 
         $add_method = static fn(TNamedObject $class): TNamedObject
             => self::mayHaveUnknownMethod($codebase, $class, $method_name)
@@ -1270,16 +1282,16 @@ final class SimpleAssertionReconciler extends Reconciler
                 // only the name of a class has a method, a literal may be one we don't know; a numeric string
                 // can't be one but stays as it was
                 $object_types[] = match (true) {
-                    $type instanceof TClassString => self::addMethodToClassString($codebase, $type, $method_name),
+                    $type instanceof TClassString => self::addMethodToClassString($assertion, $codebase, $type),
                     $type instanceof TLiteralString, $type instanceof TNumericString => $type,
                     // `get_class($a)` names the class of `$a`
                     $type instanceof TDependentGetClass
                         && $type->as_type->isSingleAtomic()
                         && ($class = $type->as_type->getSingleAtomic()) instanceof TNamedObject
                             => self::addMethodToClassString(
+                                $assertion,
                                 $codebase,
                                 new TClassString($class->value, $class),
-                                $method_name,
                             ),
                     default => new TClassString(),
                 };

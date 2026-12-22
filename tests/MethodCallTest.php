@@ -7016,6 +7016,108 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'narrowATemplatedClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    /** @template T */
+                    class G {
+                        /** @var list<T> */
+                        public array $list = [];
+                    }
+                    /** @extends G<int> */
+                    class GInt extends G {}
+
+                    /** @param G<int> $g */
+                    function ofObject(G $g): void {
+                        if (method_exists($g, "bar") && $g instanceof GInt) {
+                            $g->bar();
+                            $g::bar();
+                        }
+                    }
+
+                    /** @param class-string<G<int>> $g */
+                    function ofClassString(string $g): void {
+                        if (method_exists($g, "bar") && is_a($g, GInt::class, true)) {
+                            $g::bar();
+                        }
+                    }
+
+                    /**
+                     * @template T of G<int>
+                     * @param T $g
+                     */
+                    function ofTemplate(G $g): void {
+                        if (method_exists($g, "bar") && $g instanceof GInt) {
+                            $g->bar();
+                            $g::bar();
+                        }
+                    }',
+            ],
+            'narrowToAnInterfaceAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {}
+
+                    function ofObject(A $a): void {
+                        if (method_exists($a, "bar") && $a instanceof I) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, I::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowAnyObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    function foo(object $a): void {
+                        if (method_exists($a, "bar") && $a instanceof A) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnAClassStringOfNestedTemplatesAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @template T of A */
+                    class Box {
+                        /**
+                         * @template U of T
+                         * @param class-string<U> $a
+                         */
+                        public function foo(string $a): void {
+                            if (method_exists($a, "bar")) {
+                                $a::bar();
+                            }
+                        }
+                    }',
+            ],
+            'staticCallAfterCheckingExistenceOnAClassFinalByDocblock' => [
+                'code' => '<?php
+                    class A {}
+                    /** @final */
+                    class DocFinal extends A {}
+
+                    function ofObject(DocFinal $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function narrowed(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, DocFinal::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
             'staticCallOnGetClassOfAnIntersection' => [
                 'code' => '<?php
                     class A {}
@@ -9647,6 +9749,32 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallOfAMissingMethodOfAnIntersectionWithAFinalClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    interface I {}
+                    final class A {}
+
+                    /** @param I&A $a */
+                    function f(I $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'narrowAClassStringToAFinalClassWithoutTheCheckedMethod' => [
+                'code' => '<?php
+                    class A {}
+                    final class WithoutMethod extends A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, WithoutMethod::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
             ],
             'argumentOfAStaticCallAfterCheckingExistenceIsAnalysed' => [
                 'code' => '<?php
