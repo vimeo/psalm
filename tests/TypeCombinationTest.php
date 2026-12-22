@@ -177,7 +177,7 @@ final class TypeCombinationTest extends TestCase
             foreach ([$types, array_reverse($types)] as $order) {
                 $this->assertSame($type, TypeCombiner::combine($order)->getId());
 
-                $atomics = TypeCombiner::combineKeepingNeverBoundVariables($order)->getAtomicTypes();
+                $atomics = TypeCombiner::combineDeclared($order)->getAtomicTypes();
 
                 $this->assertCount(2, $atomics, $type);
                 $this->assertArrayHasKey('class-string<T:fn-f>', $atomics, $type);
