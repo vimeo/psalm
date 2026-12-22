@@ -354,7 +354,7 @@ final class AtomicParts
     }
 
     /**
-     * Whether an iterable can't be an array, as it is intersected with an object
+     * Whether an iterable can't be an array, as it is intersected with an object or a template of objects
      *
      * @psalm-pure
      */
@@ -362,7 +362,10 @@ final class AtomicParts
     {
         return array_any(
             $type->extra_types,
-            static fn(Atomic $extra): bool => $extra instanceof TNamedObject || $extra instanceof TObject,
+            static fn(Atomic $extra): bool => $extra instanceof TNamedObject
+                || $extra instanceof TObject
+                || ($extra instanceof TTemplateParam
+                    && $extra->as->isObjectType()),
         );
     }
 
