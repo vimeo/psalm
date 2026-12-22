@@ -394,8 +394,9 @@ final class FunctionLikeNodeScanner
         }
 
         if ($doc_comment) {
+            $code_location = new CodeLocation($this->file_scanner, $stmt, null, true);
+
             try {
-                $code_location = new CodeLocation($this->file_scanner, $stmt, null, true);
                 $docblock_info = FunctionLikeDocblockParser::parse(
                     $this->codebase,
                     $doc_comment,
@@ -405,14 +406,14 @@ final class FunctionLikeNodeScanner
             } catch (IncorrectDocblockException $e) {
                 $storage->docblock_issues[] = new MissingDocblockType(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                    $code_location,
                 );
 
                 $docblock_info = null;
             } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
-                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                    $code_location,
                 );
 
                 $docblock_info = null;
@@ -441,6 +442,7 @@ final class FunctionLikeNodeScanner
                     $storage,
                     $stmt,
                     $docblock_info,
+                    $code_location,
                     $is_functionlike_override,
                     $fake_method,
                     $cased_function_id,

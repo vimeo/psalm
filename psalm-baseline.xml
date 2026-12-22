@@ -1345,10 +1345,6 @@
       <code><![CDATA[$docblock_info->return_type_start]]></code>
       <code><![CDATA[$storage->template_types]]></code>
       <code><![CDATA[$storage->template_types]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
-      <code><![CDATA[$template_types]]></code>
-      <code><![CDATA[$template_types]]></code>
-      <code><![CDATA[$template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeNodeScanner.php">
