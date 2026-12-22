@@ -88,6 +88,8 @@ final class DateTimeModifyReturnTypeProvider implements MethodReturnTypeProvider
 
     /**
      * Whether the date is of type `static`, which `modify()` returns then: `$this->modify()`, `parent::modify()`
+     *
+     * @psalm-capabilities read-props
      */
     private static function isCalledOnStatic(
         MethodReturnTypeProviderEvent $event,

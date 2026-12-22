@@ -961,8 +961,8 @@ final class UnusedVariableTest extends TestCase
                         protected static string $bar;
 
                         public static function bar(): void {
-                            [self::$foo] = self::baz();
-                            ["k" => self::$bar] = self::qux();
+                            [self::$foo] = static::baz();
+                            ["k" => self::$bar] = static::qux();
                         }
 
                         /** @return array{string} */

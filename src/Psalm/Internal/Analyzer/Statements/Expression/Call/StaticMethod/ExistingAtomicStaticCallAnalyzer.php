@@ -61,6 +61,7 @@ use UnexpectedValueException;
 
 use function array_diff_key;
 use function explode;
+use function in_array;
 use function is_string;
 use function str_ends_with;
 use function str_starts_with;
@@ -68,6 +69,7 @@ use function strtolower;
 use function substr;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class ExistingAtomicStaticCallAnalyzer
@@ -573,8 +575,10 @@ final class ExistingAtomicStaticCallAnalyzer
             )
             : null;
 
+        // a builtin method may be known from the callmap only
+        $declaring_method_id ??= $method_id;
+
         if ($return_type
-            || !$declaring_method_id
             || (string) $declaring_method_id === $called_class . '::' . $method_id->method_name
             || !$return_type_provider->has($declaring_method_id->fq_class_name)
         ) {
@@ -599,6 +603,7 @@ final class ExistingAtomicStaticCallAnalyzer
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param array<string, non-empty-array<string, Union>> $found_generic_params
+     * @return CapabilitySet
      */
     private static function analyzeEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -679,6 +684,9 @@ final class ExistingAtomicStaticCallAnalyzer
         return $call_capabilities;
     }
 
+    /**
+     * @param CapabilitySet $call_capabilities
+     */
     private static function checkUnusedCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Identifier $stmt_name,
@@ -713,6 +721,9 @@ final class ExistingAtomicStaticCallAnalyzer
 
     /**
      * Whether nothing uses the result of a call that does nothing else
+     *
+     * @param CapabilitySet $call_capabilities
+     * @psalm-capabilities read-props
      */
     private static function isUnusedPureCall(
         Codebase $codebase,
@@ -860,6 +871,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $stmt->class->toString() === 'self',
             );
     }
+
     /**
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -1116,7 +1128,7 @@ final class ExistingAtomicStaticCallAnalyzer
     private static function namesTheClass(StaticCall $stmt): bool
     {
         return $stmt->class instanceof PhpParser\Node\Name
-            && !$stmt->class->isSpecialClassName();
+            && !in_array(strtolower($stmt->class->name), ['self', 'static', 'parent'], true);
     }
 
     /**
@@ -1127,7 +1139,7 @@ final class ExistingAtomicStaticCallAnalyzer
      */
     private static function forwardsStatic(StaticCall $stmt): bool
     {
-        return $stmt->class instanceof PhpParser\Node\Name && $stmt->class->isSpecialClassName();
+        return $stmt->class instanceof PhpParser\Node\Name && !self::namesTheClass($stmt);
     }
 
     /**
