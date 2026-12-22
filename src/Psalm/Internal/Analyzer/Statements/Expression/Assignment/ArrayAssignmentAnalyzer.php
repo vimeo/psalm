@@ -1710,7 +1710,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($changed && $types !== []) {
-            $child_stmt_type = $child_stmt_type->getBuilder()->setTypes($types)->freeze();
+            $child_stmt_type = $child_stmt_type->setTypes($types);
         }
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
