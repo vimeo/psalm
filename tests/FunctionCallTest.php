@@ -3374,6 +3374,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'extractInTheOnlyBranchOfATernaryThatCompletesDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function inTernary(bool $flag, array $vars): string {
+                        $flag ? extract($vars) : throw new RuntimeException();
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'extractInCatchDefinesVariablesAfterIt' => [
                 'code' => <<<'PHP'
                     <?php
