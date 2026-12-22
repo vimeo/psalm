@@ -69,6 +69,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function max;
 use function reset;
 use function str_starts_with;
 use function strcspn;
@@ -123,8 +124,7 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Gives the lower bounds recorded after $bound_counts was taken the depth $depth, except those of an invariant
-     * generic param: they pin the template, whatever the shallower ones are
+     * Gives the lower bounds recorded after $bound_counts was taken the depth $depth
      *
      * @param array<string, array<string, int>> $bound_counts
      */
@@ -136,9 +136,7 @@ final class TemplateStandinTypeReplacer
         foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
             foreach ($bounds_by_class as $defining_class => $bounds) {
                 foreach ($bounds as $offset => $bound) {
-                    if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)
-                        && $bound->equality_bound_classlike === null
-                    ) {
+                    if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)) {
                         $bound->appearance_depth = $depth;
                     }
                 }
@@ -194,6 +192,51 @@ final class TemplateStandinTypeReplacer
                             $source_input,
                         ];
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds recorded at the depth $depth of the union take
+     * the depth of the one `Box<T>` gives, which would hide them. They stay hidden when `Box` is invariant, as it pins
+     * the template, and when the bare template also takes what another atom does (`iterable<T>`, `Closure(): T`)
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     */
+    private static function keepBoundsBesideGenericObjects(
+        TemplateResult $template_result,
+        array $bound_sources,
+        int $depth,
+    ): void {
+        foreach ($bound_sources as $template_name => $sources_by_class) {
+            foreach ($sources_by_class as $defining_class => $sources_by_offset) {
+                $object_depth = $depth;
+                $shallow_bounds = [];
+
+                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                    $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
+
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    if ($source_atomic instanceof TGenericObject && $bound->equality_bound_classlike === null) {
+                        $object_depth = max($object_depth, $bound->appearance_depth);
+                    } elseif ($bound->appearance_depth === $depth
+                        && ($source_atomic instanceof TTemplateParam
+                            || $source_atomic instanceof TTemplateParamClass
+                            || $source_atomic instanceof TArray
+                            || $source_atomic instanceof TKeyedArray)
+                    ) {
+                        $shallow_bounds[] = $bound;
+                    } else {
+                        continue 2;
+                    }
+                }
+
+                foreach ($shallow_bounds as $bound) {
+                    $bound->appearance_depth = $object_depth;
                 }
             }
         }
@@ -487,17 +530,13 @@ final class TemplateStandinTypeReplacer
             $bound_counts = null;
 
             // an atom holding the template (`list<T>` of `T|list<T>`) takes the input atoms of its kind, and binds the
-            // template beside the bare one, not deeper than it: `list<int>|string` binds `int|string`. So does
-            // `Box<int>|string` for `T|Box<T>`, whose key is not the one of the input atom
+            // template beside the bare one, not deeper than it: `list<int>|string` binds `int|string`
             if ($matched_input_type !== null
                 && !$atomic_type instanceof TTemplateParam
-                && ($matched_input_type->hasType($key) || $atomic_type instanceof TGenericObject)
+                && $matched_input_type->hasType($key)
                 && self::holdsATemplate([$atomic_type])
             ) {
-                if ($matched_input_type->hasType($key)) {
-                    $atomic_input_type = $matched_input_type;
-                }
-
+                $atomic_input_type = $matched_input_type;
                 $bound_counts = self::countLowerBounds($template_result);
             }
 
@@ -550,6 +589,10 @@ final class TemplateStandinTypeReplacer
                 $atomic_input_type,
                 $bound_sources,
             );
+        }
+
+        if ($matched_input_type !== null) {
+            self::keepBoundsBesideGenericObjects($template_result, $bound_sources, $depth);
         }
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);

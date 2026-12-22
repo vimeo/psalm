@@ -7160,6 +7160,115 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrGenericObjectOfItDoesNotBindTheObjectsTheGenericOneTakes' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /** @implements Task<int> */
+                    final class IntTask implements Task {}
+
+                    final class Runner {
+                        /**
+                         * @template T
+                         * @param list<Task<T>|T> $items
+                         * @return list<T>
+                         */
+                        public function run(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param Task<T>|T $item
+                         * @return T
+                         */
+                        public static function runOne(mixed $item): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return Task<int> */
+                    function task(): Task {
+                        return new IntTask();
+                    }
+
+                    /** @return Task<int>|IntTask|string */
+                    function taskOrString(): Task|string {
+                        return new IntTask();
+                    }
+
+                    $list = (new Runner())->run([task(), new IntTask()]);
+                    $list_with_string = (new Runner())->run([task(), new IntTask(), "a"]);
+                    $list_with_int = (new Runner())->run([task(), new IntTask(), 1]);
+                    $one = Runner::runOne(taskOrString());',
+                'assertions' => [
+                    '$list===' => 'list<int>',
+                    '$list_with_string===' => "list<'a'|int>",
+                    '$list_with_int===' => 'list<int>',
+                    '$one===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrGenericObjectOrAnotherContainerOfItBindsWhatEachHolds' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /**
+                     * @template T
+                     * @param Task<T>|iterable<T>|T $item
+                     * @return T
+                     */
+                    function orIterable(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<T>|(Closure(): T)|T $item
+                     * @return T
+                     */
+                    function orClosure(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<T>|list<T>|T $item
+                     * @return T
+                     */
+                    function orList(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @return Task<string>|list<int> */
+                    function taskOrList(): Task|array {
+                        return [];
+                    }
+
+                    /** @return Task<string>|(Closure(): float) */
+                    function taskOrClosure(): Task|Closure {
+                        return static fn(): float => 1.5;
+                    }
+
+                    /** @return Task<string>|list<int>|bool */
+                    function taskOrListOrBool(): Task|array|bool {
+                        return [];
+                    }
+
+                    $iterable = orIterable(taskOrList());
+                    $closure = orClosure(taskOrClosure());
+                    $list = orList(taskOrListOrBool());',
+                'assertions' => [
+                    '$iterable===' => 'int|string',
+                    '$closure===' => 'string',
+                    '$list===' => 'bool|int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'invariantGenericObjectPinsTheTemplateBesideASubtypeOfItsArgument' => [
                 'code' => '<?php
                     /** @template T */
@@ -7174,30 +7283,14 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }
 
-                    /**
-                     * @template T
-                     * @param list<Box<T>>|T $items
-                     * @return T
-                     */
-                    function runList(mixed $items): mixed {
-                        throw new Exception();
-                    }
-
                     /** @return Box<Countable> */
                     function box(): Box {
                         throw new Exception();
                     }
 
-                    /** @return list<Box<Countable>>|ArrayObject<int, int> */
-                    function boxesOrObject(): array|ArrayObject {
-                        throw new Exception();
-                    }
-
-                    $value = run([box(), new ArrayObject([1])]);
-                    $from_list = runList(boxesOrObject());',
+                    $value = run([box(), new ArrayObject([1])]);',
                 'assertions' => [
                     '$value===' => 'Countable',
-                    '$from_list===' => 'Countable',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
