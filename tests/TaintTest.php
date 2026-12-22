@@ -43315,6 +43315,26 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedPropertyRewrittenInADoWhileFalse' => [
+                'code' => '<?php
+                    final class Attachments {
+                        public string|bool $dir = false;
+                        public function __construct() {
+                            $this->dir = (string) $_GET["dir"];
+                        }
+                        public function save(): void {
+                            do {
+                                if (!is_string($this->dir)) {
+                                    break;
+                                }
+                                $this->dir = rtrim($this->dir, "/");
+                                file_put_contents($this->dir . "/a", "x");
+                            } while (false);
+                        }
+                    }
+                    (new Attachments())->save();',
+                'error_message' => 'TaintedFile',
+            ],
             'taintedInputAClosureCopiesInALoopAssigningTheForeachValue' => [
                 'code' => '<?php
                     /** @param list<string> $list */
