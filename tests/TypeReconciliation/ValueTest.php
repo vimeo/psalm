@@ -2397,6 +2397,24 @@ final class ValueTest extends TestCase
                     '$a===' => 'callable-array{0: non-empty-lowercase-string, 1: non-empty-lowercase-string}',
                 ],
             ],
+            'arrayOfLiteralStringsMayBeCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, literal-string> */
+                    function a(): array {
+                        return [];
+                    }
+
+                    $a = a();
+
+                    if (!is_callable($a)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'callable-array{0: non-empty-literal-string, 1: non-empty-literal-string}',
+                ],
+            ],
             'callableInstanceOfClosureKeepsItsSignature' => [
                 'code' => <<<'PHP'
                     <?php
