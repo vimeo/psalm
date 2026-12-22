@@ -483,6 +483,10 @@ class Reconciler
                 && str_starts_with($key, '$')
                 && !array_intersect(self::breakUpPathIntoParts($key), ['->', '::$']);
 
+            // a variable bound by reference to an item keeps the placeholder of the item when an offset of it is
+            // asserted, as the item does (see SimpleAssertionReconciler::reconcileStringArrayAccess())
+            $is_bound_to_an_item = $inside_loop && str_contains($existing_references[$key] ?? '', '[');
+
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
@@ -622,10 +626,11 @@ class Reconciler
                     $result_type_candidate = ($not_set_reads_through_magic_getter
                             && $result_type
                             && $new_type_part_part instanceof IsNotIsset)
-                        || ($keeps_loop_placeholder
+                        || ((($keeps_loop_placeholder
+                                    && !$new_type_part_part->isNegation()
+                                    && $new_type_part_part->getAtomicType() !== null)
+                                || ($is_bound_to_an_item && $new_type_part_part instanceof HasStringArrayAccess))
                             && $result_type
-                            && !$new_type_part_part->isNegation()
-                            && $new_type_part_part->getAtomicType() !== null
                             && $result_type->isSingleAtomic()
                             && ($placeholder = $result_type->getSingleAtomic()) instanceof TMixed
                             && $placeholder->from_loop_isset)
