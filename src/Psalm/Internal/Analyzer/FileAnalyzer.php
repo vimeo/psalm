@@ -236,7 +236,6 @@ class FileAnalyzer extends SourceAnalyzer
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(
-                    $this->codebase,
                     new CodeLocation($this, $leftover_stmts[0]),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -353,7 +352,7 @@ class FileAnalyzer extends SourceAnalyzer
                         $location,
                     ),
                 );
-            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name)) {
+            } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name, true)) {
                 IssueBuffer::maybeAdd(
                     new InvalidTypeImport(
                         'Type alias ' . $alias->alias_name

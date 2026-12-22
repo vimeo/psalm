@@ -27,17 +27,11 @@ final class ProtocolStreamReader implements ProtocolReader
     private const PARSE_HEADERS = 1;
     private const PARSE_BODY = 2;
 
-    /**
-     * This is checked by ProtocolStreamReader so that it will stop reading from streams in the forked process.
-     * There could be buffered bytes in stdin/over TCP, those would be processed by TCP if it were not for this check.
-     */
-    private bool $is_accepting_new_requests = true;
     private int $parsing_mode = self::PARSE_HEADERS;
     private string $buffer = '';
     /** @var string[] */
     private array $headers = [];
     private ?int $content_length = null;
-    private bool $did_emit_close = false;
 
     /**
      * @param resource $input
@@ -48,34 +42,18 @@ final class ProtocolStreamReader implements ProtocolReader
         $input->reference();
         EventLoop::queue(
             function () use ($input): void {
-                while ($this->is_accepting_new_requests) {
-                    $chunk = $input->read();
-
-                    if ($chunk === null) {
-                        break;
-                    }
-
-                    if ($this->readMessages($chunk) > 0) {
-                        $this->emit('readMessageGroup');
-                    }
+                while (($chunk = $input->read()) !== null) {
+                    $this->readMessages($chunk);
                 }
 
-                $this->emitClose();
-            },
-        );
-
-        $this->on(
-            'close',
-            static function () use ($input): void {
-                $input->unreference();
+                $this->emit('close');
                 $input->close();
             },
         );
     }
 
-    private function readMessages(string $buffer): int
+    private function readMessages(string $buffer): void
     {
-        $emitted_messages = 0;
         $i = 0;
         while (($buffer[$i] ?? '') !== '') {
             $this->buffer .= $buffer[$i++];
@@ -101,12 +79,6 @@ final class ProtocolStreamReader implements ProtocolReader
                         $i += $missing;
                     }
                     if (strlen($this->buffer) === $this->content_length) {
-                        if (!$this->is_accepting_new_requests) {
-                            // If we fork, don't read any bytes in the input buffer from the worker process.
-                            $this->emitClose();
-
-                            return $emitted_messages;
-                        }
                         // MessageBody::parse can throw an Error, maybe log an error?
                         try {
                             $msg = new Message(MessageBody::parse($this->buffer), $this->headers);
@@ -114,17 +86,7 @@ final class ProtocolStreamReader implements ProtocolReader
                             $msg = null;
                         }
                         if ($msg) {
-                            ++$emitted_messages;
                             $this->emit('message', [$msg]);
-                            /**
-                             * @psalm-suppress TypeDoesNotContainType
-                             */
-                            if (!$this->is_accepting_new_requests) {
-                                // If we fork, don't read any bytes in the input buffer from the worker process.
-                                $this->emitClose();
-
-                                return $emitted_messages;
-                            }
                         }
                         $this->parsing_mode = self::PARSE_HEADERS;
                         $this->headers = [];
@@ -133,16 +95,5 @@ final class ProtocolStreamReader implements ProtocolReader
                     break;
             }
         }
-
-        return $emitted_messages;
-    }
-
-    private function emitClose(): void
-    {
-        if ($this->did_emit_close) {
-            return;
-        }
-        $this->did_emit_close = true;
-        $this->emit('close');
     }
 }

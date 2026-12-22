@@ -52,6 +52,7 @@ use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\ReferenceConstraint;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -88,9 +89,9 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
-use function array_keys;
+use function array_intersect_key;
 use function array_map;
-use function array_search;
+use function array_replace;
 use function array_slice;
 use function array_values;
 use function assert;
@@ -220,6 +221,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private int $depth = 0;
 
+    /** The file scope the outermost statements are analysed in, which the blocks nested in them are analysed in too */
+    private ?Context $global_context = null;
+
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
@@ -331,7 +335,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->type_variable_tracker = $function_source->type_variable_tracker;
             $this->owns_type_variable_tracker = false;
         } else {
-            $this->type_variable_tracker = new TypeVariableTracker();
+            $this->type_variable_tracker = new TypeVariableTracker($this->codebase);
             $this->owns_type_variable_tracker = true;
         }
 
@@ -363,14 +367,20 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * Code reading every variable of the scope (an include Psalm doesn't analyze, `get_defined_vars()`) uses them all
+     *
+     * @param array<string, true>|null $var_ids the only variables it may read, null for any
      */
-    public function markVariablesInScopeUsed(Context $context): void
+    public function markVariablesInScopeUsed(Context $context, ?array $var_ids = null): void
     {
         if ($this->data_flow_graph === null) {
             return;
         }
 
-        foreach ($context->vars_in_scope as $type) {
+        $types = $var_ids !== null
+            ? array_intersect_key($context->vars_in_scope, $var_ids)
+            : $context->vars_in_scope;
+
+        foreach ($types as $type) {
             foreach ($type->parent_nodes as $parent_node) {
                 $this->data_flow_graph->addPath(
                     $parent_node,
@@ -476,6 +486,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->depth === 0) {
+            $this->global_context = $global_context;
             $this->outermost_statements = $stmts;
             $this->unanalyzed_code = [];
             $this->read_variables = null;
@@ -483,6 +494,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->resumeAnalysis();
         } elseif ($this->analysis_stopped) {
             return false;
+        } else {
+            $global_context ??= $this->global_context;
         }
 
         $this->depth++;
@@ -517,11 +530,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                 try {
                     if (Perf\Collector::$enabled) {
-                        $perf_outer_child_ns = Perf\Collector::$child_ns;
-                        Perf\Collector::$child_ns = 0;
-                        $perf_start_ns = Perf\Collector::nowNs();
+                        $perf_start = Perf\Collector::statementStart();
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
-                        Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+                        Perf\Collector::statementEnd($this, $stmt, $perf_start);
                     } else {
                         $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
                     }
@@ -570,6 +581,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->block_start = $outer_block_start;
 
             if ($this->depth === 0) {
+                $this->global_context = null;
                 $this->outer_mixed_assignments = [];
 
                 if ($this->analysis_stopped && !$this->unanalyzed_code_is_reported) {
@@ -600,7 +612,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         if ($this->variable_use_graph !== null) {
-            $this->read_variables ??= UnanalyzedCodeReferences::getReadVariables($this->outermost_statements);
+            $this->read_variables ??= ReadVariablesVisitor::collect($this->outermost_statements);
             UnanalyzedCodeReferences::addVariables($this->variable_use_graph, $this->read_variables, $context);
         }
     }
@@ -1025,11 +1037,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            foreach ($tags['psalm-suppress'] ?? [] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $issue_type) {
-                    $suppressed_issues[$offset + $issue_offset] = $issue_type;
-                }
-            }
+            $suppressed_issues = array_replace(
+                $suppressed_issues,
+                DocblockParser::getSuppressedIssues($tags['psalm-suppress'] ?? []),
+            );
         }
 
         return $suppressed_issues;
@@ -1465,7 +1476,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 continue;
             }
             $hasParsed = true;
-            $statements_analyzer->parseStatementDocblock($docblock, $stmt, $context);
+            $statements_analyzer->parseStatementDocblock($docblock, $stmt);
 
             if (isset($statements_analyzer->parsed_docblock->tags['psalm-trace'])) {
                 foreach ($statements_analyzer->parsed_docblock->tags['psalm-trace'] as $traced_variable_line) {
@@ -1504,6 +1515,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
                 }
             }
+
+            $statements_analyzer->analyzeScopeThis($stmt, $context);
 
             if (isset($statements_analyzer->parsed_docblock->combined_tags['var'])
                 && !($stmt instanceof PhpParser\Node\Stmt\Expression
@@ -1788,15 +1801,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchAfterStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private static function dispatchBeforeStatementAnalysis(
@@ -1813,21 +1821,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
             [],
         );
 
-        if ($codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event) === false) {
-            return false;
-        }
+        $result = $codebase->config->eventDispatcher->dispatchBeforeStatementAnalysis($event);
+        FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
-        $file_manipulations = $event->getFileReplacements();
-        if ($file_manipulations) {
-            FileManipulationBuffer::add($statements_analyzer->getFilePath(), $file_manipulations);
-        }
-        return null;
+        return $result;
     }
 
     private function parseStatementDocblock(
         PhpParser\Comment\Doc $docblock,
         PhpParser\Node\Stmt $stmt,
-        Context $context,
     ): void {
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
@@ -1850,7 +1852,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 // already reported above
             }
         }
+    }
 
+    private function analyzeScopeThis(PhpParser\Node\Stmt $stmt, Context $context): void
+    {
         $comments = $this->parsed_docblock;
 
         if (isset($comments->tags['psalm-scope-this'])) {
@@ -1865,6 +1870,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         new CodeLocation($this->getSource(), $stmt, null, true),
                         $scope_fqcn,
                     ),
+                    $this->getSuppressedIssues(),
                 );
             } else {
                 $this_type = Type::parseString($scope_fqcn);
@@ -1931,11 +1937,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             if ($function_storage) {
-                $param_name = substr($var_id, 1);
-                $param_index = isset($function_storage->param_lookup[$param_name])
-                    ? array_search($param_name, array_keys($function_storage->param_lookup), true)
-                    : false;
-                if ($param_index !== false) {
+                $param_index = $function_storage->getParamOffset(substr($var_id, 1));
+                if ($param_index !== null) {
                     $param = $function_storage->params[$param_index];
 
                     if ($param->location

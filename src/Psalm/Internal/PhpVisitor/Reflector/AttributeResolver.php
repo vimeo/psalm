@@ -24,6 +24,16 @@ use function strtolower;
  */
 final class AttributeResolver
 {
+    /**
+     * @psalm-pure
+     */
+    public static function isDeprecation(string $fq_class_name): bool
+    {
+        return $fq_class_name === 'Deprecated'
+            || $fq_class_name === 'Psalm\\Deprecated'
+            || $fq_class_name === 'JetBrains\\PhpStorm\\Deprecated';
+    }
+
     public static function resolve(
         Codebase $codebase,
         FileScanner $file_scanner,

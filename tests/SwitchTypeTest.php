@@ -1069,6 +1069,45 @@ final class SwitchTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['ContinueTargetingSwitch'],
             ],
+            'conditionalContinueLeavesTheSwitchLikeBreak' => [
+                'code' => '<?php
+                    $q = 1;
+                    switch (rand(0, 5)) {
+                        case 1:
+                            $q = "x";
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $q = 2;
+                            break;
+                    }',
+                'assertions' => [
+                    '$q===' => "'x'|1|2",
+                ],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'conditionalContinueInALoopLeavesTheSwitchLikeBreak' => [
+                'code' => '<?php
+                    $r = 1;
+                    foreach ([1, 2] as $i) {
+                        $q = 1;
+                        switch ($i) {
+                            case 1:
+                                $q = "x";
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                $q = 2;
+                                break;
+                        }
+
+                        $r = $q;
+                    }',
+                'assertions' => [
+                    '$r===' => "'x'|1|2",
+                ],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
             'propertyACaseForgetsByNarrowingItsObjectIsNotPossiblyUndefinedAfterTheSwitch' => [
                 'code' => '<?php
                     interface I {}

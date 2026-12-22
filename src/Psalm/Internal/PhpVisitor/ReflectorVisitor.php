@@ -342,7 +342,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
 
             foreach ($classlike_node_scanner->type_aliases as $type_alias) {
-                if ($type_alias instanceof LinkableTypeAlias) {
+                // a recursive alias of the class itself is no import, and has no line
+                if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
                     $this->file_storage->type_imports[] = $type_alias;
                 }
             }
@@ -493,6 +494,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 && $this->codebase->analysis_php_version_id >= 8_00_00
                 && $node instanceof PhpParser\Node\Stmt\ClassMethod
                 && strtolower($node->name->name) === '__tostring'
+                && strtolower($classlike_storage->name) !== 'stringable'
             ) {
                 if ($classlike_storage->is_interface) {
                     $classlike_storage->parent_interfaces['stringable'] = 'Stringable';

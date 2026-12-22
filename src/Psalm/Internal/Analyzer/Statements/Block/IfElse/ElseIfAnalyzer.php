@@ -243,6 +243,7 @@ final class ElseIfAnalyzer
                     $newly_reconciled_var_ids,
                     $types_before,
                     $cond_referenced_var_ids,
+                    $reconcilable_elseif_types,
                 );
             }
         }
@@ -410,10 +411,7 @@ final class ElseIfAnalyzer
                 $if_scope->possibly_assigned_var_ids += $new_stmts_possibly_assigned_var_ids;
             }
 
-            $elseif_context->loop_scope->vars_possibly_in_scope = [
-                ...$vars_possibly_in_scope,
-                ...$elseif_context->loop_scope->vars_possibly_in_scope,
-            ];
+            $elseif_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
         } elseif (!$has_leaving_statements) {
             // updateIfScope() recorded what the branch possibly assigned
             $if_scope->new_vars_possibly_in_scope = [

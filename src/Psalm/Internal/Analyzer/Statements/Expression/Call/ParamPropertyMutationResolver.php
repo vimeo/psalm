@@ -395,7 +395,7 @@ final class ParamPropertyMutationResolver
     public static function writesArgumentByReference(array $params, int|string $arg): ?bool
     {
         foreach ($params as $offset => $param) {
-            if ($arg === $offset || $arg === $param->name || ($param->is_variadic && is_int($arg))) {
+            if ($arg === $offset || $arg === $param->name || $param->is_variadic) {
                 return $param->by_ref
                     ? !$param->type?->isArray() || ($param->out_type !== null && !$param->out_type->isArray())
                     : null;

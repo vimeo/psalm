@@ -45,7 +45,6 @@ use function str_starts_with;
 use function strlen;
 use function strpos;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -179,8 +178,6 @@ final class CommentAnalyzer
             $var_type_tokens = null;
             $original_type = null;
 
-            $comment_text = $comment->getText();
-
             $var_line_number = $comment->getStartLine();
 
             foreach ($parsed_docblock->combined_tags['var'] as $offset => $var_line) {
@@ -224,12 +221,7 @@ final class CommentAnalyzer
 
                     $original_type = $line_parts[0];
 
-                    $line_number = $comment->getStartLine() + substr_count(
-                        $comment_text,
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    );
+                    $line_number = DocblockParser::getTagLineNumber($comment, $offset);
 
                     $var_line_number = $line_number;
 
@@ -332,7 +324,7 @@ final class CommentAnalyzer
 
         if (isset($parsed_docblock->tags['psalm-taint-escape'])) {
             foreach ($parsed_docblock->tags['psalm-taint-escape'] as $param) {
-                $param = trim($param);
+                $param = DocblockParser::getFirstWord($param);
                 if ($param === '') {
                     throw new DocblockParseException('@psalm-taint-escape expects the kind of taint it escapes');
                 }
@@ -353,13 +345,9 @@ final class CommentAnalyzer
             $var_comment->internal = true;
         }
 
-        if (isset($parsed_docblock->tags['psalm-suppress'])) {
-            foreach ($parsed_docblock->tags['psalm-suppress'] as $offset => $suppress_entry) {
-                foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                    $var_comment->suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-                }
-            }
-        }
+        $var_comment->suppressed_issues = DocblockParser::getSuppressedIssues(
+            $parsed_docblock->tags['psalm-suppress'] ?? [],
+        );
     }
 
     /**

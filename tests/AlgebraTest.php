@@ -17,6 +17,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
@@ -25,10 +26,12 @@ use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -39,6 +42,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 
 use function array_map;
@@ -872,6 +876,67 @@ final class AlgebraTest extends TestCase
             ['$a is int', '$b is isset'],
         ];
 
+        yield 'null removes what null is not' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                [
+                    '$a' => [
+                        new Truthy(),
+                        new NonEmpty(),
+                        new IsIsset(),
+                        new IsEqualIsset(),
+                        new IsType(new TInt()),
+                        new IsType(new TNamedObject('Foo')),
+                        new IsIdentical(new TLiteralInt(1)),
+                    ],
+                    '$b' => [new Truthy()],
+                ],
+            ],
+            ['$a is null', '$b'],
+        ];
+
+        yield 'null keeps what null may be' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new Falsy(), new IsNotType(new TInt())], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '((!$a) || ($a is not int)) || ($b)'],
+        ];
+
+        yield 'null keeps not being of an unknown type' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new IsNotType(new TNull(), '#1')], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '($a is not null) || ($b)'],
+        ];
+
+        yield 'not set removes what null is not' => [
+            [
+                ['$a' => [new IsNotIsset()]],
+                ['$a' => [new Truthy(), new IsNotType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['$a is not isset', '$b'],
+        ];
+
+        foreach ([new Truthy(), new NonEmpty(), new IsIsset(), new IsEqualIsset()] as $assertion) {
+            yield (string) $assertion . ' removes null and not set' => [
+                [
+                    ['$a' => [$assertion]],
+                    ['$a' => [new IsType(new TNull()), new IsNotIsset()], '$b' => [new Falsy()]],
+                ],
+                [self::clauseStrings([self::clause(['$a' => [$assertion]], 1)])[0], '!$b'],
+            ];
+        }
+
+        yield 'falsy keeps null' => [
+            [
+                ['$a' => [new Falsy()]],
+                ['$a' => [new IsType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['!$a', '($a is null) || ($b)'],
+        ];
+
         yield 'identical removes its negation' => [
             [
                 ['$a' => [new IsIdentical(new TLiteralInt(1))]],
@@ -996,6 +1061,17 @@ final class AlgebraTest extends TestCase
             ['($a) || ($b)', '(!$a) || ($c)'],
         ];
 
+        yield 'resolvents of a clause with clauses that clash on each of its variables are redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$b) || ($c)', '(!$a) || ($d)'],
+        ];
+
         yield 'resolvent of clauses that clash on two variables is no tautology to remove' => [
             [
                 ['$a' => [new Truthy()], '$b' => [new Truthy()]],
@@ -1047,13 +1123,22 @@ final class AlgebraTest extends TestCase
             ['$a'],
         ];
 
-        yield 'clause that dropped a variable is compared again as a clause on the other one' => [
+        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
             [
                 ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$a' => [new IsType(new TInt())], '$c' => [(new IsType(new TInt()))->getNegation()]],
                 ['$c' => [new IsType(new TInt())]],
             ],
-            ['$c is int', '$a is int'],
+            ['$c is int', '$c is not int', '$a is int'],
+        ];
+
+        yield 'clause that dropped a variable is compared again as a clause on the other ones' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$c'],
         ];
 
         yield 'clause that dropped its first variable is compared again by the next one' => [

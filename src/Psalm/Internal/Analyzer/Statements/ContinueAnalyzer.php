@@ -12,7 +12,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\ContinueTargetingSwitch;
 use Psalm\IssueBuffer;
-use Psalm\Type;
 
 /**
  * @internal
@@ -25,7 +24,7 @@ final class ContinueAnalyzer
         Context $context,
     ): void {
         $count = BreakAnalyzer::getJumpDepth($statements_analyzer, $stmt, $context);
-        [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
+        [$target_index, $loops_between, $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
         if ($targets_switch) {
@@ -40,16 +39,14 @@ final class ContinueAnalyzer
                 $statements_analyzer->getSource()->getSuppressedIssues(),
             );
 
-            // `continue N` that targets a switch leaves it like `break N`
-            if ($count > 1) {
-                BreakAnalyzer::analyze(
-                    $statements_analyzer,
-                    new PhpParser\Node\Stmt\Break_($stmt->num, $stmt->getAttributes()),
-                    $context,
-                );
+            // it leaves the switch like `break`
+            BreakAnalyzer::analyze(
+                $statements_analyzer,
+                new PhpParser\Node\Stmt\Break_($stmt->num, $stmt->getAttributes()),
+                $context,
+            );
 
-                return;
-            }
+            return;
         }
 
         $loop_scope = $target_scope ?? $context->loop_scope;
@@ -67,51 +64,14 @@ final class ContinueAnalyzer
                 }
             }
         } else {
-            if ($targets_switch) {
-                $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_LEAVE_SWITCH;
-                // `continue` leaves a switch like `break`
-                $context->case_scope?->addBreak($context);
-            } else {
-                $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
-                $loop_scope->addJump($context);
-                $loop_scope->addContinue($context);
-                $loop_scope->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
-            }
-
-            $redefined_vars = $context->getRedefinedVars($loop_scope->loop_parent_context->vars_in_scope);
-
-            foreach ($loop_scope->redefined_loop_vars as $redefined_var => $type) {
-                if (!isset($redefined_vars[$redefined_var])) {
-                    unset($loop_scope->redefined_loop_vars[$redefined_var]);
-                } else {
-                    $loop_scope->redefined_loop_vars[$redefined_var] = Type::combineUnionTypes(
-                        $redefined_vars[$redefined_var],
-                        $type,
-                    );
-                }
-            }
-
-            foreach ($redefined_vars as $var => $type) {
-                $loop_scope->possibly_redefined_loop_vars[$var] = Type::combineUnionTypes(
-                    $type,
-                    $loop_scope->possibly_redefined_loop_vars[$var] ?? null,
-                );
-            }
-
-            // what the next iteration may start with in the variables the loop defines (see LoopAnalyzer)
-            foreach ($context->vars_in_scope as $var => $type) {
-                // a variable possibly undefined before the loop counts as undefined, as in BreakAnalyzer
-                if (!isset($loop_scope->loop_parent_context->vars_in_scope[$var])
-                    || $loop_scope->loop_parent_context->vars_in_scope[$var]->possibly_undefined
-                ) {
-                    $loop_scope->possibly_defined_loop_vars[$var] = Type::combineUnionTypes(
-                        $type,
-                        $loop_scope->possibly_defined_loop_vars[$var] ?? null,
-                    );
-                }
-            }
-
-            $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
+            $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
+            $loop_scope->addContinue($context);
+            $context->loop_scope?->addPassingJump($context, $loops_between);
+            BreakAnalyzer::addVarsToFinally(
+                $statements_analyzer,
+                $context,
+                $loop_scope->loop_parent_context->finally_scope,
+            );
         }
 
         $context->has_returned = true;
