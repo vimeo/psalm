@@ -107,7 +107,7 @@ final class OverlayEndToEndTest extends TestCase
         PHP;
 
     /** The options of a PHP that cannot fork, as on Windows */
-    private const NO_FORK = ['-d', 'disable_functions=pcntl_fork'];
+    private const FORKLESS = ['-d', 'disable_functions=pcntl_fork'];
 
     private const USE_FN = '<?php namespace App; final class UseFn { public function f(): int { return helper(1); } }';
 
@@ -144,13 +144,14 @@ final class OverlayEndToEndTest extends TestCase
 
         $this->assertSame(2, $code);
         $this->assertSame(
-            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled'],
+            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled', 'strategy'],
             array_keys($envelope),
         );
         $this->assertSame(1, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
         $this->assertSame([], $envelope['not_modelled']);
+        $this->assertSame('S1', $envelope['strategy']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
@@ -201,18 +202,6 @@ final class OverlayEndToEndTest extends TestCase
     {
         yield 'another number' => ['foo(): int', '"1"', '"2"'];
         yield 'another path' => ['foo(bool $b): string', '$b ? "/admin" : null', '$b ? "/administration" : null'];
-    }
-
-    public function testNoForkPathGivesTheSameAnswer(): void
-    {
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
-        $this->recordReferences();
-        $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
-
-        $this->assertSame(
-            $this->overlay($overlay),
-            $this->overlay($overlay, ['PSALM_OVERLAY_NO_FORK' => '1']),
-        );
     }
 
     public function testServerAnswersLikeTheCommand(): void
@@ -291,14 +280,14 @@ final class OverlayEndToEndTest extends TestCase
         $overlay = ['src/A.php' => str_replace('public function', 'private function', self::A)];
         $expected = $this->overlay($overlay);
 
-        [$server, $input] = $this->startServer([PHP_BINARY, ...self::NO_FORK, $this->psalm, '--overlay-server']);
+        [$server, $input] = $this->startServer([PHP_BINARY, ...self::FORKLESS, $this->psalm, '--overlay-server']);
         $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
         $this->assertSame('unsupported', $initialized['error']['data']['kind'] ?? null);
         $this->stopServer($server, $input);
 
         // the caches are keyed on the functions PHP has
-        $this->recordReferences([], self::NO_FORK);
-        $this->assertSame($expected, $this->overlay($overlay, [], false, [], self::NO_FORK));
+        $this->recordReferences([], self::FORKLESS);
+        $this->assertSame($expected, $this->overlay($overlay, [], false, [], self::FORKLESS));
     }
 
     public function testSignatureChangeAnalysesTheDependentsTheIndexNames(): void
@@ -321,8 +310,9 @@ final class OverlayEndToEndTest extends TestCase
         );
 
         // every project file, to compare with
-        [, $all_files] = $this->overlay($overlay, ['PSALM_OVERLAY_SIGNATURE_SCOPE' => 'project']);
+        [, $all_files] = $this->overlay($overlay, [], true);
         $this->assertSame(['src/A.php', 'src/B.php', 'src/C.php'], $all_files['analyzed_files']);
+        $this->assertSame(['S2', 'whole'], [$envelope['strategy'], $all_files['strategy']]);
         $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
 
@@ -335,25 +325,18 @@ final class OverlayEndToEndTest extends TestCase
             'C.php' => '<?php namespace App; final class C { public function f(A $a): void { $a->bar(); } }',
         ]);
         $this->recordReferences();
+        $overlay = ['src/A.php' => str_replace('public function foo', 'private function foo', $a)];
 
-        $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
-            $this->project,
-            [...self::agentEnvVarsToUnset(), 'PSALM_OVERLAY_VERIFY' => '1'],
-            json_encode(['overlays' => [[
-                'path' => 'src/A.php',
-                'contents' => str_replace('public function foo', 'private function foo', $a),
-            ]]], JSON_THROW_ON_ERROR),
-        );
-        $process->run();
-        /** @var array{analyzed_files: list<string>, new_issues: list<array<string, mixed>>} $envelope */
-        $envelope = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-
+        [, $envelope] = $this->overlay($overlay);
         // C references A, but not foo()
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
-        // the answer every file that references A gives
-        $this->assertStringContainsString('"verify":"same"', $process->getErrorOutput());
+
+        // every project file, to compare with
+        [, $all_files] = $this->overlay($overlay, [], true);
+        $this->assertSame(['src/A.php', 'src/B.php', 'src/C.php'], $all_files['analyzed_files']);
+        $this->assertSame(['S1', 'whole'], [$envelope['strategy'], $all_files['strategy']]);
+        $this->assertSame($envelope['new_issues'], $all_files['new_issues']);
     }
 
     public function testCacheIsNotWritten(): void
@@ -382,13 +365,12 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles(['A.php' => $a]);
         $this->recordReferences();
 
-        // the snapshot is scanned only, each pass populates it
-        [$code, , $stderr] = $this->overlay(
-            ['src/A.php' => str_replace('return $this->base();', 'return $this->base() + 1;', $a)],
-            ['PSALM_OVERLAY_DEBUG' => '1'],
+        // each pass sees the preloaded class
+        [$code, $envelope] = $this->overlay(
+            ['src/A.php' => str_replace('return $this->base();', 'return $this->base(1);', $a)],
         );
-        $this->assertSame(0, $code);
-        $this->assertStringContainsString('"populated_after_scan":0}', $stderr);
+        $this->assertSame(2, $code);
+        $this->assertSame([['TooManyArguments', 'src/A.php', 'error']], self::summarize($envelope));
 
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--overlay=preload.phpstub=preload.phpstub', '--output-format=json', '--no-progress'],
@@ -823,20 +805,19 @@ final class OverlayEndToEndTest extends TestCase
         }
         $options = ['--plugin=OptionPlugin.php'];
         $this->recordReferences($options);
-        $debug = ['PSALM_OVERLAY_DEBUG' => '1'];
         $plugins = ['ConfigPlugin.php', 'OptionPlugin.php', 'psalm/phpunit'];
 
         $body = ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)];
-        [$code, $envelope] = $this->overlay($body, $debug, false, $options);
+        [$code, $envelope] = $this->overlay($body, [], false, $options);
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
 
-        [$code, $envelope] = $this->overlay($body, $debug, true, $options);
+        [$code, $envelope] = $this->overlay($body, [], true, $options);
         $this->assertSame([0, [], $plugins], [$code, $envelope['not_checked'], $envelope['not_modelled'] ?? null]);
 
         // a new signature of an autoloaded function takes a new process
         $signature = ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', self::slowFunctions('int'))];
-        [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
-        $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
+        [$code, $envelope] = $this->overlay($signature, [], false, $options);
+        $this->assertSame('S3-fresh', $envelope['strategy']);
         $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
     }
 
@@ -883,7 +864,7 @@ final class OverlayEndToEndTest extends TestCase
 
     public function testDeadlineStopsTheFreshProcess(): void
     {
-        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+        if (!self::hasWatchdog()) {
             $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
         }
 
@@ -917,7 +898,7 @@ final class OverlayEndToEndTest extends TestCase
 
     public function testTheFreshProcessFailureKeepsItsKind(): void
     {
-        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+        if (!self::hasWatchdog()) {
             $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
         }
 
@@ -1488,7 +1469,7 @@ final class OverlayEndToEndTest extends TestCase
      * @param array<string, string|false> $env
      * @param list<string> $options
      * @param list<string> $php_options
-     * @return array{int|null, array<string, mixed>, string} exit code, envelope, STDERR
+     * @return array{int|null, array<string, mixed>} exit code, envelope
      */
     private function overlay(
         array $overlays,
@@ -1517,7 +1498,7 @@ final class OverlayEndToEndTest extends TestCase
         /** @var array<string, mixed> $envelope */
         $envelope = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
 
-        return [$process->getExitCode(), $envelope, $process->getErrorOutput()];
+        return [$process->getExitCode(), $envelope];
     }
 
     /**

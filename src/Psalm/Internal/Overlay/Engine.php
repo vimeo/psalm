@@ -14,18 +14,15 @@ use Symfony\Component\Filesystem\Path;
 use function array_keys;
 use function array_map;
 use function file_get_contents;
-use function fwrite;
-use function getenv;
 use function in_array;
 use function realpath;
 use function sort;
-
-use const STDERR;
 
 /**
  * Answers requests against a project scanned once and never populated (the snapshot): every pass runs in a process
  * forked from it, or, where nothing can fork, in this process after the snapshot is built again.
  *
+ * @psalm-import-type Envelope from Protocol
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
  * @internal
@@ -127,14 +124,6 @@ final class Engine
         );
         RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
 
-        if (getenv(Strategy::DEBUG_ENV) === '1') {
-            foreach ($signatures as $path => $signature) {
-                foreach (StorageFingerprint::getDifferences($signature[0], $signature[1]) as [$leaf, $kind]) {
-                    fwrite(STDERR, Protocol::encode(['path' => $path, 'leaf' => $leaf, 'kind' => $kind]) . "\n");
-                }
-            }
-        }
-
         $registry_files = $this->registry_files;
         $config = $this->project_analyzer->getConfig();
         if ($config->all_functions_global || $config->all_constants_global) {
@@ -142,10 +131,6 @@ final class Engine
         }
 
         [$strategy, $members] = Pass::classify($signatures, $registry_files);
-
-        if ($request->forced_strategy !== null) {
-            $strategy = $request->forced_strategy;
-        }
 
         if ($request->whole_project) {
             // every project file, in a fresh process too when the scan registered what changed
@@ -213,24 +198,6 @@ final class Engine
     }
 
     /**
-     * The engine on a new snapshot, for another request in this process: the passes of the last one populated it
-     */
-    public function rebuilt(): self
-    {
-        return new self(
-            $this->rebuildSnapshot([]),
-            $this->project_files,
-            $this->index,
-            $this->baseline,
-            $this->registry_files,
-            $this->not_checked,
-            $this->not_modelled,
-            $this->taint,
-            $this->rebootstrap,
-        );
-    }
-
-    /**
      * @param array<string, string> $overlays
      * @param Removed $removed see RuntimeDeclarations
      */
@@ -259,14 +226,19 @@ final class Engine
     }
 
     /**
+     * @param Strategy::* $strategy
      * @param list<string> $files
      * @param list<IssueArray> $base_issues
      * @param list<IssueArray> $overlay_issues
-     * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>, not_modelled: list<string>}
+     * @return Envelope
      */
-    public function buildEnvelope(Request $request, array $files, array $base_issues, array $overlay_issues): array
-    {
+    public function buildEnvelope(
+        Request $request,
+        string $strategy,
+        array $files,
+        array $base_issues,
+        array $overlay_issues,
+    ): array {
         $config = $this->project_analyzer->getConfig();
 
         $contents = [];
@@ -287,6 +259,7 @@ final class Engine
             array_map(static fn(string $file): string => self::relativePath($config, $file), $files),
             $request->whole_project ? [] : $this->not_checked,
             $this->not_modelled,
+            $strategy,
         );
     }
 

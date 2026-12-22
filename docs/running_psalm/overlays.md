@@ -36,7 +36,8 @@ sed 's/public function foo/private function foo/' src/A.php > /tmp/A.php
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 # exit 2
 # {"protocol":1,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
-#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[]}
+#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[],
+#  "strategy":"S1"}
 ```
 
 ## What counts as new
@@ -74,7 +75,18 @@ With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...
 
 ## Which files are analysed
 
-Psalm analyses the overlaid files, the files their changes can reach, and lists them in `analyzed_files`. A change inside a method body reaches the overlaid file, the classes inheriting from it, the users of its traits and the files including it. A changed visibility also reaches the callers of that member. Another change to existing declarations (a type, a parameter, a default value) also reaches the files that depend on the overlaid file according to the reference index. Added or removed declarations reach every project file, and so does a change to a global constant, a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`): the last three are analysed in a separate process. Passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
+Psalm analyses the overlaid files and the files their changes can reach, and lists them in `analyzed_files`. `strategy` says how far the changes reach:
+
+| `strategy` | What the overlays change | Files analysed |
+| --- | --- | --- |
+| `S0` | nothing other files can see, such as a method body | the overlaid files, the classes inheriting from them, the users of their traits and the files including them |
+| `S1` | the visibility of a member: `public function foo()` to `private function foo()` | those of `S0` and the files using that member |
+| `S2` | another part of a declaration: a type, a parameter, a default value | those of `S0` and the files that depend on the overlaid files according to the reference index |
+| `S3` | the declarations there are: a class, a function or a member added or removed; or a global constant | every project file |
+| `S3-fresh` | a class constant, an enum case, or a function of an autoload file (any function with `allFunctionsGlobal`) | every project file, in a separate process that scans the overlays: slower |
+| `whole` | anything, in a request with `"whole_project": true` (one that needs a separate process says `S3-fresh`) | every project file, with the passes over the whole project |
+
+Without `whole_project`, passes over the whole project do not run, see [What an answer leaves out](#what-an-answer-leaves-out).
 
 `--record-references` makes the normal run write a reference index into the cache, so the run needs a cache it writes to (no `--no-cache`, `--no-reference-cache` or `noCache="true"`). Overlay analysis needs the index, and refuses it when a project file, an extra file, a stub file, `composer.json`, the `autoloader` file, a plugin file or the baseline differs from what the recording run found before it read them. A changed config (with the files it includes through XInclude) or `composer.lock` leaves no cache for the index. Overlay analysis never writes to the cache, so it also refuses a cache that has nothing for its config and its version of Psalm (`references_not_recorded`), rather than parse the whole project into memory. Record with the baseline options the overlay runs use (`--use-baseline`, `--ignore-baseline`):
 
@@ -165,7 +177,7 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":1}}
 ← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"psalm_version":"...","root":"...","capabilities":{"whole_project":true,"new_files":false,"deleted_files":false,"cancel":true}}}
 → {"jsonrpc":"2.0","id":2,"method":"analyze","params":{"overlays":[{"path":"src/A.php","contents":"<?php ..."}]}}
-← {"jsonrpc":"2.0","id":2,"result":{"protocol":1,"new_issues":[...],"analyzed_files":[...],"not_checked":[...]}}
+← {"jsonrpc":"2.0","id":2,"result":{"protocol":1,"new_issues":[...],"analyzed_files":[...],"not_checked":[...],"not_modelled":[...],"strategy":"S1"}}
 → {"jsonrpc":"2.0","id":3,"method":"projectChanged","params":{}}
 ← {"jsonrpc":"2.0","id":3,"result":{}}
 → {"jsonrpc":"2.0","method":"$/cancel","params":{"id":2}}

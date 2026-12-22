@@ -29,14 +29,14 @@ use const SIGKILL;
  * One request answered by passes in processes forked from the snapshot. The overlay pass decides which files both
  * passes analyse and says so first, so the pass without the overlays starts while the overlay pass runs.
  *
+ * @psalm-import-type Envelope from Protocol
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
  * @internal
  */
 final class Job
 {
-    /** @var array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>, not_modelled: list<string>}|null */
+    /** @var Envelope|null */
     public ?array $envelope = null;
 
     public ?OverlayFailure $failure = null;
@@ -151,12 +151,13 @@ final class Job
             $this->readFreshProcess();
         }
 
-        if ($this->failure === null && $this->files !== null && $this->overlay_issues !== null
-            && $this->base_issues !== null
+        if ($this->failure === null && $this->files !== null && $this->strategy !== null
+            && $this->overlay_issues !== null && $this->base_issues !== null
         ) {
             ($this->memo_set)($this->files, $this->request->whole_project, $this->base_issues);
             $this->envelope = $this->engine->buildEnvelope(
                 $this->request,
+                $this->strategy,
                 $this->files,
                 $this->base_issues,
                 $this->overlay_issues,
@@ -331,14 +332,14 @@ final class Job
             $answer['analyzed_files'],
             $answer['not_checked'],
             $answer['not_modelled'],
+            $answer['strategy'],
         )) {
             $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, 'The fresh run gave no answer'));
 
             return;
         }
 
-        /** @var array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-         *     not_checked: list<string>, not_modelled: list<string>} $answer */
+        /** @var Envelope $answer */
         $this->envelope = $answer;
         $this->stop();
     }

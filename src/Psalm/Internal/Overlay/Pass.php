@@ -197,6 +197,7 @@ final class Pass
      * @param list<string> $members see classify()
      * @param array<string, string> $project_files
      * @return list<string> the files both passes analyse
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getAffectedFiles(
         string $strategy,
@@ -205,10 +206,6 @@ final class Pass
         ReferenceIndex $index,
         array $project_files,
     ): array {
-        if ($strategy === Strategy::SIGNATURE && Strategy::getSignatureScope() === Strategy::SCOPE_PROJECT) {
-            $strategy = Strategy::DECLARATIONS;
-        }
-
         if ($strategy === Strategy::DECLARATIONS
             || $strategy === Strategy::FRESH
             || $strategy === Strategy::WHOLE_PROJECT
