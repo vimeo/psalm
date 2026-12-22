@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
@@ -80,6 +81,7 @@ use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_search;
 use function array_shift;
 use function array_values;
 use function count;
@@ -1383,6 +1385,186 @@ final class TypeExpander
     }
 
     /**
+     * `static` (or `$this`) resolved to the class it is called on, or to the receiver itself
+     *
+     * @psalm-capabilities read-props|write-refs
+     */
+    private static function getStaticOfTheCalledClass(
+        Codebase $codebase,
+        TNamedObject $return_type,
+        string|TNamedObject|TTemplateParam $static_class_type,
+        ?string $self_class,
+        bool $is_static,
+        ?bool $is_static_resolved,
+        bool &$is_receiver,
+    ): TNamedObject|TTemplateParam {
+        if (is_string($static_class_type)) {
+            return self::setStaticClass(
+                $codebase,
+                $return_type,
+                $static_class_type,
+                $self_class,
+                $is_static,
+                $is_static_resolved,
+            );
+        }
+
+        $generic_receiver = $static_class_type instanceof TTemplateParam
+            ? self::getGenericBound($static_class_type)
+            : $static_class_type;
+
+        // a template receiver is its bound with the other type arguments: `C` only stands for itself.
+        // `static<U>` keeps its type arguments on a receiver written without any, if its class has templates
+        if ($return_type instanceof TGenericObject
+            && $generic_receiver instanceof TNamedObject
+            && ($generic_receiver instanceof TGenericObject
+                ? $generic_receiver === $static_class_type
+                    || !self::haveSameTypeParams($return_type, $generic_receiver)
+                : $codebase->classlike_storage_provider->has($generic_receiver->value)
+                    && ($codebase->classlike_storage_provider->get($generic_receiver->value)
+                        ->template_types ?? []) !== [])
+        ) {
+            return self::getStaticWithTypeArguments(
+                $codebase,
+                $return_type,
+                $generic_receiver,
+                $static_class_type,
+                $self_class,
+                $is_static,
+                $is_static_resolved,
+            );
+        }
+
+        $is_receiver = true;
+
+        return $static_class_type instanceof TNamedObject
+            ? $static_class_type->setIsStatic($is_static, $is_static_resolved)
+            : $static_class_type;
+    }
+
+    /**
+     * `static<...>` of a receiver with type arguments, or of a class with templates written without any
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStaticWithTypeArguments(
+        Codebase $codebase,
+        TGenericObject $return_type,
+        TNamedObject $generic_receiver,
+        TNamedObject|TTemplateParam $static_class_type,
+        ?string $self_class,
+        bool $is_static,
+        ?bool $is_static_resolved,
+    ): TNamedObject {
+        $receiver_storage = $codebase->classlike_storage_provider->has($generic_receiver->value)
+            ? $codebase->classlike_storage_provider->get($generic_receiver->value)
+            : null;
+
+        // a template bound by a final class can only be that class
+        if ($generic_receiver !== $static_class_type && $receiver_storage?->final) {
+            $is_static = $return_type->is_static;
+            $is_static_resolved = null;
+        }
+
+        $static = self::setStaticClass(
+            $codebase,
+            $return_type,
+            $generic_receiver->value,
+            $self_class,
+            $is_static,
+            $is_static_resolved,
+        );
+
+        if ($receiver_storage !== null && $static instanceof TGenericObject) {
+            $type_params = PurityArguments::trim($static->type_params, $receiver_storage);
+
+            if ($type_params !== [] && count($type_params) !== count($static->type_params)) {
+                $static = $static->setTypeParams($type_params);
+            }
+        }
+
+        return $static->setIntersectionTypes(array_merge(
+            $static->extra_types,
+            $generic_receiver->extra_types,
+            $static_class_type->extra_types,
+        ));
+    }
+
+    /**
+     * `static` resolved to the called class. The type arguments of `static<...>` are those of the class declaring it
+     * ($self_class): a subclass takes those its `@extends` passes straight to it, and is left without type arguments
+     * when one of its templates isn't passed that way
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function setStaticClass(
+        Codebase $codebase,
+        TNamedObject $static,
+        string $called_class,
+        ?string $self_class,
+        bool $is_static,
+        ?bool $is_static_resolved,
+    ): TNamedObject {
+        $static = $static->setValueIsStatic($called_class, $is_static, $is_static_resolved);
+
+        if (!$static instanceof TGenericObject
+            || $self_class === null
+            || strtolower($self_class) === strtolower($called_class)
+            || !$codebase->classlike_storage_provider->has($self_class)
+            || !$codebase->classlike_storage_provider->has($called_class)
+        ) {
+            return $static;
+        }
+
+        $self_storage = $codebase->classlike_storage_provider->get($self_class);
+        $called_storage = $codebase->classlike_storage_provider->get($called_class);
+        $all_extended_params = $called_storage->template_extended_params ?? [];
+        $extended_params = $all_extended_params[$self_storage->name] ?? [];
+        $self_template_names = array_keys($self_storage->template_types ?? []);
+        $raw = new TNamedObject($static->value, $static->is_static, false, $static->extra_types);
+        $type_params = [];
+
+        foreach ($called_storage->template_types ?? [] as $template_name => $_) {
+            $type_param = null;
+
+            foreach ($extended_params as $self_template_name => $extended_type) {
+                $offset = array_search($self_template_name, $self_template_names, true);
+
+                if ($offset === false || !isset($static->type_params[$offset]) || !$extended_type->isSingleAtomic()) {
+                    continue;
+                }
+
+                $extended_atomic = $extended_type->getSingleAtomic();
+
+                // a grandparent's arguments are those of the class in between
+                if ($extended_atomic instanceof TTemplateParam) {
+                    $called_atomics = Methods::getExtendedTemplatedTypes($extended_atomic, $all_extended_params);
+                    $extended_atomic = count($called_atomics) === 1 ? $called_atomics[0] : $extended_atomic;
+                }
+
+                if ($extended_atomic instanceof TTemplateParam
+                    && $extended_atomic->param_name === $template_name
+                    && $extended_atomic->defining_class === $called_storage->name
+                ) {
+                    $type_param = $static->type_params[$offset];
+                    break;
+                }
+            }
+
+            if ($type_param === null) {
+                return $raw->setIsStatic($is_static, $is_static_resolved);
+            }
+
+            $type_params[] = $type_param;
+        }
+
+        return ($type_params === []
+            ? $raw
+            : new TGenericObject($static->value, $type_params, false, false, $static->extra_types)
+        )->setIsStatic($is_static, $is_static_resolved);
+    }
+
+    /**
      * @param-out TNamedObject|TTemplateParam $return_type
      */
     private static function expandNamedObject(
@@ -1458,71 +1640,15 @@ final class TypeExpander
                 $is_static = true;
                 $is_static_resolved = true;
             }
-            if (is_string($static_class_type)) {
-                $return_type = $return_type->setValueIsStatic(
-                    $static_class_type,
-                    $is_static,
-                    $is_static_resolved,
-                );
-            } else {
-                $generic_receiver = $static_class_type instanceof TTemplateParam
-                    ? self::getGenericBound($static_class_type)
-                    : $static_class_type;
-
-                // a template receiver is its bound with the other type arguments: `C` only stands for itself.
-                // `static<U>` keeps its type arguments on a receiver written without any, if its class has templates
-                if ($return_type instanceof TGenericObject
-                    && $generic_receiver instanceof TNamedObject
-                    && ($generic_receiver instanceof TGenericObject
-                        ? $generic_receiver === $static_class_type
-                            || !self::haveSameTypeParams($return_type, $generic_receiver)
-                        : $codebase->classlike_storage_provider->has($generic_receiver->value)
-                            && ($codebase->classlike_storage_provider->get($generic_receiver->value)
-                                ->template_types ?? []) !== [])
-                ) {
-                    $receiver_storage = $codebase->classlike_storage_provider->has($generic_receiver->value)
-                        ? $codebase->classlike_storage_provider->get($generic_receiver->value)
-                        : null;
-
-                    // a template bound by a final class can only be that class
-                    if ($generic_receiver !== $static_class_type && $receiver_storage?->final) {
-                        $is_static = $return_type->is_static;
-                        $is_static_resolved = null;
-                    }
-
-                    $return_type = $return_type->setValueIsStatic(
-                        $generic_receiver->value,
-                        $is_static,
-                        $is_static_resolved,
-                    );
-
-                    if ($receiver_storage !== null) {
-                        $type_params = PurityArguments::trim(
-                            $return_type->type_params,
-                            $receiver_storage,
-                        );
-
-                        if ($type_params !== [] && count($type_params) !== count($return_type->type_params)) {
-                            $return_type = $return_type->setTypeParams($type_params);
-                        }
-                    }
-
-                    $return_type = $return_type->setIntersectionTypes(array_merge(
-                        $return_type->extra_types,
-                        $generic_receiver->extra_types,
-                        $static_class_type->extra_types,
-                    ));
-                } elseif ($static_class_type instanceof TNamedObject) {
-                    $return_type = $static_class_type->setIsStatic(
-                        $is_static,
-                        $is_static_resolved,
-                    );
-                    $is_receiver = true;
-                } else {
-                    $return_type = $static_class_type;
-                    $is_receiver = true;
-                }
-            }
+            $return_type = self::getStaticOfTheCalledClass(
+                $codebase,
+                $return_type,
+                $static_class_type,
+                $self_class,
+                $is_static,
+                $is_static_resolved,
+                $is_receiver,
+            );
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class

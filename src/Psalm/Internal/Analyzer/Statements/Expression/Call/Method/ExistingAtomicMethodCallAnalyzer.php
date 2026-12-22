@@ -261,6 +261,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
 
+            // a static method has no instance: its `static` is the class of the receiver, as for the return type
+            if ($method_storage !== null && $method_storage->is_static) {
+                $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
+            }
+
             if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
