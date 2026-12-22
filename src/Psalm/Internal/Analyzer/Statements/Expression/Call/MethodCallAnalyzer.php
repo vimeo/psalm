@@ -45,6 +45,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -591,6 +592,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     && !$type instanceof TConditional
                     && !$type instanceof TTypeVariable
                     && !$type instanceof TTemplateValueOf
+                    && !($type instanceof TIterable && $type->extra_types)
                 ) {
                     unset($types[$key]);
                 } else {
