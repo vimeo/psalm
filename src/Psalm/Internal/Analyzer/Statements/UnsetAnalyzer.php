@@ -48,7 +48,9 @@ use function implode;
 use function is_int;
 use function is_string;
 use function max;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -513,6 +515,11 @@ final class UnsetAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $var,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
         $path = [];
         $element = $var;
         $element_type = null;
@@ -574,7 +581,13 @@ final class UnsetAnalyzer
             $context->removeVarFromConflictingClauses($array_var_id, $new_type, $statements_analyzer);
 
             array_unshift($path, $key_type);
-            self::updateBoundArrays($statements_analyzer, $context, $array_var_id, $path);
+            self::updateBoundArrays(
+                $statements_analyzer,
+                $context,
+                $array_var_id,
+                $var_id !== null ? substr($var_id, strlen($array_var_id)) : null,
+                $path,
+            );
 
             $element = $element->var;
             $element_type = $new_type;
@@ -582,8 +595,8 @@ final class UnsetAnalyzer
     }
 
     /**
-     * Removes the element unset under the keys $path of the array $array_var_id from what is, or may be, bound to
-     * that array by reference, and from the arrays holding it
+     * Removes the element unset under the keys $path of the array $array_var_id (`['x']['y']`, $offsets, when they can
+     * be named) from what is, or may be, bound to that array by reference, and from the arrays holding it
      *
      * @param non-empty-list<Union> $path
      */
@@ -591,12 +604,21 @@ final class UnsetAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $array_var_id,
+        ?string $offsets,
         array $path,
     ): void {
-        // the variables bound to the array share its type already
-        foreach ($context->getVarsBoundTo($array_var_id) as $bound_var_id) {
-            if (isset($context->vars_in_scope[$bound_var_id])) {
-                self::updateArraysHoldingItem($statements_analyzer, $context, $bound_var_id, $path, false);
+        if ($context->references_in_scope) {
+            $referenced_id = $context->getReferencedVarId($array_var_id);
+
+            foreach ([$referenced_id => $referenced_id] + $context->references_in_scope as $bound_var_id => $_) {
+                // it shares the type of the array already
+                if ($bound_var_id !== $array_var_id
+                    && isset($context->vars_in_scope[$bound_var_id])
+                    && $context->getReferencedVarId($bound_var_id) === $referenced_id
+                ) {
+                    self::forgetElement($context, $bound_var_id, $offsets);
+                    self::updateArraysHoldingItem($statements_analyzer, $context, $bound_var_id, $path, false);
+                }
             }
         }
 
@@ -605,7 +627,16 @@ final class UnsetAnalyzer
                 self::removeFromBoundArray($statements_analyzer, $context, $target_id, $path, true);
             }
 
+            self::forgetElement($context, $target_id, $offsets);
             self::updateArraysHoldingItem($statements_analyzer, $context, $target_id, $path, true);
+        }
+    }
+
+    private static function forgetElement(Context $context, string $array_id, ?string $offsets): void
+    {
+        if ($offsets !== null) {
+            $context->remove($array_id . $offsets);
+            $context->removeVarFromConflictingClauses($array_id . $offsets);
         }
     }
 
@@ -809,9 +840,9 @@ final class UnsetAnalyzer
     /**
      * The array $array_var_id is once $element is unset, or an element is unset in it, of type $new_type: what it held
      * under its other keys flows into it, and under that key only what $element, of type $element_type, still holds
-     * (see ArrayAssignmentAnalyzer::getOverwritePathType()). Null when the array
-     * keeps the nodes it had: for a key that isn't a single literal, what it held under each of the keys may still be
-     * there.
+     * (see ArrayAssignmentAnalyzer::getOverwritePathType()). Null when the array keeps the nodes it had instead: for a
+     * key that isn't a single literal, as what it held under each of the keys may still be there, and where $element
+     * may not have the nodes of what the array held under the key (an array passed by reference).
      */
     private static function taintHoldingArray(
         StatementsAnalyzer $statements_analyzer,
