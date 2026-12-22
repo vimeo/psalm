@@ -98,7 +98,7 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `findUnusedBaselineEntry` | `true` | `UnusedBaselineEntry` for stale baseline entries |
 | `allowAddBaselineEntries` | `true` | `false` makes `--set-baseline` an error, so the baseline only shrinks with `--update-baseline` |
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
-| `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
+| `phpVersion` | from `composer.json`, next to the config or the nearest above it | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
 | `reportMissingIterableValueType` | `false` | `MissingIterableValueType` for `array` or `iterable` without a value type |
 | `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |

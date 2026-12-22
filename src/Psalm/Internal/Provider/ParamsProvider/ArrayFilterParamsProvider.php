@@ -98,9 +98,8 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
 
         $context = $event->getContext();
         $first_arg_type = SimpleTypeInferer::inferArgType($statements_source, $call_args[0]->value, $context);
-        $array_type = $first_arg_type !== null && $first_arg_type->hasType('array')
-            ? ArrayType::infer($first_arg_type->getArray())
-            : null;
+        $first_arg_array = $first_arg_type !== null ? ArrayType::getOnlyArray($first_arg_type) : null;
+        $array_type = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
 
         if ($array_type === null) {
             // the array type is unknown, so its keys are as unknown as its values

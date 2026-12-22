@@ -1673,6 +1673,33 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('2 issues found in 2 files.', $output);
     }
 
+    public function testATypeCoverageBelowTheMinimumIsReported(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', "<?php\n\$typed = 1;\necho \$typed;\n");
+        file_put_contents(
+            self::$tmpDir . '/src/Mixed.php',
+            "<?php\nfunction mixed(array \$a): void { \$b = \$a['b']; }\n",
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm minTypeCoverage="100"', $config),
+        );
+        $this->startServer();
+
+        $below = '% is below the minimum of 100.00%, so a full `psalm` run fails.';
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString($below, $output);
+
+        // a check of paths measures nothing, and doesn't change what the last full one found
+        $this->assertStringNotContainsString('Type coverage', $this->callTool('psalm_check', ['paths' => ['src']]));
+        $this->assertStringContainsString($below, $this->callTool('psalm_check', ['types' => ['InvalidReturnType']]));
+
+        unlink(self::$tmpDir . '/src/Mixed.php');
+        $this->assertStringNotContainsString('Type coverage', $this->callTool('psalm_check', []));
+    }
+
     public function testACallThatFiltersTheIssuesDoesNotAnalyseAnUnchangedProjectAgain(): void
     {
         $this->initPsalm();

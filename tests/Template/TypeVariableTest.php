@@ -7316,6 +7316,96 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(new Editor($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(make($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectGivenACallbackTakingTheTemplateIsNotWidened' => [
                 'code' => '<?php
                     /** @template T */

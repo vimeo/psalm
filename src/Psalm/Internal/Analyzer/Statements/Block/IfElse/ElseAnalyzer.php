@@ -19,7 +19,6 @@ use Psalm\Type\Reconciler;
 
 use function array_diff_key;
 use function array_intersect_key;
-use function array_keys;
 use function array_merge;
 use function in_array;
 
@@ -229,18 +228,6 @@ final class ElseAnalyzer
             $if_scope->reasonable_clauses = [];
         }
 
-        // update the parent context as necessary
-        if ($if_scope->negatable_if_types) {
-            $outer_context->update(
-                $old_else_context,
-                $else_context,
-                $has_leaving_statements,
-                array_keys($if_scope->negatable_if_types),
-                $if_scope->updated_vars,
-                $statements_analyzer->codebase,
-            );
-        }
-
         if (!$has_ending_statements) {
             $vars_possibly_in_scope = array_diff_key(
                 $else_context->vars_possibly_in_scope,
@@ -256,10 +243,7 @@ final class ElseAnalyzer
                         ];
                     }
 
-                    $else_context->loop_scope->vars_possibly_in_scope = [
-                        ...$vars_possibly_in_scope,
-                        ...$else_context->loop_scope->vars_possibly_in_scope,
-                    ];
+                    $else_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
                 }
             } else {
                 // updateIfScope() recorded what the else possibly assigned

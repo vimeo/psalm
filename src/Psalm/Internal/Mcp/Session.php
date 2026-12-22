@@ -146,7 +146,11 @@ final class Session
      * What the last analysis of the whole project found without (0) and with (1) the taint analysis, until a project
      * file changes
      *
-     * @var array<int<0, 1>, array{issues: list<IssueData>, unused_handlers: list<IssueData>}>
+     * @var array<int<0, 1>, array{
+     *     issues: list<IssueData>,
+     *     unused_handlers: list<IssueData>,
+     *     type_coverage: string|null,
+     * }>
      */
     private array $last_project_runs = [];
 
@@ -416,7 +420,7 @@ final class Session
             $show_info,
             $types,
             $report_path,
-            '',
+            $run['type_coverage'] === null ? '' : ' ' . $run['type_coverage'] . ', so a full `psalm` run fails.',
         );
     }
 
@@ -447,8 +451,8 @@ final class Session
      *
      * @param bool $is_filtered whether the call shows a part of the issues, which the last run found already unless a
      *                          project file changed
-     * @return array{issues: list<IssueData>, unused_handlers: list<IssueData>} the issues, also those in the baseline,
-     *                                                                          and the unused `issueHandlers`
+     * @return array{issues: list<IssueData>, unused_handlers: list<IssueData>, type_coverage: string|null} the issues,
+     *         also those in the baseline, the unused `issueHandlers`, and what is wrong with the type coverage
      */
     private function analyzeEverything(bool $taint, bool $is_filtered): array
     {
@@ -495,6 +499,12 @@ final class Session
             'unused_handlers' => $this->config->find_unused_issue_handler_suppression
                 ? IssueBuffer::getUnusedIssueHandlerSuppressions($this->config)
                 : [],
+            'type_coverage' => $this->config->min_type_coverage === null
+                ? null
+                : IssueBuffer::getTypeCoverageBelowMinimumMessage(
+                    $codebase->analyzer->getTotalTypeCoverage($codebase),
+                    $this->config->min_type_coverage,
+                ),
         ];
     }
 

@@ -266,9 +266,17 @@ final class GlobalAnalyzer
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
+            $parent_nodes = $context->vars_in_scope[$var_id]->parent_nodes;
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, DataFlowNode::getForGlobalVariable($name))) {
+                continue;
+            }
+
+            $global_node = self::getGlobalNode($taint_flow_graph, $name);
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $global_node, '=');
             }
         }

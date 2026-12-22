@@ -1143,8 +1143,11 @@ final class Scanner
                 try {
                     $this->progress->debug('Using reflection to locate file for ' . $fq_class_name . "\n");
 
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    return new ReflectionClass($fq_class_name);
+                    return ErrorHandler::runProjectCode(
+                        'loading the class ' . $fq_class_name . ' with the autoloader of the project',
+                        /** @psalm-suppress ArgumentTypeCoercion */
+                        static fn(): ReflectionClass => new ReflectionClass($fq_class_name),
+                    );
                 } catch (Throwable) {
                     // do not cache any results here (as case-sensitive filenames can screw things up)
 
