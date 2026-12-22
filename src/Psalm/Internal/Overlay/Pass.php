@@ -104,6 +104,11 @@ final class Pass
         return [$strategy, $strategy === Strategy::VISIBILITY ? array_values($members) : []];
     }
 
+    /** What the code using a class only finds with a reference to it, or what only the classes inheriting from it see */
+    private const MEMBER_LEAVES = '#^/classlikes/[^/]+/(?:methods/(?!__invoke/)|pseudo_|\w+_ids/|initialized_properties/'
+        . '|properties/[^/]+/(?!(?:signature_)?type/|(?:set_)?visibility$|is_static$)'
+        . '|aliases/|(?:docblock_)?suppressed_issues/|string_starts/|description$)#';
+
     private const RANK = [
         Strategy::BODY => 0,
         Strategy::VISIBILITY => 1,
@@ -156,39 +161,27 @@ final class Pass
             return Strategy::DECLARATIONS;
         }
 
-        if ($kind === 'changed'
-            && preg_match('#^/classlikes/([^/]+)/(methods|properties|constants)/([^/]+)/visibility$#', $leaf, $matches)
-        ) {
-            [, $class, $member_kind, $name] = $matches;
+        if ($kind === 'changed' && preg_match('#^/classlikes/([^/]+)/methods/([^/]+)/visibility$#', $leaf, $matches)) {
+            $method_id = strtolower($matches[1] . '::' . $matches[2]);
 
-            foreach (self::getMemberNodes($class, $member_kind, $name) as $node) {
+            foreach ([
+                CodeUseGraph::functionLikeNode($method_id),
+                CodeUseGraph::functionLikeReturnNode($method_id),
+            ] as $node) {
                 $members[$node] = $node;
             }
 
             return Strategy::VISIBILITY;
         }
 
+        // Comparing types tells what a class is: its parents and interfaces, their template arguments, the signature of
+        // __invoke(), the properties an object shape asks for. That happens too in a file that only gets an object of
+        // it from another class, which no reference to the class leads to
+        if (str_starts_with($leaf, '/classlikes/') && !preg_match(self::MEMBER_LEAVES, $leaf)) {
+            return Strategy::DECLARATIONS;
+        }
+
         return Strategy::SIGNATURE;
-    }
-
-    /**
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function getMemberNodes(string $class, string $member_kind, string $name): array
-    {
-        /** @var lowercase-string $class */
-        if ($member_kind === 'methods') {
-            $method_id = strtolower($class . '::' . $name);
-
-            return [CodeUseGraph::functionLikeNode($method_id), CodeUseGraph::functionLikeReturnNode($method_id)];
-        }
-
-        if ($member_kind === 'properties') {
-            return [CodeUseGraph::propertyNode($class, $name)];
-        }
-
-        return [CodeUseGraph::classConstantNode($class, $name)];
     }
 
     /**
