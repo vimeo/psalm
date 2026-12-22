@@ -130,6 +130,18 @@ final class UnresolvableIncludeTest extends TestCase
                     }
                 ',
             ],
+            'files_missing_in_each_operand_of_an_or_condition_that_leaves' => [
+                'code' => '<?php
+                    function requireFiles(string $a, string $b) : void {
+                        if (!is_file($a) || !is_file($b)) {
+                            return;
+                        }
+
+                        require_once($a);
+                        require_once($b);
+                    }
+                ',
+            ],
             'github_issue_4788_is_file' => [
                 'code' => '<?php
                     function requireFile(string $s) : void {
