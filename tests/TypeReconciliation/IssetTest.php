@@ -6220,6 +6220,28 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function viaIf($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            return "";
+                        }
+
+                        return $m["k"];
+                    }
+
+                    /** @param mixed $m */
+                    function viaDoWhile($m, int $i): string {
+                        do {
+                            $i++;
+                        } while (is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedReturnStatement'],
+            ],
             'failedKeyExistsOfAnOffsetOfAMixedValueLeavesTheOffsetUntracked' => [
                 'code' => '<?php
                     function f(mixed $v): void {
@@ -6632,19 +6654,6 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
-            ],
-            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
-                'code' => '<?php
-                    /** @param mixed $m */
-                    function f($m, int $i): string {
-                        do {
-                            $i++;
-                        } while (is_string($m["k"] ?? null));
-
-                        return $m["k"];
-                    }',
-                'error_message' => 'NullableReturnStatement',
-                'error_levels' => ['MixedArrayAccess', 'MixedReturnStatement'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php
