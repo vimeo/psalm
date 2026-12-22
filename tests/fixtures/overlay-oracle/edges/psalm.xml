@@ -1,9 +1,0 @@
-<?xml version="1.0"?>
-<psalm errorLevel="1" cacheDirectory="cache" findUnusedCode="false" runTaintAnalysis="false">
-    <projectFiles>
-        <directory name="src" />
-    </projectFiles>
-    <extraFiles>
-        <directory name="lib" />
-    </extraFiles>
-</psalm>

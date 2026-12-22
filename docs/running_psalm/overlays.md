@@ -1,6 +1,6 @@
 # Overlay analysis
 
-Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
+Overlay analysis is experimental: the options and the JSON output may change in any release. The [exit statuses](#what-counts-as-new) `0`, `2` and `255` keep their meaning.
 
 Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what Psalm reads from the cache are never changed.
 
@@ -57,13 +57,6 @@ With `return "1";` in the baseline, `return "2";` is not new either, although a 
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
-A change to the code of a baselined issue is not new, although a normal run on the changed file reports the issue, because the baseline entry quotes the old code:
-
-```php
-return $id;        // InvalidReturnStatement, covered by the baseline
-return -$id;       // the same issue: not new, but an error in a normal run
-```
-
 Every new issue is listed with its `severity`. The exit status looks at `error` only:
 
 | Exit status | Meaning |
@@ -111,10 +104,10 @@ echo '{"whole_project": true, "overlays": [{"path": "src/A.php", "replacement": 
 
 `unused_code` includes `ClassMustBeFinal`. The third pass is `purity_suggestions`, for a config with `suggestPurityAnnotations="true"`.
 
-`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration or a route file can miss or misjudge what the plugin reports:
+`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration, a route file or a template can miss or misjudge what the plugin reports:
 
 ```bash
-# with database/ in <projectFiles>, the overlay changes $table->string('title') to $table->integer('title') in a migration,
+# the overlay changes $table->string('title') to $table->integer('title') in a migration,
 # and src/Titles.php returns $post->title from a method declared string
 vendor/bin/psalm \
   --overlay=database/migrations/2026_01_01_000000_create_posts_table.php=/tmp/create_posts_table.php --output-format=json
@@ -123,58 +116,28 @@ vendor/bin/psalm \
 
 The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileextensions) are not listed.
 
-## Changes Psalm does not answer
-
-Composer loads the files in the `files` list of its `autoload` section into Psalm itself, as they are on disk. If an overlay of such a file changes what loading them gives, the answer is `255` with the kind `unsupported`:
-
-```php
-// config.php
-const RETRIES = 3;                         // RETRIES = 4: answered, only functions and their signatures use it
-const BASE = 1;                            // BASE = 2: unsupported, DOUBLE is made of it
-function twice(int $i): int { return $i; } // return $i * 2: answered
-
-// derived.php
-const DOUBLE = BASE * 2;
-
-// level.php
-function level(): int { return 1; }        // return 2: unsupported, paths.php calls it
-
-// paths.php: only running the file tells the value of ROOT and LEVEL
-define('ROOT', dirname(__DIR__));          // any change outside functions: unsupported
-define('LEVEL', level());
-function inRoot(): string { return ROOT; } // return '/': answered
-
-// mode.php: only running the file tells which define() counts
-if (getenv('APP_DEBUG')) { define('MODE', 1); } else { define('MODE', 2); } // MODE = 3: unsupported
-
-// aliases.php
-class_alias(\App\A::class, 'App\Old');    // removed: unsupported
-```
-
-If `paths.php` has a name that `config.php` declares, even in a comment, any change of `config.php` outside functions is `unsupported` too.
-
 ## Known limits
 
 In these cases the exit status can be `0` although a normal run reports a new issue. The comment names the change in the overlay and what is missed:
 
 ```php
+// in a file Composer always loads ("files" in the autoload section)
+if (!class_exists('App\Old')) {
+    class_alias(\App\A::class, 'App\Old');  // removed: new \App\Old() stays valid
+}
+
+// in one such file, with const BASE = 1; in another
+const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE can stay 2
+
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
 
 // a method in another file than class A
 /** @return ($x is 1 ? int : string) */
 public function f(int $x = A::X)           // A::X = 2: f() still returns int
-
-// in a file Composer always loads, with const LEVEL = 1; in dev.php and const LEVEL = 2; in prod.php
-require __DIR__ . '/dev.php';              // '/prod.php': LEVEL stays 1
-
-// in a file Composer always loads
-if (!class_exists('App\Old')) {
-    class_alias(\App\A::class, 'App\Old');  // \App\B::class: \App\Old stays A
-}
 ```
 
-The first two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
+The last two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
 
 ## Several files, inline contents
 
@@ -187,12 +150,9 @@ echo '{"overlays": [{"path": "src/A.php", "contents": "<?php ..."}, {"path": "sr
 
 Relative paths are relative to the directory Psalm runs in.
 
-Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. So does an overlay that removes a class of an autoload file next to a change that needs a separate process: that process would load the class again. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`. So is a file that Psalm neither analyses nor scans:
+`ORIGINAL` in `--overlay=ORIGINAL=REPLACEMENT` ends at the first equals sign with an existing file before it, so both paths can contain equals signs.
 
-```bash
-vendor/bin/psalm --overlay=README.md=/tmp/README.md
-# exit 255: README.md is not a file Psalm analyses or scans in this project
-```
+Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. So does an overlay that removes a class of an autoload file next to a change that needs a separate process: that process would load the class again. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
 
 ## Timeouts
 

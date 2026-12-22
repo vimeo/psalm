@@ -2473,6 +2473,12 @@ final class FunctionCallReturnTypeFetcher
             return;
         }
 
+        if ($function_id === 'filter_var_array'
+            && FilterInputTaints::filtersVarArray($statements_analyzer, $stmt->getArgs())
+        ) {
+            return;
+        }
+
         $params = $callmap_callable->params ?? [];
         $flows = InternalCallMapHandler::getReturnTaintFlows($function_id, $params);
         $callable_return_nodes = self::taintInternalCallables(

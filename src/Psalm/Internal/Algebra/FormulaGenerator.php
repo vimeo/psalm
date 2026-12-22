@@ -10,7 +10,6 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -2232,11 +2231,7 @@ final class FormulaGenerator
                 return $array_id;
             }
 
-            $key = ArrayAnalyzer::getLiteralArrayKeyInt($target->dim->value);
-
-            return $array_id . '[' . (
-                $key === false ? ExpressionIdentifier::quoteOffset((string) $target->dim->value) : $key
-            ) . ']';
+            return $array_id . '[' . ExpressionIdentifier::getLiteralOffsetId($target->dim->value) . ']';
         }
 
         return null;

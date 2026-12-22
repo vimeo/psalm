@@ -1,6 +1,0 @@
-{
-    "autoload": {
-        "psr-4": {"Shop\\": "src/"},
-        "files": ["lib/config.php", "lib/derived.php", "lib/functions.php", "lib/aliases.php"]
-    }
-}

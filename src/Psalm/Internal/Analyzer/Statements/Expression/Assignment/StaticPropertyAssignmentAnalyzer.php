@@ -336,7 +336,7 @@ final class StaticPropertyAssignmentAnalyzer
         $property_end = strcspn($var_id, '[-', $separator + 3);
         $property_id = substr($var_id, $separator + 3, $property_end);
 
-        foreach ($context->vars_in_scope as $other_id => $_) {
+        foreach ($context->getKnownVarIds() as $other_id) {
             $other_separator = strpos($other_id, '::$');
 
             if ($other_separator === false
@@ -356,6 +356,7 @@ final class StaticPropertyAssignmentAnalyzer
 
             if (self::mayBeTheSameProperty($codebase, $context, $assigned_class, $other_class, $property_id)) {
                 $context->remove($other_id);
+                $context->removeVarFromConflictingClauses($other_id);
             }
         }
     }
