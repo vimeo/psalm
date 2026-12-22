@@ -493,6 +493,36 @@ final class PureAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'gettersOfEachVariadicArgumentAreReadAgainAfterACall' => [
+                'code' => '<?php
+                    interface Mover {
+                        /** @psalm-impure */
+                        public static function move(IntlCalendar ...$calendars): void;
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function second(string $mover, IntlCalendar $a, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move($a, $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function named(string $mover, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move(b: $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nativeSetterKeepsThePropertiesOfUserCode' => [
                 'code' => '<?php
                     function reset_date(DateTime $date): void {

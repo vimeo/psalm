@@ -233,6 +233,10 @@ final class TGenericObject extends TNamedObject
      */
     public static function getTypeParamKey(Union $type_param): string
     {
+        if ($type_param->getRecursiveParts() !== null) {
+            return $type_param->getId();
+        }
+
         $keys = [];
 
         foreach ($type_param->getAtomicTypes() as $atomic_type) {
@@ -387,7 +391,7 @@ final class TGenericObject extends TNamedObject
         );
         $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
 
-        if (!$type_params && !$intersection && $star_bound_projections === []) {
+        if (!$type_params && $intersection === null && $star_bound_projections === []) {
             return $this;
         }
 

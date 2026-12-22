@@ -26,6 +26,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
+use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
@@ -603,9 +604,15 @@ final class TextDocument
      */
     private static function getRange(CodeLocation $location): Range
     {
-        return new Range(
-            new Position($location->getLineNumber() - 1, $location->getColumn() - 1),
-            new Position($location->getEndLineNumber() - 1, $location->getEndColumn() - 1),
+        [$start, $end] = $location->getSelectionBounds();
+        [$snippet_start] = $location->getSnippetBounds();
+
+        return PositionConverter::getSelectionRange(
+            $location->getLineNumber(),
+            $location->getEndLineNumber(),
+            $location->getSnippet(),
+            $start - $snippet_start,
+            $end - $snippet_start,
         );
     }
 
