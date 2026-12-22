@@ -1714,6 +1714,83 @@ final class MethodSignatureTest extends TestCase
                         public function a(int ...$x): void {}
                     }',
             ],
+            'variadicParameterReplacedByAnOptionalOneAndAVariadicOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$all): void {} }
+                    class B extends A { public function f(int $first = 0, int|string ...$rest): void {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parameterNamedAsInOneOfTheInterfacesOfTheClassUsingTheMethod' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    interface J { public function f(int $b): void; }
+
+                    trait T { public function f(int $b): void {} }
+                    final class FromTrait implements I, J { use T; }
+
+                    class P { public function f(int $b): void {} }
+                    final class FromParent extends P implements I, J {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pseudoMethodHasNoNativeSignature' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayIterator<int, string>
+                     * @method string current()
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Names extends ArrayIterator {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pseudoMethodOfAMethodReturningByReference' => [
+                'code' => '<?php
+                    class ByRef {
+                        /** @var array<int, string> */
+                        private array $a = [];
+
+                        /** @return array<int, string> */
+                        public function &get(): array { return $this->a; }
+                    }
+
+                    /** @method array<int, string> get() */
+                    class Child extends ByRef {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractMethodOfATraitTheParentImplements' => [
+                'code' => '<?php
+                    abstract class A { public function f(): void {} }
+                    trait T { abstract public function f(): void; }
+                    abstract class B extends A { use T; }
+                    class C extends B {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateStaticMethodIsNotOverridden' => [
+                'code' => '<?php
+                    trait T { private static function g(): void {} }
+                    class A {
+                        use T;
+
+                        private static function f(): void {}
+                        public static function callAll(): void { self::f(); self::g(); }
+                    }
+                    class B extends A {
+                        public function f(): void {}
+                        public function g(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'abstractConstructorCompatibleChild' => [
                 'code' => '<?php
                     abstract class A {
@@ -2436,6 +2513,48 @@ final class MethodSignatureTest extends TestCase
                     class AChild extends A {
                         public function __construct() {}
                     }',
+            ],
+            'selfAndParentInATraitAreThoseOfTheClassUsingIt' => [
+                'code' => '<?php
+                    class Q {}
+
+                    interface I {
+                        public function takesSelf(C $x): void;
+                        public function takesParent(Q $x): void;
+                        public function givesParent(): Q;
+
+                        /** @param C $x */
+                        public function documentsSelf($x): void;
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array;
+                    }
+
+                    trait T {
+                        public function takesSelf(self $x): void {}
+                        public function takesParent(parent $x): void {}
+                        public function givesParent(): parent { return new Q(); }
+
+                        /** @param self $x */
+                        public function documentsSelf($x): void {}
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    class C extends Q implements I { use T; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAMethodTheParentTakesFromATraitIsTheParent' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P { public function f(P $x): void {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'allowStaticInheritance' => [
                 'code' => '<?php
@@ -3389,6 +3508,30 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'variadicParameterReplacedByAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$a): void {} }
+                    class B extends A { public function f(int $a = 0): void {} }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Method B::f must have a variadic',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicParameterWithAnotherTypeAfterAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$a): void {} }
+                    class B extends A { public function f(int $a = 0, string ...$rest): void {} }',
+                'error_message' => 'Argument 2 of B::f has wrong type \'string\', expecting \'int\' as defined by A::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicParameterPassedByValueAfterAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int &...$a): void {} }
+                    class B extends A { public function f(int &$a = 0, int ...$rest): void {} }',
+                'error_message' => 'Argument 2 of B::f is not passed by reference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'variadicParameterIsNotPassedByReferenceLikeTheOmittedParameter' => [
                 'code' => '<?php
                     interface I {
@@ -3685,6 +3828,64 @@ final class MethodSignatureTest extends TestCase
                         abstract public function foo() : void;
                     }',
                 'error_message' => 'MethodSignatureMismatch',
+            ],
+            'abstractMethodInPlaceOfAConcreteOneOfAnAbstractClass' => [
+                'code' => '<?php
+                    abstract class A { public function f(): void {} }
+                    abstract class B extends A { abstract public function f(): void; }',
+                'error_message' => 'Method B::f cannot be abstract when inherited method A::f is non-abstract',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodInPlaceOfAnInstanceOne' => [
+                'code' => '<?php
+                    class A { public function f(): void {} }
+                    class B extends A { public static function f(): void {} }',
+                'error_message' => 'Method B::f must not be static, as A::f is not',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticOne' => [
+                'code' => '<?php
+                    class A { public static function f(): void {} }
+                    class B extends A { public function f(): void {} }',
+                'error_message' => 'Method B::f must be static, as A::f is',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodInPlaceOfAnInstanceOneOfAnInterface' => [
+                'code' => '<?php
+                    interface I { public function f(): void; }
+                    class B implements I { public static function f(): void {} }',
+                'error_message' => 'Method B::f must not be static, as I::f is not',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'voidInPlaceOfMixed' => [
+                'code' => '<?php
+                    class A { public function f(): mixed { return 1; } }
+                    class B extends A { public function f(): void {} }',
+                'error_message' => 'Method B::f with return type \'void\' is different to return type \'mixed\' of inherited',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitIsNotTheOtherImplementation' => [
+                'code' => '<?php
+                    interface I { public function f(D $x): void; }
+                    trait T { public function f(self $x): void {} }
+                    class C implements I { use T; }
+                    class D {}',
+                'error_message' => 'Argument 1 of T::f has wrong type \'C\', expecting \'D\' as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticAbstractOneOfATrait' => [
+                'code' => '<?php
+                    trait T { abstract public static function f(): void; }
+                    class A { use T; public function f(): void {} }',
+                'error_message' => 'Method A::f must be static, as T::f is',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'traitReturnTypeMismatch' => [
                 'code' => '<?php
