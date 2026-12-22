@@ -212,28 +212,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // calls can still constrain it.
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
-        $lhs_types = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->getAtomicTypes();
-
-        foreach ($lhs_types as $k => $lhs_type_part) {
-            if ($lhs_type_part instanceof TConditional) {
-                $lhs_types = array_merge(
-                    $lhs_types,
-                    $lhs_type_part->if_type->getAtomicTypes(),
-                    $lhs_type_part->else_type->getAtomicTypes(),
-                );
-                unset($lhs_types[$k]);
-            } elseif ($lhs_type_part instanceof TNamedObject) {
-                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst(
-                    $codebase,
-                    $lhs_type_part,
-                    static fn(ClassLikeStorage $storage): bool => $called_method_names === null
-                        || array_all(
-                            $called_method_names,
-                            static fn(string $name): bool => ClassLikeAnalyzer::declaresMethod($storage, $name),
-                        ),
-                );
-            }
-        }
+        $lhs_types = self::getReceiverAtomicTypes($codebase, $class_type, $called_method_names);
 
         $result = new AtomicMethodCallAnalysisResult();
 
@@ -272,25 +251,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return false;
         }
 
-        $can_memoize = $result->can_memoize && !$result->has_unmemoizable_call;
-
-        if ($method_var_id !== null && ($codebase->config->memoize_method_calls || $can_memoize)) {
-            // the call itself may have made the context forget it
-            $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
-
-            if ($known_type !== null) {
-                $result->return_type = $known_type;
-                $context->vars_in_scope[$method_var_id] = $known_type;
-            } elseif ($result->return_type !== null) {
-                // forgotten by calls that may mutate the receiver, unless the class is immutable
-                $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                    'has_mutations' => !$can_memoize || $result->memoized_result_has_mutations,
-                ]);
-            }
-
-            if ($can_memoize) {
-                $stmt->setAttribute('memoizable', true);
-            }
+        if ($method_var_id !== null) {
+            self::memoizeReturnType($codebase, $stmt, $context, $method_var_id, $memoized_type, $result);
         }
 
         if (count($possible_new_class_types) > 0) {
@@ -402,15 +364,97 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
         }
 
+        if ($lhs_var_id && $real_method_call) {
+            self::narrowReceiverAfterCall($statements_analyzer, $stmt, $context, $class_type, $lhs_var_id, $result);
+        }
+
+        return true;
+    }
+
+    /**
+     * The types the method is called on, with the class that has it first in an intersection
+     *
+     * @param list<string>|null $called_method_names
+     * @return array<Atomic>
+     */
+    private static function getReceiverAtomicTypes(
+        Codebase $codebase,
+        Union $class_type,
+        ?array $called_method_names,
+    ): array {
+        $lhs_types = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->getAtomicTypes();
+
+        foreach ($lhs_types as $k => $lhs_type_part) {
+            if ($lhs_type_part instanceof TConditional) {
+                $lhs_types = array_merge(
+                    $lhs_types,
+                    $lhs_type_part->if_type->getAtomicTypes(),
+                    $lhs_type_part->else_type->getAtomicTypes(),
+                );
+                unset($lhs_types[$k]);
+            } elseif ($lhs_type_part instanceof TNamedObject) {
+                $lhs_types[$k] = ClassLikeAnalyzer::putExistingClassFirst(
+                    $codebase,
+                    $lhs_type_part,
+                    static fn(ClassLikeStorage $storage): bool => $called_method_names === null
+                        || array_all(
+                            $called_method_names,
+                            static fn(string $name): bool => ClassLikeAnalyzer::declaresMethod($storage, $name),
+                        ),
+                );
+            }
+        }
+
+        return $lhs_types;
+    }
+
+    private static function memoizeReturnType(
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        string $method_var_id,
+        ?Union $memoized_type,
+        AtomicMethodCallAnalysisResult $result,
+    ): void {
+        $can_memoize = $result->can_memoize && !$result->has_unmemoizable_call;
+
+        if (!$codebase->config->memoize_method_calls && !$can_memoize) {
+            return;
+        }
+
+        // the call itself may have made the context forget it
+        $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
+
+        if ($known_type !== null) {
+            $result->return_type = $known_type;
+            $context->vars_in_scope[$method_var_id] = $known_type;
+        } elseif ($result->return_type !== null) {
+            // forgotten by calls that may mutate the receiver, unless the class is immutable
+            $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
+                'has_mutations' => !$can_memoize || $result->memoized_result_has_mutations,
+            ]);
+        }
+
+        if ($can_memoize) {
+            $stmt->setAttribute('memoizable', true);
+        }
+    }
+
+    private static function narrowReceiverAfterCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        Union $class_type,
+        string $lhs_var_id,
+        AtomicMethodCallAnalysisResult $result,
+    ): void {
         // null and false have no method, so any further calls must have worked on the other types; the type of a
         // template is still its docblock's
-        if ($lhs_var_id
-            && !$class_type->isMixed()
+        if (!$class_type->isMixed()
             && !$result->invalid_method_call_types
             && ($class_type->isNullable()
                 || $class_type->isFalsable()
                 || ($class_type->from_docblock && !$result->has_mixed_method_call))
-            && $real_method_call
             // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
             // was called on
             && !FormulaGenerator::argumentsMayReassign(
@@ -432,12 +476,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
             $context->vars_in_scope[$lhs_var_id] = self::getReceiverTypeAfterCall(
                 $class_type,
-                $codebase,
+                $statements_analyzer->codebase,
                 $result->has_mixed_method_call,
             );
         }
-
-        return true;
     }
 
     /**
@@ -585,6 +627,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
     /**
      * Whether an object of a type of the receiver that doesn't have the method can be of a subclass that has it
+     *
+     * @psalm-capabilities read-props
      */
     private static function canASubclassHaveTheMissingMethod(
         Codebase $codebase,
