@@ -24,7 +24,12 @@ final class FinallyScope
     public array $returns = [];
 
     /**
-     * @param array<string, Union> $vars_in_scope
+     * @var array<string, Union>
+     */
+    public readonly array $vars_before_try;
+
+    /**
+     * @param array<string, Union> $vars_in_scope the variables before the try
      * @param ?TryScope $outer_try_scope the try the one of this finally is in
      * @psalm-mutation-free
      */
@@ -32,6 +37,7 @@ final class FinallyScope
         public array $vars_in_scope,
         public readonly ?TryScope $outer_try_scope = null,
     ) {
+        $this->vars_before_try = $vars_in_scope;
     }
 
     /**

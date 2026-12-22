@@ -574,6 +574,70 @@ final class IntersectionTypeTest extends TestCase
                     '$inherited===' => 'Foo&A|Foo&B',
                 ],
             ],
+            'templateOfAnIntersectionThatIsAnyObjectOrNotAnObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var (Countable&T)|null */
+                        public $last = null;
+
+                        /** @var (T&Countable)|null */
+                        public $first = null;
+
+                        /** @return Countable&T */
+                        public function get() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param Box<object> $object
+                     * @param Box<mixed> $mixed
+                     * @param Box<int> $int
+                     * @param Box<object{a: int}> $shape
+                     * @param Box<iterable<int>> $iterable
+                     */
+                    function f(Box $object, Box $mixed, Box $int, Box $shape, Box $iterable): void {
+                        $object->last = new ArrayObject([]);
+                        $object->first = new ArrayObject([]);
+                        $mixed->last = new ArrayObject([]);
+
+                        $a = $object->get();
+                        /** @psalm-check-type-exact $a = Countable */;
+                        $b = $mixed->get();
+                        /** @psalm-check-type-exact $b = Countable */;
+                        $c = $int->get();
+                        /** @psalm-check-type-exact $c = Countable */;
+                        $d = $shape->get();
+                        /** @psalm-check-type-exact $d = Countable&object{a: int} */;
+                        $e = $iterable->get();
+                        /** @psalm-check-type-exact $e = Countable&iterable<mixed, int> */;
+                    }',
+            ],
+            'templateThatIsAnyObjectOfAnIntersectionWithAGenericTypeAClosureOrAShape' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Box {
+                        /** @return Traversable<int, string>&T */
+                        abstract public function generic();
+
+                        /** @return (Closure(int): string)&T */
+                        abstract public function closure();
+
+                        /** @return object{a: int}&T */
+                        abstract public function shape();
+                    }
+
+                    /** @param Box<object> $box */
+                    function f(Box $box): void {
+                        $a = $box->generic();
+                        /** @psalm-check-type-exact $a = Traversable<int, string> */;
+                        $b = $box->closure();
+                        /** @psalm-check-type-exact $b = Closure(int):string */;
+                        $c = $box->shape();
+                        /** @psalm-check-type-exact $c = object{a: int} */;
+                    }',
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}

@@ -129,7 +129,6 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
             if ($statements_analyzer->owns_type_variable_tracker) {
                 $statements_analyzer->type_variable_tracker->reconcile(
-                    $codebase,
                     new CodeLocation($this, $leftover_stmts[0]),
                     $statements_analyzer->getSuppressedIssues(),
                 );
