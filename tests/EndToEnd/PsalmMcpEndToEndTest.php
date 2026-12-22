@@ -1895,6 +1895,68 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testTheIssuesOfTheStubsAreReportedByEveryCheck(): void
+    {
+        $this->initPsalmWithAStubWithAnIssue('');
+        $this->startServer();
+
+        $this->assertStringContainsString('Unrecognised annotation @psalm-supress', $this->callTool('psalm_check', []));
+
+        file_put_contents(self::$tmpDir . '/src/Added.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Added {}\n");
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString(
+                'Unrecognised annotation @psalm-supress',
+                $this->callTool('psalm_check', []),
+            );
+        }
+    }
+
+    public function testAnIssueHandlerThatSuppressesAnIssueOfAStubIsUsedByEveryCheck(): void
+    {
+        $this->initPsalmWithAStubWithAnIssue(
+            '<issueHandlers><InvalidDocblock>'
+                . '<errorLevel type="suppress"><file name="stub.phpstub"/></errorLevel>'
+                . '</InvalidDocblock></issueHandlers>',
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringNotContainsString('@psalm-supress', $output);
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+
+        file_put_contents(self::$tmpDir . '/src/Added.php', "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Added {}\n");
+
+        foreach ([1, 2] as $_) {
+            $output = $this->callTool('psalm_check', []);
+            $this->assertStringNotContainsString('@psalm-supress', $output);
+            $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $output);
+        }
+    }
+
+    private function initPsalmWithAStubWithAnIssue(string $issue_handlers): void
+    {
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/stub.phpstub', <<<'PHP'
+            <?php
+            final class StubbedThing
+            {
+                /**
+                 * @psalm-supress MixedReturnStatement
+                 */
+                public function get(): string {}
+            }
+            PHP);
+        // a server loads the project again if it was written in the second it started
+        touch(self::$tmpDir . '/stub.phpstub', time() - 60);
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><stubs><file name="stub.phpstub"/></stubs>' . $issue_handlers,
+            $config,
+        ));
+    }
+
     public function testTheIssuesOfThePluginsThatHandleTheCodebaseBeingPopulatedAreReportedByEveryCheck(): void
     {
         $this->initPsalm();
