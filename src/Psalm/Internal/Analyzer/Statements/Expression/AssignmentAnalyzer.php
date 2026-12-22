@@ -2824,32 +2824,8 @@ final class AssignmentAnalyzer
             $statements_analyzer->node_data->setType($stmt, $arg_type);
         }
 
-        self::forgetClausesOfWrittenItem($statements_analyzer, $stmt, $context);
-
         // and the call may read the item
         self::markReferencedLocationAsUsed($statements_analyzer, $stmt, $context);
-    }
-
-    /**
-     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the whole array
-     * when the key isn't known
-     */
-    public static function forgetClausesOfWrittenItem(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $stmt,
-        Context $context,
-    ): void {
-        $class_name = $statements_analyzer->getFQCLN();
-        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer)
-            ?? ExpressionIdentifier::getRootVarId($stmt, $class_name, $statements_analyzer);
-
-        if ($var_id !== null) {
-            $context->removeVarFromConflictingClauses(
-                $var_id,
-                $context->vars_in_scope[$var_id] ?? null,
-                $statements_analyzer,
-            );
-        }
     }
 
     public static function assignByRefParam(
