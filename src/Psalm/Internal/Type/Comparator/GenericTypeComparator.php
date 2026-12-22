@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Type\Atomic;
@@ -239,6 +241,19 @@ final class GenericTypeComparator
                 if ($input_type_part->value === 'Generator'
                     && $i === 2
                     && $param_comparison_result->type_coerced_from_mixed
+                ) {
+                    continue;
+                }
+
+                if (isset($input_unbound_offsets[$i])
+                    && !$param_comparison_result->type_coerced
+                    && self::fitsOnceUnboundTemplatesAreInferred(
+                        $codebase,
+                        $input_type_part,
+                        $input_param,
+                        $container_param,
+                        $atomic_comparison_result,
+                    )
                 ) {
                     continue;
                 }
@@ -490,6 +505,55 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether a param of an input without type arguments (`Impl` for `@extends Handler<Envelope<T>>`) fits when the
+     * input's own templates take the types the container has in their place (`int` for a `Handler<Envelope<int>>`)
+     */
+    private static function fitsOnceUnboundTemplatesAreInferred(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $template_types = [];
+
+        foreach (self::getOwnTemplates($codebase, $input_type_part, $input_param) as $template) {
+            $template_types[$template->param_name][$template->defining_class] = $template->as;
+        }
+
+        if ($template_types === []) {
+            return false;
+        }
+
+        $template_result = new TemplateResult($template_types, []);
+
+        TemplateStandinTypeReplacer::fillTemplateResult(
+            $input_param,
+            $template_result,
+            $codebase,
+            null,
+            $container_param,
+        );
+
+        $inferred_comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            TemplateInferredTypeReplacer::replace($input_param, $template_result, $codebase),
+            $container_param,
+            false,
+            false,
+            $inferred_comparison_result,
+        )) {
+            return false;
+        }
+
+        $atomic_comparison_result?->addTypeVariableBounds($inferred_comparison_result);
+
+        return true;
     }
 
     /**

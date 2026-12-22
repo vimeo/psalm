@@ -7677,6 +7677,133 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classStringOfAGenericChildIsThatOfItsParentHoldingItsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    /** @template T of object */
+                    class Handler {}
+
+                    class Foo {}
+
+                    /**
+                     * @template T
+                     * @extends Handler<Envelope<T>>
+                     */
+                    class EnvelopeHandler extends Handler {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Handler<Envelope<T>>
+                     */
+                    class FooHandler extends Handler {}
+
+                    /**
+                     * @template T
+                     * @extends Handler<Envelope<Envelope<T|null>>>
+                     */
+                    class NestedHandler extends Handler {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<Handler<T>> $handler
+                     * @return T
+                     */
+                    function handled(string $handler): object { throw new Exception($handler); }
+
+                    /** @param class-string<Handler<Envelope<mixed>>> $handler */
+                    function take(string $handler): void {}
+
+                    $envelope = handled(EnvelopeHandler::class);
+                    $foo = handled(FooHandler::class);
+                    $nested = handled(NestedHandler::class);
+                    take(EnvelopeHandler::class);',
+                'assertions' => [
+                    '$envelope===' => 'Envelope<mixed>',
+                    '$foo===' => 'Envelope<Foo>',
+                    '$nested===' => 'Envelope<Envelope<mixed>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ownTemplateNestedInTheParentOfAnObjectWithoutTypeArgumentsIsUnknown' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    /** @template T of object */
+                    class Handler {}
+
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Handler<Envelope<T>>
+                     */
+                    class FooHandler extends Handler {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Handler<Envelope<list<T>>>
+                     */
+                    class ListHandler extends Handler {}
+
+                    /**
+                     * @template K of array-key
+                     * @template V of Foo
+                     * @extends Handler<Envelope<array<K, V>>>
+                     */
+                    class MapHandler extends Handler {}
+
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T of Foo
+                     * @implements Sink<Envelope<T>>
+                     */
+                    class FooSink implements Sink {}
+
+                    /** @param Handler<Envelope<Foo>> $handler */
+                    function takeFoo(Handler $handler): void {}
+
+                    /** @param Handler<Envelope<list<Foo>>> $handler */
+                    function takeList(Handler $handler): void {}
+
+                    /** @param Handler<Envelope<array<array-key, Foo>>> $handler */
+                    function takeMap(Handler $handler): void {}
+
+                    /** @param Sink<Envelope<Foo>> $sink */
+                    function takeSink(Sink $sink): void {}
+
+                    /**
+                     * @template U of Foo
+                     * @param U $value
+                     * @param Handler<Envelope<U>> $handler
+                     */
+                    function takeWith(Foo $value, Handler $handler): void {}
+
+                    /**
+                     * @template U of Foo
+                     * @param U $value
+                     */
+                    function f(mixed $object, Foo $value): void {
+                        if ($object instanceof FooHandler) {
+                            takeFoo($object);
+                            takeWith($value, $object);
+                        } elseif ($object instanceof ListHandler) {
+                            takeList($object);
+                        } elseif ($object instanceof MapHandler) {
+                            takeMap($object);
+                        } elseif ($object instanceof FooSink) {
+                            takeSink($object);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'newThroughAnInheritedConstructorBindsTheTemplateNestedInItsParam' => [
                 'code' => '<?php
                     class Model {}
@@ -9405,6 +9532,77 @@ final class ClassTemplateTest extends TestCase
                         addFoo($r);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32',
+            ],
+            'ownTemplateNestedInTheParentOfAClassStringHasToFitItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    /** @template T of object */
+                    class Handler {}
+
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Handler<Envelope<T>>
+                     */
+                    class ChildHandler extends Handler {}
+
+                    /** @param class-string<Handler<Envelope<int>>> $handler */
+                    function take(string $handler): void {}
+
+                    take(ChildHandler::class);',
+                'error_message' => 'Argument 1 of take expects class-string<Handler<Envelope<int>>>, but ChildHandler::class provided',
+            ],
+            'classStringOfAGenericChildIsNotThatOfAnotherParentType' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    /** @template T of object */
+                    class Handler {}
+
+                    class Foo {}
+
+                    /**
+                     * @template T
+                     * @extends Handler<Envelope<T>>
+                     */
+                    class ChildHandler extends Handler {}
+
+                    /** @param class-string<Handler<Foo>> $handler */
+                    function take(string $handler): void {}
+
+                    take(ChildHandler::class);',
+                'error_message' => 'Argument 1 of take expects class-string<Handler<Foo>>, but ChildHandler::class provided',
+            ],
+            'ownTemplateRepeatedInTheParentIsOneType' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    /** @template T of object */
+                    class Handler {}
+
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo|int
+                     * @extends Handler<Envelope<array{Envelope<T>, Envelope<T>}>>
+                     */
+                    class ChildHandler extends Handler {}
+
+                    /** @param Handler<Envelope<array{Envelope<Foo>, Envelope<int>}>> $handler */
+                    function take(Handler $handler): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof ChildHandler) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'Argument 1 of take expects Handler<Envelope<list{Envelope<Foo>, Envelope<int>}>>, but ChildHandler provided',
             ],
             'classTemplateDoesNotFitAnInvariantPropertyHoldingItsBound' => [
                 'code' => '<?php
