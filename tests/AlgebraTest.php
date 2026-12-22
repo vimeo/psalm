@@ -335,7 +335,7 @@ final class AlgebraTest extends TestCase
             range(1, 200),
         )]);
 
-        $negated = Algebra::negateFormula([$many, $many, $many, new Clause([], 1, 1, true)]);
+        $negated = Algebra::negateFormula([$many, $many, $many, new Clause($many->possibilities, 1, 1, true)]);
 
         $this->assertCount(1, $negated);
         $this->assertTrue($negated[0]->wedge);
@@ -363,13 +363,18 @@ final class AlgebraTest extends TestCase
         Algebra::negateFormula($formula);
     }
 
-    public function testClauseOfAnotherConditionalKeepsItsNegation(): void
+    public function testClauseWithOnlyOtherIdsOrFlagsKeepsItsNegation(): void
     {
         $clause = (new Clause(['$a' => ['a' => new CountingAssertion('a')]], 1, 1))->calculateNegation();
 
         CountingAssertion::resetNegations();
 
         $this->assertNotNull($clause->withConditionalId(1, 2)->calculateNegation()->impossibilities);
+        $generated = $clause->asGenerated();
+        $this->assertTrue($generated->generated);
+        $this->assertFalse($clause->generated);
+        $this->assertSame($clause->hash, $generated->hash);
+        $this->assertNotNull($generated->calculateNegation()->impossibilities);
         $this->assertSame(0, CountingAssertion::getNegations());
     }
 

@@ -456,15 +456,10 @@ final class Clause implements Stringable
      */
     public function asGenerated(): self
     {
-        return new self(
-            $this->possibilities,
-            $this->creating_conditional_id,
-            $this->creating_object_id,
-            $this->wedge,
-            $this->reconcilable,
-            true,
-            $this->redefined_vars,
-        );
+        $clause = clone $this;
+        $clause->generated = true;
+
+        return $clause;
     }
 
     /**
