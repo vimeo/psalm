@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -40,6 +41,7 @@ use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
@@ -267,12 +269,15 @@ final class ConstantTypeResolver
             return self::getLiteralTypeFromScalarValue($left->value * $right->value);
         }
 
-        if ($left instanceof TKeyedArray && $right instanceof TKeyedArray) {
-            $type = TKeyedArray::make(
-                $left->properties + $right->properties,
-                null,
-            );
-            return $type;
+        if ($c instanceof UnresolvedAdditionOp
+            && ($left instanceof TArray || $left instanceof TKeyedArray)
+            && ($right instanceof TArray || $right instanceof TKeyedArray)
+        ) {
+            return self::toAtomic(ArithmeticOpAnalyzer::addArrays(
+                ProjectAnalyzer::getInstance()->getCodebase(),
+                $left,
+                $right,
+            ));
         }
 
         return new TMixed;

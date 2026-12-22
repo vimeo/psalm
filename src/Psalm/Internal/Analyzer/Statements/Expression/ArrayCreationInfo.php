@@ -12,6 +12,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TInt;
@@ -350,8 +351,18 @@ final class ArrayCreationInfo
      */
     public function addConstantUnpackedArray(Union $unpacked_type): bool
     {
-        // the arrays of a union are combined, so another type beside one isn't an array
-        $atomic_type = $unpacked_type->isSingleAtomic() ? $unpacked_type->getSingleAtomic() : null;
+        $atomic_type = null;
+
+        foreach ($unpacked_type->getAtomicTypes() as $part) {
+            // unpacking null or a scalar throws; the arrays of a union are combined into one
+            if (!$part instanceof TNull && !$part instanceof Scalar) {
+                if ($atomic_type !== null) {
+                    return false;
+                }
+
+                $atomic_type = $part;
+            }
+        }
 
         if ($atomic_type instanceof TKeyedArray) {
             if (!$this->addConstantUnpackedShape($atomic_type)) {
@@ -392,6 +403,9 @@ final class ArrayCreationInfo
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function addConstantUnpackedShape(TKeyedArray $shape): bool
     {
         [$int_offsets_unknown, $combined_int_value] = $this->int_offset_known
@@ -460,6 +474,10 @@ final class ArrayCreationInfo
                 default => Type::getAtomicStringFromLiteral($key),
             };
             $this->addItemValueTypes($value_type);
+        }
+
+        if ($this->item_key_atomic_types === [] || $this->item_value_atomic_types === []) {
+            return Type::getEmptyArray();
         }
 
         $value_type = TypeCombiner::combine($this->item_value_atomic_types);

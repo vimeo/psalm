@@ -717,7 +717,7 @@ final class SimpleTypeInferer
                 ? !$array_creation_info->addConstantUnpackedArray($value_type)
                 : !$array_creation_info->addConstantItem($codebase, $key_type, $value_type)
             ) {
-                return Type::getArray();
+                return null;
             }
         }
 
