@@ -1096,11 +1096,7 @@ final class Scanner
         }
 
         $this->own_constants[$name] = $registered_type;
-
-        // overlays need the last type the scan knows
-        if ($earlier_type === null || !$type->isMixed() || !defined($name)) {
-            $file_storage->registered_constants[$name] = $registered_type;
-        }
+        $file_storage->registered_constants[$name] = $registered_type;
     }
 
     /**

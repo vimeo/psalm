@@ -3987,12 +3987,11 @@ final class Config
      */
     public function forgetPredefinedConstants(array $const_names): void
     {
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
         foreach ($const_names as $const_name) {
-            if (self::isUserConstant($const_name)) {
-                unset(
-                    $this->predefined_constants[$const_name],
-                    $this->predefined_constants[self::withLowercaseNamespace($const_name)],
-                );
+            if (array_key_exists($const_name, $user_constants)) {
+                unset($this->predefined_constants[$const_name]);
             }
         }
     }
@@ -4038,32 +4037,30 @@ final class Config
     }
 
     /**
-     * Whether code this process ran defined the constant, not PHP or an extension
+     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
+     * from the process
      *
+     * @param list<string> $functions lowercase ids
+     * @param list<string> $constants
      * @internal
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public static function isUserConstant(string $constant): bool
+    public function forgetPredefined(array $functions, array $constants): void
     {
-        $user_constants = get_defined_constants(true)['user'] ?? [];
+        foreach ($functions as $function) {
+            unset($this->predefined_functions[$function]);
+        }
 
-        // a constant can be null
-        return array_key_exists($constant, $user_constants)
-            || array_key_exists(self::withLowercaseNamespace($constant), $user_constants);
-    }
-
-    /**
-     * The namespace of a constant is case-insensitive
-     *
-     * @psalm-pure
-     */
-    private static function withLowercaseNamespace(string $constant): string
-    {
-        $separator = strrpos($constant, '\\');
-
-        return $separator === false
-            ? $constant
-            : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator);
+        foreach ($constants as $constant) {
+            // the namespace of a constant is case-insensitive
+            $separator = strrpos($constant, '\\');
+            unset(
+                $this->predefined_constants[$constant],
+                $this->predefined_constants[$separator === false
+                    ? $constant
+                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
+            );
+        }
     }
 
     /**
@@ -4249,10 +4246,8 @@ final class Config
     /**
      * The directory Composer installs the project's packages in: COMPOSER_VENDOR_DIR, or the vendor-dir of its
      * composer.json, or vendor
-     *
-     * @internal
      */
-    public function getProjectVendorDir(): string
+    private function getProjectVendorDir(): string
     {
         $vendor_dir = Composer::getVendorDirFromEnvironment();
 

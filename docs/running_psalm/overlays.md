@@ -129,7 +129,8 @@ Composer loads the files in the `files` list of its `autoload` section into Psal
 
 ```php
 // config.php
-const BASE = 1;                            // BASE = 2: answered; removed: unsupported, derived.php uses it
+const RETRIES = 3;                         // RETRIES = 4: answered, only functions use it
+const BASE = 1;                            // BASE = 2: unsupported, DOUBLE is made of it
 function twice(int $i): int { return $i; } // return $i * 2: answered
 
 // derived.php
@@ -142,14 +143,14 @@ function level(): int { return 1; }        // return 2: unsupported, paths.php c
 define('ROOT', dirname(__DIR__));
 define('LEVEL', level());
 
-// mode.php: another value in one of the branches is unsupported, only running the file tells which one counts
+// mode.php: any change is unsupported, only running the file tells which define() counts
 if (getenv('APP_DEBUG')) { define('MODE', 1); } else { define('MODE', 2); }
 
 // aliases.php
 class_alias(\App\A::class, 'App\Old');    // removed: unsupported
 ```
 
-A name counts wherever it occurs: if `paths.php` has the word `twice` in a comment, a change of `config.php` is `unsupported` too.
+If `paths.php` has a name that `config.php` declares, even in a comment, any change of `config.php` is `unsupported` too.
 
 ## Known limits
 
@@ -163,8 +164,8 @@ enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stay
 /** @return ($x is 1 ? int : string) */
 public function f(int $x = A::X)           // A::X = 2: f() still returns int
 
-// with defined('MODE') || define('MODE', 1); in a file Composer always loads, and in another such file
-const COPY = MODE;                         // define('MODE', 2): COPY stays 1
+// in a file Composer always loads, with const LEVEL = 1; in dev.php and const LEVEL = 2; in prod.php
+require __DIR__ . '/dev.php';              // '/prod.php': LEVEL stays 1
 
 // in a file Composer always loads
 if (!class_exists('App\Old')) {

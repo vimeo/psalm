@@ -151,9 +151,8 @@ final class Engine
             $codebase,
             $declarations ? [...$paths, ...array_values($codebase->getAutoloadedFiles())] : [],
         );
-        $derived = RuntimeConstants::getDerived($codebase, $declarations, $declarations_after, $signatures);
+        RuntimeConstants::requireKnownValues($codebase, $declarations, $declarations_after, $signatures);
         $removed = RuntimeDeclarations::getRemoved($declarations, $declarations_after);
-        $removed['constants'] = [...$removed['constants'], ...$derived];
         RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {

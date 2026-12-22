@@ -4,37 +4,40 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
+use PhpParser\Node;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\FunctionLike;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeFinder;
+use PhpToken;
 use Psalm\Codebase;
-use Psalm\Config;
-use Psalm\Internal\Codebase\CodeUseGraph;
-use Psalm\Storage\FileStorage;
-use Psalm\Type\Union;
 
 use function array_change_key_case;
-use function array_diff;
-use function array_diff_assoc;
+use function array_count_values;
 use function array_diff_key;
 use function array_fill_keys;
-use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function count;
-use function defined;
 use function implode;
+use function is_numeric;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
-use function realpath;
-use function str_starts_with;
+use function str_repeat;
 use function strtolower;
+use function substr_replace;
 
-use const DIRECTORY_SEPARATOR;
+use const T_COMMENT;
+use const T_DOC_COMMENT;
 
 /**
- * The constants of the project that the process has because its autoloader loaded their files, as they are on disk.
- * The analysis takes the value of one whose type the scan can't tell from the process, and a file has the values that
- * the constants of other files had when it was scanned or run.
+ * The constants the process has because its autoloader loaded files of the project, as they are on disk. An overlay can
+ * change one that nothing else is made of. What else its change does only running the files tells, not their scan.
  *
  * @psalm-import-type Declarations from RuntimeDeclarations
  * @internal
@@ -42,94 +45,74 @@ use const DIRECTORY_SEPARATOR;
 final class RuntimeConstants
 {
     /** Where a storage fingerprint has the global constants, class constants and enum cases */
-    private const CONSTANT_LEAF = '#^/(file/registered_|classlikes/[^/]+/)(?:constants|enum_cases)/([^/]+)#';
+    private const CONSTANT_LEAF = '#^/(?:file/registered_|classlikes/[^/]+/)(?:constants|enum_cases)/([^/]+)(/?)#';
 
     /**
      * @param array<string, Declarations> $before what the overlaid files declared, see RuntimeDeclarations
      * @param array<string, Declarations> $after what all files the process loaded declare
      * @param array<string, array{mixed, mixed}> $signatures of the overlaid files, see Pass::applyOverlays()
-     * @return list<string> the constants of other files made of one that changes: the process has their old values,
-     *      the scan of a new process knows the new ones
-     * @throws OverlayFailure if an overlay can change a value that only the process knows
+     * @throws OverlayFailure if only running the files tells what the constants are
      */
-    public static function getDerived(
+    public static function requireKnownValues(
         Codebase $codebase,
         array $before,
         array $after,
         array $signatures,
-    ): array {
+    ): void {
+        $before = array_intersect_key($before, $codebase->getAutoloadedFiles());
         if (!$before) {
-            return [];
+            return;
         }
 
-        foreach ($before as $path => $declarations) {
-            $changed = array_diff_assoc($after[$path]['constants'], $declarations['constants']);
-            $file_storage = $codebase->file_storage_provider->get($path);
-            foreach (array_intersect_key($file_storage->registered_constants, $changed) as $constant => $type) {
-                self::requireOneValue($file_storage, $constant, $type);
+        $contents = [];
+        foreach (array_intersect_key($codebase->getAutoloadedFiles(), $after) as $path) {
+            if (isset($before[$path]) || !$codebase->config->isInProjectVendorDir($path)) {
+                $contents[$path] = $codebase->file_provider->getContents($path);
             }
         }
 
-        $vendor_dir = realpath($codebase->config->getProjectVendorDir());
-        $files = array_filter(
-            $codebase->getAutoloadedFiles(),
-            static fn(string $path): bool => $vendor_dir === false
-                || !str_starts_with($path, $vendor_dir . DIRECTORY_SEPARATOR),
-        );
-        $after = array_intersect_key($after, $files);
-        $contents = array_map($codebase->file_provider->getContents(...), array_intersect_key($files, $after));
-        $words = array_map(self::getWords(...), $contents);
-
         $names = [];
-        // word => the file that gives the constant another value
-        $changed_constants = [];
-        $reached = array_intersect_key($before, $files);
-        foreach ($reached as $path => $declarations) {
+        $loaded_words = null;
+        foreach ($before as $path => $declarations) {
             $names += self::getNames($declarations) + self::getNames($after[$path]);
+            $constants = $after[$path]['constants'];
 
-            // class constants and enum cases, and the global constants the file no longer defines or did not before
-            $changed = [];
+            foreach (array_intersect_key($declarations['constants'], $constants) as $constant => $type) {
+                // an int-mask of it is not valid then
+                if (is_numeric($type) && !is_numeric($constants[$constant])) {
+                    throw self::getFailure($constant . ' is no int any more in ' . $path);
+                }
+            }
+
+            foreach (array_diff_key($after, [$path => true]) as $other_path => $other) {
+                foreach (array_keys(array_intersect_key($constants, $other['constants'])) as $constant) {
+                    throw self::getFailure($path . ' and ' . $other_path . ' define ' . $constant);
+                }
+            }
+
             foreach (StorageFingerprint::getDifferences(...$signatures[$path]) as [$leaf, $kind]) {
                 if (!preg_match(self::CONSTANT_LEAF, $leaf, $matches)) {
                     continue;
                 }
 
-                if ($kind === 'changed' && $matches[1] === 'file/registered_') {
-                    $changed_constants += array_fill_keys(array_keys(self::getNameWords($matches[2])), $path);
-                } else {
-                    $changed += self::getNameWords($matches[2]);
-                }
-            }
-            foreach (array_diff_key($words, [$path => true]) as $other_path => $other_words) {
-                foreach (array_keys(array_intersect_key($changed, $other_words)) as $name) {
-                    throw self::getFailure($other_path . ' uses ' . $name . ', which changes in ' . $path);
+                $loaded_words ??= self::getLoadedWords($codebase, $contents);
+                foreach (self::getWords(self::getShortName($matches[1])) as $name) {
+                    foreach ($loaded_words as $other_path => $counts) {
+                        $is_definition = $other_path === $path && ($kind !== 'removed' || $matches[2] !== '');
+                        if (($counts[$name] ?? 0) > ($is_definition ? 1 : 0)) {
+                            throw self::getFailure($other_path . ' uses ' . $name . ', which changes in ' . $path);
+                        }
+                    }
                 }
             }
         }
 
-        $derived = [];
-        do {
-            $count = count($changed_constants);
-            foreach ($words as $path => $file_words) {
-                if (!array_diff(array_intersect_key($changed_constants, $file_words), [$path])) {
-                    continue;
-                }
-
-                $file_storage = $codebase->file_storage_provider->get($path);
-                foreach ($file_storage->registered_constants as $constant => $type) {
-                    $name = self::getNameWords($constant);
-                    foreach (array_diff(array_intersect_key($changed_constants, $name), [$path]) as $other_path) {
-                        throw self::getFailure($path . ' and ' . $other_path . ' define ' . $constant);
-                    }
-                    self::requireOneValue($file_storage, $constant, $type);
-                    $derived[$constant] = true;
-                    $changed_constants += array_fill_keys(array_keys($name), $path);
-                }
-            }
-        } while ($count !== count($changed_constants));
-
         // the files whose code may use what the overlaid files declare, directly or through other files
-        $words = array_map(static fn(array $file_words): array => array_change_key_case($file_words), $words);
+        $words = array_map(
+            static fn(string $code): array => array_fill_keys(self::getWords(strtolower($code)), true),
+            $contents,
+        );
+        $reached = $before;
         do {
             $count = count($reached);
             foreach (array_diff_key($words, $reached) as $path => $file_words) {
@@ -143,35 +126,16 @@ final class RuntimeConstants
             }
         } while ($count !== count($reached));
 
-        foreach (array_keys(array_intersect_key($after, $reached)) as $path) {
-            $file_storage = $codebase->file_storage_provider->get($path);
-            foreach ($file_storage->registered_constants as $constant => $type) {
-                if ($type->isMixed()
-                    // not one of PHP; the code of a function may not have run
-                    && (defined($constant)
-                        ? Config::isUserConstant($constant)
-                        : isset($file_storage->constants[$constant]))
-                ) {
+        foreach (array_keys($reached) as $path) {
+            foreach ($codebase->file_storage_provider->get($path)->registered_constants as $constant => $type) {
+                if ($type->isMixed() || ($type->hasInt() && !$type->isSingleIntLiteral())) {
                     throw self::getFailure('only running ' . $path . ' tells the value of ' . $constant);
                 }
             }
-        }
 
-        return array_keys($derived);
-    }
-
-    /**
-     * @throws OverlayFailure if the scan can't tell which value the constant has: an `int-mask` of it takes the one of
-     *      the process
-     * @psalm-capabilities read-props
-     */
-    private static function requireOneValue(FileStorage $file_storage, string $constant, Union $type): void
-    {
-        if (count($type->getAtomicTypes()) !== 1
-            || ($type->hasInt() && !$type->isSingleIntLiteral())
-            || ($file_storage->declared_constants[CodeUseGraph::constantMemberId($constant)] ?? 1) > 1
-        ) {
-            throw self::getFailure('only running ' . $file_storage->file_path . ' tells the value of ' . $constant);
+            if (self::hasConditionalDefinition($codebase->getStatementsForFile($path))) {
+                throw self::getFailure('only running ' . $path . ' tells which define() in it counts');
+            }
         }
     }
 
@@ -185,6 +149,61 @@ final class RuntimeConstants
     }
 
     /**
+     * Whether a define() is anything but a statement of the file itself: PHP may not run it
+     *
+     * @param list<Stmt> $stmts
+     */
+    private static function hasConditionalDefinition(array $stmts): bool
+    {
+        $is_define = static fn(Node $node): bool => $node instanceof FuncCall
+            && $node->name instanceof Name
+            && $node->name->toLowerString() === 'define';
+
+        $count = count((new NodeFinder())->find($stmts, $is_define));
+        foreach ($stmts as $stmt) {
+            foreach ($stmt instanceof Namespace_ ? $stmt->stmts : [$stmt] as $statement) {
+                if ($statement instanceof Expression && $is_define($statement->expr)) {
+                    $count--;
+                }
+            }
+        }
+
+        return $count > 0;
+    }
+
+    /**
+     * How often each file has a word in code that is not in the body of a function, without the comments
+     *
+     * @param array<string, string> $contents
+     * @return array<string, array<string, int>>
+     */
+    private static function getLoadedWords(Codebase $codebase, array $contents): array
+    {
+        $words = [];
+        foreach ($contents as $path => $code) {
+            $stmts = $codebase->getStatementsForFile($path);
+            foreach ((new NodeFinder())->findInstanceOf($stmts, FunctionLike::class) as $function) {
+                foreach ($function->getStmts() ?? [] as $stmt) {
+                    $start = $stmt->getStartFilePos();
+                    // the statement of an arrow function is not in the file
+                    if ($start >= 0) {
+                        $length = $stmt->getEndFilePos() + 1 - $start;
+                        $code = substr_replace($code, str_repeat(' ', $length), $start, $length);
+                    }
+                }
+            }
+
+            $tokens = array_map(
+                static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? ' ' : $token->text,
+                PhpToken::tokenize($code),
+            );
+            $words[$path] = array_count_values(self::getWords(implode('', $tokens)));
+        }
+
+        return $words;
+    }
+
+    /**
      * @param Declarations $declarations
      * @return array<string, true> the lowercase words of the names
      * @psalm-pure
@@ -193,7 +212,10 @@ final class RuntimeConstants
     {
         $names = array_keys($declarations['functions'] + $declarations['classlikes'] + $declarations['constants']);
 
-        return self::getWords(strtolower(implode(' ', array_map(self::getShortName(...), $names))));
+        return array_fill_keys(
+            self::getWords(strtolower(implode(' ', array_map(self::getShortName(...), $names)))),
+            true,
+        );
     }
 
     /** @psalm-pure */
@@ -203,22 +225,13 @@ final class RuntimeConstants
     }
 
     /**
-     * @return array<string, true>
-     * @psalm-pure
-     */
-    private static function getNameWords(string $constant): array
-    {
-        return self::getWords(self::getShortName($constant));
-    }
-
-    /**
-     * @return array<string, true>
+     * @return list<string>
      * @psalm-pure
      */
     private static function getWords(string $code): array
     {
         preg_match_all('/[\w\x80-\xff]+/', $code, $matches);
 
-        return array_fill_keys($matches[0] ?? [], true);
+        return $matches[0] ?? [];
     }
 }

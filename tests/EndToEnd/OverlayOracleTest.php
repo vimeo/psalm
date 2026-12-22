@@ -38,63 +38,56 @@ final class OverlayOracleTest extends TestCase
             [
                 'vendor/acme/lib/boot.php',
                 'src/boot.php',
-                'src/a.php',
                 'src/functions.php',
-                'src/same.php',
-                'src/tune.php',
-                'src/z.php',
+                'src/units.php',
+                'src/mode.php',
+                'src/speed.php',
+                'src/first.php',
+                'src/second.php',
+                'src/half.php',
+                'src/size.php',
             ],
             [
                 'vendor/acme/lib/boot.php' => <<<'PHP'
                     <?php
-                    define('ACME_LEVEL', 1);
                     function acmeSize(): int { return 7; }
-                    define('ACME_SIZE', acmeSize());
+                    if (!function_exists('negate')) { define('ACME_SIZE', acmeSize()); }
                     PHP,
                 'src/boot.php' => <<<'PHP'
                     <?php
                     define('ROOT', dirname(__DIR__));
-                    define('STAGE', $_SERVER['PSALM_TEST_STAGE'] ?? 'dev');
-                    defined('ACME_LEVEL') || define('ACME_LEVEL', readLevel());
-                    defined('GUARDED') || define('GUARDED', 1);
                     const LETTER = \App\Letters::ALL[0];
-                    function readLevel(): int { return 7; }
                     PHP,
-                'src/tune.php' => <<<'PHP'
-                    <?php
-                    function steps(): int { return 1; }
-                    function tune(): void {
-                        if (getenv('PSALM_TEST_TUNE') === 'a') { define('TUNED', 1); } else { define('TUNED', 2); }
-                    }
-                    tune();
-                    PHP,
-                'src/a.php' => '<?php const COPY = GUARDED;',
-                'src/same.php' => '<?php const SAME = NUMBER;',
                 'src/functions.php' => <<<'PHP'
                     <?php
-                    const NUMBER = 1;
+                    const NUMBER = 1; // NUMBER is used in a body only
+                    define('ACCESS', '1');
                     function negate(int $i): int { return $i; }
                     function twice(int $i): int { return (static fn(int $j): int => $j * 2)($i); }
-                    function fallback(): void { define('ACME_SIZE', 1); }
-                    define('RATE', 1);
-                    function useRate(int $rate): void { define('RATE', $rate); }
-                    function start(): void {
-                        define('BOOTED', true);
-                    }
-                    start();
+                    function number(): int { return NUMBER; }
                     if (!class_exists('App\Glyphs')) {
                         class_alias(\App\Letters::class, 'App\Glyphs');
                     }
-                    if (getenv('PSALM_TEST_PHASE') === 'dev') { define('PHASE', 1); }
-                    final class Steps { public static function first(): int { return 1; } }
                     PHP,
-                'src/z.php' => <<<'PHP'
+                'src/units.php' => '<?php const MINUTE = 60; const PER_MINUTE = 120 / MINUTE;',
+                'src/mode.php' => <<<'PHP'
                     <?php
-                    if (getenv('PSALM_TEST_PHASE') !== 'dev') { define('PHASE', 2); }
+                    if (getenv('PSALM_TEST_MODE') === 'dev') { define('MODE', 1); } else { define('MODE', 2); }
+                    PHP,
+                'src/speed.php' => <<<'PHP'
+                    <?php
                     function early(): void { define('SPEED', 1); }
                     function late(): void { define('SPEED', 4); }
                     early();
                     PHP,
+                'src/first.php' => <<<'PHP'
+                    <?php
+                    if (getenv('PSALM_TEST_MODE') === 'dev') { return; }
+                    define('SHARED', 1);
+                    PHP,
+                'src/second.php' => "<?php defined('SHARED') || define('SHARED', 2);",
+                'src/half.php' => '<?php function half(): int { return 30; }',
+                'src/size.php' => "<?php define('SIZE', (int) half());",
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
                 'src/Reader.php' => <<<'PHP'
@@ -104,36 +97,31 @@ final class OverlayOracleTest extends TestCase
                     {
                         public const COPY_OF_BASE = \App\BASE;
                         public function paths(): string { return \ROOT . \LETTER; }
-                        public function stage(): string { return \STAGE; }
-                        public function booted(): bool { return \BOOTED; }
-                        /** @return 2 */
-                        public function tuned(): int { return \TUNED; }
-                        /** @return 1 */
-                        public function level(): int { return \ACME_LEVEL; }
-                        /** @return 1 */
-                        public function copy(): int { return \COPY; }
                         /** @return 1 */
                         public function number(): int { return \NUMBER; }
                         /** @return int-mask<\NUMBER, 4> */
                         public function mask(): int { return 5; }
                         /** @return 1 */
                         public function base(): int { return self::COPY_OF_BASE; }
-                        /** @return 2 */
-                        public function phase(): int { return \Steps::first() > 0 ? \PHASE : 2; }
                         public function size(): int { return \ACME_SIZE; }
-                        /** @return int-mask<\SAME, 4> */
-                        public function sameMask(): int { return 5; }
+                    }
+                    PHP,
+                'src/Access.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Access
+                    {
+                        /** @param int-mask<\ACCESS, 4> $mode */
+                        public function set(int $mode): int { return $mode; }
+                        public function grant(): int { return $this->set(4); }
                     }
                     PHP,
             ],
         ],
         'level' => [
-            ['src/functions.php', 'src/copy.php', 'src/side.php', 'src/size.php', 'src/define.php'],
+            ['src/functions.php', 'src/define.php'],
             [
-                'src/functions.php' => '<?php const BASE = 1; const AREA = 1; function level(): int { return 1; }',
-                'src/copy.php' => '<?php const COPY = BASE;',
-                'src/side.php' => "<?php if (COPY > 1) { define('SIDE', 2); } else { define('SIDE', 1); }",
-                'src/size.php' => "<?php define('SIZE', (int) sqrt(AREA));",
+                'src/functions.php' => '<?php function level(): int { return 1; }',
                 'src/define.php' => <<<'PHP'
                     <?php
                     function defineLevel(int $level): void { define('LEVEL', $level); }
@@ -401,10 +389,6 @@ final class OverlayOracleTest extends TestCase
         yield 'file with a class_alias that stays' => [
             'shop', ['lib/aliases.php', 'declare(strict_types=1);', ''], 'S2', [],
         ];
-        yield 'runtime constant derived in another autoload file' => [
-            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'], 'S3-fresh',
-            ['InvalidReturnStatement src/Report.php:12', 'InvalidReturnType src/Report.php:9'],
-        ];
         yield 'issue only a plugin reports' => [
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
@@ -419,37 +403,25 @@ final class OverlayOracleTest extends TestCase
         yield 'body of a closure beside such constants' => [
             'boot', ['src/functions.php', '$j * 2', '$j * 3'], 'S0', [],
         ];
-        yield 'signature in a file whose constant a later autoload file defines too' => [
-            'boot', ['src/functions.php', 'first(): int', 'first(int $i = 0): int'], 'S2', [],
-        ];
-        yield 'signature in a file whose function defines one of two values' => [
-            'boot', ['src/tune.php', 'steps(): int', 'steps(int $i = 0): int'], 'S3-fresh', [],
-        ];
-        yield 'constant that a library defines too, no longer in a function' => [
-            'boot', ['src/functions.php', "define('ACME_SIZE', 1);", ''], 'S3-fresh', [],
-        ];
         yield 'constant of an autoload file' => [
             'boot', ['src/functions.php', 'NUMBER = 1', 'NUMBER = 2'], 'S3-fresh',
             [
-                'InvalidReturnStatement src/Reader.php:16',
-                'InvalidReturnStatement src/Reader.php:18',
-                'InvalidReturnStatement src/Reader.php:25',
-                'InvalidReturnType src/Reader.php:15',
-                'InvalidReturnType src/Reader.php:17',
-                'InvalidReturnType src/Reader.php:24',
+                'InvalidReturnStatement src/Reader.php:10',
+                'InvalidReturnStatement src/Reader.php:8',
+                'InvalidReturnType src/Reader.php:7',
+                'InvalidReturnType src/Reader.php:9',
             ],
+        ];
+        yield 'string constant in an int-mask' => [
+            'boot', ['src/functions.php', "'ACCESS', '1'", "'ACCESS', '2'"], 'S3-fresh', [],
         ];
         yield 'deprecated constant' => [
             'boot', ['src/functions.php', 'const NUMBER', '/** @deprecated */ const NUMBER'], 'S3-fresh',
-            ['DeprecatedConstant src/Reader.php:16', 'DeprecatedConstant src/same.php:1'],
-        ];
-        yield 'constant a function no longer defines' => [
-            'boot', ['src/functions.php', "define('BOOTED', true);", ''], 'S3-fresh',
-            ['MixedReturnStatement src/Reader.php:8', 'UndefinedConstant src/Reader.php:8'],
+            ['DeprecatedConstant src/Reader.php:8', 'DeprecatedConstant src/functions.php:6'],
         ];
         yield 'constant of a namespace' => [
             'boot', ['src/Base.php', 'BASE = 1', 'BASE = 2'], 'S3-fresh',
-            ['InvalidReturnStatement src/Reader.php:20', 'InvalidReturnType src/Reader.php:19'],
+            ['InvalidReturnStatement src/Reader.php:12', 'InvalidReturnType src/Reader.php:11'],
         ];
 
         yield 'removed class_alias of a class of another file' => [
@@ -500,29 +472,36 @@ final class OverlayOracleTest extends TestCase
             'boot', ['src/functions.php', "class_alias(\App\Letters::class, 'App\Glyphs');", ''],
             'src/functions.php, and a class_alias() in it cannot be undone',
         ];
+        yield 'constant another autoload file is made of' => [
+            'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],
+            'lib/derived.php uses SHOP_MAX_ITEMS',
+        ];
+        yield 'constant the same file divides by' => [
+            'boot', ['src/units.php', 'MINUTE = 60', 'MINUTE = 0'], 'src/units.php uses MINUTE',
+        ];
+        yield 'removed constant the same file uses' => [
+            'boot', ['src/units.php', 'const MINUTE = 60;', ''], 'src/units.php uses MINUTE',
+        ];
+        yield 'constant that is no int any more' => [
+            'boot', ['src/functions.php', 'NUMBER = 1', "NUMBER = 'one'"], 'NUMBER is no int any more',
+        ];
+        yield 'condition of a definition' => [
+            'boot', ['src/mode.php', '===', '!=='], 'src/mode.php tells the value of MODE',
+        ];
+        yield 'call of a function that defines a constant' => [
+            'boot', ['src/speed.php', "\nearly();", "\nlate();"], 'src/speed.php tells which define() in it counts',
+        ];
+        yield 'condition before a constant that another file defines too' => [
+            'boot', ['src/first.php', '===', '!=='], 'src/second.php define SHARED',
+        ];
+        yield 'function that an int constant of another file is cast from' => [
+            'boot', ['src/half.php', 'return 30', 'return 31'], 'src/size.php tells the value of SIZE',
+        ];
         yield 'class constant an autoload file is made of' => [
             'boot', ['src/Letters.php', "'abc'", "'abd'"], 'src/boot.php uses ALL',
         ];
         yield 'file with a constant whose type the scan does not know' => [
             'boot', ['src/boot.php', 'dirname(__DIR__)', 'dirname(__FILE__)'], 'src/boot.php tells the value of ROOT',
-        ];
-        yield 'constant with one of two values, one of them changed' => [
-            'boot', ['src/tune.php', "'TUNED', 1", "'TUNED', 3"], 'src/tune.php tells the value of TUNED',
-        ];
-        yield 'constant that two functions define, one of them changed' => [
-            'boot', ['src/z.php', "'SPEED', 4", "'SPEED', 8"], 'src/z.php tells the value of SPEED',
-        ];
-        yield 'constant that another file defines too' => [
-            'boot', ['src/functions.php', "'PHASE', 1", "'PHASE', 3"], 'src/functions.php define PHASE',
-        ];
-        yield 'constant whose value decides which definition in another file counts' => [
-            'level', ['src/functions.php', 'BASE = 1', 'BASE = 2'], 'src/side.php tells the value of SIDE',
-        ];
-        yield 'constant that another file computes an int from' => [
-            'level', ['src/functions.php', 'AREA = 1', 'AREA = 4'], 'src/size.php tells the value of SIZE',
-        ];
-        yield 'removed constant another autoload file is made of' => [
-            'level', ['src/functions.php', 'const BASE = 1;', ''], 'src/copy.php uses BASE',
         ];
         yield 'function that gives the value of a constant' => [
             'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',

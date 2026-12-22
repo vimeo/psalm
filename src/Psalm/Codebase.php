@@ -1357,7 +1357,7 @@ final class Codebase
             $file_storages[] = $file_storage;
 
             if (isset($scanned_files[$file_path])) {
-                $changed_constants += $file_storage->registered_constants;
+                $changed_constants += $file_storage->constants;
             }
 
             foreach ($file_storage->functions as $function_id => $storage) {
@@ -1378,11 +1378,10 @@ final class Codebase
         foreach ($file_storages as $file_storage) {
             $this->removed_autoloaded_constants = array_diff_key(
                 $this->removed_autoloaded_constants,
-                $file_storage->registered_constants,
+                $file_storage->constants,
             );
 
-            $constants = array_intersect_key($file_storage->registered_constants, $changed_constants);
-            foreach ($constants as $const_id => $type) {
+            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
                 // the autoloader has the value of a constant whose type the scan can't tell
                 if ($type->isMixed() && defined($const_id)) {
                     continue;
