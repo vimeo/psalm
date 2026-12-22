@@ -48,7 +48,6 @@ use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
-use function array_flip;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
@@ -738,11 +737,11 @@ final class Context
         array &$updated_vars,
         ?Codebase $codebase = null,
     ): void {
-        $vars_to_update = array_flip($vars_to_update);
+        foreach ($vars_to_update as $var_id) {
+            $old_type = $start_context->vars_in_scope[$var_id] ?? null;
 
-        foreach ($start_context->vars_in_scope as $var_id => $old_type) {
             // this is only true if there was some sort of type negation
-            if (isset($vars_to_update[$var_id])) {
+            if ($old_type) {
                 // a block that stays in the scope and forgot the variable (a call that may change what a
                 // memoized call or a property holds, not an unset()): nothing is known of it after the block
                 // but what it was before
@@ -2560,7 +2559,7 @@ final class Context
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {
             if (!isset($this->vars_in_scope[$assigned_var_id])
                 && isset($branch->vars_in_scope[$assigned_var_id])
-                && preg_match('/^\$\w+$/', $assigned_var_id) === 1
+                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
             ) {
                 $this->vars_in_scope[$assigned_var_id] = $branch->vars_in_scope[$assigned_var_id]
                     ->setPossiblyUndefined(true);

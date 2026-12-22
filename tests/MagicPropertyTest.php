@@ -554,6 +554,29 @@ final class MagicPropertyTest extends TestCase
                     model()->name = "a";
                     open()->anything = 1;',
             ],
+            'unsetOfAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property ?string $s */
+                    final class M {
+                        private ?string $s = null;
+
+                        public function __get(string $n): ?string {
+                            return $n === "s" ? $this->s : null;
+                        }
+
+                        public function __unset(string $n): void {
+                            if ($n === "s") {
+                                $this->s = null;
+                            }
+                        }
+                    }
+
+                    function f(M $m): void {
+                        if ($m->s !== null) {
+                            unset($m->s);
+                        }
+                    }',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {
@@ -774,6 +797,53 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [
                     '$read===' => 'stdClass',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetterCalledDirectlyResolvesStaticAndTemplatesAsAFetchDoes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @property static $me
+                     * @property T $value
+                     */
+                    class Node {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    /** @extends Node<5> */
+                    final class Leaf extends Node {
+                        public int $size = 1;
+                    }
+
+                    function leafSize(Leaf $leaf): int {
+                        return $leaf->__get("me")->size;
+                    }
+
+                    $leaf = new Leaf();
+                    $me = $leaf->__get("me");
+                    $value = $leaf->__get("value");',
+                'assertions' => [
+                    '$me===' => 'Leaf&static',
+                    '$value===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterCalledWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: "bar", name: "foo");',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -3154,6 +3224,21 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'magicSetterInvalidAssignmentTypeWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: 5, name: "foo");',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'propertyDocblockAssignmentToMixed' => [
                 'code' => '<?php

@@ -106,6 +106,7 @@ use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * @internal
+ * @psalm-import-type VariableTag from FunctionDocblockComment
  */
 final class FunctionLikeDocblockScanner
 {
@@ -651,10 +652,10 @@ final class FunctionLikeDocblockScanner
         ];
 
         foreach ($docblock_info->assert_untainted_params as $untainted_assert_param) {
-            $param_storage = $param_names[substr($untainted_assert_param['name'], 1)] ?? null;
+            $param_storage = $param_names[substr($untainted_assert_param, 1)] ?? null;
 
             if ($param_storage === null) {
-                $invalid_annotations[] = '@psalm-assert-untainted names ' . $untainted_assert_param['name']
+                $invalid_annotations[] = '@psalm-assert-untainted names ' . $untainted_assert_param
                     . ', which is not a parameter';
             } else {
                 $param_storage->assert_untainted = true;
@@ -1186,17 +1187,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @param array<
-     *     int,
-     *     array{
-     *         type:string,
-     *         name:string,
-     *         line_number:int,
-     *         start:int,
-     *         end:int,
-     *         description?:string
-     *     }
-     * > $docblock_params
+     * @param list<VariableTag> $docblock_params
      */
     private static function improveParamsFromDocblock(
         Codebase $codebase,
@@ -2189,10 +2180,10 @@ final class FunctionLikeDocblockScanner
             }
         }
 
-        if ($docblock_info->if_this_is) {
+        if ($docblock_info->if_this_is !== null) {
             try {
                 $storage->if_this_is_type = self::parseType(
-                    $docblock_info->if_this_is['type'],
+                    $docblock_info->if_this_is,
                     $aliases,
                     $template_types,
                     $type_aliases,
@@ -2219,7 +2210,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, TypeAlias> $type_aliases
      * @param array<string, non-empty-array<string, Union>> $template_types
-     * @param array{name:string, type:string, line_number: int} $docblock_param
+     * @param VariableTag $docblock_param
      */
     private static function handleParamTag(
         array $docblock_param,

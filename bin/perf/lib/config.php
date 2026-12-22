@@ -40,9 +40,10 @@ function buildConfig(array $project, bool $libraryPlugins = true): string
         throw new RuntimeException('project has no psalm.dirs');
     }
 
-    $directories = static fn(array $dirs, string $indent): string => implode('', array_map(
-        static fn(string $dir): string => "{$indent}<directory name=\"" . xmlAttr($dir) . "\"/>\n",
-        $dirs,
+    $paths = static fn(array $paths, string $indent): string => implode('', array_map(
+        static fn(string $path): string => $indent . (str_ends_with($path, '.php') ? '<file' : '<directory')
+            . ' name="' . xmlAttr($path) . "\"/>\n",
+        $paths,
     ));
 
     $attributes = [
@@ -68,9 +69,9 @@ function buildConfig(array $project, bool $libraryPlugins = true): string
         ))
         . ">\n"
         . "    <projectFiles>\n"
-        . $directories($psalm['dirs'], '        ')
+        . $paths($psalm['dirs'], '        ')
         . "        <ignoreFiles allowMissingFiles=\"true\">\n"
-        . $directories([...($psalm['ignore'] ?? []), 'vendor'], '            ')
+        . $paths([...($psalm['ignore'] ?? []), 'vendor'], '            ')
         . "        </ignoreFiles>\n"
         . "    </projectFiles>\n"
         . ($extensions === '' ? '' : "    <fileExtensions>\n{$extensions}    </fileExtensions>\n")
