@@ -235,6 +235,26 @@ final class OverlayOracleTest extends TestCase
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
         ];
+        yield 'class constant, with a plugin that loads a class PHP deprecates' => [
+            'billing', ['src/Services.php', 'TIMEOUT = 5', 'TIMEOUT = 9'], 'S3-fresh', [],
+        ];
+        yield 'use of a class that a plugin queues during the scan' => [
+            'billing', ['src/Invoice.php', 'total(int $cents): int', 'total(int $cents): string'], 'S2',
+            ['InvalidReturnStatement src/Invoice.php:11', 'InvalidReturnType src/Invoice.php:9'],
+        ];
+    }
+
+    public function testAClassAPluginQueuesIsKnownAfterASecondRecording(): void
+    {
+        $oracle = self::createOracle('billing');
+        // the plugin does not see the files that come from the cache
+        $oracle->record();
+
+        $result = $this->check($oracle, ['src/Services.php', 'rates(): object', 'rates(): \stdClass']);
+
+        $this->assertSame([], self::describe($result['unexpected']), 'Both real runs report these');
+        $this->assertSame([], self::describe($result['new_issues']));
+        $this->assertTrue($result['agrees']);
     }
 
     /**

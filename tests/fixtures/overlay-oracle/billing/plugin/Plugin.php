@@ -14,6 +14,9 @@ final class Plugin implements PluginEntryPointInterface
     {
         require_once __DIR__ . '/UnauditedChange.php';
         $registration->registerHooksFromClass(UnauditedChange::class);
+        require_once __DIR__ . '/Container.php';
+        Container::boot();
+        $registration->registerHooksFromClass(Container::class);
         $registration->addStubFile(__DIR__ . '/../stubs/gateway.phpstub');
     }
 }
