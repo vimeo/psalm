@@ -8771,6 +8771,123 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedMethod', 'MixedAssignment'],
             ],
+            'callOfAMethodMissingOnAFinalReceiverHasTheTypeOfTheOthers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|Blank $t): void {
+                        $i = $t->id();
+                        /** @psalm-check-type-exact $i = string */
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'callOfAMethodThatNeverReturnsMissingOnAFinalReceiverEndsTheFunction' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Failure {
+                        public function fail(): never { exit; }
+                    }
+                    final class Blank {}
+
+                    function f(Failure|Blank $t): never {
+                        $t->fail();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'receiverIsNotFalseAfterACall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+
+                    function f(Text|false $t): void {
+                        $t->id();
+                        /** @psalm-check-type-exact $t = Text */
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseReference'],
+                'php_version' => '8.0',
+            ],
+            'templateReceiverIsNotNullAfterACall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Text {
+                        public function id(): string;
+                    }
+                    function needsText(Text $text): void { echo $text->id(); }
+
+                    /**
+                     * @template T of Text
+                     * @template U of Text|null
+                     * @param T|null $t
+                     * @param U $u
+                     * @return list{T, U}
+                     */
+                    function f(?Text $t, ?Text $u): array {
+                        $t->id();
+                        needsText($t);
+                        $u->id();
+                        needsText($u);
+                        return [$t, $u];
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+            ],
+            'callOnAnItemOfATemplateArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Text {
+                        public function id(): string;
+                    }
+
+                    /**
+                     * @template T of array<string, Text>
+                     * @template K of key-of<T>
+                     * @param T $texts
+                     * @param T[K] $text
+                     * @return T[K]
+                     */
+                    function f(array $texts, Text $text): Text {
+                        $text->id();
+                        return $text;
+                    }
+                PHP,
+            ],
+            'getterOfEachReceiverThatReturnsTheSameEachTimeIsMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Image {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+
+                    function f(Text|Image $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceCallOfAMethodNamedForEachReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -11074,6 +11191,159 @@ final class MethodCallTest extends TestCase
                     /** @psalm-suppress UndefinedClass */
                     new Missing($class_arg);',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'getterThatChangesOnTheSecondReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Text|Stream $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnTheFirstReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Stream|Text $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatChangesOnABoundOfATemplateIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    final class Stream {
+                        public function size(): ?int { return random_int(0, 1) ?: null; }
+                    }
+
+                    /**
+                     * @template T of Text|Stream
+                     * @param T $t
+                     */
+                    function f(object $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getterThatIsMagicOnAReceiverIsNotMemoized' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function __construct(private ?int $size) {}
+                        /** @psalm-mutation-free */
+                        public function size(): ?int { return $this->size; }
+                    }
+                    /** @method ?int size() */
+                    final class Stream {
+                        public function __call(string $name, array $args): mixed { return random_int(0, 1) ?: null; }
+                    }
+
+                    
+                    function f(Text|Stream $t): int {
+                        return $t->size() !== null ? $t->size() : 0;
+                    }
+                PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text $t, string $name): void {
+                        $t = null;
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'NullReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnAPossiblyNullReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|null $t, string $name): void {
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'callOfAnUnknownMethodOnAPossiblyFalseReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|false $t, string $name): void {
+                        $t->$name();
+                    }
+                PHP,
+                'error_message' => 'PossiblyFalseReference',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'tooManyArgumentsOfAMethodMissingOnAnotherReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function id(int $i = 0): int { return $i; }
+                    }
+                    final class Blank {}
+
+                    function f(Text|Blank $t, string $name): void {
+                        $t->id(1, 2);
+                    }
+                PHP,
+                'error_message' => 'TooManyArguments',
+                'error_levels' => ['PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
             ],
             'unchainedInferredInferredMutationFreeMethodCallDontMemoize' => [
                 'code' => '<?php

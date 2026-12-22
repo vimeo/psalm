@@ -46918,6 +46918,21 @@ final class TaintTest extends TestCase
                     (new A())->dispatch((string) $_GET["method"]);',
                 'error_message' => 'TaintedCallable',
             ],
+            'taintReturnOfAMethodMissingOnAnotherReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Text {
+                        public function html(): string { return (string) $_GET['html']; }
+                    }
+                    class Blank {}
+
+                    function show(Text|Blank $t): void {
+                        /** @psalm-suppress PossiblyUndefinedMethod, MixedArgument */
+                        echo $t->html();
+                    }
+                PHP,
+                'error_message' => 'TaintedHtml',
+            ],
             'taintNameOfAMethodCallReachingMagicCall' => [
                 'code' => '<?php
                     final class Record {
