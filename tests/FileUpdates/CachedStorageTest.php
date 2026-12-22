@@ -27,6 +27,7 @@ use function getcwd;
 use function is_dir;
 use function rmdir;
 use function strpos;
+use function strtolower;
 use function substr;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -158,6 +159,21 @@ final class CachedStorageTest extends TestCase
         }
 
         self::assertSame(['UnimplementedInterfaceMethod'], $issue_types);
+    }
+
+    public function testRemovedStoragesAreNotLeftToPopulate(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'Removed.php';
+        $this->file_provider->registerFile($file, '<?php class Removed extends ArrayObject {}');
+        $codebase->scanner->addFileToDeepScan($file);
+        $codebase->scanFilesWithoutPopulating();
+        self::assertArrayHasKey('removed', $codebase->classlike_storage_provider->getNew());
+
+        $codebase->invalidateInformationForFile($file);
+
+        self::assertArrayNotHasKey('removed', $codebase->classlike_storage_provider->getNew());
+        self::assertArrayNotHasKey(strtolower($file), $codebase->file_storage_provider->getNew());
     }
 
     public function testRescannedParentGetsWhatItsChildrenWriteIntoIt(): void

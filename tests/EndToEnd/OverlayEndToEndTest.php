@@ -1127,6 +1127,40 @@ final class OverlayEndToEndTest extends TestCase
             ['IntMaskComparison'],
         ];
 
+        $interface_and_parent = [
+            'src/I.php' => '<?php namespace App; interface I { public function i(): int; }',
+            'src/Base.php' => '<?php namespace App;
+                abstract class Base implements I { public function i(): int { return 1; } }',
+        ];
+
+        // its name has its position
+        $anonymous = '<?php namespace App; final class A {
+            public function f(): I {
+                echo 1;
+                return new class extends Base { #[\Override] public function i(): int { return 2; } };
+            }
+        }';
+        yield 'body before an anonymous class with a parent' => [
+            [],
+            [...$interface_and_parent, 'src/A.php' => $anonymous],
+            ['src/A.php' => str_replace('echo 1;', 'echo 10; echo strlen(5);', $anonymous)],
+            ['InvalidScalarArgument'],
+        ];
+
+        $renamed = '<?php namespace App;
+            final class Child extends Base { #[\Override] public function i(): int { return 2; } }';
+        yield 'renamed class with a parent' => [
+            [],
+            [
+                ...$interface_and_parent,
+                'src/A.php' => $renamed,
+                'src/U.php' => '<?php namespace App;
+                    final class U { public function f(): int { return (new Child())->i(); } }',
+            ],
+            ['src/A.php' => str_replace('Child', 'Renamed', $renamed)],
+            ['UndefinedClass'],
+        ];
+
         $aliased = [
             'src/Original.php' => '<?php namespace App;
                 abstract class Original { public function one(): int { return 1; } }',
