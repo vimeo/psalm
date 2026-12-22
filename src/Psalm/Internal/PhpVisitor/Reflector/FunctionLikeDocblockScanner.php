@@ -56,6 +56,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Storage\Possibilities;
@@ -131,6 +132,20 @@ final class FunctionLikeDocblockScanner
         $templates_by_bound = [];
         $declared_classes = [];
 
+        $classlike_storage = ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+                && $storage->defining_fqcln !== null
+            ? $codebase->classlikes->getStorageFor($storage->defining_fqcln)
+            : null;
+
+        // which class they are in a trait depends on the class using it
+        $relative_classes = $classlike_storage !== null && !$classlike_storage->is_trait
+            ? [
+                'self' => $classlike_storage->name,
+                'static' => $classlike_storage->name,
+                'parent' => $classlike_storage->parent_class,
+            ]
+            : [];
+
         foreach ($docblock_info->throws as [$throw, $offset, $line]) {
             $throw_location = new DocblockTypeLocation(
                 $file_scanner,
@@ -182,10 +197,11 @@ final class FunctionLikeDocblockScanner
                                 ...self::getClassesOfThrownTemplateBound($bound),
                             ];
                         }
-                    } elseif ($throw_class !== 'self' && $throw_class !== 'static' && $throw_class !== 'parent') {
-                        $exception_fqclns = [Type::getFQCLNFromString($throw_class, $aliases)];
+                    } elseif (in_array(strtolower($throw_class), ['self', 'static', 'parent'], true)) {
+                        $throw_class = strtolower($throw_class);
+                        $exception_fqclns = [$relative_classes[$throw_class] ?? $throw_class];
                     } else {
-                        $exception_fqclns = [$throw_class];
+                        $exception_fqclns = [Type::getFQCLNFromString($throw_class, $aliases)];
                     }
 
                     foreach ($exception_fqclns as $exception_fqcln) {
@@ -1182,20 +1198,22 @@ final class FunctionLikeDocblockScanner
 
         $assertion_type_parts = [];
 
+        // an equality assertion holds one way: `=5` where the call returns true doesn't make it something else than 5
+        // where it returns false
         foreach ($namespaced_type->getAtomicTypes() as $namespaced_type_part) {
             if ($is_negation) {
                 if ($is_strict_equality) {
-                    $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part);
+                    $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part, is_negatable: false);
                 } elseif ($is_loose_equality) {
-                    $assertion_type_parts[] = new IsNotLooselyEqual($namespaced_type_part);
+                    $assertion_type_parts[] = new IsNotLooselyEqual($namespaced_type_part, is_negatable: false);
                 } else {
                     $assertion_type_parts[] = new IsNotType($namespaced_type_part);
                 }
             } else {
                 if ($is_strict_equality) {
-                    $assertion_type_parts[] = new IsIdentical($namespaced_type_part);
+                    $assertion_type_parts[] = new IsIdentical($namespaced_type_part, is_negatable: false);
                 } elseif ($is_loose_equality) {
-                    $assertion_type_parts[] = new IsLooselyEqual($namespaced_type_part);
+                    $assertion_type_parts[] = new IsLooselyEqual($namespaced_type_part, is_negatable: false);
                 } else {
                     $assertion_type_parts[] = new IsType($namespaced_type_part);
                 }

@@ -9528,6 +9528,57 @@ final class ConditionalTest extends TestCase
                     '$not_final_else===' => 'B|stdClass',
                 ],
             ],
+            'classNotEqualToAFinalClassUsingATraitDoesNotExcludeItInTheTrait' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    trait T {
+                        public function compare(self|Other $o): bool {
+                            if (get_class($o) !== self::class && !$o instanceof Other) {
+                                return false;
+                            }
+
+                            return true;
+                        }
+
+                        public function viaClosure(self|Other $o): bool {
+                            $f = function () use ($o): bool {
+                                if (get_class($o) !== self::class && !$o instanceof Other) {
+                                    return false;
+                                }
+
+                                return true;
+                            };
+
+                            return $f();
+                        }
+
+                        public function selfOnly(): int {
+                            return 1;
+                        }
+
+                        public function callSelf(self|Other $o): int {
+                            if (get_class($o) !== Other::class) {
+                                return $o->selfOnly();
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    /** @api */
+                    final class UsesTFinal {
+                        use T;
+                    }
+
+                    /** @api */
+                    class UsesTOpen {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classEqualToTheClassOfAnotherClassStillNarrows' => [
                 'code' => '<?php
                     class Bar {}
@@ -10151,6 +10202,109 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'orderComparisonOfTheCountOfAGenericArrayOnEitherSide' => [
+                'code' => '<?php
+                    use function count as c;
+
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if (count($a) > 0) {
+                            /** @psalm-check-type-exact $a = non-empty-array<string, int> */
+                        } else {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                        if (0 < count($a)) {
+                            /** @psalm-check-type-exact $a = non-empty-array<string, int> */
+                        } else {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                        if (1 <= c($a)) {
+                            /** @psalm-check-type-exact $a = non-empty-array<string, int> */
+                        } else {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                        if (0 >= count($a, COUNT_RECURSIVE)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        } else {
+                            /** @psalm-check-type-exact $a = non-empty-array<string, int> */
+                        }
+                        if (2 < count($a, COUNT_RECURSIVE)) {
+                            /** @psalm-check-type-exact $a = array<string, int> */
+                        }
+                        if (count($a) > 9223372036854775807) {
+                            /** @psalm-check-type-exact $a = array<string, int> */
+                        }
+                    }',
+            ],
+            'countEqualToThatOfANonEmptyArrayOnEitherSide' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param non-empty-list<int> $b
+                     */
+                    function f(array $a, array $b): void {
+                        if (count($a) === count($b)) {
+                            /** @psalm-check-type-exact $a = non-empty-list<string> */
+                        } else {
+                            /** @psalm-check-type-exact $a = list<string> */
+                        }
+                        if (count($b) === count($a)) {
+                            /** @psalm-check-type-exact $a = non-empty-list<string> */
+                        } else {
+                            /** @psalm-check-type-exact $a = list<string> */
+                        }
+                    }',
+            ],
+            'checkOfAnUnpackedArgumentSaysNothingOfTheArrayUnpacked' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: list<int>, 1?: 0} $c
+                     * @param list{mixed} $a
+                     * @param list{object} $o
+                     */
+                    function f(array $c, array $a, array $o): void {
+                        if (count(...$c) === 2) {
+                            /** @psalm-check-type-exact $c = array{0: list<int>, 1?: 0} */
+                        }
+                        if (count(...$c) > 1) {
+                            /** @psalm-check-type-exact $c = array{0: list<int>, 1?: 0} */
+                        }
+                        if (gettype(...$a) === "string") {
+                            /** @psalm-check-type-exact $a = list{mixed} */
+                        }
+                        if (get_debug_type(...$a) === "string") {
+                            /** @psalm-check-type-exact $a = list{mixed} */
+                        }
+                        if (get_class(...$o) === Exception::class) {
+                            /** @psalm-check-type-exact $o = list{object} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classOfAnObjectOnEitherSide' => [
+                'code' => '<?php
+                    class A {
+                        public function f(object $o): void {
+                            if (get_class($o) === self::class) {
+                                /** @psalm-check-type-exact $o = A */
+                            }
+                            if (self::class === get_class($o)) {
+                                /** @psalm-check-type-exact $o = A */
+                            }
+                            if ($o::class === A::class) {
+                                /** @psalm-check-type-exact $o = A */
+                            }
+                            if (A::class === $o::class) {
+                                /** @psalm-check-type-exact $o = A */
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'orderComparisonWithStringLengthOnEitherSide' => [
                 'code' => '<?php
                     function f(string $s): void {
@@ -10185,6 +10339,21 @@ final class ConditionalTest extends TestCase
                             /** @psalm-check-type-exact $s = string */
                         }
                     }',
+            ],
+            'lengthOfNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(string $s, array $a): void {
+                        if (mb_strlen(encoding: "UTF-8", string: $s) === 2) {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        }
+                        if (count(mode: COUNT_NORMAL, value: $a) === 2) {
+                            /** @psalm-check-type-exact $a = list{int, int} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'orderComparisonWithIntLiteralOnEitherSide' => [
                 'code' => '<?php
@@ -11785,7 +11954,7 @@ final class ConditionalTest extends TestCase
                         return $c["i"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
-                'error_levels' => ['InvalidGlobal', 'MixedReturnStatement'],
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'shapeWithMixedItemBoundToAStaticVariableInIfKeepsTheTypeOfTheStaticVariable' => [
                 'code' => '<?php
@@ -13003,7 +13172,7 @@ final class ConditionalTest extends TestCase
                     function f(array $a): void {
                         if (0 < count($a)) {}
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type non-empty-list<int> for $a is always has-at-least-1',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type non-empty-list<int> for $a is always non-empty-countable',
             ],
             'smallerOrEqualComparisonWithCountOnTheRightNeverHolds' => [
                 'code' => '<?php
@@ -13012,6 +13181,39 @@ final class ConditionalTest extends TestCase
                         if (2 <= count($a)) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type array<never, never> for $a is never has-at-least-2',
+            ],
+            'smallerComparisonOfTwoKnownCountsNeverHolds' => [
+                'code' => '<?php
+                    /**
+                     * @param array{int, int} $pair
+                     * @param array{} $none
+                     */
+                    function f(array $pair, array $none): void {
+                        if (count($pair) < count($none)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'greaterComparisonOfAKnownStringLengthWithCountOnTheRightIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @param array{int, int} $pair
+                     * @param array{} $none
+                     */
+                    function f(array $pair, array $none): void {
+                        if (strlen("abc") > count($pair)) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'smallerOrEqualComparisonOfAKnownStringLengthWithCountOnTheRightNeverHolds' => [
+                'code' => '<?php
+                    /**
+                     * @param array{int, int} $pair
+                     * @param array{} $none
+                     */
+                    function f(array $pair, array $none): void {
+                        if (strlen("abc") <= count($pair)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'greaterComparisonWithIntOnTheLeftIsRedundant' => [
                 'code' => '<?php

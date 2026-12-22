@@ -622,7 +622,8 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         array $args,
     ): bool {
-        if ($storage->preserve_constructor_signature) {
+        // a final class has no children
+        if ($storage->preserve_constructor_signature || $storage->final) {
             return true;
         }
 
@@ -770,6 +771,12 @@ final class NewAnalyzer extends CallAnalyzer
         $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
 
         if ($statements_analyzer->codebase->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,
@@ -1748,7 +1755,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
 
         // the template arguments of the constructor call would replace the ones of the class-string
-        return $storage->preserve_constructor_signature && $storage->template_types === null
+        return ($storage->preserve_constructor_signature || $storage->final) && $storage->template_types === null
             ? $class_string->as_type->value
             : null;
     }
@@ -2402,7 +2409,7 @@ final class NewAnalyzer extends CallAnalyzer
      * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
      *
      * @param array<string, true> $unconstrainable
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
     private static function removeConstrainableTemplates(
         array &$unconstrainable,

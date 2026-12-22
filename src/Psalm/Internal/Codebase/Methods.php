@@ -486,6 +486,7 @@ final class Methods
         (new TypeLocalizer(
             $extends,
             $base_fq_class_name,
+            $codebase,
         ))->traverse($type);
 
         return $type;
@@ -790,6 +791,11 @@ final class Methods
                     ) {
                         $types[] = new TEnumCase($original_fq_class_name, $case_name);
                     }
+                }
+                // several cases that are every case are the enum itself, which each use of the result then analyses
+                // once, not once per case
+                if (count($types) > 1 && count($types) === count($original_class_storage->enum_cases)) {
+                    $types = [new TNamedObject($original_fq_class_name)];
                 }
                 if ($types) {
                     if ($original_method_name === 'tryfrom') {
