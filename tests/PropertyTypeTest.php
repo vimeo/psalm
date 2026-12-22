@@ -7451,6 +7451,21 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'privateMethodOfAParentConstructorNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Shape {
+                        protected int $sides;
+                        public function __construct() { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
+            ],
             'constructorAssignsAPrivatePropertyOfATraitFirst' => [
                 'code' => '<?php
                     trait T {

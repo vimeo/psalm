@@ -412,6 +412,20 @@ final class AtomicStaticCallAnalyzer
             $context->insideUse(),
         );
 
+        if ($method_id->fq_class_name !== $fq_class_name) {
+            // the call runs the method of the named class once that class declares it
+            $codebase->methodExists(
+                new MethodIdentifier($fq_class_name, $method_name_lc),
+                !$context->collect_initializations
+                    ? $context->calling_method_id
+                    : null,
+                null,
+                $statements_analyzer,
+                $statements_analyzer->getFilePath(),
+                false,
+            );
+        }
+
         if ($naive_method_exists && !$context->collect_initializations) {
             $codebase->methods->addUseOfRecursiveCallResult(
                 $codebase,
