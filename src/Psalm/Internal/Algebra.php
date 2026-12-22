@@ -1101,6 +1101,7 @@ final class Algebra
     /**
      * @param list<Clause> $clauses the clauses to group with the seed clauses, negated or not
      * @throws ComplicatedExpressionException if grouping them could make too many clauses
+     * @psalm-pure
      */
     private static function checkCombinations(int $seed_clause_count, array $clauses): void
     {
