@@ -97,14 +97,17 @@ final class StaticPropertyFetchAnalyzer
         $was_inside_general_use = $context->inside_general_use;
         $context->inside_general_use = true;
 
-        // the name is read even in isset mode
+        // the name is read even in isset() and unset()
         $was_inside_isset = $context->inside_isset;
         $context->inside_isset = false;
+        $was_inside_unset = $context->inside_unset;
+        $context->inside_unset = false;
 
         $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $name, $context);
 
         $context->inside_general_use = $was_inside_general_use;
         $context->inside_isset = $was_inside_isset;
+        $context->inside_unset = $was_inside_unset;
 
         return $analyzed;
     }
@@ -597,6 +600,10 @@ final class StaticPropertyFetchAnalyzer
 
         $context->inside_general_use = true;
 
+        // unset() of an item of the property only reads the class
+        $was_inside_unset = $context->inside_unset;
+        $context->inside_unset = false;
+
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $stmt_class,
@@ -604,6 +611,7 @@ final class StaticPropertyFetchAnalyzer
         );
 
         $context->inside_general_use = $was_inside_general_use;
+        $context->inside_unset = $was_inside_unset;
 
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
@@ -650,19 +658,23 @@ final class StaticPropertyFetchAnalyzer
                 );
             }
 
-            // `$object::$prop` is a static fetch on the object's class, so instance-only rules
-            // (dynamic properties, __get, @property) don't apply
-            $fq_class_names = $class_atomic_type instanceof TNamedObject
-                ? [self::getClassNameFromObjectType($codebase, $class_atomic_type, $stmt->name)]
-                : self::getClassNamesFromClassStringType($class_atomic_type);
-
             // the other types are fetched from by InstancePropertyFetchAnalyzer, which analyses the name
             if ($stmt_type === null
-                && ($fq_class_names !== null || $class_atomic_type instanceof TString)
+                && ($class_atomic_type instanceof TNamedObject || $class_atomic_type instanceof TString)
                 && !self::analyzeName($statements_analyzer, $stmt->name, $context)
             ) {
                 return false;
             }
+
+            // `$object::$prop` is a static fetch on the object's class, so instance-only rules
+            // (dynamic properties, __get, @property) don't apply
+            $fq_class_names = $class_atomic_type instanceof TNamedObject
+                ? [self::getClassNameFromObjectType(
+                    $codebase,
+                    $class_atomic_type,
+                    InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt),
+                )]
+                : self::getClassNamesFromClassStringType($class_atomic_type);
 
             if ($fq_class_names !== null) {
                 $fake_stmt_type = null;
@@ -801,14 +813,14 @@ final class StaticPropertyFetchAnalyzer
     public static function getClassNameFromObjectType(
         Codebase $codebase,
         TNamedObject $object_type,
-        PhpParser\Node\Identifier|PhpParser\Node\Expr $prop_name,
+        ?string $prop_name,
     ): string {
-        if ($prop_name instanceof PhpParser\Node\Identifier) {
+        if ($prop_name !== null && $prop_name !== '') {
             foreach ([$object_type, ...array_values($object_type->getIntersectionTypes())] as $type) {
                 if ($type instanceof TNamedObject
                     && $codebase->properties->propertyExists(
                         $codebase,
-                        $type->value . '::$' . $prop_name->name,
+                        $type->value . '::$' . $prop_name,
                         false,
                     )
                 ) {

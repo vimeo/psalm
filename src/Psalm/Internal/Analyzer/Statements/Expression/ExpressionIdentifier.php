@@ -17,6 +17,7 @@ use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
@@ -132,8 +133,8 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->class instanceof PhpParser\Node\Name
+            && ($prop_name = self::getStaticPropertyName($stmt, $source)) !== null
         ) {
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
@@ -150,11 +151,11 @@ final class ExpressionIdentifier
                     && Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $parent_class,
-                        $stmt->name->name,
+                        $prop_name,
                     ) !== Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $this_class_name,
-                        $stmt->name->name,
+                        $prop_name,
                     )
                 ) {
                     // the class redeclares the property of the class it extends: `parent` names another one
@@ -174,7 +175,7 @@ final class ExpressionIdentifier
                     : implode('\\', $stmt->class->getParts());
             }
 
-            return $fq_class_name . '::$' . $stmt->name->name;
+            return $fq_class_name . '::$' . $prop_name;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch && $stmt->name instanceof PhpParser\Node\Identifier) {
@@ -194,6 +195,24 @@ final class ExpressionIdentifier
         }
 
         return null;
+    }
+
+    /**
+     * The name of `A::$name`, or of `A::${'name'}` once the name is analysed
+     */
+    private static function getStaticPropertyName(
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        ?FileSource $source,
+    ): ?string {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return $stmt->name->name;
+        }
+
+        $name = $source instanceof StatementsAnalyzer
+            ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
+            : null;
+
+        return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
 
     public static function getRootVarId(
