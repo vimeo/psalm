@@ -828,7 +828,7 @@ final class Algebra
 
     /**
      * @param list<list<Assertion>> $anded_types
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function assertsAnArray(array $anded_types): bool
     {
@@ -844,7 +844,7 @@ final class Algebra
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getArrayType(Assertion $assertion): TArray|TKeyedArray|null
     {
