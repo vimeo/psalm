@@ -296,6 +296,11 @@ class CodeLocation
      */
     private function calculateRealLocation(): void
     {
+        // the text is read once for the location, which the storages share with every file reporting it
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$sources[$this->file_path] = true;
+        }
+
         if ($this->selection_start !== -1) {
             return;
         }
