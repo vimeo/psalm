@@ -156,6 +156,33 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
+    public function testThePathsOfAnOverlayCanContainEqualsSigns(): void
+    {
+        mkdir($this->project . '/src/php=8.4');
+        $this->writeFiles(['php=8.4/A.php' => self::A]);
+        $this->recordReferences();
+        file_put_contents(
+            $this->project . '/mutant=1.php',
+            str_replace('return 1;', 'return "1";', self::A),
+        );
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/php=8.4/A.php=mutant=1.php', '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        /** @var array<string, mixed> $envelope */
+        $envelope = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame([
+            ['InvalidReturnStatement', 'src/php=8.4/A.php', 'error'],
+            ['InvalidReturnType', 'src/php=8.4/A.php', 'error'],
+        ], self::summarize($envelope));
+    }
+
     public function testNoNewErrorExitsZero(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -1838,6 +1865,9 @@ final class OverlayEndToEndTest extends TestCase
         yield 'unreadable replacement' => ['invalid_overlay', true, ['--overlay=src/A.php=missing.php']];
         yield 'deleted file' => ['unsupported', true, ['--overlays-from=-']];
         yield 'file that does not exist' => ['unsupported', true, ['--overlay=src/New.php=src/A.php']];
+        yield 'equals sign in the path of a file that does not exist'
+            => ['unsupported', true, ['--overlay=src/New=1.php=src/A.php']];
+        yield 'no equals sign' => ['invalid_request', true, ['--overlay=src/A.php']];
         yield 'path argument' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', 'src']];
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
         yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
