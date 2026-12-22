@@ -5583,6 +5583,21 @@ final class FunctionCallTest extends TestCase
                         foo($x);
                     }',
             ],
+            'rangeWithFloatBoundAndIntStep' => [
+                'code' => '<?php
+                    $start = range(1.5, 10);
+                    $end = range(0, 2.5, 1);
+                    $named = range(end: 2.5, start: 0);
+                    $string = range("a", 2.5);',
+                'assertions' => [
+                    '$start===' => 'non-empty-list<float>',
+                    '$end===' => 'non-empty-list<float>',
+                    '$named===' => 'non-empty-list<float>',
+                    '$string===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'rangeWithIntOrFloatStep' => [
                 'code' => '<?php
                     /** @var int|float */
@@ -5602,6 +5617,86 @@ final class FunctionCallTest extends TestCase
                     '$b' => 'non-empty-list<int>',
                     '$c' => 'non-empty-list<float>',
                 ],
+            ],
+            'rangeWithFloatStepCanGiveIntsSincePhp83' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function wholeMarks(float $step): array {
+                        $marks = [];
+                        foreach (range(0, 20, $step) as $mark) {
+                            if (is_int($mark)) {
+                                $marks[] = $mark;
+                            }
+                        }
+
+                        return $marks;
+                    }
+
+                    /** @var float */
+                    $step = 1.;
+                    $unknown = range(0, 3, $step);
+                    $named = range(step: $step, start: 0, end: 3);
+                    $unpacked = range(...[0, 3, $step]);
+                    $range = range(...);
+                    $callable = $range(0, 3, $step);
+                    $floatBound = range(0.5, 3, $step);
+                    $intStep = range(0, 3, 1);',
+                'assertions' => [
+                    '$unknown===' => 'non-empty-list<float|int>',
+                    '$named===' => 'non-empty-list<float|int>',
+                    '$unpacked===' => 'non-empty-list<float|int>',
+                    '$callable===' => 'non-empty-list<float|int>',
+                    '$floatBound===' => 'non-empty-list<float>',
+                    '$intStep===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithLiteralFloatStepSincePhp83' => [
+                'code' => '<?php
+                    $whole = range(0, 3, 1.0);
+                    $negative = range(3, 0, -1.0);
+                    $fraction = range(0, 3, 0.5);
+                    $named = range(step: 0.5, start: 0, end: 3);
+                    $tooBigForAnInt = range(PHP_INT_MIN, PHP_INT_MAX, 1e19);
+                    $either = range(0, 3, rand(0, 1) ? 1.0 : 0.5);
+                    $floatStart = range(0.0, 3, 1.0);
+                    $floatEnd = range(0, 3.0, 1.0);
+                    /** @var int|float */
+                    $start = 0;
+                    $intOrFloatBound = range($start, 3, 1.0);
+                    $intOrFloatBoundWithFraction = range($start, 3, 0.5);
+                    $stringEnd = range(0, "3", 1.0);
+                    $stringsWithFraction = range("1", "3", 0.5);',
+                'assertions' => [
+                    '$whole===' => 'non-empty-list<int>',
+                    '$negative===' => 'non-empty-list<int>',
+                    '$fraction===' => 'non-empty-list<float>',
+                    '$named===' => 'non-empty-list<float>',
+                    '$tooBigForAnInt===' => 'non-empty-list<float>',
+                    '$either===' => 'non-empty-list<float|int>',
+                    '$floatStart===' => 'non-empty-list<float>',
+                    '$floatEnd===' => 'non-empty-list<float>',
+                    '$intOrFloatBound===' => 'non-empty-list<float|int>',
+                    '$intOrFloatBoundWithFraction===' => 'non-empty-list<float>',
+                    '$stringEnd===' => 'non-empty-list<float|int|string>',
+                    '$stringsWithFraction===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithFloatStepGivesFloatsBeforePhp83' => [
+                'code' => '<?php
+                    /** @var float */
+                    $step = 1.;
+                    $unknown = range(0, 3, $step);
+                    $whole = range(0, 3, 1.0);',
+                'assertions' => [
+                    '$unknown===' => 'non-empty-list<float>',
+                    '$whole===' => 'non-empty-list<float>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'duplicateNamespacedFunction' => [
                 'code' => '<?php
@@ -11496,6 +11591,40 @@ final class FunctionCallTest extends TestCase
                         foo($x);
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'rangeWithDocblockFloatStartIsNotCertain' => [
+                'code' => '<?php
+                    /** @param float $from */
+                    function f($from): void {
+                        foreach (range($from, 3) as $x) {
+                            if (is_int($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'rangeWithDocblockIntEndAndWholeFloatStepIsNotCertain' => [
+                'code' => '<?php
+                    /** @param int $to */
+                    function f($to): void {
+                        foreach (range(0, $to, 1.0) as $x) {
+                            if (is_float($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rangeWithDocblockFractionalStepIsNotCertain' => [
+                'code' => '<?php
+                    /** @param 0.5 $step */
+                    function f($step): void {
+                        foreach (range(0, 3, $step) as $x) {
+                            if (is_int($x)) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'duplicateFunction' => [
                 'code' => '<?php

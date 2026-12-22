@@ -1134,6 +1134,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\PowReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\PropertyExistsReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\RandReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\RangeReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ReflectionReferenceReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\RequestParseBodyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\RoundReturnTypeProvider::class,
