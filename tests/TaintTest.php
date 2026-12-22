@@ -23530,6 +23530,33 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'callableOfADirectCallOfAnImplementationSpecializedSpeculativelyStaysTainted' => [
+                'code' => '<?php
+                    interface Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void;
+                    }
+
+                    final class Caller implements Each {
+                        /** @param callable(string): void $c */
+                        public function each(string $v, callable $c): void {
+                            $c($v);
+                        }
+                    }
+
+                    function direct(Caller $caller): void {
+                        $caller->each((string) $_GET["x"], function (string $s): void {
+                            shell_exec($s);
+                        });
+                    }
+
+                    function virtual(Each $each): void {
+                        $each->each("safe", function (string $s): void {
+                            echo $s;
+                        });
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
             'callablePassedThroughTheInterfaceIsCalledByAnImplementationSpecializedByCall' => [
                 'code' => '<?php
                     interface Each {

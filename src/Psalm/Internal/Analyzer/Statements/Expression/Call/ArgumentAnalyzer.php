@@ -4023,14 +4023,30 @@ final class ArgumentAnalyzer
 
             $done[$cased_body_method_id] = true;
 
+            // each call enters an override specialized by call with its own specialization (see getDispatchNodes()),
+            // one specialized speculatively with the one keyed by the location of the method, as in addDispatch()
+            $specialization_location = null;
+
+            if ($dependent_storage->location) {
+                if ($dependent_storage->specialize_call) {
+                    $specialization_location = $call_location;
+                } elseif (TaintFlowGraph::isCallSpecialized(
+                    $taint_flow_graph,
+                    $codebase,
+                    $dependent_storage,
+                    $dependent_storage->location,
+                )) {
+                    $specialization_location = $dependent_storage->location;
+                }
+            }
+
             FunctionCallReturnTypeFetcher::taintCallablePassedToParam(
                 $statements_analyzer,
                 $taint_flow_graph,
                 $cased_body_method_id,
                 $dependent_param_offset,
                 $dependent_storage,
-                // each call enters an override specialized by call with its own specialization (see getDispatchNodes())
-                $dependent_storage->specialize_call && $dependent_storage->location ? $call_location : null,
+                $specialization_location,
                 $input_type,
                 $arg_location,
             );
