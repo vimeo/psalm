@@ -610,18 +610,6 @@ final class AtomicTypeComparator
                 return $type_params_contained;
             }
 
-            if ($container_type_part instanceof TNamedObject
-                && $input_type_part instanceof TNamedObject
-                && $container_type_part->is_static
-                && !$input_type_part->is_static
-            ) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
-            }
-
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->to_string_cast = false;
             }

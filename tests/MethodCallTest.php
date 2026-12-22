@@ -9831,6 +9831,19 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
             ],
+            'instantiateAnImplementationAfterCheckingExistence' => [
+                'code' => '<?php
+                    interface I {}
+                    class A implements I {}
+
+                    /** @param class-string<I> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar") && is_a($a, A::class, true)) {
+                            new $a();
+                        }
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
             'narrowAClassStringToAFinalClassWithoutTheCheckedMethod' => [
                 'code' => '<?php
                     class A {}
@@ -9997,7 +10010,7 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:36 - '
-                    . 'The inferred type \'I&static&B<I&static&P&static>&P&static\' does not match',
+                    . 'The inferred type \'I&B<I&P&static>&P&static\' does not match',
             ],
             'psalmOverloadOfAConstructorRejectsAMixOfTheSignatures' => [
                 'code' => '<?php
