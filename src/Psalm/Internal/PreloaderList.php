@@ -971,6 +971,7 @@ final class PreloaderList {
         \Psalm\Internal\Overlay\Engine::class,
         \Psalm\Internal\Overlay\IssueDiff::class,
         \Psalm\Internal\Overlay\Job::class,
+        \Psalm\Internal\Overlay\MachineMemory::class,
         \Psalm\Internal\Overlay\OverlayFailure::class,
         \Psalm\Internal\Overlay\Pass::class,
         \Psalm\Internal\Overlay\ProjectState::class,

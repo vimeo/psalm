@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use Closure;
-use Fidry\CpuCoreCounter\Executor\ProcOpenExecutor;
 use JsonException;
 use Psalm\Codebase;
 use Psalm\Config;
@@ -16,6 +15,7 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
 use Psalm\Internal\Overlay\Job;
+use Psalm\Internal\Overlay\MachineMemory;
 use Psalm\Internal\Overlay\OverlayFailure;
 use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Overlay\Protocol;
@@ -27,7 +27,6 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
 
-use function array_filter;
 use function array_map;
 use function array_slice;
 use function ceil;
@@ -44,8 +43,6 @@ use function is_string;
 use function json_decode;
 use function max;
 use function memory_get_usage;
-use function min;
-use function preg_match;
 use function serialize;
 use function sort;
 use function sprintf;
@@ -60,7 +57,6 @@ use function unserialize;
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_INT_MAX;
-use const PHP_OS_FAMILY;
 use const STDIN;
 use const STDOUT;
 
@@ -206,7 +202,11 @@ final class OverlayCommand
         }
 
         $snapshot = memory_get_usage(true);
-        $limit = self::getMemoryLimit();
+        $limit = PsalmRestarter::toBytes(ini_get('memory_limit'));
+        if ($limit <= 0) {
+            // no --memory-limit
+            $limit = MachineMemory::getLimit();
+        }
         $max_passes = SnapshotServer::getMaxPasses($snapshot, $limit);
         if ($max_passes === 0) {
             OverlayExitGuard::fail(OverlayFailure::MEMORY_LIMIT, sprintf(
@@ -229,35 +229,6 @@ final class OverlayCommand
         OverlayExitGuard::answered(0);
 
         exit(0);
-    }
-
-    /**
-     * The bytes all processes may take together: `--memory-limit`, else the memory of the machine or its container
-     *
-     * @return int|null null if it is not known
-     */
-    private static function getMemoryLimit(): ?int
-    {
-        $limit = PsalmRestarter::toBytes(ini_get('memory_limit'));
-        if ($limit > 0) {
-            return $limit;
-        }
-
-        $limits = [];
-        if (PHP_OS_FAMILY === 'Darwin') {
-            $limits[] = (int) ((new ProcOpenExecutor())->execute('/usr/sbin/sysctl -n hw.memsize')[0] ?? '');
-        } elseif (preg_match('/^MemTotal:\s+(\d+) kB/m', (string) @file_get_contents('/proc/meminfo'), $matches)) {
-            $limits[] = (int) $matches[1] * 1_024;
-        }
-
-        // the limits of a container, v2 and v1: "max" for none, or more than the machine has
-        foreach (['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'] as $file) {
-            $limits[] = (int) @file_get_contents($file);
-        }
-
-        $limits = array_filter($limits);
-
-        return $limits ? min($limits) : null;
     }
 
     /**
