@@ -32,8 +32,6 @@ use function array_merge;
 use function array_values;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
 
 /**
@@ -106,11 +104,11 @@ final class ElseIfAnalyzer
         }
 
         // the variables only some paths through the condition assign may have changed too
-        $changed_var_ids = $assigned_in_conditional_var_ids + FormulaGenerator::getAssignedVarIds(
+        $changed_var_ids = FormulaGenerator::getAssignedVarIds(
             $elseif->cond,
             $outer_context->self,
             $statements_analyzer->node_data,
-        );
+        ) + $assigned_in_conditional_var_ids;
 
         self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);
 
@@ -432,7 +430,7 @@ final class ElseIfAnalyzer
     }
 
     /**
-     * @param array<string, mixed> $changed_var_ids
+     * @param array<string, int|true> $changed_var_ids
      */
     private static function forgetWhatWasSaidOfPreviousValues(
         Context $else_context,
@@ -443,13 +441,11 @@ final class ElseIfAnalyzer
             // what the earlier conditions being false said of it is about its previous value
             $else_context->clauses = Context::filterClauses($var_id, $else_context->clauses);
             $if_scope->negated_clauses = Context::filterClauses($var_id, $if_scope->negated_clauses);
+        }
 
-            $descendant_pattern = '/^' . preg_quote($var_id, '/') . '[\[\-]/';
-
-            foreach ($if_scope->negated_types as $negated_var_id => $_) {
-                if ($negated_var_id === $var_id || preg_match($descendant_pattern, $negated_var_id)) {
-                    unset($if_scope->negated_types[$negated_var_id]);
-                }
+        foreach ($if_scope->negated_types as $negated_var_id => $_) {
+            if (IfConditionalAnalyzer::isChangedByAny($negated_var_id, $changed_var_ids)) {
+                unset($if_scope->negated_types[$negated_var_id]);
             }
         }
     }

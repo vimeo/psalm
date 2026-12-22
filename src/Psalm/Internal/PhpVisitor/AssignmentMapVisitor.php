@@ -126,11 +126,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private int $own_this_depth = 0;
 
     /**
+     * Public for psalm/plugin-symfony, which adds the visitor to its own traverser; Psalm uses collect()
+     *
      * @psalm-mutation-free
      */
-    private function __construct(
+    public function __construct(
         private readonly ?string $this_class_name,
-        private readonly bool $collects_feeding_var_ids,
+        private readonly bool $collects_feeding_var_ids = false,
     ) {
     }
 

@@ -12,6 +12,7 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
+use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function file_get_contents;
@@ -60,13 +61,13 @@ final class Engine
      * Builds the snapshot: what check() scans, nothing populated, no taint analysis
      *
      * @param array<string, string> $overlays registered before anything is scanned (a fresh run of the overlays)
-     * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
+     * @param Removed $removed the functions the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
      */
     public static function scanSnapshot(
         ProjectAnalyzer $project_analyzer,
         array $overlays = [],
-        array $removed = ['functions' => [], 'constants' => []],
+        array $removed = [],
     ): array {
         $codebase = $project_analyzer->getCodebase();
         $taint = $codebase->taint_flow_graph !== null;
@@ -80,7 +81,7 @@ final class Engine
         }
 
         $project_files = $project_analyzer->scanWithoutPopulating();
-        RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
+        $project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
 
         return [$project_files, $taint];
     }
@@ -96,14 +97,26 @@ final class Engine
             $snapshot_inputs[] = $config->source_filename;
         }
         $snapshot_inputs = array_map(self::canonical(...), $snapshot_inputs);
+        $codebase = $this->project_analyzer->getCodebase();
+        $scanned_files = $codebase->scanner->getScannedFiles();
 
-        foreach (array_keys($request->overlays) as $path) {
+        foreach ($request->overlays as $path => $contents) {
             if (in_array(self::canonical($path), $snapshot_inputs, true)) {
                 throw new OverlayFailure(
                     OverlayFailure::INVALID_OVERLAY,
                     $path . ' configures the analysis: it cannot be overlaid',
                 );
             }
+
+            // also a file given in another case than the one it has, where the file system ignores the case
+            if (!isset($scanned_files[$path])) {
+                throw new OverlayFailure(
+                    OverlayFailure::INVALID_OVERLAY,
+                    $path . ' is not a file Psalm analyses or scans in this project',
+                );
+            }
+
+            RuntimeDeclarations::requireSameDefinitions($codebase, $path, $contents);
         }
     }
 
@@ -123,16 +136,13 @@ final class Engine
     {
         $paths = array_keys($request->overlays);
         $codebase = $this->project_analyzer->getCodebase();
-        $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
+        $functions = RuntimeDeclarations::getFunctions($codebase, $paths);
         $signatures = CalledFunctions::withoutUndeclared(
             Pass::applyOverlays($this->project_analyzer, $request->overlays),
             $this->index->functions,
         );
-        $removed = RuntimeDeclarations::getRemoved(
-            $declarations,
-            RuntimeDeclarations::getDeclarations($codebase, $paths),
-        );
-        RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
+        $removed = array_keys(array_diff_key($functions, RuntimeDeclarations::getFunctions($codebase, $paths)));
+        $this->project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             foreach ($signatures as $path => $signature) {
@@ -255,7 +265,7 @@ final class Engine
      */
     private function rebuildSnapshot(
         array $overlays,
-        array $removed = ['functions' => [], 'constants' => []],
+        array $removed = [],
     ): ProjectAnalyzer {
         // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
         RuntimeCaches::clearAll();
