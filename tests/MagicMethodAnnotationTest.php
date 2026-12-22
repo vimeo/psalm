@@ -2363,6 +2363,23 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'methodTagOfAnInterfaceWithoutReturnTypeKeepsTheTypeOfTheOtherMembers' => [
+                'code' => '<?php
+                    /** @method foo() */
+                    interface I {}
+
+                    interface A {
+                        public function foo(): int;
+                    }
+
+                    /**
+                     * @param I&A $a
+                     * @param A&I $b
+                     */
+                    function f(object $a, object $b): int {
+                        return $a->foo() + $b->foo();
+                    }',
+            ],
             'firstClassCallableForwardedToTheMagicCallOfSeveralClasses' => [
                 'code' => '<?php
                     /** @psalm-no-seal-methods */
