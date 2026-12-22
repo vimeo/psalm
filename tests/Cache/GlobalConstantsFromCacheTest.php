@@ -8,6 +8,7 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -27,6 +28,7 @@ use function defined;
 use function microtime;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_VERSION_ID;
 
 /**
  * A global constant of a file scanned from the cache must have the type a fresh scan of the file gives it.
@@ -382,6 +384,10 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 const COPY = PSALM_TEST_NOT_DEFINED_YET;',
         ];
         yield 'constant in an int-mask' => ['<?php ' . $mask];
+        yield 'constant of a namespace in an int-mask, with the name of a native one' => [
+            '<?php namespace PsalmTest;
+                /** @return int-mask<JSON_HEX_TAG, 4> */ function f(): int { return 4; }',
+        ];
         yield 'constant in an int-mask, with a default in the file' => [
             '<?php if (!defined("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER")) {
                 define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 8);
@@ -407,6 +413,17 @@ final class GlobalConstantsFromCacheTest extends TestCase
         yield 'constant whose type the scan does not know' => [self::RUNTIME_CONSTANT_TYPE_UNKNOWN];
         yield 'own constant' => ['<?php const SOURCE = 1; const COPY = SOURCE;'];
         yield 'own constant of a namespace' => ['<?php namespace Lib; const SOURCE = 1; const COPY = SOURCE;'];
+        yield 'own constants of a namespace, one of them computed' => [
+            '<?php namespace Lib; const READ = 1; const WRITE = 2; const ALL = READ | WRITE;
+                function f(int $flags = ALL): int { return $flags; }',
+        ];
+        yield 'own constant that is an enum case' => [
+            '<?php enum Suit { case Hearts; } const SOURCE = Suit::Hearts; const COPY = SOURCE;',
+        ];
+        yield 'own constants in an int-mask' => [
+            '<?php namespace Lib; const READ = 1; const WRITE = 2;
+                /** @param int-mask<READ, WRITE> $flags */ function f(int $flags): int { return $flags; }',
+        ];
         yield 'own constant of a function' => [
             '<?php function f(): void { define("SOURCE", 1); define("COPY", SOURCE); }',
         ];
@@ -427,6 +444,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
         self::defineMask();
         if (!defined(self::RUNTIME_CONSTANT)) {
             define(self::RUNTIME_CONSTANT, '/app');
+            define('PsalmTest\JSON_HEX_TAG', 1);
         }
 
         $config = self::createConfig(true);
@@ -547,6 +565,14 @@ final class GlobalConstantsFromCacheTest extends TestCase
             '<?php',
             ['c.php:UndefinedClass', 'c.php:UnanalyzedCode'],
         ];
+    }
+
+    /**
+     * Before PHP 8.6 a polyfill defines it
+     */
+    public function testConstantOfALaterPhpVersionIsNotProvidedByPhp(): void
+    {
+        self::assertSame(PHP_VERSION_ID >= 8_06_00, ConstFetchAnalyzer::isProvidedByPhp('ARRAY_FILTER_USE_VALUE'));
     }
 
     /**

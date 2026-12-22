@@ -1051,14 +1051,15 @@ final class Scanner
     /**
      * The current file reads a global constant, which another file can define unless this one did before
      *
-     * @param ?Union $type what it reads, null if the scan does not know it yet
+     * @param ?Union $type what it reads, null if that is only known after the scan
      * @psalm-external-mutation-free
      */
     public function addConstantRead(string $name, ?Union $type): void
     {
         $own_type = $this->own_constants[$name] ?? null;
 
-        if ($own_type === null || $own_type->isMixed() || ($type !== null && $type !== $own_type)) {
+        // this process may have the value of a constant whose type the scan can't tell
+        if ($own_type === null || ($type !== null && ($type !== $own_type || $type->isMixed()))) {
             $this->is_current_file_cacheable = false;
         }
     }

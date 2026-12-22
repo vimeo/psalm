@@ -428,13 +428,9 @@ final class SimpleTypeInferer
             }
 
             // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
-            if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
-                $codebase->scanner->doNotCacheCurrentFile();
-
-                return null;
-            }
-
-            $type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name);
+            $type = $codebase->getUnresolvedGlobalConstant($name) === null
+                ? ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)
+                : null;
 
             if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
                 $codebase->scanner->addConstantRead($name, $type);

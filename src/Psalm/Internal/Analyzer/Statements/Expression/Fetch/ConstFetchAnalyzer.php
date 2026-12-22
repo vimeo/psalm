@@ -573,12 +573,12 @@ final class ConstFetchAnalyzer
     public static function isNative(string $const_name): bool
     {
         return self::isProvidedByPhp($const_name)
-            // has the names of their class-likes and functions too
+            || self::getIntroduction($const_name) !== null
             || ExtensionStubSymbols::getExtensions(strtolower($const_name)) !== [];
     }
 
     /**
-     * Whether the constant is one of the PHP Psalm runs on, with its loaded extensions, or of another PHP version
+     * Whether the PHP Psalm runs on, or one of its loaded extensions, has the constant: no analysed code can define it
      */
     public static function isProvidedByPhp(string $const_name): bool
     {
@@ -592,8 +592,7 @@ final class ConstFetchAnalyzer
             }
         }
 
-        return isset(self::$native_constant_names[$const_name])
-            || self::getIntroduction($const_name) !== null;
+        return isset(self::$native_constant_names[$const_name]);
     }
 
     /**
