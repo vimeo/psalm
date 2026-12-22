@@ -2107,6 +2107,20 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Has the next virtual call of each method add its dispatch again, although the graph has it: what a file adds
+     * must not depend on the files analysed before
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetDispatches(): void
+    {
+        $this->empty_dispatches = [];
+        $this->call_specialized_dispatches = [];
+        $this->override_array_sinks = [];
+        $this->variadic_overrides = [];
+    }
+
+    /**
      * Records the overrides that the virtual calls dispatching through $node go to with nodes of their own (see
      * $call_specialized_dispatches)
      *

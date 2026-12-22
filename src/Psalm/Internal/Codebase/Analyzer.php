@@ -1988,6 +1988,8 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
+        $codebase->taint_flow_graph?->forgetDispatches();
+
         \Psalm\Internal\UnitLog::begin($file_path);
 
         try {
