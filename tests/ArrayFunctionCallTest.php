@@ -10134,6 +10134,30 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'arrayChangeKeyCaseOfNonEmptyLowercaseKeysKeepsTheDocblockOriginOfTheKeys' => [
+                'code' => '<?php
+                    /** @param array<non-empty-lowercase-string, int> $lower */
+                    function f(array $lower): void {
+                        foreach (array_change_key_case($lower, CASE_UPPER) as $key => $_) {
+                            if ($key === "") {
+                                echo "empty";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'arrayChangeKeyCaseOfShapeFallbackKeysKeepsTheDocblockOriginOfTheKeys' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<non-empty-lowercase-string, int>} $shape */
+                    function f(array $shape): void {
+                        foreach (array_change_key_case($shape, CASE_UPPER) as $key => $_) {
+                            if ($key === "") {
+                                echo "empty";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'arrayMapOfAFirstClassCallableOfAFunctionThatChangesNothingIsRedundant' => [
                 'code' => '<?php
                     /** @param non-empty-list<int> $list */
