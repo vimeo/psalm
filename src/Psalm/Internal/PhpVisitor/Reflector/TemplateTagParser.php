@@ -8,6 +8,7 @@ use PhpParser\Comment\Doc;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Storage\TemplateVariance;
 
@@ -18,13 +19,14 @@ use function implode;
 use function in_array;
 use function ltrim;
 use function min;
+use function preg_match;
+use function preg_replace;
 use function preg_split;
 use function rtrim;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -78,8 +80,7 @@ final class TemplateTagParser
                 if ($default !== null) {
                     $defaults[$name][$source_prefix] = [
                         'type' => $default,
-                        'line_number' => $comment->getStartLine()
-                            + substr_count($comment->getText(), "\n", 0, $docblock_offset),
+                        'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                     ];
                 }
             }
@@ -161,6 +162,50 @@ final class TemplateTagParser
         }
 
         return [$name, $modifier, $modifier === null ? null : $rest, $default];
+    }
+
+    /**
+     * The bound and the default of the template a tag declares, as written, by their offset in the declaration
+     *
+     * @param string $declaration what follows the tag, up to the end of the docblock
+     * @return array<int, string>
+     * @throws DocblockParseException if a type has an invalid string
+     * @psalm-pure
+     */
+    public static function getWrittenTypes(string $declaration): array
+    {
+        if (!preg_match('/^\S+\s+((?:as|super|of)\s+)?/i', $declaration, $matches)) {
+            return [];
+        }
+
+        $start = strlen($matches[0]);
+        $rest = substr($declaration, $start);
+        $types = [];
+
+        if (isset($matches[1])) {
+            $equals = self::findDefaultSeparator($rest);
+            $bound = $equals === null ? $rest : rtrim(substr($rest, 0, $equals));
+            $types[$start] = self::getFirstWrittenType($bound);
+        } else {
+            $equals = str_starts_with($rest, '=') ? 0 : null;
+        }
+
+        if ($equals !== null) {
+            $default = ltrim(substr($rest, $equals + 1));
+            $types[strlen($declaration) - strlen($default)] = self::getFirstWrittenType($default);
+        }
+
+        return $types;
+    }
+
+    /**
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    private static function getFirstWrittenType(string $line): string
+    {
+        // the last type of a docblock is followed by its margin
+        return (string) preg_replace('/\s*(?:\n[ \t]*\*?[ \t]*)*$/', '', CommentAnalyzer::splitDocLine($line)[0]);
     }
 
     /**

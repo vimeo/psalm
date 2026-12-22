@@ -3750,6 +3750,59 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'TraitMethodSignatureMismatch',
             ],
+            'abstractTraitMethodUnderAnAliasWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(string $a) : void;
+                    }
+
+                    trait U {
+                        use T { foo as bar; }
+                    }
+
+                    class C {
+                        use U;
+
+                        public function foo(string $a) : void {}
+                        public function bar(int $a) : void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:49 - Argument 1 of C::bar has wrong type \'int\', expecting \'string\' as defined by T::foo',
+            ],
+            'abstractTraitMethodAliasedToTheConstructorWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return void */
+                        abstract public function init(int $a);
+                    }
+
+                    abstract class A {
+                        use T { init as __construct; }
+                    }
+
+                    class B extends A {
+                        public function init(int $a) : void {}
+                        public function __construct(string $a) {}
+                    }',
+                'error_message' => 'ConstructorSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:60 - Argument 1 of B::__construct has wrong type \'string\', expecting \'int\' as defined by T::init',
+            ],
+            'traitMethodMadePublicSeveralClassesAboveWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        private function foo(int $a) : void {}
+                    }
+
+                    class A {
+                        use T { foo as public bar; }
+                    }
+
+                    class B extends A {}
+                    class C extends B {}
+
+                    class D extends C {
+                        public function bar(string $a) : void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:52 - Argument 1 of D::bar has wrong type \'string\', expecting \'int\' as defined by T::foo',
+            ],
             'mustOmitReturnType' => [
                 'code' => '<?php
                     class A
