@@ -1549,6 +1549,71 @@ final class ConditionalTest extends TestCase
                     $a || $p = new Progress;
                     $a || $p->advance();',
             ],
+            'varAssignedUnderConditionIsDefinedUnderTheSameConditionWithAnElse' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c): void {
+                        if ($b) {
+                            $x = 1;
+                        } elseif ($c) {
+                            echo "c";
+                        } else {
+                            echo "no";
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'conditionOfALeavingIfIsKeptAfterALeavingElseIf' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'conditionOfALeavingIfIsKeptAfterAnElseIfAndAnElse' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            echo "c";
+                        } else {
+                            echo "else";
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'conditionOfTheOnlyElseIfThatGoesOnIsKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif ($a !== null || $b !== null) {
+                            echo "elseif";
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
+            'whatTheBodyOfTheOnlyBranchThatGoesOnChecksIsKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            if ($a === null && $b === null) {
+                                return 1;
+                            }
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+            ],
             'varAssignedUnderNotNullIsDefinedUnderTheSameCheck' => [
                 'code' => '<?php
                     interface Span {
@@ -11718,6 +11783,96 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderConditionIsPossiblyUndefinedAfterTheElseChangesTheCondition' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        } else {
+                            $b = (bool) rand(0, 1);
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderConditionIsPossiblyUndefinedAfterAnElseIfConditionChangesIt' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        } elseif ($b = (bool) rand(0, 1)) {
+                            echo "elseif";
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderTheConditionOfAnElseIfIsPossiblyUndefinedUnderTheFirstCondition' => [
+                'code' => '<?php
+                    function f(bool $b, bool $c): void {
+                        if ($b) {
+                            echo "if";
+                        } elseif ($c) {
+                            $x = 1;
+                        }
+                        if ($b) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'conditionOfALeavingIfIsForgottenWhenAnElseIfAssignsItsVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($a === null && $b === null) {
+                            return 1;
+                        } elseif ($c) {
+                            $b = g();
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionOfTheOnlyElseIfThatGoesOnIsForgottenWhenItsBodyAssignsItsVariable' => [
+                'code' => '<?php
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif ($a !== null || $b !== null) {
+                            $b = g();
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionOfOneBranchThatGoesOnIsNotKept' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b, bool $c): int {
+                        if ($c) {
+                            echo "if";
+                        } elseif ($a !== null || $b !== null) {
+                            echo "elseif";
+                        } else {
+                            return 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'varAssignedUnderConditionIsPossiblyUndefinedUnderAnotherCondition' => [
                 'code' => '<?php
