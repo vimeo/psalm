@@ -692,6 +692,25 @@ final class AnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
             ],
+            'malformedTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $names
+                     * @param array<int]> $other
+                     * @return list<string>
+                     * @throws
+                     */
+                    function values(array $names, array $other): array {
+                        return $other === [] ? array_values($names) : [];
+                    }
+
+                    $values = values(["a"], []);
+                    echo count($values);',
+                'assertions' => [
+                    '$values===' => 'list<string>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MissingDocblockType'],
+            ],
             'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
                 'code' => '<?php
                     interface I {
