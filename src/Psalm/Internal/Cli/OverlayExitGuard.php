@@ -13,6 +13,7 @@ use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function ini_set;
 use function is_numeric;
 use function is_string;
 use function json_encode;
@@ -470,11 +471,18 @@ final class OverlayExitGuard
             return;
         }
 
+        // a process that used up its memory has none left for the answer
+        @ini_set('memory_limit', '-1');
+
         $error = error_get_last();
         $message = self::$explanation
             ?? $error['message']
             ?? 'Psalm stopped before it answered, see the messages above';
-        $kind = str_contains($message, 'Maximum execution time') ? 'timeout' : self::$phase;
+        $kind = match (true) {
+            str_contains($message, 'Maximum execution time') => 'timeout',
+            str_contains($message, 'Allowed memory size') => 'memory_limit',
+            default => self::$phase,
+        };
 
         self::report($kind, $message);
 

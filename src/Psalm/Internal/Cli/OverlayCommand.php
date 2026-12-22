@@ -190,34 +190,29 @@ final class OverlayCommand
         Closure $read_baseline,
         int $threads,
     ): never {
-        $engine = null;
-        $failure = null;
-        $max_passes = null;
-
         try {
             $engine = self::createEngine($project_analyzer, $include_collector, $read_baseline());
-
-            $snapshot = memory_get_usage(true);
-            $limit = self::getMemoryLimit();
-            $max_passes = SnapshotServer::getMaxPasses($snapshot, $limit);
-            if ($max_passes === 0) {
-                throw new OverlayFailure(OverlayFailure::MEMORY_LIMIT, sprintf(
-                    'The server needs %d MB for this project, and --memory-limit or the machine allows %d MB',
-                    ceil((float) SnapshotServer::getRequiredMemory($snapshot) / 1_048_576.0),
-                    intdiv((int) $limit, 1_048_576),
-                ));
-            }
         } catch (ProjectBootstrapException $e) {
-            $failure = new OverlayFailure(OverlayFailure::CONFIG, $e->getMessage());
+            OverlayExitGuard::fail(OverlayFailure::CONFIG, $e->getMessage());
         } catch (OverlayFailure $e) {
-            $failure = $e;
+            OverlayExitGuard::fail($e->kind, $e->getMessage());
+        }
+
+        $snapshot = memory_get_usage(true);
+        $limit = self::getMemoryLimit();
+        $max_passes = SnapshotServer::getMaxPasses($snapshot, $limit);
+        if ($max_passes === 0) {
+            OverlayExitGuard::fail(OverlayFailure::MEMORY_LIMIT, sprintf(
+                'The server needs %d MB for this project, and --memory-limit or the machine allows %d MB',
+                ceil((float) SnapshotServer::getRequiredMemory($snapshot) / 1_048_576.0),
+                intdiv((int) $limit, 1_048_576),
+            ));
         }
 
         OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
 
         (new SnapshotServer(
             $engine,
-            $failure,
             $cwd,
             $threads,
             $max_passes,

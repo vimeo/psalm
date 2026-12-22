@@ -352,6 +352,8 @@ final class OverlayServer
                 $this->sendError($pending, $kind, $error);
             }
             $this->waiting = [];
+            // it is ending: what it is sent now would get no answer
+            $this->stopSnapshot();
 
             return;
         }

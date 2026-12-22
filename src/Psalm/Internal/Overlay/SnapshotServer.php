@@ -79,8 +79,7 @@ final class SnapshotServer
      * @param Closure(SpawnedPass, ?float): Worker $spawn see Job
      */
     public function __construct(
-        private readonly ?Engine $engine,
-        private readonly ?OverlayFailure $failure,
+        private readonly Engine $engine,
         private readonly string $root,
         private readonly int $threads,
         private readonly ?int $max_passes,
@@ -247,33 +246,23 @@ final class SnapshotServer
 
         switch ($message['method']) {
             case 'initialize':
-                if ($this->failure !== null || $this->engine === null) {
-                    $this->sendError($id, $this->failure ?? new OverlayFailure(OverlayFailure::CONFIG, 'No engine'));
-                } else {
-                    $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => [
-                        'protocol' => Protocol::VERSION,
-                        'psalm_version' => PSALM_VERSION,
-                        'root' => $this->root,
-                        'identity' => $this->engine->state->identity,
-                        'capabilities' => [
-                            'whole_project' => true,
-                            'new_files' => false,
-                            'deleted_files' => false,
-                            'cancel' => true,
-                        ],
-                    ]]);
-                }
+                $this->send(['jsonrpc' => '2.0', 'id' => $id, 'result' => [
+                    'protocol' => Protocol::VERSION,
+                    'psalm_version' => PSALM_VERSION,
+                    'root' => $this->root,
+                    'identity' => $this->engine->state->identity,
+                    'capabilities' => [
+                        'whole_project' => true,
+                        'new_files' => false,
+                        'deleted_files' => false,
+                        'cancel' => true,
+                    ],
+                ]]);
 
                 return true;
 
             case 'analyze':
                 if ($id === null) {
-                    return true;
-                }
-
-                if ($this->failure !== null || $this->engine === null) {
-                    $this->sendError($id, $this->failure ?? new OverlayFailure(OverlayFailure::CONFIG, 'No engine'));
-
                     return true;
                 }
 
@@ -341,7 +330,7 @@ final class SnapshotServer
      */
     private function startQueued(): void
     {
-        while ($this->queue && count($this->running) < $this->threads && $this->engine !== null) {
+        while ($this->queue && count($this->running) < $this->threads) {
             [$request, $id, $deadline] = array_shift($this->queue);
             $job = new Job(
                 $this->engine,

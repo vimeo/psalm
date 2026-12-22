@@ -71,7 +71,7 @@ vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif            
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```
 
-With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled`, `config` and `memory_limit` (the server only).
+With `--output-format=json` a failure prints `{"protocol":1,"error":{"kind":"...","message":"..."}}`. The kinds are `invalid_request`, `invalid_overlay`, `unsupported`, `references_not_recorded`, `references_stale`, `project_changed`, `worker_failed`, `timeout`, `cancelled`, `config` and `memory_limit`.
 
 ## Which files are analysed
 
@@ -205,7 +205,7 @@ vendor/bin/psalm --overlay-server --threads=8 --memory-limit=2G    # every reque
 
 The time a request waits for memory counts towards its `timeout_ms`, and `$/cancel` works meanwhile.
 
-When the snapshot process cannot start (a config error or a baseline it cannot read, for example), every request is answered with the kind of the failure (`config`), and the server tries again after a few seconds, or at once after `projectChanged`. Without pcntl (Windows) the server answers every request with `unsupported`: run `psalm --overlays-from=-` for each request there.
+When the snapshot process cannot start, every request is answered with the kind of the failure, such as `config`, `references_stale` or `memory_limit`, and so is the `projectChanged` that started it. The server tries again with a request that comes a few seconds later, or at once after `projectChanged`. Without pcntl (Windows) the server answers every request with `unsupported`: run `psalm --overlays-from=-` for each request there.
 
 The server answers about the project it scanned. After a change on disk to a project file, the config or another recorded file, every request gets `project_changed` until you record again and say so:
 

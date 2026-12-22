@@ -1028,6 +1028,50 @@ final class OverlayEndToEndTest extends TestCase
         $this->stopServer($server, $input);
     }
 
+    public function testProjectChangedFailsLikeTheSnapshotItStarts(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $analyze = self::analyzeMessage(1, ['src/A.php' => self::A]);
+        $this->assertArrayHasKey('result', $this->ask($server, $input, $analyze));
+
+        $this->writeFiles(['B.php' => self::B . "\n"]);
+        $changed = ['id' => 2, 'method' => 'projectChanged', 'params' => []];
+        foreach ([$changed, $analyze] as $message) {
+            $answer = $this->ask($server, $input, $message);
+            $this->assertSame('references_stale', $answer['error']['data']['kind'] ?? $answer);
+        }
+
+        // the server tries again by itself, seconds later
+        $this->recordReferences();
+        $deadline = microtime(true) + 30.0;
+        do {
+            usleep(200_000);
+            $answer = $this->ask($server, $input, $analyze);
+        } while (!isset($answer['result']) && microtime(true) < $deadline);
+        $this->assertArrayHasKey('result', $answer);
+        $this->stopServer($server, $input);
+    }
+
+    public function testARunThatUsesUpItsMemorySaysSo(): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlay=src/UseFn.php=src/UseFn.php', '--output-format=json',
+                '--no-progress', '--threads=1', '--memory-limit=64M'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'memory'],
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('memory_limit', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
     public function testNotCheckedListsWhatTheConfigRuns(): void
     {
         file_put_contents($this->project . '/psalm.xml', str_replace(
@@ -1462,6 +1506,12 @@ final class OverlayEndToEndTest extends TestCase
                     file_put_contents(dirname(__DIR__) . "/shutdown.txt", "x", FILE_APPEND);
                     exit(2);
                 });
+            }
+            if ($slow === "memory") {
+                $lines = [];
+                while (true) {
+                    $lines[] = str_repeat("x", 100);
+                }
             }
             if ($slow === "all"
                 || ($slow === "restarted" && $restarted)
