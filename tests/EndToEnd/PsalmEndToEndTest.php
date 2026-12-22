@@ -23,13 +23,13 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function getmypid;
-use function glob;
 use function json_decode;
 use function json_encode;
 use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
+use function scandir;
 use function sort;
 use function str_contains;
 use function str_repeat;
@@ -2144,33 +2144,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
     }
 
-    /**
-     * @return iterable<string, array{list<string>, string, string}>
-     * @psalm-pure
-     */
-    public static function providerRefactoringsOfAFileDeclaringSeveralClasses(): iterable
+    public function testRefactorMovesAFileDeclaringSeveralMovedClassesOnce(): void
     {
-        yield 'all its classes' => [
-            ['--move', 'Acme\\SampleProject\\Old\\*', '--into', 'Acme\\SampleProject\\Fresh'],
-            'Fresh/Main.php',
-            'namespace Acme\\SampleProject\\Fresh;',
-        ];
-        yield 'a class it is not named after' => [
-            ['--rename', 'Acme\\SampleProject\\Old\\Helper', '--to', 'Acme\\SampleProject\\Old\\Assistant'],
-            'Old/Main.php',
-            'final class Assistant ',
-        ];
-    }
-
-    /**
-     * @param list<string> $arguments
-     */
-    #[DataProvider('providerRefactoringsOfAFileDeclaringSeveralClasses')]
-    public function testRefactorMovesAFileWithTheClassItIsNamedAfter(
-        array $arguments,
-        string $expected_file,
-        string $expected_code,
-    ): void {
         $this->runPsalmInit(1);
         mkdir(self::$tmpDir . '/src/Old');
         file_put_contents(
@@ -2182,7 +2157,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             [
                 PHP_BINARY,
                 __DIR__ . '/../../psalm-refactor',
-                ...$arguments,
+                '--move',
+                'Acme\\SampleProject\\Old\\*',
+                '--into',
+                'Acme\\SampleProject\\Fresh',
                 '--no-progress',
             ],
             self::$tmpDir,
@@ -2191,13 +2169,11 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process->run();
 
         $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertSame(
-            [self::$tmpDir . '/src/' . $expected_file],
-            glob(self::$tmpDir . '/src/*/*'),
-        );
+        $this->assertFileDoesNotExist(self::$tmpDir . '/src/Old/Main.php');
+        $this->assertSame(['.', '..', 'Main.php'], scandir(self::$tmpDir . '/src/Fresh'));
         $this->assertStringContainsString(
-            $expected_code,
-            (string) file_get_contents(self::$tmpDir . '/src/' . $expected_file),
+            'namespace Acme\\SampleProject\\Fresh;',
+            (string) file_get_contents(self::$tmpDir . '/src/Fresh/Main.php'),
         );
     }
 

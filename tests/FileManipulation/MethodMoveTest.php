@@ -173,6 +173,24 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
             'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\U',
         ];
+        yield 'a constant of a trait using itself' => [
+            'trait T { use T; const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by the trait it uses' => [
+            'trait T { use U; const COUNT = 0; }
+            trait U { use T; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a class using a missing trait' => [
+            'class A { use Missing; const COUNT = 0; }',
+            ['Ns\A::COUNT' => 'Ns\A::class'],
+            'A class constant must not be called class',
+        ];
         yield 'a method into a class name' => [
             'class A { public static function count(): int { return 0; } }',
             ['Ns\A::count' => 'Ns\B'],
