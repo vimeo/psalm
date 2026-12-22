@@ -335,6 +335,32 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'comparedClassOfAnObjectUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): int {
+                    if (PHP_VERSION_ID >= 80000 && get_class($o) === WeakMap::class) {
+                        return count($o);
+                    }
+
+                    return 0;
+                }
+
+                function b(object $o): int {
+                    if (PHP_VERSION_ID >= 80000) {
+                        switch (get_class($o)) {
+                            case WeakMap::class:
+                                return count($o);
+                        }
+                    }
+
+                    return 0;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
         yield 'returnedClassNameUnderAPhpVersionIdGuard' => [
             'code' => '<?php
                 /** @return class-string|null */
