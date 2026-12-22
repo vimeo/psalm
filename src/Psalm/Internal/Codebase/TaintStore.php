@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_filter;
@@ -929,6 +930,18 @@ final class TaintStore
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralClassString) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->value, $atomic->definite_class);
+            } elseif ($atomic instanceof TTemplateParamClass
+                && ($bound_objects = $atomic->getBoundNamedObjects()) !== null
+            ) {
+                $atomic_names = [];
+                foreach ($bound_objects as $bound_object) {
+                    $part_names = self::getClassAndDescendants($codebase, $bound_object->value, false);
+                    if ($part_names === null) {
+                        $atomic_names = null;
+                        break;
+                    }
+                    $atomic_names = [...$atomic_names, ...$part_names];
+                }
             } elseif ($atomic instanceof TClassString && $atomic->as_type instanceof TNamedObject) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->as_type->value, false);
             } elseif ($atomic instanceof TLiteralString || $atomic instanceof TLiteralInt) {

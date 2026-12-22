@@ -1782,6 +1782,140 @@ final class FunctionClassStringTemplateTest extends TestCase
                         takesAB($c);
                     }',
             ],
+            'unionBoundedTemplateClassStringPropertyAndMethodForwarding' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @template T of A|B */
+                    final class Repo {
+                        /** @var class-string<T> */
+                        private string $c;
+                        /** @param class-string<T> $c */
+                        public function __construct(string $c) {
+                            $this->c = $c;
+                        }
+                        /** @param class-string<T> $c */
+                        public function other(string $c): void {
+                            $this->last($c);
+                        }
+                        /** @param class-string<T> $c */
+                        private function last(string $c): void {
+                            echo $c . $this->c;
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringInterfaceImplementation' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    interface P {
+                        /**
+                         * @template T of A|B
+                         * @param class-string<T> $c
+                         */
+                        public function get(string $c): void;
+                    }
+                    final class Q implements P {
+                        /**
+                         * @template T of A|B
+                         * @param class-string<T> $c
+                         */
+                        #[Override]
+                        public function get(string $c): void {
+                            echo $c;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'unionBoundedTemplateClassStringInstantiation' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    /** @psalm-consistent-constructor */
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): object {
+                        return new $c();
+                    }',
+            ],
+            'unionBoundedTemplateClassStringStaticPropertyFetch' => [
+                'code' => '<?php
+                    class A { public static int $count = 0; }
+                    class B { public static int $count = 0; }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function staticProperty(string $c): int {
+                        return $c::$count;
+                    }',
+            ],
+            'unionBoundedTemplateClassStringIsANarrowing' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void { echo $x; }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function isa(string $c): void {
+                        if (is_a($c, I::class, true)) {
+                            takesAB($c);
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringEqualTemplatesForwarding' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A|B> $x */
+                    function takesAB(string $x): void { echo $x; }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<U> $d
+                     */
+                    function same(string $c, string $d): void {
+                        if ($c === $d) {
+                            takesAB($c);
+                        }
+                    }',
+            ],
+            'unionBoundedTemplateClassStringStaticBoundExpansion' => [
+                'code' => '<?php
+                    class B {}
+
+                    class S {
+                        /**
+                         * @template T of static|B
+                         * @param class-string<T> $c
+                         */
+                        public function test(string $c): void {
+                            $this->takesSB($c);
+                        }
+
+                        /** @param class-string<S|B> $x */
+                        public function takesSB(string $x): void { echo $x; }
+                    }',
+            ],
         ];
     }
 
@@ -2534,6 +2668,22 @@ final class FunctionClassStringTemplateTest extends TestCase
                         takesA($c);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringUnsafeInstantiation' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function createUnsafe(string $c): object {
+                        return new $c();
+                    }',
+                'error_message' => 'UnsafeInstantiation',
             ],
         ];
     }
