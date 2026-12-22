@@ -144,6 +144,18 @@ final class GenericTypeComparator
                 continue;
             }
 
+            if (isset($input_unbound_offsets[$i]) && self::fitsWithBoundsOfUnboundTemplates(
+                $codebase,
+                $input_type_part,
+                $input_param,
+                $container_param,
+                $container_is_covariant,
+                $container_is_contravariant,
+                $atomic_comparison_result,
+            )) {
+                continue;
+            }
+
             $contravariant = false;
 
             // a param of an input without type arguments (`Sink` or `Impl` for `Sink<T>`) is unknown, a coercion from
@@ -158,27 +170,16 @@ final class GenericTypeComparator
                     continue;
                 }
             } elseif ($container_is_contravariant && !$input_is_star) {
-                if (self::fitsForEveryUnboundTemplate(
+                $fits_unbound_templates = self::fitsUnboundTemplates(
                     $codebase,
                     $input_type_part,
                     $input_param,
                     $container_param,
                     $atomic_comparison_result,
-                )) {
-                    continue;
-                }
+                );
 
-                // some type of the input's templates fits: as for an input whose param is the template alone, the
-                // argument given is not known to fit
-                if (self::fitsForSomeUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)) {
-                    $all_types_contain = false;
-
-                    if ($atomic_comparison_result) {
-                        $some_comparison_result = new TypeComparisonResult();
-                        $some_comparison_result->type_coerced = true;
-                        $some_comparison_result->type_coerced_from_mixed = true;
-                        $atomic_comparison_result->mergeFailedPart($some_comparison_result);
-                    }
+                if ($fits_unbound_templates !== null) {
+                    $all_types_contain = $all_types_contain && $fits_unbound_templates;
 
                     continue;
                 }
@@ -241,19 +242,6 @@ final class GenericTypeComparator
                 if ($input_type_part->value === 'Generator'
                     && $i === 2
                     && $param_comparison_result->type_coerced_from_mixed
-                ) {
-                    continue;
-                }
-
-                if (isset($input_unbound_offsets[$i])
-                    && !$param_comparison_result->type_coerced
-                    && self::fitsOnceUnboundTemplatesAreInferred(
-                        $codebase,
-                        $input_type_part,
-                        $input_param,
-                        $container_param,
-                        $atomic_comparison_result,
-                    )
                 ) {
                     continue;
                 }
@@ -440,6 +428,43 @@ final class GenericTypeComparator
     }
 
     /**
+     * Whether a param of an input without type arguments fits a contravariant param whatever the input's own templates
+     * are, or null if it doesn't fit for any type of them
+     */
+    private static function fitsUnboundTemplates(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): ?bool {
+        if (self::fitsForEveryUnboundTemplate(
+            $codebase,
+            $input_type_part,
+            $input_param,
+            $container_param,
+            $atomic_comparison_result,
+        )) {
+            return true;
+        }
+
+        if (!self::fitsForSomeUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)) {
+            return null;
+        }
+
+        // some type of the input's templates fits: as for an input whose param is the template alone, the argument
+        // given is not known to fit
+        if ($atomic_comparison_result) {
+            $some_comparison_result = new TypeComparisonResult();
+            $some_comparison_result->type_coerced = true;
+            $some_comparison_result->type_coerced_from_mixed = true;
+            $atomic_comparison_result->mergeFailedPart($some_comparison_result);
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
      * param for every type of the input's own templates: it does when it fits an arm of the input's param that
      * names none of them (`int`), as that arm is part of the param whatever they are
@@ -508,50 +533,61 @@ final class GenericTypeComparator
     }
 
     /**
-     * Whether a param of an input without type arguments (`Impl` for `@extends Handler<Envelope<T>>`) fits when the
-     * input's own templates take the types the container has in their place (`int` for a `Handler<Envelope<int>>`)
+     * Whether a param that holds the own templates of an input without type arguments (`Impl` for
+     * `@extends Handler<Envelope<T>>`) fits when they are their bounds: `Impl` is a `Handler<Envelope<Foo>>` if `T` is
+     * bounded by `Foo`
      */
-    private static function fitsOnceUnboundTemplatesAreInferred(
+    private static function fitsWithBoundsOfUnboundTemplates(
         Codebase $codebase,
         Atomic $input_type_part,
         Union $input_param,
         Union $container_param,
+        bool $container_is_covariant,
+        bool $container_is_contravariant,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        $template_types = [];
+        // a param that is one of the templates is compared as an unknown type
+        if ($input_param->hasTemplate()) {
+            return false;
+        }
+
+        $bounds = [];
 
         foreach (self::getOwnTemplates($codebase, $input_type_part, $input_param) as $template) {
-            $template_types[$template->param_name][$template->defining_class] = $template->as;
+            $bounds[$template->param_name][$template->defining_class] = $template->as;
         }
 
-        if ($template_types === []) {
+        if ($bounds === []) {
             return false;
         }
 
-        $template_result = new TemplateResult($template_types, []);
-
-        TemplateStandinTypeReplacer::fillTemplateResult(
+        $input_param = TemplateInferredTypeReplacer::replace(
             $input_param,
-            $template_result,
+            new TemplateResult([], $bounds),
             $codebase,
-            null,
-            $container_param,
         );
 
-        $inferred_comparison_result = new TypeComparisonResult();
+        $bounds_comparison_result = new TypeComparisonResult();
 
-        if (!UnionTypeComparator::isContainedBy(
+        if ((!$container_is_contravariant && !UnionTypeComparator::isContainedBy(
             $codebase,
-            TemplateInferredTypeReplacer::replace($input_param, $template_result, $codebase),
+            $input_param,
             $container_param,
             false,
             false,
-            $inferred_comparison_result,
-        )) {
+            $bounds_comparison_result,
+        )) || (!$container_is_covariant && !UnionTypeComparator::isContainedBy(
+            $codebase,
+            $container_param,
+            $input_param,
+            false,
+            false,
+            $bounds_comparison_result,
+        ))) {
             return false;
         }
 
-        $atomic_comparison_result?->addTypeVariableBounds($inferred_comparison_result);
+        $atomic_comparison_result?->addTypeVariableBounds($bounds_comparison_result);
 
         return true;
     }

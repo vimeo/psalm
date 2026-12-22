@@ -7765,6 +7765,18 @@ final class ClassTemplateTest extends TestCase
                      */
                     class FooSink implements Sink {}
 
+                    /** @template-covariant T */
+                    class ReadEnvelope {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Handler<ReadEnvelope<T>>
+                     */
+                    class ReadHandler extends Handler {}
+
+                    /** @param Handler<ReadEnvelope<Foo>> $handler */
+                    function takeRead(Handler $handler): void {}
+
                     /** @param Handler<Envelope<Foo>> $handler */
                     function takeFoo(Handler $handler): void {}
 
@@ -7796,6 +7808,8 @@ final class ClassTemplateTest extends TestCase
                             takeList($object);
                         } elseif ($object instanceof MapHandler) {
                             takeMap($object);
+                        } elseif ($object instanceof ReadHandler) {
+                            takeRead($object);
                         } elseif ($object instanceof FooSink) {
                             takeSink($object);
                         }
@@ -9603,6 +9617,106 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'Argument 1 of take expects Handler<Envelope<list{Envelope<Foo>, Envelope<int>}>>, but ChildHandler provided',
+            ],
+            'ownTemplateNestedInAnInvariantParentDoesNotFitAWiderUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    class Foo {}
+
+                    class ChildFoo extends Foo {}
+
+                    /** @template T */
+                    class Holder {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Holder<Envelope<T>>
+                     */
+                    class FooHolder extends Holder {}
+
+                    /** @param Holder<Envelope<Foo>|null> $holder */
+                    function take($holder): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof FooHolder) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
+            ],
+            'ownTemplateNestedInAContravariantParentDoesNotFitAWiderUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    class Foo {}
+
+                    class ChildFoo extends Foo {}
+
+                    /** @template-contravariant T */
+                    interface Holder {}
+
+                    /**
+                     * @template T of Foo
+                     * @implements Holder<Envelope<T>>
+                     */
+                    class FooHolder implements Holder {}
+
+                    /** @param Holder<Envelope<Foo>|null> $holder */
+                    function take($holder): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof FooHolder) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
+            ],
+            'ownTemplateNestedInTheParentIsNotKnownToBeNarrowerThanItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Envelope {}
+
+                    class Foo {}
+
+                    class ChildFoo extends Foo {}
+
+                    /** @template T */
+                    class Holder {}
+
+                    /**
+                     * @template T of Foo
+                     * @extends Holder<Envelope<T>>
+                     */
+                    class FooHolder extends Holder {}
+
+                    /** @param Holder<Envelope<ChildFoo>> $holder */
+                    function take($holder): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof FooHolder) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of take expects Holder<Envelope<ChildFoo>>, but parent type FooHolder provided',
+            ],
+            'iteratorWithoutTypeArgumentsIsNotAPureTraversable' => [
+                'code' => '<?php
+                    /** @param Traversable[pure]<mixed, mixed> $values */
+                    function take($values): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof Iterator) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
             ],
             'classTemplateDoesNotFitAnInvariantPropertyHoldingItsBound' => [
                 'code' => '<?php
