@@ -1261,6 +1261,7 @@ final class PreloaderList {
         \Psalm\Internal\Type\LeafTypes::class,
         \Psalm\Internal\Type\LegacyEmptyArrayFinder::class,
         \Psalm\Internal\Type\LiteralCast::class,
+        \Psalm\Internal\Type\LoopTypeWidener::class,
         \Psalm\Internal\Type\NegatedAssertionReconciler::class,
         \Psalm\Internal\Type\ParseTree::class,
         \Psalm\Internal\Type\ParseTreeCreator::class,
