@@ -5011,6 +5011,27 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => ['UndefinedDocblockClass'],
             ],
+            'isCallableOfAnEnumWithCallMayFindTheMethod' => [
+                'code' => '<?php
+                    enum Magic {
+                        case A;
+
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    function f(Magic $m): ?Magic {
+                        if (is_callable([$m, "missing"])) {
+                            return $m;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'negatedMethodExistsOfAnObjectOrAnotherType' => [
                 'code' => '<?php
                     class A {
@@ -8299,6 +8320,63 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodExistsOfAnEnumWithTheMethodIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "label")) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'isCallableOfAnEnumWithAPublicMethodIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (is_callable([$s, "label"])) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodExistsOfAnEnumForAMethodEveryEnumHasIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "cases")) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
