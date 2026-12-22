@@ -9920,6 +9920,45 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'keyOfTemplateAsAUnionOfItsBoundAndAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @template U
+                     * @param T $_a
+                     * @param K $k
+                     * @param U $_u
+                     * @return key-of<T>|U
+                     */
+                    function run(array $_a, $k, $_u) {
+                        return $k;
+                    }',
+            ],
+            'intersectedTemplateOfWhichEachBoundPartFits' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    function takesEither(A|B $_x): void {}
+                    function takesNamed(Countable $_x): void {}
+
+                    /** @param A|(B&Countable) $_x */
+                    function takesIntersection(object $_x): void {}
+
+                    /**
+                     * @template T of A|B|null
+                     * @param T&Countable $x
+                     */
+                    function run(object $x): void {
+                        takesEither($x);
+                        takesNamed($x);
+                        takesIntersection($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateWithStaticOrIntersectionInTheReturnType' => [
                 'code' => '<?php
                     interface Named {}
@@ -11476,6 +11515,22 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'intersectedTemplateOfWhichOnlyOneBoundPartFits' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    function takesA(A $_a): void {}
+
+                    /**
+                     * @template T of A|B
+                     * @param T&Countable $x
+                     */
+                    function run(object $x): void {
+                        takesA($x);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
             ],
             'typePredicateImpossibleForATemplateBoundedByATemplate' => [
                 'code' => '<?php

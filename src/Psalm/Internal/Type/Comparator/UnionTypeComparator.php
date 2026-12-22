@@ -16,6 +16,7 @@ use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -932,9 +933,13 @@ final class UnionTypeComparator
                 }
             }
 
+            $intersected_bound_parts = $input_part instanceof TTemplateParam && $input_part->extra_types
+                ? self::getIntersectedBoundParts($input_part)
+                : null;
+
             // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
             if ($input_part instanceof TTemplateParam
-                && !$input_part->extra_types
+                && (!$input_part->extra_types || $intersected_bound_parts !== null)
                 && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
                 && !($container_has_templates && self::isComparedWhole(
                     $codebase,
@@ -946,12 +951,12 @@ final class UnionTypeComparator
             ) {
                 $input_parts = [
                     ...$input_parts,
-                    ...array_values(self::getTemplatePartsToCompare(
+                    ...($intersected_bound_parts ?? array_values(self::getTemplatePartsToCompare(
                         $codebase,
                         $input_part,
                         $container_parts,
                         $union_comparison_result,
-                    )),
+                    ))),
                 ];
                 continue;
             }
@@ -971,6 +976,32 @@ final class UnionTypeComparator
         }
 
         return $parts;
+    }
+
+    /**
+     * What `T&Foo` may be when T is bound to several classes: `A&Foo` and `B&Foo` for `T of A|B|null`. Null when its
+     * bound is one type, or has a part that can't be intersected but may be of the other types.
+     *
+     * @return non-empty-list<TNamedObject|TTemplateParam>|null
+     * @psalm-pure
+     */
+    private static function getIntersectedBoundParts(TTemplateParam $template): ?array
+    {
+        if ($template->defining_class === CallableTemplates::RIGID_OWNER || $template->as->isSingleAtomic()) {
+            return null;
+        }
+
+        $parts = [];
+
+        foreach ($template->as->getAtomicTypes() as $part) {
+            if ($part::class === TNamedObject::class || $part instanceof TTemplateParam) {
+                $parts[] = $part->setIntersectionTypes([...$part->extra_types, ...$template->extra_types]);
+            } elseif (!$part instanceof Scalar && !$part instanceof TNull) {
+                return null;
+            }
+        }
+
+        return $parts ?: null;
     }
 
     /**
