@@ -7998,7 +7998,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $replaced_numeric = array_replace(["1.5" => 1, 5 => 2], $numeric);',
                 'assertions' => [
                     '$merged===' => 'array{a: 1|string, b: int, ...<string, string>}',
-                    '$replaced===' => 'array{5: 2, a: 1|string, b?: int, ...<string, string>}',
+                    '$replaced===' => 'array{5: 2|string, a: 1|string, b?: int, ...<string, string>}',
                     '$merged_ints===' => 'array{0: 2, a: 1, b: int, ...<int, string>}',
                     '$replaced_ints===' => 'array{5: 2|string, a: 1, b: int, ...<int, string>}',
                     '$replaced_keys===' => 'array{5: 2|string, a: 1|string, b: int, ...<array-key, string>}',
@@ -8040,6 +8040,124 @@ final class ArrayFunctionCallTest extends TestCase
                     '$merged_non_numeric===' => 'array{id: 1, tag: bool, ...<int|numeric-string, string>}',
                     '$merged_uppercase===' => 'array{ID: 1, tag: bool, ...<lowercase-string, string>}',
                 ],
+            ],
+            'arrayMergeOfAGenericArrayKeepsTheKnownKeysItCannotHold' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $ints
+                     * @param array<string, string> $strings
+                     * @param array<lowercase-string, string> $lowercase
+                     * @param array<"x"|"y", string> $literals
+                     * @param array<array-key, string> $any
+                     */
+                    function f(array $ints, array $strings, array $lowercase, array $literals, array $any): void {
+                        $merged_ints = array_merge(["id" => 1], $ints);
+                        /** @psalm-check-type-exact $merged_ints = array{id: 1, ...<int, string>} */;
+                        $merged_list = array_merge([1, 2], $ints);
+                        /** @psalm-check-type-exact $merged_list = list{1, 2, ...<string>} */;
+                        $merged_list_and_strings = array_merge([1], $strings);
+                        /** @psalm-check-type-exact $merged_list_and_strings = array{0: 1, ...<string, string>} */;
+                        $merged_lowercase = array_merge(["ID" => 1, "id" => 2], $lowercase);
+                        /** @psalm-check-type-exact $merged_lowercase = array{ID: 1, id: 2|string, ...<lowercase-string, string>} */;
+                        $merged_literals = array_merge(["id" => 1, "x" => 2], $literals);
+                        /** @psalm-check-type-exact $merged_literals = array{id: 1, x: 2|string, ...<"x"|"y", string>} */;
+                        $merged_any = array_merge([1, "id" => 2], $any);
+                        /** @psalm-check-type-exact $merged_any = array{0: 1, id: 2|string, ...<array-key, string>} */;
+
+                        $replaced_ints = array_replace(["id" => 1, 5 => 2], $ints);
+                        /** @psalm-check-type-exact $replaced_ints = array{5: 2|string, id: 1, ...<int, string>} */;
+                        $replaced_strings = array_replace(["id" => 1, 5 => 2], $strings);
+                        /** @psalm-check-type-exact $replaced_strings = array{5: 2|string, id: 1|string, ...<string, string>} */;
+                    }
+
+                    /** @param array<int<1, 5>|string, string> $ints_and_strings */
+                    function hiddenIntKey(string $key, array $ints_and_strings): void {
+                        $replaced = array_replace([7 => 2], [$key => "x"]);
+                        if ($replaced[7] === "x") {
+                        }
+
+                        $replaced_mixed = array_replace([7 => 2], $ints_and_strings);
+                        /** @psalm-check-type-exact $replaced_mixed = array{7: 2|string, ...<int<1, 5>|string, string>} */;
+                    }
+
+                    /**
+                     * @template TKey as int
+                     * @param array<TKey, string> $ints
+                     */
+                    function template(array $ints): void {
+                        $merged = array_merge(["id" => 1], $ints);
+                        /** @psalm-check-type-exact $merged = array{id: 1, ...<TKey, string>} */;
+                    }
+
+                    /**
+                     * @param array<int, string> $ints
+                     * @param array{id?: int} $optional
+                     */
+                    function recursive(array $ints, array $optional): void {
+                        $replaced_ints = array_replace_recursive($ints, $optional);
+                        /** @psalm-check-type-exact $replaced_ints = array{id?: int, ...<int, string>} */;
+                        $replaced = array_replace_recursive(["id" => 1, 5 => 2], $ints);
+                        /** @psalm-check-type-exact $replaced = array{5: 2|string, id: 1, ...<int, string>} */;
+                    }',
+            ],
+            'arrayMergeOfAGenericArrayRenumbersItsIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, string> $positive
+                     * @param array<5|"a", string> $literals
+                     * @param array{b: int, ...<int<5, 10>, string>} $open
+                     */
+                    function f(array $positive, array $literals, array $open): void {
+                        $merged = array_merge(["id" => 1], $positive);
+                        /** @psalm-check-type-exact $merged = array{id: 1, ...<int<0, max>, string>} */;
+                        foreach ($merged as $key => $_) {
+                            if ($key === 0) {
+                            }
+                        }
+
+                        $merged_literals = array_merge($literals);
+                        /** @psalm-check-type-exact $merged_literals = array<"a"|int<0, max>, string> */;
+                        $merged_open = array_merge($open);
+                        /** @psalm-check-type-exact $merged_open = array{b: int, ...<int<0, max>, string>} */;
+                        $replaced = array_replace(["id" => 1], $positive);
+                        /** @psalm-check-type-exact $replaced = array{id: 1, ...<int<1, max>, string>} */;
+                    }',
+            ],
+            'arrayMergeOfAShapeThatMayHaveOtherStringKeysIsNotAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: int, ...<string, float>} $strings
+                     * @param array{0: int, ...<array-key, float>} $any
+                     */
+                    function f(array $strings, array $any): void {
+                        $merged_strings = array_merge($strings);
+                        /** @psalm-check-type-exact $merged_strings = array{0: int, ...<string, float>} */;
+                        if (array_is_list($merged_strings)) {
+                        }
+
+                        $merged_any = array_merge($any, ["x"]);
+                        /** @psalm-check-type-exact $merged_any = non-empty-array<array-key, "x"|float|int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMergeOfANonEmptyArrayIsNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $optional
+                     * @param non-empty-array<string, int> $non_empty
+                     * @param non-empty-array{a?: int, c?: int} $non_empty_shape
+                     * @param list<non-empty-array<string, int>> $possibly_none
+                     */
+                    function f(array $optional, array $non_empty, array $non_empty_shape, array $possibly_none): void {
+                        $merged = array_merge($optional, $non_empty);
+                        /** @psalm-check-type-exact $merged = non-empty-array{a?: int, b?: int, ...<string, int>} */;
+                        $merged_shape = array_merge($optional, $non_empty_shape);
+                        /** @psalm-check-type-exact $merged_shape = non-empty-array{a?: int, b?: int, c?: int} */;
+                        $merged_none = array_merge($optional, ...$possibly_none);
+                        /** @psalm-check-type-exact $merged_none = array{a?: int, b?: int, ...<string, int>} */;
+                    }',
             ],
             'arrayMergeKeepsTheValuesOfAGenericArrayUnderTheOptionalKeysOfAShape' => [
                 'code' => '<?php
@@ -9798,7 +9916,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $shape_and_list = array_merge_recursive(["k" => ["a" => 1]], ["k" => $a]);
                         /** @psalm-check-type-exact $shape_and_list = array{k: array{a: 1, ...<int, int>}} */;
                         $unknown_int_keys = array_merge_recursive(["a" => 1], $int_keys);
-                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}|string, ...<int, string>} */;
+                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}, ...<int, string>} */;
                         $unknown_int_keys_first = array_merge_recursive(["k" => $int_keys], ["k" => $a]);
                         /** @psalm-check-type-exact $unknown_int_keys_first = array<"k", array<array-key, mixed>> */;
                     }',

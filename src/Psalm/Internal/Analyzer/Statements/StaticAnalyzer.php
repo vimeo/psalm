@@ -9,8 +9,8 @@ use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -48,6 +48,8 @@ final class StaticAnalyzer
             $stmt,
         );
 
+        $var_types = AssignmentAnalyzer::getDeclaredVarTypes($statements_analyzer, $stmt, $context);
+
         foreach ($stmt->vars as $var) {
             if (!is_string($var->var->name)) {
                 continue;
@@ -55,19 +57,7 @@ final class StaticAnalyzer
 
             $var_id = '$' . $var->var->name;
 
-            $doc_comment = $stmt->getDocComment();
-
-            $comment_type = null;
-
-            if ($doc_comment) {
-                $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $var->var);
-                $comment_type = CommentAnalyzer::populateVarTypesFromDocblock(
-                    $var_comments,
-                    $var->var,
-                    $context,
-                    $statements_analyzer,
-                );
-            }
+            $comment_type = $var_types[$var_id] ?? null;
 
             if ($var->default) {
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context) === false) {

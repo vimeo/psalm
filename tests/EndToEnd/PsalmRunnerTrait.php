@@ -8,8 +8,14 @@ use Symfony\Component\Process\Process;
 
 use function array_merge;
 use function array_unshift;
+use function file_put_contents;
 use function in_array;
+use function register_shutdown_function;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 
 /** @psalm-mutable */
@@ -76,7 +82,23 @@ trait PsalmRunnerTrait
         ?array $env = null,
         ?string $input = null,
     ): Process {
-        return new Process($command, $cwd, $env, $input, self::PROCESS_TIMEOUT);
+        if ($input === null || DIRECTORY_SEPARATOR !== '\\') {
+            return new Process($command, $cwd, $env, $input, self::PROCESS_TIMEOUT);
+        }
+
+        // stream_select() of PHP on Windows can take a pipe for never writable: it calls getsockopt() with the numbers of
+        // descriptors, and such a number can equal the handle of that pipe. Symfony then never writes the input.
+        $file = (string) tempnam(sys_get_temp_dir(), 'psalm_stdin');
+        file_put_contents($file, $input);
+        register_shutdown_function(static fn(): bool => @unlink($file));
+
+        return Process::fromShellCommandline(
+            (new Process($command))->getCommandLine() . ' < "${:PSALM_TEST_STDIN}"',
+            $cwd,
+            ($env ?? []) + ['PSALM_TEST_STDIN' => $file],
+            null,
+            self::PROCESS_TIMEOUT,
+        );
     }
 
     /**

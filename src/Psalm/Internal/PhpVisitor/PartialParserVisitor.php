@@ -121,8 +121,6 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                             if ($a_e2 < $stmt_start_pos) {
                                 $start_offset = $end_offset;
 
-                                $line_offset = $line_diff;
-
                                 continue;
                             }
 
@@ -272,7 +270,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                                         [
                                             'startFilePos' => $stmt_start_pos + $error_attrs['startFilePos'] - 15,
                                             'endFilePos' => $stmt_start_pos + $error_attrs['endFilePos'] - 15,
-                                            'startLine' => $error->getStartLine() + $current_line + $line_offset,
+                                            'startLine' => $error->getStartLine() + $current_line,
                                         ],
                                     );
                                 }
