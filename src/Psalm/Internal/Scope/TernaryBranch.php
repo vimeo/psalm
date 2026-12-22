@@ -27,7 +27,6 @@ final class TernaryBranch
      * @param array<string, Union> $start_vars the variables once the condition is applied
      * @param array<string, int> $start_assigned_var_ids
      * @param array<string, int> $cond_assigned_var_ids the variables the condition assigned
-     * @psalm-mutation-free
      */
     public function __construct(
         public readonly Context $context,
@@ -39,5 +38,18 @@ final class TernaryBranch
     ) {
         $this->nodes = $expr ? [$expr] : [];
         $this->writes = new BranchWrites($expr ? [new VirtualExpression($expr)] : [], $statements_analyzer);
+    }
+
+    /**
+     * Whether the variable still is what the condition made of it at the end of the branch, which may have read it
+     *
+     * @psalm-capabilities read-props
+     */
+    public function leavesUntouched(string $var_id): bool
+    {
+        return isset($this->start_vars[$var_id], $this->context->vars_in_scope[$var_id])
+            && ($this->context->assigned_var_ids[$var_id] ?? null)
+                === ($this->start_assigned_var_ids[$var_id] ?? null)
+            && $this->context->vars_in_scope[$var_id]->equals($this->start_vars[$var_id], true, false);
     }
 }

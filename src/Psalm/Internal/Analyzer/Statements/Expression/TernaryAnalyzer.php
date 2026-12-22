@@ -36,6 +36,7 @@ use function array_fill_keys;
 use function array_intersect_key;
 use function array_keys;
 use function count;
+use function in_array;
 use function spl_object_id;
 
 /**
@@ -228,37 +229,34 @@ final class TernaryAnalyzer
         $if_exits = $if_type !== null && $if_type->isNever();
         $else_exits = $else_type !== null && $else_type->isNever();
 
-        // when both exit, the code after the ternary never runs, whatever it gets
-        $branches = [];
-
-        if (!$if_exits || $else_exits) {
-            $branches[] = new TernaryBranch(
-                $if_context,
-                $stmt->if,
-                $if_start_vars,
-                $if_start_assigned_var_ids,
-                $assigned_in_conditional_var_ids,
-                $statements_analyzer,
-            );
-        }
-
-        if (!$else_exits || $if_exits) {
-            $branches[] = new TernaryBranch(
-                $t_else_context,
-                $stmt->else,
-                $else_start_vars,
-                $else_start_assigned_var_ids,
-                $else_rederived_var_ids,
-                $statements_analyzer,
-            );
-        }
+        $if_branch = new TernaryBranch(
+            $if_context,
+            $stmt->if,
+            $if_start_vars,
+            $if_start_assigned_var_ids,
+            $assigned_in_conditional_var_ids,
+            $statements_analyzer,
+        );
+        $else_branch = new TernaryBranch(
+            $t_else_context,
+            $stmt->else,
+            $else_start_vars,
+            $else_start_assigned_var_ids,
+            $else_rederived_var_ids,
+            $statements_analyzer,
+        );
 
         self::mergeBranches(
             $statements_analyzer,
             $context,
             $if_scope,
             $if_conditional_scope,
-            $branches,
+            match (true) {
+                // when both exit, the code after the ternary never runs, whatever it gets
+                $if_exits === $else_exits => [$if_branch, $else_branch],
+                $if_exits => [$else_branch],
+                default => [$if_branch],
+            },
             $pre_cond_vars,
             $pre_cond_clauses,
             $pre_cond_remove_vars,
@@ -340,7 +338,7 @@ final class TernaryAnalyzer
             // what both branches only know from the condition (`isset($a['k'])`) isn't kept: it was only checked
             foreach ($if_scope->new_vars ?? [] as $var_id => $_) {
                 foreach ($branches as $branch) {
-                    if (($branch->start_vars[$var_id] ?? null) !== ($branch->context->vars_in_scope[$var_id] ?? null)) {
+                    if (!$branch->leavesUntouched($var_id)) {
                         continue 2;
                     }
                 }
@@ -396,7 +394,7 @@ final class TernaryAnalyzer
 
         IfElseAnalyzer::addClausesOfEveryBranch($context, $if_scope->end_contexts, $pre_cond_clauses);
 
-        if ($if_scope->end_contexts[0] === $if_conditional_scope->if_context) {
+        if (in_array($if_conditional_scope->if_context, $if_scope->end_contexts, true)) {
             IfElseAnalyzer::addConditionallyDefinedVarClauses(
                 $context,
                 $if_conditional_scope->if_context,
@@ -505,11 +503,7 @@ final class TernaryAnalyzer
      */
     private static function isOnlyNarrowed(TernaryBranch $branch, string $var_id): bool
     {
-        return !isset($branch->cond_assigned_var_ids[$var_id])
-            && isset($branch->start_vars[$var_id])
-            && ($branch->context->assigned_var_ids[$var_id] ?? null)
-                === ($branch->start_assigned_var_ids[$var_id] ?? null)
-            && $branch->context->vars_in_scope[$var_id]->equals($branch->start_vars[$var_id]);
+        return !isset($branch->cond_assigned_var_ids[$var_id]) && $branch->leavesUntouched($var_id);
     }
 
     private static function setResultType(
