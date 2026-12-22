@@ -4268,6 +4268,33 @@ final class ConstantTest extends TestCase
                     A::foo(3);
                     A::foo(A::D_4);',
             ],
+            'wildcardOfArrayConstants' => [
+                'code' => '<?php
+                    final class S {
+                        const M_ONE = ["c" => 1];
+                        const M_TWO = ["d" => 2];
+                        const M_EMPTY = [];
+                        const M_NAME = "name";
+
+                        /** @return self::M_* */
+                        public static function any(int $i): array|string {
+                            return match ($i) {
+                                1 => self::M_ONE,
+                                2 => self::M_TWO,
+                                3 => self::M_EMPTY,
+                                default => self::M_NAME,
+                            };
+                        }
+                    }
+
+                    $any = S::any(1);
+                ',
+                'assertions' => [
+                    '$any===' => "'name'|array<never, never>|array{c: 1}|array{d: 2}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'wildcardAtStartOfConstantName' => [
                 'code' => '<?php
                     class A {
@@ -5946,6 +5973,63 @@ final class ConstantTest extends TestCase
                     }
                 ',
             ],
+            'keyOfAStaticConstantOfAKnownClass' => [
+                'code' => '<?php
+                    abstract class Model {
+                        const array FIELDS = [];
+
+                        /** @return key-of<static::FIELDS> */
+                        public function key() {
+                            throw new Exception();
+                        }
+
+                        /** @return value-of<static::FIELDS> */
+                        public static function value() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class User extends Model {
+                        const array FIELDS = ["name" => 1, "mail" => 2];
+                    }
+
+                    $key = (new User())->key();
+                    $value = User::value();',
+                'assertions' => [
+                    '$key===' => "'mail'|'name'",
+                    '$value===' => '1|2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'keyOfAStaticConstantASubclassMayOverrideIsOfItsDeclaredType' => [
+                'code' => '<?php
+                    class Model {
+                        /** @var array<string, int> */
+                        const FIELDS = ["a" => 1];
+                        final const LOCKED = ["b" => 1];
+
+                        /** @return key-of<static::FIELDS> */
+                        public function key() {
+                            throw new Exception();
+                        }
+
+                        /** @return key-of<static::LOCKED> */
+                        public function locked() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return array{string, "b"} */
+                    function get(Model $m): array {
+                        $key = $m->key();
+                        /** @psalm-check-type-exact $key = string */;
+                        return [$key, $m->locked()];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'constantInheritedThroughParentClassAndInterfaceIsNotAmbiguous' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7331,6 +7415,25 @@ final class ConstantTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnresolvableConstant',
+            ],
+            'keyOfAStaticConstantRejectsAnotherKey' => [
+                'code' => '<?php
+                    abstract class Model {
+                        const array FIELDS = [];
+
+                        /** @param key-of<static::FIELDS> $field */
+                        public static function get(string $field): void {}
+                    }
+
+                    final class User extends Model {
+                        const array FIELDS = ["name" => 1];
+                    }
+
+                    User::get("name");
+                    User::get("nope");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:31',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'invalidConstantAssignmentType' => [
                 'code' => '<?php

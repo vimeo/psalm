@@ -572,6 +572,16 @@ final class ConstFetchAnalyzer
      */
     public static function isNative(string $const_name): bool
     {
+        return self::isProvidedByPhp($const_name)
+            || self::getIntroduction($const_name) !== null
+            || ExtensionStubSymbols::getExtensions(strtolower($const_name)) !== [];
+    }
+
+    /**
+     * Whether the PHP Psalm runs on, or one of its loaded extensions, has the constant: no analysed code can define it
+     */
+    public static function isProvidedByPhp(string $const_name): bool
+    {
         if (self::$native_constant_names === null) {
             self::$native_constant_names = [];
 
@@ -582,9 +592,7 @@ final class ConstFetchAnalyzer
             }
         }
 
-        return isset(self::$native_constant_names[$const_name])
-            || self::getIntroduction($const_name) !== null
-            || ExtensionStubSymbols::getExtensions(strtolower($const_name)) !== [];
+        return isset(self::$native_constant_names[$const_name]);
     }
 
     /**
