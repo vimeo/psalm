@@ -67,13 +67,6 @@ final class CoalesceAnalyzer
     }
 
     /**
-     * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
-     * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
-     * receiver
-     *
-     * @return ($var_id is null ? null : string)
-     */
-    /**
      * Whether the array an item is taken of has its key, as after an assignment to it in an earlier block: an assertion
      * about an offset of the item leaves the array as it was
      */
@@ -105,6 +98,13 @@ final class CoalesceAnalyzer
         return false;
     }
 
+    /**
+     * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
+     * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
+     * receiver
+     *
+     * @return ($var_id is null ? null : string)
+     */
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
@@ -126,7 +126,8 @@ final class CoalesceAnalyzer
         // where an earlier assertion left an item of an array in scope as mixed (`$v['ca']` after the false
         // `isset($v['ca']['tls'])`), the isset() clause of the left side is dropped for it, so its offsets are read as
         // ones of a mixed value: they are no mixed access, as when the item isn't tracked. An offset of a mixed
-        // variable still is, as are those of an item assigned a mixed value and the offsets `??=` writes
+        // variable still is, as are those of an item assigned a mixed value in the same block or under a literal key of
+        // an array of known shape, and the offsets `??=` writes
         $chain = $left_expr->getAttribute('coalesceAssignmentTarget') === true ? null : $left_expr;
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
