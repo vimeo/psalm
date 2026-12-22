@@ -273,6 +273,22 @@ final class TypeHintResolver
      */
     public static function applyToDocblockType(Union $signature_type, Union $docblock_type): Union
     {
+        $docblock_type = self::markNativeParts($signature_type, $docblock_type);
+
+        if ($signature_type->isNullable() && !$docblock_type->isNullable()) {
+            return $docblock_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        return $docblock_type;
+    }
+
+    /**
+     * Marks the parts of a docblock type that its native type has too as declared natively, not only by the docblock
+     *
+     * @param Union $docblock_type just parsed, so not shared yet
+     */
+    public static function markNativeParts(Union $signature_type, Union $docblock_type): Union
+    {
         $signature_atomic_types = $signature_type->getAtomicTypes();
         $all_typehint_types_match = true;
 
@@ -294,13 +310,9 @@ final class TypeHintResolver
         if (($signature_atomic_types['array'] ?? null) instanceof TArray
             && ($docblock_array = $docblock_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
         ) {
-            $docblock_type = $docblock_type->getBuilder()
+            return $docblock_type->getBuilder()
                 ->addType($docblock_array->setRefinesNativeArray(true))
                 ->freeze();
-        }
-
-        if ($signature_type->isNullable() && !$docblock_type->isNullable()) {
-            return $docblock_type->getBuilder()->addType(new TNull())->freeze();
         }
 
         return $docblock_type;
