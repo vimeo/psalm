@@ -274,9 +274,6 @@ final class ArrayFunctionArgumentsAnalyzer
                 break;
             }
 
-            /**
-             * @var TKeyedArray|TArray|null
-             */
             $array_arg_type = ($arg_value_type = $statements_analyzer->node_data->getType($arg->value))
                     && $arg_value_type->hasArray()
                 ? $arg_value_type->getArray()
@@ -284,6 +281,12 @@ final class ArrayFunctionArgumentsAnalyzer
 
             if ($array_arg_type instanceof TKeyedArray) {
                 $array_arg_type = $array_arg_type->getGenericArrayType();
+            } elseif ($array_arg_type instanceof TClassStringMap) {
+                // the callback is called with the objects of every class the map may hold
+                $array_arg_type = new TArray([
+                    ClassStringMapBoundReplacer::getKeyType($array_arg_type),
+                    ClassStringMapBoundReplacer::getValueType($array_arg_type),
+                ]);
             }
 
             $array_arg_types[] = $array_arg_type;
