@@ -2137,6 +2137,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function removeMixedAssignments(Context $context, string $var_id, bool $enclosing_loops = true): void
     {
+        if ($this->node_data->keepsMixedAssignments()) {
+            return;
+        }
+
         $first_appearance = $this->getFirstAppearance($var_id);
 
         if (!$first_appearance) {

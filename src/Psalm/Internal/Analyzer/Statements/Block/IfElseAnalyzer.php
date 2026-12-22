@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -112,8 +113,7 @@ final class IfElseAnalyzer
 
         // the else of an `||` is analysed again from where the condition started, not from where it ended
         $pre_condition_context = !$if_scope->post_leaving_if_context
-            && ($stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
                 ? clone $context
                 : null;
 
@@ -210,6 +210,7 @@ final class IfElseAnalyzer
                 $pre_condition_context,
                 $else_context,
                 $else_rederived_var_ids,
+                !OrAnalyzer::isOr($stmt->cond),
             );
         }
         $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
