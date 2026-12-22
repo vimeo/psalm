@@ -2059,6 +2059,32 @@ final class FunctionTemplateTest extends TestCase
                         return $model;
                     }',
             ],
+            'classStringOfAFunctionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /**
+                     * @template Q of Model<Q>
+                     * @param class-string<Q> $class
+                     */
+                    function same(string $class): void {}',
+            ],
+            'classStringOfAMethodTemplateBoundedByAContravariantTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template-covariant V */
+                    interface Source {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Source<T>
+                         * @param class-string<U> $class
+                         * @return class-string<U>
+                         */
+                        public function pick(string $class): string;
+                    }',
+            ],
             'methodTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
                 'code' => '<?php
                     /** @template T of Model<T> */
