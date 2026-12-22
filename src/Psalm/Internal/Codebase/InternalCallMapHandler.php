@@ -188,6 +188,16 @@ final class InternalCallMapHandler
             return $callables[0];
         }
 
+        if ($args === []) {
+            // the arguments may not be known: `max(...)` takes any number of them, not only an array
+            return array_find(
+                $callables,
+                static fn(TCallable $callable): bool => !$callable->params
+                    || $callable->params[0]->is_optional
+                    || $callable->params[count($callable->params) - 1]->is_variadic,
+            ) ?? $callables[0];
+        }
+
         // a sealed list unpacked as an argument stands for the values it holds
         $unpacked_values = [];
 
@@ -315,8 +325,8 @@ final class InternalCallMapHandler
     }
 
     /**
-     * The signature the arguments match, else the signatures taking a part of their values combined in one, else one with as
-     * many parameters
+     * The signature the arguments match, else the signatures taking a part of their values combined in one, else one
+     * with as many parameters
      *
      * @param  non-empty-list<TCallable>  $callables
      * @param  list<PhpParser\Node\Arg>  $args
@@ -401,7 +411,7 @@ final class InternalCallMapHandler
                 }
 
                 if (!$comparison_result->type_coerced) {
-                    // `false|array` has a part `array` takes, `bool` has one `false` is
+                    // `0|array` has a part `array` takes, `bool` has one `false` is
                     if (!UnionTypeComparator::canBeContainedBy($codebase, $value_type, $param_type, true)
                         && !UnionTypeComparator::canBeContainedBy($codebase, $param->type, $value_type, true)
                     ) {
@@ -436,6 +446,7 @@ final class InternalCallMapHandler
      *
      * @param non-empty-list<array{TCallable, non-empty-array<int, FunctionLikeParameter>}> $callables each with its
      *     parameters taking only a part of a value, by the offset of the value
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineCallables(Codebase $codebase, array $callables): TCallable
     {
@@ -492,7 +503,9 @@ final class InternalCallMapHandler
         $possible_callables = [];
 
         // the other signatures of `max` are `max'1`, `max'2`...
-        for ($i = 1, $key = $call_map_key; isset($call_map[$key]); $key = $call_map_key . '\'' . $i++) {
+        $key = $call_map_key;
+
+        do {
             $call_map_function_args = $call_map[$key];
             assert(isset($call_map_function_args[0]) || isset($call_map_function_args[-1]));
             $return_type = Type::parseString($call_map_function_args[0] ?? $call_map_function_args[-1]);
@@ -553,7 +566,8 @@ final class InternalCallMapHandler
             }
 
             $possible_callables[] = new TCallable($function_params, $return_type);
-        }
+            $key = $call_map_key . '\'' . count($possible_callables);
+        } while (isset($call_map[$key]));
 
         self::$call_map_callables[$call_map_key] = $possible_callables;
 
