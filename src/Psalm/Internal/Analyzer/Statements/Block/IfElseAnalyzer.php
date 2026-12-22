@@ -213,6 +213,17 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
                 !OrAnalyzer::isOr($stmt->cond),
             );
+
+            // a variable an operand that may be skipped defines, and the if too, is defined after both ways
+            foreach ($else_rederived_var_ids as $var_id => $_) {
+                if (($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                    && isset($else_context->vars_in_scope[$var_id], $if_scope->redefined_vars[$var_id])
+                    && !$else_context->vars_in_scope[$var_id]->possibly_undefined
+                    && !$if_scope->redefined_vars[$var_id]->possibly_undefined
+                ) {
+                    $context->vars_in_scope[$var_id] = $else_context->vars_in_scope[$var_id];
+                }
+            }
         }
         $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
