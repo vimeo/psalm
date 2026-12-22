@@ -39,6 +39,7 @@ use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
@@ -1991,6 +1992,7 @@ final class Analyzer
         $codebase->taint_flow_graph?->forgetDispatches();
         InheritedMethodTaints::clearCache();
         $codebase->global_constant_types_by_wildcard = [];
+        TypeExpander::clearCache();
 
         \Psalm\Internal\UnitLog::begin($file_path);
 
