@@ -585,6 +585,31 @@ final class CloneTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],
+            'cloneWithEmptyPropertyName' => [
+                'code' => '<?php
+                    class Foo {}
+                    clone(new Foo(), ["" => 1]);',
+                'error_message' => 'UndefinedPropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'cloneWithConvertsStringablesInAStrictFile' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Name {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+                    final class Foo {
+                        public string $name = "";
+                    }
+                    clone(new Foo(), ["name" => new Name()]);',
+                'error_message' => 'ImplicitToStringCast',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
             'cloneWithInvalidValueType' => [
                 'code' => '<?php
                     class Foo {

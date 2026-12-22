@@ -535,7 +535,8 @@ final class CloneAnalyzer
 
             $property = new VirtualPropertyFetch(
                 $copy,
-                new VirtualIdentifier($prop_name, $item->key->getAttributes()),
+                // an identifier cannot be empty
+                $prop_name === '' ? $item->key : new VirtualIdentifier($prop_name, $item->key->getAttributes()),
                 $item->getAttributes(),
             );
             $property->setAttribute(InstancePropertyAssignmentAnalyzer::CLONE_WITH, true);

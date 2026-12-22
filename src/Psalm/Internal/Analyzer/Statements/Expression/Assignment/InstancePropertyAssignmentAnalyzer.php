@@ -631,7 +631,8 @@ final class InstancePropertyAssignmentAnalyzer
                 $assignment_location,
                 $var_id ?? $name_for_message ?? $assigned_property->id,
                 $assigned_property->id,
-                $context->strict_types,
+                // clone() writes the properties itself, and what is internal to PHP converts scalars in any file
+                $context->strict_types && $stmt->getAttribute(self::CLONE_WITH) !== true,
                 true,
                 can_fit: count($not_callable_here) < count($assignment_type->getAtomicTypes()),
             );
@@ -1177,7 +1178,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // PHP lets the readonly properties of a copy be set again, where they can be set at all
         if ($stmt->getAttribute(self::CLONE_WITH) === true) {
-            if ($appearing_property_class
+            if ($appearing_property_class !== null
                 && $property_storage->native_readonly
                 && !$property_storage->readonly_public_set
                 && $property_storage->set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
