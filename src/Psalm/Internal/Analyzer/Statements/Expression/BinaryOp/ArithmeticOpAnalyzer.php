@@ -1005,7 +1005,7 @@ final class ArithmeticOpAnalyzer
                         $parent,
                         $has_float && ($left_type_part instanceof TInt || $right_type_part instanceof TInt)
                             ? 'ints and floats'
-                            : 'numeric types',
+                            : 'numeric types together',
                     );
                 }
 
@@ -1492,7 +1492,7 @@ final class ArithmeticOpAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidOperand(
-                    'Cannot process ' . $operand_types . ' together in strict binary operands mode, '
+                    'Cannot process ' . $operand_types . ' in strict binary operands mode, '
                         . 'please cast explicitly',
                     new CodeLocation($statements_source, $operation),
                 ),
