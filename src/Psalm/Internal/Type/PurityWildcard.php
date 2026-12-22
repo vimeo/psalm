@@ -77,10 +77,7 @@ final class PurityWildcard
      */
     public static function contains(Union $type): bool
     {
-        $finder = new PurityWildcardFinder();
-        $finder->traverse($type);
-
-        return $finder->matches();
+        return (new PurityWildcardFinder())->isIn($type);
     }
 
     /**

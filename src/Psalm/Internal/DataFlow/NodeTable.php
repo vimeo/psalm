@@ -141,7 +141,7 @@ final class NodeTable
      */
     public function encode(DataFlowNode $node): string|DataFlowNode
     {
-        if ($node->taintSource !== null || $node->path_types !== [] || $node->context !== null) {
+        if ($node->taintSource !== null || $node->path_types !== []) {
             return $node;
         }
 
@@ -469,7 +469,7 @@ final class NodeTable
     public function withoutSpecialization(string $id, string|DataFlowNode $row): string|DataFlowNode
     {
         if ($row instanceof DataFlowNode) {
-            return $row->withSpecialization($id, null, null, null);
+            return $row->withSpecialization($id, null, null);
         }
 
         $flags = self::flags($row);

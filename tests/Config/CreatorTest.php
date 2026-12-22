@@ -11,6 +11,8 @@ use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
 
+use function array_fill;
+use function array_reverse;
 use function dirname;
 use function file_put_contents;
 use function mkdir;
@@ -87,6 +89,32 @@ final class CreatorTest extends TestCase
 ', $contents);
     }
 
+    #[DataProvider('provideAbsoluteVendorDirs')]
+    public function testIgnoresAnAbsoluteVendorDirOfTheProject(string $vendor_dir, string $ignored): void
+    {
+        $fixtures = dirname(__DIR__, 1) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'config_discovery';
+
+        $this->assertStringContainsString(
+            "<ignoreFiles>\n            $ignored\n        </ignoreFiles>",
+            Creator::getContents(
+                $fixtures . DIRECTORY_SEPARATOR . 'files_in_lib',
+                null,
+                1,
+                $fixtures . DIRECTORY_SEPARATOR . $vendor_dir,
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideAbsoluteVendorDirs(): iterable
+    {
+        yield 'in the project' => ['files_in_lib' . DIRECTORY_SEPARATOR . 'vendor', '<directory name="vendor" />'];
+        yield 'outside the project' => ['missing_autoload_dirs' . DIRECTORY_SEPARATOR . 'vendor', ''];
+    }
+
     public function testAnInvalidComposerJsonKeepsTheJsonError(): void
     {
         $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-creator-', true);
@@ -130,6 +158,48 @@ final class CreatorTest extends TestCase
         );
 
         $this->assertSame($expected_level, Creator::getLevel([$issue], 1));
+    }
+
+    public function testLevelIsNeverAboveTheMostLenientOne(): void
+    {
+        $this->assertSame(8, Creator::getLevel([self::createIssue('CheckType', 8)], 1));
+    }
+
+    public function testLevelDoesNotDependOnTheOrderOfTheIssues(): void
+    {
+        $issues = [
+            ...array_fill(0, 7, self::createIssue('MixedReturnStatement', 1)),
+            ...array_fill(0, 3, self::createIssue('MixedAssignment', 1)),
+            ...array_fill(0, 3, self::createIssue('MixedArgument', 1)),
+        ];
+
+        $this->assertSame(1, Creator::getLevel($issues, 2600));
+        $this->assertSame(1, Creator::getLevel(array_reverse($issues), 2600));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function createIssue(string $type, int $error_level): IssueData
+    {
+        return new IssueData(
+            IssueData::SEVERITY_ERROR,
+            1,
+            1,
+            $type,
+            'message',
+            'src/File.php',
+            '/tmp/app/src/File.php',
+            '',
+            '',
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            error_level: $error_level,
+        );
     }
 
     /**

@@ -19,6 +19,48 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'objectShapeKeepsItsIntersectionInTheReturnTypeAndWritesNoMethods' => [
+                'input' => '<?php
+                    interface I {}
+
+                    /** @param object{a: int}&I $o */
+                    function k(object $o) {
+                        return $o;
+                    }
+
+                    function g(object $o) {
+                        if (method_exists($o, "foo")) {
+                            return $o;
+                        }
+
+                        throw new Exception();
+                    }',
+                'output' => '<?php
+                    interface I {}
+
+                    /**
+                     * @param object{a: int}&I $o
+                     *
+                     * @psalm-return object{a:int}&I
+                     */
+                    function k(object $o): object {
+                        return $o;
+                    }
+
+                    /**
+                     * @psalm-return object{}
+                     */
+                    function g(object $o): object {
+                        if (method_exists($o, "foo")) {
+                            return $o;
+                        }
+
+                        throw new Exception();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'returnTypeWritesInFullAClassOfTheNamespaceNamedLikeAnImport' => [
                 'input' => '<?php
                     namespace App\\Entity {
@@ -2480,6 +2522,64 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
                 'allow_backwards_incompatible_changes' => true,
+            ],
+            'keepTheCommentAfterTheDocblock' => [
+                'input' => '<?php
+                    /** Does it */
+                    // phpcs:ignore
+                    function foo() {
+                        return ["a"];
+                    }',
+                'output' => '<?php
+                    /**
+                     * Does it
+                     *
+                     * @return string[]
+                     *
+                     * @psalm-return list{\'a\'}
+                     */
+                    // phpcs:ignore
+                    function foo(): array {
+                        return ["a"];
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeAfterACommentWithAParenthesis' => [
+                'input' => '<?php
+                    function foo(
+                        string $s, // the name (or the id)
+                    ) {
+                        echo $s;
+                    }
+
+                    function bar(/* the (old) name */) {
+                        echo "a";
+                    }
+
+                    $a = 1;
+                    $f = function () use ($a /* (unused) */) {
+                        echo $a;
+                    };',
+                'output' => '<?php
+                    function foo(
+                        string $s, // the name (or the id)
+                    ): void {
+                        echo $s;
+                    }
+
+                    function bar(/* the (old) name */): void {
+                        echo "a";
+                    }
+
+                    $a = 1;
+                    $f = function () use ($a /* (unused) */): void {
+                        echo $a;
+                    };',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType', 'MissingClosureReturnType'],
+                'safe_types' => true,
             ],
             'staticPropertyFetch' => [
                 'input' => '<?php

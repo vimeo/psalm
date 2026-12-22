@@ -192,7 +192,6 @@ final class Refactor
 
         // `--move=X` is the same as `--move X`.
         $args = [];
-        $expects_destination = false;
 
         foreach (CliUtils::getArguments() as $arg) {
             $separator = strpos($arg, '=');
@@ -201,20 +200,13 @@ final class Refactor
                 $option = substr($arg, 0, $separator);
 
                 if (in_array($option, ['--move', '--into', '--rename', '--to'], true)) {
-                    $value_start = $separator + 1;
-                    if (($option === '--into' || $option === '--to') && substr($arg, $value_start, 1) === '\\') {
-                        ++$value_start;
-                    }
-
                     $args[] = $option;
-                    $args[] = substr($arg, $value_start);
-                    $expects_destination = false;
+                    $args[] = substr($arg, $separator + 1);
                     continue;
                 }
             }
 
-            $args[] = $expects_destination && str_starts_with($arg, '\\') ? substr($arg, 1) : $arg;
-            $expects_destination = $arg === '--into' || $arg === '--to';
+            $args[] = $arg;
         }
 
         $operation = null;
@@ -283,6 +275,8 @@ final class Refactor
                     fwrite(STDERR, 'Expecting a previous argument' . PHP_EOL);
                     exit(1);
                 }
+
+                $arg = self::stripLeadingBackslash($arg);
 
                 if (trim($arg) === '') {
                     fwrite(STDERR, $expects_a_value($operation));

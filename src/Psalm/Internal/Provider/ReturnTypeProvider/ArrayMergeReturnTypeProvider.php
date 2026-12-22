@@ -219,7 +219,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $args = [];
 
         foreach ($values as $i => $value) {
-            if ($value->possibly_undefined) {
+            // merging what a recursive alias names may merge the same types again
+            if ($value->possibly_undefined || $value->getRecursiveParts() !== null) {
                 return null;
             }
 
@@ -458,10 +459,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
-                                    $inner_value_types = array_merge(
-                                        $inner_value_types,
-                                        array_values($type->getAtomicTypes()),
-                                    );
+                                    foreach ($type->getAtomicTypes() as $atomic_type) {
+                                        $inner_value_types[] = $atomic_type;
+                                    }
                                 } else {
                                     $generic_properties[] = $type;
                                     $appends_items = true;

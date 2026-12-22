@@ -8,6 +8,7 @@ use Psalm\Aliases;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 
 use function array_pop;
@@ -47,7 +48,7 @@ final class TypeTokenizer
     ];
 
     /**
-     * @var array<string, bool>
+     * @var array<string, bool|int>
      */
     public const PSALM_RESERVED_WORDS = [
         'int' => true,
@@ -88,16 +89,7 @@ final class TypeTokenizer
         'pure-Closure' => true,
         'impure-callable' => true,
         'impure-Closure' => true,
-        'pure' => true,
-        'impure' => true,
-        'read-props' => true,
-        'write-this-props' => true,
-        'write-props' => true,
-        'read-globals' => true,
-        'write-globals' => true,
-        'write-refs' => true,
-        'io' => true,
-        'time' => true,
+        ...Capabilities::NAMES,
         'literal-string' => true,
         'non-empty-literal-string' => true,
         'lowercase-string' => true,
