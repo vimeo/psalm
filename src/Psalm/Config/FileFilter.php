@@ -63,7 +63,7 @@ class FileFilter
     ];
 
     /** What can't start a name is the delimiter of a regular expression */
-    private const METHOD_ID_PATTERN = '/^[\w*\\\\\x80-\xff][^:]*::[^:]+$/';
+    private const METHOD_ID_PATTERN = '/^[\w*\x80-\xff][^:]*::[^:]+$/';
 
     private const FUNCTION_ID_PATTERN = '/^[a-zA-Z_\x80-\xff](?:[\\\\]?[a-zA-Z0-9_\x80-\xff]+)*$/';
 
@@ -331,6 +331,9 @@ class FileFilter
         return $linked_paths;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function addMethodSelector(string $name, string $element_name, bool $allow_functions): void
     {
         if (preg_match(self::METHOD_ID_PATTERN, $name)
@@ -402,6 +405,9 @@ class FileFilter
         return $existing_paths;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isRegularExpression(string $string): bool
     {
         // "_foo_" and "*foo*" are valid regular expressions, but meant as names
@@ -443,7 +449,8 @@ class FileFilter
     private static function globBelow(string $directory, array $parts, bool $only_dir, array &$visited): array
     {
         // a directory reached again through a symlink (a cycle) is not searched again
-        $visited_key = realpath($directory) . "\0" . implode("\0", $parts);
+        $real_directory = realpath($directory);
+        $visited_key = ($real_directory === false ? $directory : $real_directory) . "\0" . implode("\0", $parts);
 
         if (isset($visited[$visited_key])) {
             return [];
@@ -487,11 +494,13 @@ class FileFilter
      */
     private static function globPaths(string $pattern, bool $only_dir): array
     {
-        if ($only_dir) {
-            return glob($pattern, GLOB_ONLYDIR | GLOB_NOSORT) ?: [];
+        $paths = glob($pattern, $only_dir ? GLOB_ONLYDIR | GLOB_NOSORT : GLOB_NOSORT);
+
+        if ($paths === false) {
+            return [];
         }
 
-        return array_values(array_filter(glob($pattern, GLOB_NOSORT) ?: [], 'file_exists'));
+        return $only_dir ? $paths : array_values(array_filter($paths, 'file_exists'));
     }
 
     /**
@@ -501,6 +510,10 @@ class FileFilter
      */
     private static function escapeGlob(string $path): string
     {
+        if (DIRECTORY_SEPARATOR === '/') {
+            $path = str_replace('\\', '\\\\', $path);
+        }
+
         return (string) preg_replace('/[*?[]/', '[$0]', $path);
     }
 
