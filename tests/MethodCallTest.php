@@ -7671,7 +7671,7 @@ final class MethodCallTest extends TestCase
                     /** @var array<string, int>|object $y */
                     $c = Collection::wrap($y);',
                 'assertions' => [
-                    '$c===' => 'Collection<int>',
+                    '$c===' => 'Collection<int|object>',
                 ],
                 'ignored_issues' => ['UnusedVariable', 'UnusedParam', 'MissingParamType'],
                 'php_version' => '8.0',

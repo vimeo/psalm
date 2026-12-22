@@ -7335,6 +7335,20 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }
 
+                    /**
+                     * @template T
+                     * @param iterable<T>|T $items
+                     * @return T
+                     */
+                    function first(mixed $items): mixed {
+                        throw new Exception();
+                    }
+
+                    function empty_input(): void {
+                        $empty = first([]);
+                        /** @psalm-check-type-exact $empty = array<never, never> */;
+                    }
+
                     /** @return list<string>|int */
                     function listOrInt(): array|int {
                         return 1;
