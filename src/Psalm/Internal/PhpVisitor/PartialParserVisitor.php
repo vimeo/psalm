@@ -41,6 +41,13 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
     private readonly int $a_file_contents_length;
 
     /**
+     * The start and end in the old contents of each method that was parsed again
+     *
+     * @var list<array{int, int}>
+     */
+    private array $reparsed_ranges = [];
+
+    /**
      * @param list<array{int, int, int, int, int}> $offset_map
      * @psalm-mutation-free
      */
@@ -121,8 +128,6 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                             if ($a_e2 < $stmt_start_pos) {
                                 $start_offset = $end_offset;
 
-                                $line_offset = $line_diff;
-
                                 continue;
                             }
 
@@ -130,6 +135,8 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                                 --$this->non_method_changes;
                             }
                         }
+
+                        $this->reparsed_ranges[] = [$attrs['startFilePos'], $stmt_end_pos];
 
                         $stmt_start_pos += $start_offset;
                         $stmt_end_pos += $end_offset;
@@ -272,7 +279,7 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                                         [
                                             'startFilePos' => $stmt_start_pos + $error_attrs['startFilePos'] - 15,
                                             'endFilePos' => $stmt_start_pos + $error_attrs['endFilePos'] - 15,
-                                            'startLine' => $error->getStartLine() + $current_line + $line_offset,
+                                            'startLine' => $error->getStartLine() + $current_line,
                                         ],
                                     );
                                 }
@@ -360,6 +367,54 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
     public function mustRescan(): bool
     {
         return $this->must_rescan || $this->non_method_changes;
+    }
+
+    /**
+     * The parse errors of the old contents that are in the code that was not parsed again, where that code is now
+     *
+     * @param list<PhpParser\Error> $errors
+     * @return list<PhpParser\Error>
+     */
+    public function getKeptErrors(array $errors): array
+    {
+        $kept_errors = [];
+
+        foreach ($errors as $error) {
+            if (!$error->hasColumnInfo()) {
+                continue;
+            }
+
+            /** @var array{startFilePos: int, endFilePos: int, startLine: int} */
+            $attrs = $error->getAttributes();
+
+            foreach ($this->reparsed_ranges as [$start, $end]) {
+                // the error is at the token the parser didn't expect: the first one of a method is an error of the
+                // code before it, and the end of the code after a method left open is an error of the method
+                if ($attrs['startFilePos'] > $start && $attrs['startFilePos'] <= $end + 1) {
+                    continue 2;
+                }
+            }
+
+            $offset = 0;
+            $line_offset = 0;
+
+            foreach ($this->offset_map as [, $a_e, , $b_e, $line_diff]) {
+                if ($a_e > $attrs['startFilePos']) {
+                    break;
+                }
+
+                $offset = $b_e - $a_e;
+                $line_offset = $line_diff;
+            }
+
+            $attrs['startFilePos'] += $offset;
+            $attrs['endFilePos'] += $offset;
+            $attrs['startLine'] += $line_offset;
+
+            $kept_errors[] = new PhpParser\Error($error->getRawMessage(), $attrs);
+        }
+
+        return $kept_errors;
     }
 
     /**
