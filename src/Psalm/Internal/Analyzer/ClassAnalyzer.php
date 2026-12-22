@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use Attribute;
+use Closure;
 use Exception;
 use InvalidArgumentException;
 use LogicException;
@@ -105,6 +106,7 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -3635,8 +3637,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $this_object_type,
         ) ?? [];
 
-        return TemplateStandinTypeReplacer::replace(
-            $return_type,
+        $localize = static fn(Union $type): Union => TemplateStandinTypeReplacer::replace(
+            $type,
             new TemplateResult($class_template_params, []),
             $codebase,
             null,
@@ -3644,6 +3646,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             null,
             $original_fq_classlike_name,
         );
+
+        return self::localizeConditionalBranches($localize($return_type), $localize);
+    }
+
+    /**
+     * @param Closure(Union):Union $localize
+     */
+    private static function localizeConditionalBranches(Union $type, Closure $localize): Union
+    {
+        $atomic_types = $type->getAtomicTypes();
+
+        foreach ($atomic_types as $key => $atomic_type) {
+            if ($atomic_type instanceof TConditional) {
+                $atomic_types[$key] = $atomic_type->setTypes(
+                    null,
+                    null,
+                    self::localizeConditionalBranches($localize($atomic_type->if_type), $localize),
+                    self::localizeConditionalBranches($localize($atomic_type->else_type), $localize),
+                );
+            }
+        }
+
+        return $type->setTypes($atomic_types);
     }
 
     /**

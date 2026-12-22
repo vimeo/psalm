@@ -483,14 +483,25 @@ final class ReturnTypeAnalyzer
             return;
         }
 
-        $write_return_type = static fn(Union $type, bool $docblock_only = false) => self::addOrUpdateReturnType(
+        $write_return_type = static function (
+            Union $type,
+            bool $docblock_only = false,
+        ) use (
             $function,
             $project_analyzer,
-            $type,
             $source,
-            $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
+            $unsafe_return_type,
             $function_like_storage,
-        );
+        ): void {
+            self::addOrUpdateReturnType(
+                $function,
+                $project_analyzer,
+                $type,
+                $source,
+                $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
+                $function_like_storage,
+            );
+        };
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -784,7 +795,7 @@ final class ReturnTypeAnalyzer
                 } elseif (($declared_return_type->explicit_never === false || !$declared_return_type->isNull())
                     && (
                         !$declared_return_type->isNullable()
-                        // a `return;` for the nullable type of the method it overrides
+                        // a `return;` in a trait or a child class, whose nullable type may be inherited
                         || !$inferred_return_type->isVoid()
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
@@ -953,6 +964,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * What is wrong with the way the body ends for a function that declares $return_type, null if nothing is
+     *
+     * @psalm-capabilities read-props
      */
     private static function getMissingReturnMessage(
         Union $return_type,

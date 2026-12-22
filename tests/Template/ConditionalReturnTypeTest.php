@@ -1954,6 +1954,80 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'conditionalReturnTypeWithATemplateOfTheInterfaceInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {
+                        /** @return ($x is int ? T : null) */
+                        public function get(mixed $x);
+
+                        /** @return ($x is int ? T : ($x is string ? list<T> : false)) */
+                        public function find(mixed $x);
+                    }
+
+                    /** @implements I<DateTime> */
+                    final class A implements I {
+                        public function get(mixed $x) {
+                            return is_int($x) ? new DateTime() : null;
+                        }
+
+                        public function find(mixed $x) {
+                            if (is_int($x)) {
+                                return new DateTime();
+                            }
+
+                            return is_string($x) ? [new DateTime()] : false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeWithATemplateOfTheParentClassInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class P {
+                        /** @return ($x is int ? T : null) */
+                        abstract public function get(mixed $x);
+                    }
+
+                    /** @extends P<DateTime> */
+                    final class A extends P {
+                        public function get(mixed $x) {
+                            return is_int($x) ? new DateTime() : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeWithATemplateOfTheTraitInABranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Box {
+                        /** @var T */
+                        private $value;
+
+                        /** @return ($b is true ? T : false) */
+                        public function get(bool $b) {
+                            return $b ? $this->value : false;
+                        }
+
+                        /** @return ($b is true ? T : null) */
+                        public function find(bool $b) {
+                            return $b ? $this->value : null;
+                        }
+                    }
+
+                    final class A {
+                        /** @use Box<int> */
+                        use Box;
+
+                        public function __construct() {
+                            $this->value = 1;
+                        }
+                    }',
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**
