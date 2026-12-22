@@ -255,6 +255,53 @@ final class IssueDiffTest extends TestCase
                 "The inferred type ''foo bar'' does not match the declared return type 'int' for App\K::f",
                 "The inferred type '' bar'' does not match the declared return type 'int' for App\K::f",
             ],
+            'another path in a nullable type is not new' => [
+                'InvalidNullableReturnType',
+                "The declared return type 'string' for App\K::f is not nullable, but ''/bar'|null' contains null",
+                "The declared return type 'string' for App\K::f is not nullable, but ''/foo'|null' contains null",
+            ],
+            'another path in a falsable type is not new' => [
+                'InvalidFalsableReturnType',
+                "The declared return type 'string' for App\K::f does not allow false, but ''/bar'|false' contains false",
+                "The declared return type 'string' for App\K::f does not allow false, but ''/foo'|false' contains false",
+            ],
+            'another literal in a nullable type of a property is not new' => [
+                'PossiblyNullPropertyAssignmentValue',
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type '''|null'",
+                "\$this->p with non-nullable declared type 'string' cannot be assigned nullable type ''x'|null'",
+            ],
+            'another path in a falsable type of a property is not new' => [
+                'PossiblyFalsePropertyAssignmentValue',
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/a'|false'",
+                "\$this->p with non-falsable declared type 'string' cannot be assigned possibly false type ''/b'|false'",
+            ],
+            'another path in a possibly different type of a property is not new' => [
+                'PossiblyInvalidPropertyAssignmentValue',
+                "\$this->p with declared type 'int' cannot be assigned possibly different type ''/x'|1'",
+                "\$this->p with declared type 'int' cannot be assigned possibly different type '''|1'",
+            ],
+            'another path in a parent type of a property is not new' => [
+                'PropertyTypeCoercion',
+                "\$this->c expects 'class-string<App\P>',  parent type ''/x'|class-string' provided",
+                "\$this->c expects 'class-string<App\P>',  parent type '''|class-string' provided",
+            ],
+            'another literal that is no object is not new' => [
+                'InvalidPropertyAssignment',
+                "\$x with non-object type ''/foo'' cannot treated as an object",
+                "\$x with non-object type '''' cannot treated as an object",
+            ],
+            'another path in a possibly null type is not new' => [
+                'PossiblyNullPropertyAssignment',
+                "\$x with possibly null type ''/foo'|null' cannot be assigned to",
+                "\$x with possibly null type ''/bar'|null' cannot be assigned to",
+            ],
+            'another possibly undefined array offset is not new' => [
+                'PossiblyUndefinedStringArrayOffset',
+                "Possibly undefined array offset ''/x'' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+                "Possibly undefined array offset '''' is risky given expected type 'string'. "
+                    . 'Consider using isset beforehand.',
+            ],
             'an empty string literal is not new' => [
                 'InvalidScalarArgument',
                 "Argument 1 of App\\ti expects int, but 'it\\'s' provided",

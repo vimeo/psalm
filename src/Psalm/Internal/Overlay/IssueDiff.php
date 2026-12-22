@@ -61,10 +61,13 @@ final class IssueDiff
     /** What stands for the values in a compared message, by pattern, in the order they are applied */
     private const VALUES = [
         // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
-        // the message after a literal goes with it. 'App\\Foo'::class is a class. The quote after the words listed
-        // first is the message's own; a type a message quotes after other words is read as a string literal.
-        '~(?:(?:return|inferred|declared|expected|offset) type|The type|incorrect, got|the function returns'
-            . '|\' cannot be assigned type) \'(*SKIP)(*F)'
+        // the message after a literal goes with it. 'App\\Foo'::class is a class.
+        // The words listed first come before a type the message quotes itself: that quote and the one of a literal the
+        // type starts with would read as an empty literal. A type quoted after other words, which is a declared one or
+        // an object, is read as a string literal.
+        '~(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
+            . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
+            . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
             . '|(?<![\w$\\\\>}\])])'
             . '(?:\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
             . '\'?+(?!\w|::class)'
