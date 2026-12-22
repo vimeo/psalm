@@ -30,6 +30,7 @@ final class TTemplateParamClass extends TClassString
         bool $is_interface = false,
         bool $is_enum = false,
         public ?TTemplateParam $template_bound = null,
+        public ?Union $union_bound = null,
     ) {
         parent::__construct(
             $as,
@@ -92,6 +93,7 @@ final class TTemplateParamClass extends TClassString
 
         return $this->getKind() . '<' . $this->param_name . ':' . $this->defining_class
             . ' as ' . ($this->template_bound?->getId($exact)
+                ?? $this->union_bound?->getId($exact)
                 ?? ($this->as_type ? $this->as_type->getId($exact) : $this->as)) . '>';
     }
 
@@ -139,11 +141,21 @@ final class TTemplateParamClass extends TClassString
             $this->param_name,
             match (true) {
                 $this->template_bound !== null => new Union([$this->template_bound]),
+                $this->union_bound !== null => $this->union_bound,
                 $this->as_type !== null => new Union([$this->as_type]),
                 default => Type::getObject(),
             },
             $this->defining_class,
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    protected function getChildNodeKeys(): array
+    {
+        return ['as_type', 'union_bound'];
     }
 
     #[Override]
