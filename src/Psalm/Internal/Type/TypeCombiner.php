@@ -2911,6 +2911,46 @@ final class TypeCombiner
     }
 
     /**
+     * Writes an item under a key that each disjoint shape of an array has. The other properties of the array stay as
+     * they are: they are those of the shapes, already combined.
+     *
+     * @return TKeyedArray|null null when the written shapes have to be combined
+     */
+    public static function writeItemOfEachShape(
+        TKeyedArray $array,
+        int|string $key,
+        Union $item_type,
+        Codebase $codebase,
+    ): ?TKeyedArray {
+        $item_type = $item_type->setPossiblyUndefined(false);
+        $written_shapes = [];
+        foreach ($array->getDisjointShapes() as $shape) {
+            // a write can make a list of a shape or the opposite
+            if ($shape->is_list || !isset($shape->properties[$key])) {
+                return null;
+            }
+
+            $properties = $shape->properties;
+            $properties[$key] = $item_type;
+            $written_shape = $shape->setProperties($properties);
+            if (!$written_shape instanceof TKeyedArray) {
+                return null;
+            }
+
+            $written_shapes = self::addDisjointShape($written_shapes, $written_shape, $codebase);
+            if ($written_shapes === null) {
+                return null;
+            }
+        }
+
+        $properties = $array->properties;
+        $properties[$key] = $item_type;
+        $written_array = $array->setProperties($properties);
+
+        return $written_array instanceof TKeyedArray ? $written_array->setDisjointShapes($written_shapes) : null;
+    }
+
+    /**
      * Keeps the shapes of a union that also holds the empty array apart, unless their combined shape is the union
      *
      * @param list<TKeyedArray> $shapes
