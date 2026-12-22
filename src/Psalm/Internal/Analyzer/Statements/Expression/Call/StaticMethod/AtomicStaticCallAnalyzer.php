@@ -1835,9 +1835,10 @@ final class AtomicStaticCallAnalyzer
 
     /**
      * What a call of the closure of a `@method static` does: it runs the method or the `__callStatic` behind it, and
-     * what the purity templates of the `@method` stand for
+     * what the purity templates stand for
      *
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     private static function getPseudoMethodClosureCapabilities(
         Codebase $codebase,
@@ -1855,9 +1856,16 @@ final class AtomicStaticCallAnalyzer
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-        return $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
-            ? $codebase->methods->getStorage($declaring_method_id)->capabilities
-            : $pseudo_method_storage->capabilities;
+        $method_storage = $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)
+            : null;
+
+        // the closure can't tell that what the method does depends on its arguments
+        return $method_storage !== null
+            && $method_storage->purity_from_templates === []
+            && $method_storage->conditional_capabilities === []
+                ? $method_storage->capabilities
+                : $pseudo_method_storage->capabilities;
     }
 
     /**

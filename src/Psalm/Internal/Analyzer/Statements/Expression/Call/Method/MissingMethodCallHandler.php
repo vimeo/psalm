@@ -461,65 +461,69 @@ final class MissingMethodCallHandler
         $call_storage = $call_declaring_id !== null && $codebase->methods->hasStorage($call_declaring_id)
             ? $codebase->methods->getStorage($call_declaring_id)
             : null;
-        [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage ?? [null, null];
+        $call_self_class = $method_id->fq_class_name;
 
-        if ($pseudo_method_storage !== null
-            && $defining_class_storage !== null
-            && ($pseudo_method_storage->return_type || $call_storage === null)
-        ) {
-            $result->return_type = Type::combineUnionTypes(
-                self::getFirstClassCallableType(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $stmt,
-                    $method_id,
-                    new TClosure(
-                        $pseudo_method_storage->params,
-                        $pseudo_method_storage->return_type,
-                        // calling the closure runs `__call`, and what the purity templates of the `@method` stand for
-                        $call_storage === null || $pseudo_method_storage->purity_from_templates !== []
-                            ? $pseudo_method_storage->capabilities
-                            : $call_storage->capabilities,
-                    ),
-                    $pseudo_method_storage->template_types ?? [],
-                    $defining_class_storage,
-                    $pseudo_method_class_storage,
-                    $mixin_type ?? $lhs_type_part,
-                    $static_type,
-                    $mixin_type === null,
-                ),
-                $result->return_type,
+        $closure_type = $call_storage !== null && $call_declaring_id !== null
+            ? self::getFirstClassCallableType(
+                $statements_analyzer,
                 $codebase,
-            );
-        } elseif ($call_storage !== null && $call_declaring_id !== null) {
-            $call_self_class = $method_id->fq_class_name;
+                $context,
+                $stmt,
+                $call_method_id,
+                new TClosure(
+                    null,
+                    $codebase->getMethodReturnType($call_method_id, $call_self_class),
+                    $call_storage->capabilities,
+                ),
+                $call_storage->template_types ?? [],
+                $codebase->classlike_storage_provider->get($call_declaring_id->fq_class_name),
+                $class_storage,
+                $lhs_type_part,
+                $static_type,
+                true,
+            )
+            : Type::getClosure();
 
-            $result->return_type = Type::combineUnionTypes(
-                self::getFirstClassCallableType(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $stmt,
-                    $call_method_id,
-                    new TClosure(
-                        $pseudo_method_storage?->params,
-                        $codebase->getMethodReturnType($call_method_id, $call_self_class),
-                        $call_storage->capabilities,
-                    ),
-                    $call_storage->template_types ?? [],
-                    $codebase->classlike_storage_provider->get($call_declaring_id->fq_class_name),
-                    $class_storage,
-                    $lhs_type_part,
-                    $static_type,
-                    true,
-                ),
-                $result->return_type,
+        if ($found_method_and_class_storage) {
+            [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
+
+            $pseudo_method_closure_type = self::getFirstClassCallableType(
+                $statements_analyzer,
                 $codebase,
+                $context,
+                $stmt,
+                $method_id,
+                new TClosure(
+                    $pseudo_method_storage->params,
+                    $pseudo_method_storage->return_type,
+                    // calling the closure runs `__call`, and what the purity templates of the `@method` stand for
+                    $call_storage === null || $pseudo_method_storage->purity_from_templates !== []
+                        ? $pseudo_method_storage->capabilities
+                        : $call_storage->capabilities,
+                ),
+                $pseudo_method_storage->template_types ?? [],
+                $defining_class_storage,
+                $pseudo_method_class_storage,
+                $mixin_type ?? $lhs_type_part,
+                $static_type,
+                $mixin_type === null,
             );
-        } else {
-            $result->return_type = Type::combineUnionTypes(Type::getClosure(), $result->return_type, $codebase);
+
+            $pseudo_method_closure = $pseudo_method_closure_type->getSingleAtomic();
+            $call_closure = $closure_type->getSingleAtomic();
+
+            // a `@method` without a return type returns what `__call` does, whose templates are its own
+            $closure_type = !$pseudo_method_storage->return_type
+                && $pseudo_method_closure instanceof TClosure
+                && $call_closure instanceof TClosure
+                    ? new Union([$pseudo_method_closure->replace(
+                        $pseudo_method_closure->params,
+                        $call_closure->return_type,
+                    )])
+                    : $pseudo_method_closure_type;
         }
+
+        $result->return_type = Type::combineUnionTypes($closure_type, $result->return_type, $codebase);
     }
 
     /**
@@ -669,9 +673,6 @@ final class MissingMethodCallHandler
         // `static` in the params is the object the method is called on, as for a declared method: the mixin
         // for a method of a mixin
         $static_type = $mixin_type ?? $lhs_type_part;
-        // a return type that binds `static` to the object is expanded after the conditions are resolved
-        $resolve_return_type = $mixin_type === null
-            && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
 
         $pseudo_method_storage = self::selectOverload(
             $statements_analyzer,
@@ -686,7 +687,8 @@ final class MissingMethodCallHandler
                 $defining_class_storage,
                 $static_type,
                 $pseudo_method_class_storage->final,
-                $resolve_return_type,
+                // expanded once its templates are replaced
+                false,
             ),
         );
 
