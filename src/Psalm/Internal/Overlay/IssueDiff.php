@@ -78,7 +78,7 @@ final class IssueDiff
             . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
             . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
             . '|(?<![\w$\\\\>}\])*])(?:'
-            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'(?!\|\'[^\'])|\'[\w-]+[|<{(&])(?&plain))'
+            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'(?!\|\'[^\'|])|\'[\w-]+[|<{(&])(?&plain))'
             . '\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))(*SKIP)(*F)'
             . '|(?&literal)\'?+(?!\w|::class))'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
