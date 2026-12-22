@@ -5199,6 +5199,16 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @param',
             ],
+            'returnInBraces' => [
+                'code' => '<?php
+                    /**
+                     * @return {array}
+                     */
+                    function fooBar(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @return',
+            ],
             'invalidSlashWithString' => [
                 'code' => '<?php
                     /**

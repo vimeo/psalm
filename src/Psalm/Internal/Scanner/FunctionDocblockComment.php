@@ -9,7 +9,6 @@ use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
-use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
@@ -212,9 +211,7 @@ final class FunctionDocblockComment
     public array $throws = [];
 
     /**
-     * The name, modifier, bound, variance and offset in the docblock of each template (see TemplateTagParser)
-     *
-     * @var list<array{string, ?string, ?string, TemplateVariance, int}>
+     * @var array<int, array{string, ?string, ?string, bool}>
      */
     public array $templates = [];
 

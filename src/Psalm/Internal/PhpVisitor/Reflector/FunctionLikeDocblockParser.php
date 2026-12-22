@@ -57,6 +57,9 @@ final class FunctionLikeDocblockParser
 
     private readonly FunctionDocblockComment $info;
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function __construct(
         private readonly Codebase $codebase,
         private readonly ParsedDocblock $parsed_docblock,
@@ -221,12 +224,16 @@ final class FunctionLikeDocblockParser
             }
         }
 
-        [$info->templates, $info->template_defaults] = TemplateTagParser::parseTags(
+        [$templates, $info->template_defaults] = TemplateTagParser::parseTags(
             $parsed_docblock,
             $this->comment,
             ['template' => TemplateVariance::Invariant],
             $templates,
         );
+
+        foreach ($templates as [$template_name, $modifier, $bound]) {
+            $info->templates[] = [$template_name, $modifier, $bound, false];
+        }
 
         $info->assertions = $this->readAssertions('psalm-assert', 'phpstan-assert');
         $info->if_true_assertions = $this->readAssertions('psalm-assert-if-true', 'phpstan-assert-if-true');
@@ -478,7 +485,7 @@ final class FunctionLikeDocblockParser
 
     /**
      * @return non-empty-list<string>
-     * @psalm-pure
+     * @psalm-capabilities read-globals
      */
     private static function splitWords(string $text): array
     {
@@ -698,6 +705,7 @@ final class FunctionLikeDocblockParser
     /**
      * @return array{string, int, int}|null the type, its offset and its line
      * @throws IncorrectDocblockException
+     * @psalm-capabilities read-props
      */
     private function readThrowsTag(string $throws_entry, int $offset): ?array
     {
