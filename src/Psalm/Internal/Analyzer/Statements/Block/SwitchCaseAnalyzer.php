@@ -197,7 +197,7 @@ final class SwitchCaseAnalyzer
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
             ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
-            : self::getVariableHoldingValue($stmt->cond);
+            : ExpressionIdentifier::getVariableHoldingValue($stmt->cond);
 
         if ($case->cond) {
             $was_inside_conditional = $case_context->inside_conditional;
@@ -1097,26 +1097,6 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * The variable that has the value of `$a = $b`, `$a += $b`, `++$a` or `--$a` afterwards, to compare it several
-     * times without writing it again
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getVariableHoldingValue(PhpParser\Node\Expr $condition): PhpParser\Node\Expr
-    {
-        while ($condition instanceof PhpParser\Node\Expr\Assign
-            || $condition instanceof PhpParser\Node\Expr\AssignRef
-            || $condition instanceof PhpParser\Node\Expr\AssignOp
-            || $condition instanceof PhpParser\Node\Expr\PreInc
-            || $condition instanceof PhpParser\Node\Expr\PreDec
-        ) {
-            $condition = $condition->var;
-        }
-
-        return $condition;
-    }
-
-    /**
      * The switch condition as the case $case_cond compares with it (a copy of $switch_condition, or what a condition
      * on the type of a variable depends on), and the comparison
      *
@@ -1156,10 +1136,12 @@ final class SwitchCaseAnalyzer
         }
 
         if ($fake_switch_condition && $switch_var_id !== null) {
-            $statements_analyzer->node_data->setType(
-                $switch_condition,
-                $case_context->vars_in_scope[$switch_var_id] ?? Type::getMixed(),
-            );
+            // the offset of an object the condition assigns is only in scope once a case narrowed its declared type
+            $switch_condition_type = isset($context->vars_in_scope[$switch_var_id])
+                ? $case_context->vars_in_scope[$switch_var_id] ?? null
+                : $statements_analyzer->node_data->getType($stmt->cond);
+
+            $statements_analyzer->node_data->setType($switch_condition, $switch_condition_type ?? Type::getMixed());
         }
 
         if (AssertionFinder::isBoolLiteral($switch_condition, true)) {

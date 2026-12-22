@@ -3627,6 +3627,25 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'impossibleCaseOfAnOffsetTheConditionAssigns' => [
+                'code' => '<?php
+                    /** @return "a"|"b" */
+                    function get(): string {
+                        return "a";
+                    }
+
+                    /** @param ArrayObject<string, string> $o */
+                    function f(ArrayObject $o): void {
+                        switch ($o["k"] = get()) {
+                            case "a":
+                                echo 1;
+                                break;
+                            case "d":
+                                echo 2;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'impossibleDefaultAssigningTheVariable' => [
                 'code' => '<?php
                     /** @param "a"|"b" $s */
