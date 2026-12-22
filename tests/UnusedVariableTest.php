@@ -4126,6 +4126,17 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['MixedReturnStatement'],
                 'php_version' => '8.3',
             ],
+            'variableUsedAsDynamicConstantNameOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass, MixedArgument */
+                    function f(): void {
+                        $name = "NAME";
+                        echo Missing::{$name};
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'pipeUsesItsLeftHandSide' => [
                 'code' => '<?php
                     function f(string $s, string $u): int {
