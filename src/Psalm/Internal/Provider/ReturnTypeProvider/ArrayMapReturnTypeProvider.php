@@ -915,10 +915,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
 
         // PHP evaluates the arrays once, and they are analysed already
-        $evaluated_arrays = array_map(
-            static fn(PhpParser\Node\Arg $array_arg): PhpParser\Node\Expr => $array_arg->value,
-            $array_args,
-        );
+        $evaluated_arrays = [];
+
+        foreach ($array_args as $array_arg) {
+            // the call may have narrowed the type of a variable
+            if (!self::isReadOfVariable($array_arg->value)) {
+                $evaluated_arrays[] = $array_arg->value;
+            }
+        }
+
         $statements_source->node_data->markEvaluated($evaluated_arrays);
 
         try {
@@ -973,6 +978,23 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return $mapping_return_type;
+    }
+
+    /**
+     * Whether an expression only reads a variable, a property or an item, so that analysing it again changes nothing
+     *
+     * @psalm-pure
+     */
+    private static function isReadOfVariable(PhpParser\Node\Expr $expr): bool
+    {
+        while (($expr instanceof PhpParser\Node\Expr\PropertyFetch && $expr->name instanceof PhpParser\Node\Identifier)
+            || ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                && ($expr->dim instanceof PhpParser\Node\Scalar || $expr->dim instanceof PhpParser\Node\Expr\Variable))
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name);
     }
 
     /**

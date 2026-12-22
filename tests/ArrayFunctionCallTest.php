@@ -870,15 +870,19 @@ final class ArrayFunctionCallTest extends TestCase
             'arrayMapAndArrayFilterEvaluateTheirArrayOnce' => [
                 'code' => '<?php
                     $a = $b = $c = $d = 1;
+                    $e = 0;
+                    $rows = [[1], [2]];
                     array_map("strval", [$a++]);
                     array_map("strval", array_map("intval", [$b++]));
                     array_filter([$c++], "is_int");
-                    array_map("max", [$d++], [$d++]);',
+                    array_map("max", [$d++], [$d++]);
+                    array_map("strval", $rows[$e++]);',
                 'assertions' => [
                     '$a===' => '2',
                     '$b===' => '2',
                     '$c===' => '2',
                     '$d===' => '3',
+                    '$e===' => '1',
                 ],
                 'ignored_issues' => ['UnusedFunctionCall', 'RedundantCondition'],
             ],
