@@ -146,6 +146,39 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
             'Ns\A::COUNT is declared in Ns\I: refactor it there',
         ];
+        yield 'a constant inherited through another class' => [
+            'class Base { const COUNT = 0; }
+            class Middle extends Base {}
+            class A extends Middle {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\Base: refactor it there',
+        ];
+        yield 'a constant of a trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\T: refactor it there',
+        ];
+        yield 'a promoted property' => [
+            'class A {
+                public function __construct(private int $count) {}
+                public function get(): int { return $this->count; }
+            }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename promoted property Ns\A::$count',
+        ];
+        yield 'a class with the name of an interface' => [
+            'class A {}
+            interface I {}',
+            ['Ns\A' => 'Ns\I'],
+            'Destination class Ns\I already exists',
+        ];
+        yield 'two classes with the same destination' => [
+            'class A {}
+            class B {}',
+            ['Ns\A' => 'Ns\C', 'Ns\B' => 'Ns\C'],
+            'Destination class Ns\C already exists',
+        ];
         yield 'an override has the new name' => [
             'class A { public function count(): int { return 0; } }
             class B extends A {

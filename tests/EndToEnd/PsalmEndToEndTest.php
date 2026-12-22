@@ -29,6 +29,7 @@ use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
+use function scandir;
 use function sort;
 use function str_contains;
 use function str_repeat;
@@ -2141,6 +2142,39 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringEqualsFile(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
         }
         $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
+    }
+
+    public function testRefactorMovesAFileDeclaringSeveralMovedClassesOnce(): void
+    {
+        $this->runPsalmInit(1);
+        mkdir(self::$tmpDir . '/src/Old');
+        file_put_contents(
+            self::$tmpDir . '/src/Old/Main.php',
+            "<?php\nnamespace Acme\\SampleProject\\Old;\nfinal class Helper {\npublic function make(): object { return new class {}; }\n}\nfinal class Main {\n}\nfinal class Other {\n}\n",
+        );
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--move',
+                'Acme\\SampleProject\\Old\\*',
+                '--into',
+                'Acme\\SampleProject\\Fresh',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/src/Old/Main.php');
+        $this->assertSame(['.', '..', 'Main.php'], scandir(self::$tmpDir . '/src/Fresh'));
+        $this->assertStringContainsString(
+            'namespace Acme\\SampleProject\\Fresh;',
+            (string) file_get_contents(self::$tmpDir . '/src/Fresh/Main.php'),
+        );
     }
 
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void
