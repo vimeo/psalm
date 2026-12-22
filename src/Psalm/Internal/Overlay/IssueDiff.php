@@ -14,10 +14,8 @@ use function count;
 use function explode;
 use function min;
 use function preg_match;
-use function preg_quote;
 use function preg_replace;
 use function preg_replace_callback;
-use function str_contains;
 use function str_replace;
 use function strlen;
 use function strrev;
@@ -46,7 +44,7 @@ use function usort;
  *     line_from: int,
  *     ...
  * }
- * @psalm-type GeneratedNames = array{array<string, true>, list<string>}
+ * @psalm-type GeneratedNames = array<string, true>
  * @internal
  * @psalm-capabilities read-props|write-this-props|write-refs
  */
@@ -62,16 +60,20 @@ final class IssueDiff
     /** What stands for the values in a compared message, by pattern, in the order they are applied */
     private const VALUES = [
         // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
-        // the message after a literal goes with it. 'App\\Foo'::class is a class.
-        // The words listed first come before a type the message quotes itself: that quote and the one of a literal the
-        // type starts with would read as an empty literal. A type quoted after other words, which is a declared one or
-        // an object, is read as a string literal.
-        '~(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
+        // the message after a literal goes with it. 'App\\Foo'::class is a class, and 'App\Foo' is no literal: that
+        // would have its backslash escaped.
+        // A quote the message puts before a type is not the start of a literal. It is one if a type with literals and
+        // a closing quote follow, as in ''/a'|App\S' and 'array{a: 'b'}', whatever the words before it. For a type
+        // without literals only the words tell: 'string' after others than the ones listed is read as a literal.
+        '~(?(DEFINE)(?<literal>\'[^\'\\\\]*+(?:\\\\[\'\\\\][^\'\\\\]*+)*+\''
+            . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++"))'
+            . '(?:(?:return|inferred|declared|expected|offset|nullable|false|null|object) type|The type|array offset'
             . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
             . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
-            . '|(?<![\w$\\\\>}\])])'
-            . '(?:\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
-            . '\'?+(?!\w|::class)'
+            . '|(?<![\w$\\\\>}\])*])(?:'
+            . '(?<![|<{(&]|: )\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))'
+            . '(*SKIP)(*F)'
+            . '|(?&literal)\'?+(?!\w|::class))'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
         // literals, bounds, offsets, lines and counts, but not the position of an argument
         '~(?<![\w$\\\\#])(?<!rgument )(?<!arameter )-?\d+(?:\.\d+)?(?:E[+-]?\d+)?(?!\w)~' => '#',
@@ -225,8 +227,8 @@ final class IssueDiff
     }
 
     /**
-     * What the names Psalm gives the closures and anonymous classes of these files start with: they continue with
-     * the position of what they name
+     * What the names Psalm gives the anonymous classes of these files start with: they continue with the position of
+     * the class
      *
      * @param array<string> $file_paths
      * @return GeneratedNames
@@ -235,54 +237,41 @@ final class IssueDiff
     public static function getGeneratedNames(array $file_paths): array
     {
         $anonymous_classes = [];
-        $closures = [];
         foreach ($file_paths as $file_path) {
             // <file, with _ for every other character>_<line>_<offset>, in the case a message may give it
             $anonymous_classes[strtolower((string) preg_replace('/[^A-Za-z0-9]/', '_', $file_path))] = true;
-            // <lowercase file>:<line>:<offset>:-:closure
-            $closures[strtolower($file_path)] = true;
         }
 
-        return [$anonymous_classes, array_keys($closures)];
+        return $anonymous_classes;
     }
 
     /**
-     * The value without the positions and counters in the names Psalm generates: closures and anonymous classes of
-     * the files, the variables that hold the subject of a switch or an item of array_filter(), type variables
+     * The value without the positions and counters in the names Psalm generates: anonymous classes of the files,
+     * closures, the variables that hold the subject of a switch or an item of array_filter(), type variables
      *
      * @param GeneratedNames $generated
      * @psalm-pure
      */
     public static function normalizeGeneratedNames(string $value, array $generated): string
     {
-        [$anonymous_classes, $closures] = $generated;
-
-        if ($anonymous_classes && preg_match('/_\d+_\d+/', $value)) {
+        if ($generated && preg_match('/_\d+_\d+/', $value)) {
             $value = preg_replace_callback(
                 '/(?<![A-Za-z0-9_])([A-Za-z0-9_]+)_\d+_\d+(?![A-Za-z0-9_])/',
-                static function (array $match) use ($anonymous_classes): string {
+                static function (array $match) use ($generated): string {
                     $name = $match[1] ?? '';
 
-                    return isset($anonymous_classes[strtolower($name)]) ? $name . '_#_#' : ($match[0] ?? '');
+                    return isset($generated[strtolower($name)]) ? $name . '_#_#' : ($match[0] ?? '');
                 },
                 $value,
             ) ?? $value;
         }
 
-        if (str_contains($value, ':-:closure')) {
-            foreach ($closures as $closure) {
-                if (str_contains($value, $closure)) {
-                    $value = preg_replace(
-                        '/' . preg_quote($closure, '/') . ':\d+:\d+:-:closure/',
-                        $closure . ':#:#:-:closure',
-                        $value,
-                    ) ?? $value;
-                }
-            }
-        }
-
-        // $__tmp_switch__172, $__fake_205_array_var__, `_1
-        return preg_replace('~(\$__(?:tmp|fake)_\w*?|`_)\d+~', '$1#', $value) ?? $value;
+        // <file>:12:345:-:closure, and $__tmp_switch__172, $__fake_205_array_var__, `_1
+        return preg_replace(
+            ['~:\d+:\d+(?=:-:closure)~', '~(\$__(?:tmp|fake)_\w*?|`_)\d+~'],
+            [':#:#', '$1#'],
+            $value,
+        ) ?? $value;
     }
 
     /**
