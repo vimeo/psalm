@@ -16,13 +16,15 @@ use Psalm\Internal\VersionUtils;
 use RuntimeException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\Process;
 
+use function array_count_values;
 use function array_filter;
 use function array_is_list;
+use function array_map;
 use function array_search;
 use function array_values;
-use function count;
 use function define;
 use function defined;
 use function file_get_contents;
@@ -34,7 +36,6 @@ use function preg_match;
 use function realpath;
 use function str_replace;
 use function str_starts_with;
-use function trim;
 
 use const PHP_BINARY;
 
@@ -42,8 +43,8 @@ use const PHP_BINARY;
  * Compares the answers of `psalm --overlay` with the truth: what a real run of the project with the mutant written
  * to disk reports that a real run without it does not.
  *
- * Every run works in the project directory, so that all see the same absolute paths. Mutants are written into it, and
- * the recording into its cache: give it a copy.
+ * Every run works in the project directory, so that all see the same absolute paths. Mutants and the cache are written
+ * into it: give it a copy.
  *
  * IssueDiff makes the difference of the real runs too, so a mistake of its own does not show here: compare the issues
  * with a list written by hand, or look at `rests_on_message`.
@@ -68,8 +69,6 @@ use const PHP_BINARY;
  */
 final class OverlayOracle
 {
-    private const PSALM = __DIR__ . '/../../psalm';
-
     /** Seconds */
     private const PROCESS_TIMEOUT = 1_800;
 
@@ -85,7 +84,7 @@ final class OverlayOracle
 
     /**
      * @param string $project the directory Psalm runs in
-     * @param string|null $config relative to the project or absolute, null for the one Psalm finds
+     * @param string|null $config a file in it, relative to it or absolute, null for the one Psalm finds
      */
     public function __construct(string $project, ?string $config = null)
     {
@@ -96,8 +95,9 @@ final class OverlayOracle
 
         $config ??= Config::locateConfigFile($directory) ?? 'psalm.xml';
         $config_path = realpath(Path::makeAbsolute($config, $directory));
-        if ($config_path === false) {
-            throw new InvalidArgumentException('There is no config ' . $config);
+        // Psalm analyses what is next to the config: another project than the one the mutants are written into
+        if ($config_path === false || !Path::isBasePath($directory, $config_path)) {
+            throw new InvalidArgumentException('There is no config ' . $config . ' in ' . $directory);
         }
 
         if (!defined('PSALM_VERSION')) {
@@ -111,7 +111,7 @@ final class OverlayOracle
 
     public function record(): void
     {
-        $this->run(['--record-references']);
+        $this->runToTheEnd(['--record-references']);
     }
 
     /**
@@ -120,24 +120,30 @@ final class OverlayOracle
      * type their file does not have more often with the mutant: only the message tells them from an issue that was
      * there before.
      *
-     * No answer is not a wrong one: it throws, as a real run that fails does.
+     * The exit status is the answer: Infection reads nothing else. Without the envelope that explains it, it does not
+     * agree with anything. The status 255 is no answer, which is not a wrong one: it throws, as a real run that fails
+     * does.
      *
-     * @param string $path relative to the project
+     * @param string $path relative to the project or absolute
      * @param string $replacement_file the absolute path of a file with its other contents
      * @return OracleResult
      * @throws RuntimeException
      */
     public function check(string $path, string $replacement_file): array
     {
-        $file = realpath($this->project . '/' . $path);
+        $file = realpath(Path::makeAbsolute($path, $this->project));
         // a symlink can lead out of the copy, to a file nobody meant to change
         if ($file === false || !Path::isBasePath($this->project, $file)) {
             throw new InvalidArgumentException('There is no ' . $path . ' in the project');
         }
 
-        $process = $this->run(['--overlay=' . $path . '=' . $replacement_file, '--output-format=json']);
-        /** @var array{new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>} $answer */
-        $answer = self::decode($process, false);
+        $process = $this->run(['--overlay=' . $file . '=' . $replacement_file, '--output-format=json']);
+        $exit_code = (int) $process->getExitCode();
+        if ($exit_code === 255) {
+            throw self::getFailure($process);
+        }
+        $envelope = self::getEnvelope($process);
+        $answer = $envelope ?? ['new_issues' => [], 'analyzed_files' => [], 'not_checked' => []];
 
         $this->base_issues ??= $this->analyze();
         $original = (string) file_get_contents($file);
@@ -167,26 +173,32 @@ final class OverlayOracle
 
         $is_error = static fn(array $issue): bool => $issue['severity'] === IssueData::SEVERITY_ERROR;
         $errors = array_filter($answer['new_issues'], $is_error);
-        $rests_on_message = [];
-        foreach ($errors as $issue) {
-            if (self::countAlike($issue, $mutant_issues) <= self::countAlike($issue, $this->base_issues)) {
-                $rests_on_message[] = $issue;
-            }
-        }
+        /** @param IssueArray $issue */
+        $get_kind = static fn(array $issue): string => $issue['file_name'] . ' ' . $issue['type'];
+        $before = array_count_values(array_map($get_kind, $this->base_issues));
+        $after = array_count_values(array_map($get_kind, $mutant_issues));
+        /** @param IssueArray $issue */
+        $is_alike = static fn(array $issue): bool
+            => ($after[$get_kind($issue)] ?? 0) <= ($before[$get_kind($issue)] ?? 0);
 
         // the last one: a fresh process prints its own strategy, before the process that started it
         preg_match('/.*\{"strategy":"([^"]+)"/s', $process->getErrorOutput(), $matches);
 
+        $agrees = $envelope !== null && !$missing && !$unexpected && $exit_code === ($errors ? 2 : 0);
+        if ($agrees && !$answer['analyzed_files']) {
+            throw new RuntimeException('Nothing was compared: ' . $path . ' is no file of the project Psalm analyses');
+        }
+
         return [
-            'agrees' => !$missing && !$unexpected && $process->getExitCode() === ($errors ? 2 : 0),
-            'exit_code' => (int) $process->getExitCode(),
+            'agrees' => $agrees,
+            'exit_code' => $exit_code,
             'strategy' => $matches[1] ?? null,
             'analyzed_files' => $answer['analyzed_files'],
             'new_issues' => $answer['new_issues'],
             'missing' => $missing,
             'unexpected' => $unexpected,
             'skipped' => $skipped,
-            'rests_on_message' => $rests_on_message,
+            'rests_on_message' => array_values(array_filter($errors, $is_alike)),
         ];
     }
 
@@ -204,10 +216,15 @@ final class OverlayOracle
     private function analyze(): array
     {
         // the answer lists the issues of the level info too
-        $process = $this->run(['--no-cache', '--ignore-baseline', '--show-info=true', '--output-format=json']);
+        $process = $this->runToTheEnd(['--no-cache', '--ignore-baseline', '--show-info=true', '--output-format=json']);
+        /** @var array|scalar|null $issues */
+        $issues = json_decode($process->getOutput(), true);
+        if (!is_array($issues) || !array_is_list($issues)) {
+            throw self::getFailure($process);
+        }
 
         /** @var list<IssueArray> */
-        return self::decode($process, true);
+        return $issues;
     }
 
     /** @return array<string, array<string, array{o: int, s: list<string>}>> */
@@ -218,46 +235,57 @@ final class OverlayOracle
             return [];
         }
 
-        $directory = $this->config->resolve_from_config_file ? $this->config->base_dir : $this->project;
+        return ErrorBaseline::read(new FileProvider(), Path::makeAbsolute($baseline, $this->config->base_dir));
+    }
 
-        return ErrorBaseline::read(new FileProvider(), Path::makeAbsolute($baseline, $directory));
+    /** @param list<string> $arguments */
+    private function runToTheEnd(array $arguments): Process
+    {
+        $process = $this->run($arguments);
+
+        return in_array($process->getExitCode(), [0, 2], true) ? $process : throw self::getFailure($process);
     }
 
     /** @param list<string> $arguments */
     private function run(array $arguments): Process
     {
         $process = new Process(
-            [PHP_BINARY, self::PSALM, '-c', $this->config_path, '--no-progress', '--threads=1', ...$arguments],
+            [PHP_BINARY, __DIR__ . '/../../psalm', '-c', $this->config_path, '--no-progress', '--threads=1', ...$arguments],
             $this->project,
-            [Strategy::DEBUG_ENV => '1'],
+            [Strategy::DEBUG_ENV => '1', 'XDG_CACHE_HOME' => $this->project . '/.overlay-oracle'],
             null,
             self::PROCESS_TIMEOUT,
         );
-        if (!in_array($process->run(), [0, 2], true)) {
-            throw self::getFailure($process);
+        try {
+            $process->run();
+        } catch (ProcessSignaledException) {
+            // the exit status tells: 128 and the signal
         }
 
         return $process;
     }
 
-    private static function decode(Process $process, bool $is_list): array
+    /**
+     * @return array{new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>, ...}|null
+     *      null when the output is anything else
+     */
+    private static function getEnvelope(Process $process): ?array
     {
         /** @var array|scalar|null $output */
         $output = json_decode($process->getOutput(), true);
-
-        if (!is_array($output) || array_is_list($output) !== $is_list) {
-            throw self::getFailure($process);
+        if (!is_array($output) || !isset($output['new_issues'], $output['analyzed_files'], $output['not_checked'])) {
+            return null;
         }
 
+        /** @var array{new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>, ...} */
         return $output;
     }
 
     private static function getFailure(Process $process): RuntimeException
     {
-        return new RuntimeException(
-            'Psalm exited with ' . (string) $process->getExitCode() . ': '
-                . trim($process->getErrorOutput() . $process->getOutput()),
-        );
+        $output = $process->getErrorOutput() . $process->getOutput();
+
+        return new RuntimeException('Psalm exited with ' . (string) $process->getExitCode() . ': ' . $output);
     }
 
     /**
@@ -299,19 +327,5 @@ final class OverlayOracle
         }
 
         return false;
-    }
-
-    /**
-     * @param IssueArray $issue
-     * @param list<IssueArray> $issues
-     * @return int how many of the issues have the file and the type of the issue
-     * @psalm-pure
-     */
-    private static function countAlike(array $issue, array $issues): int
-    {
-        $is_alike = static fn(array $other): bool => $other['file_name'] === $issue['file_name']
-            && $other['type'] === $issue['type'];
-
-        return count(array_filter($issues, $is_alike));
     }
 }

@@ -86,7 +86,11 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'changed return value' => [
             'shop', ['src/Cart.php', 'return $price->cents();', '$price->cents(); return null;'], 'S0',
-            ['InvalidNullableReturnType src/Cart.php:17', 'NullableReturnStatement src/Cart.php:25', 'info UnusedMethodCall src/Cart.php:25'],
+            [
+                'InvalidNullableReturnType src/Cart.php:17',
+                'NullableReturnStatement src/Cart.php:25',
+                'info UnusedMethodCall src/Cart.php:25',
+            ],
         ];
         yield 'removed statement, only removes an issue' => ['shop', ['src/Legacy.php', '$price->preload();', ''], 'S2', []];
         yield 'body of a trait' => [
@@ -94,13 +98,16 @@ final class OverlayOracleTest extends TestCase
             ['InvalidReturnType src/Rounding.php:9', 'UnusedParam src/Rounding.php:9'],
         ];
         yield 'removed assignment' => [
-            'shop', ['src/Cart.php', '$this->prices[$name] = $price;', ''], 'S2',
-            [],
+            'shop', ['src/Cart.php', '$this->prices[$name] = $price;', ''], 'S2', [],
             ['MissingPureAnnotation src/Cart.php:12', 'UnusedParam src/Cart.php:12', 'UnusedParam src/Cart.php:12'],
         ];
         yield 'public to protected' => [
             'shop', ['src/Price.php', 'public function cents', 'protected function cents'], 'S1',
-            ['InaccessibleMethod src/Cart.php:25', 'InaccessibleMethod src/Checkout.php:16', 'InaccessibleMethod src/Legacy.php:23'],
+            [
+                'InaccessibleMethod src/Cart.php:25',
+                'InaccessibleMethod src/Checkout.php:16',
+                'InaccessibleMethod src/Legacy.php:23',
+            ],
         ];
         yield 'protected to private' => [
             'shop', ['src/Price.php', 'protected function rate', 'private function rate'], 'S1',
@@ -129,17 +136,24 @@ final class OverlayOracleTest extends TestCase
                 'UndefinedMethod src/Discount.php:13',
                 'UndefinedThisPropertyFetch src/Discount.php:13',
             ],
-            ['ClassMustBeFinal src/Price.php:7', 'MissingImmutableAnnotation src/Price.php:7', 'MissingPureAnnotation src/Checkout.php:14'],
+            [
+                'ClassMustBeFinal src/Price.php:7',
+                'MissingImmutableAnnotation src/Price.php:7',
+                'MissingPureAnnotation src/Checkout.php:14',
+            ],
         ];
-        yield 'renamed method' => [
-            'shop', ['src/Price.php', 'function rate', 'function percentage'], 'S3',
-            ['MixedArgument src/Discount.php:13', 'UndefinedMethod src/Discount.php:13'],
-            ['MissingPureAnnotation src/Price.php:20', 'PossiblyUnusedMethod src/Price.php:20'],
+        yield 'removed constant' => [
+            'shop', ['src/Price.php', 'public const MIN_CENTS = 1;', ''], 'S3',
+            ['MixedReturnStatement src/Cart.php:31', 'UndefinedConstant src/Cart.php:31'],
         ];
         yield 'class renamed to what an undefined reference names' => [
             'shop', ['src/Tax.php', 'class Vat', 'class Tax'], 'S3',
             ['InvalidReturnStatement src/Report.php:27', 'InvalidReturnType src/Report.php:25'],
-            ['MissingImmutableAnnotation src/Tax.php:7', 'PossiblyUnusedMethod src/Price.php:20', 'UnusedClass src/Tax.php:7'],
+            [
+                'MissingImmutableAnnotation src/Tax.php:7',
+                'PossiblyUnusedMethod src/Price.php:20',
+                'UnusedClass src/Tax.php:7',
+            ],
         ];
         yield 'class constant' => [
             'shop', ['src/Price.php', 'MIN_CENTS = 1', 'MIN_CENTS = 0'], 'S3-fresh',
@@ -204,10 +218,8 @@ final class OverlayOracleTest extends TestCase
     public function testKnownFalseEscapeOfAPluginStubEditedAfterTheRecording(): void
     {
         $oracle = self::createOracle('billing');
-        file_put_contents(
-            $oracle->project . '/stubs/gateway.phpstub',
-            '<?php namespace Vendor; class Gateway extends \Billing\Fees {}',
-        );
+        $stub = '<?php namespace Vendor; class Gateway extends \Billing\Fees {}';
+        file_put_contents($oracle->project . '/stubs/gateway.phpstub', $stub);
 
         $result = $this->check($oracle, ['src/Fees.php', 'fee(): int', 'fee(): ?int']);
 

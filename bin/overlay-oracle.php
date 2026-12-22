@@ -5,8 +5,9 @@
  *
  * Usage: php bin/overlay-oracle.php [--config=FILE] PROJECT FILE=MUTANT...
  *
- * PROJECT is a copy made for this: the mutants are written into it, one at a time, and the recording goes into its
- * cache directory. FILE is relative to PROJECT, MUTANT is a file with its other contents.
+ * PROJECT is a copy made for this: the mutants are written into it, one at a time, and the cache too, unless its
+ * config names an absolute `cacheDirectory`, which is used as configured. The config is a file in PROJECT. FILE is
+ * relative to PROJECT, MUTANT is a file with its other contents.
  *
  * Prints one JSON object for each mutant, and exits with
  *   0  every answer agrees with the real runs
@@ -29,7 +30,7 @@ if (str_starts_with($arguments[0] ?? '', '--config=')) {
 $project = array_shift($arguments);
 if ($project === null || $arguments === []) {
     fwrite(STDERR, <<<'TXT'
-        PROJECT is a copy made for this: the mutants are written into it, and the recording into its cache directory.
+        PROJECT is a copy made for this: the mutants and the cache are written into it.
         Usage: php bin/overlay-oracle.php [--config=FILE] PROJECT FILE=MUTANT...
 
         TXT);
