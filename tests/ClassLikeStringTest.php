@@ -2009,6 +2009,23 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'isAKeepsClassStringsOfTemplatesNoneOfWhichCanBeOfTheClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A
+                     * @template U of B
+                     * @param class-string<T>|class-string<U> $class
+                     */
+                    function f(string $class): string {
+                        return is_a($class, HasName::class, true) ? $class::name() : "";
+                    }',
+            ],
             'isANarrowsTheObjectsAndEachClassStringOfAUnion' => [
                 'code' => '<?php
                     interface HasName {
