@@ -172,7 +172,7 @@ jobs:
 ```
 
 Psalm reuses the scan results of the cache if you keep these the same: the absolute path of the project, the PHP version and its extensions, the version of Psalm, `composer.json`, `composer.lock`, the plugins, the config and the options that change what Psalm reports.
-Otherwise it scans the project again, with the same result, and says what differs:
+When a change to one of them affects the scan, Psalm scans the project again, with the same result, and says what differs:
 
 ```console
 $ vendor/bin/psalm --read-only-cache --error-level=3
