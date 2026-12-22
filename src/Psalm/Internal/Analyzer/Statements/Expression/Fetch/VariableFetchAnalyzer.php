@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -100,7 +101,7 @@ final class VariableFetchAnalyzer
             );
         } elseif (!$context->check_variables) {
             // extract() or the including scope may have defined it
-            $type = GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, Type::getMixed());
+            $type = self::getUndefinedType($statements_analyzer, $stmt, $var_name, $context);
             $context->vars_in_scope[$var_name] = $type;
             $context->vars_possibly_in_scope[$var_name] = true;
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -215,7 +216,10 @@ final class VariableFetchAnalyzer
 
         // any variable assigned so far may be the one fetched
         $statements_analyzer->markVariablesInScopeUsed($context);
-        $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
+        if (!$context->check_variables) {
+            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        }
 
         return $expr_result;
     }
@@ -311,23 +315,25 @@ final class VariableFetchAnalyzer
 
         if ($context->check_variables
             && !$context->inside_isset
-            && !$context->inside_unset
             // assigning it by reference or an item to it defines it
             && !$assigned_to_reference
             && !$array_assignment
         ) {
             if ($type->possibly_undefined_from_try) {
-                IssueBuffer::maybeAdd(
-                    self::getPossiblyUndefinedIssue(
-                        $statements_analyzer,
-                        $stmt,
-                        $var_name,
-                        $context,
-                        ' defined in try block',
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($type->possibly_undefined) {
+                // unset($x) accepts an undefined variable, unset($x[0]) reads it
+                if (!$context->inside_unset || $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) !== true) {
+                    IssueBuffer::maybeAdd(
+                        self::getPossiblyUndefinedIssue(
+                            $statements_analyzer,
+                            $stmt,
+                            $var_name,
+                            $context,
+                            ' defined in try block',
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            } elseif ($type->possibly_undefined && !$context->inside_unset) {
                 // a variable some branches or a loop's previous iterations define
                 self::reportPossiblyUndefined(
                     $statements_analyzer,
@@ -388,6 +394,8 @@ final class VariableFetchAnalyzer
 
     /**
      * The value that is read is defined, whatever the variable is (an isset() asks about the variable)
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getReadType(Union $type, Context $context, bool $array_assignment): Union
     {
@@ -496,11 +504,26 @@ final class VariableFetchAnalyzer
             $statements_analyzer->getSuppressedIssues(),
         );
 
-        $type = self::taintVariable($statements_analyzer, $context, $var_name, Type::getMixed(), $stmt);
-
         $statements_analyzer->node_data->setType(
             $stmt,
-            GlobalAnalyzer::taintGlobalRead($statements_analyzer, $context, $var_name, $type),
+            self::getUndefinedType($statements_analyzer, $stmt, $var_name, $context),
+        );
+    }
+
+    /**
+     * The type of a variable nothing assigned so far: mixed, with the taints of what other code may store in it
+     */
+    private static function getUndefinedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Variable $stmt,
+        string $var_name,
+        Context $context,
+    ): Union {
+        return GlobalAnalyzer::taintGlobalRead(
+            $statements_analyzer,
+            $context,
+            $var_name,
+            self::taintVariable($statements_analyzer, $context, $var_name, Type::getMixed(), $stmt),
         );
     }
 
@@ -526,11 +549,9 @@ final class VariableFetchAnalyzer
             $first_appearance ? ', first seen on line ' . $first_appearance->getLineNumber() : '',
         );
 
-        if (!$codebase->alter_code) {
+        if (!$codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())) {
             IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues(), (bool) $branch_point);
-        } elseif ($branch_point !== null
-            && $codebase->shouldFixIssue($issue, $statements_analyzer->getSuppressedIssues())
-        ) {
+        } elseif ($branch_point !== null) {
             $statements_analyzer->addVariableInitialization($var_name, $branch_point);
         }
     }
