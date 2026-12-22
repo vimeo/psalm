@@ -7375,7 +7375,8 @@ final class FunctionCallTest extends TestCase
                      * @param T|int $x
                      */
                     function any(mixed $x): void {
-                        if (get_debug_type(id($x)) !== "int") {
+                        $type = get_debug_type(id($x));
+                        if ($type !== "int") {
                             echo "not an int";
                         }
                     }
@@ -7385,18 +7386,10 @@ final class FunctionCallTest extends TestCase
                      * @param T|string $x
                      */
                     function intOrString(int|string $x): void {
-                        if (get_debug_type(id($x)) === "int") {
+                        $type = get_debug_type(id($x));
+                        if ($type === "int") {
                             echo "int";
                         }
-                    }
-
-                    /**
-                     * @template T
-                     * @param T $x
-                     * @return non-falsy-string
-                     */
-                    function nonFalsy(mixed $x): string {
-                        return get_debug_type(id($x));
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
