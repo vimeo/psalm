@@ -748,6 +748,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $members_vars?->startTarget($context);
         }
 
+        // `static` in what a `@method` returns: a template is still itself, unless the call goes to its mixin
+        $pseudo_method_static_type = $static_type instanceof TTemplateParam && $mixin_user_class === null
+            ? $static_type
+            : $lhs_type_part;
+
         if (!$naive_method_exists || !MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer)) {
             $interface_has_method = false;
 
@@ -792,13 +797,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $statements_analyzer,
                     $codebase,
                     $stmt,
+                    $stmt->name,
                     $method_id,
                     $class_storage,
                     $context,
-                    $codebase->config,
                     $all_intersection_return_type,
                     $result,
                     $lhs_type_part,
+                    $pseudo_method_static_type,
                     $lhs_var_id,
                     $pseudo_method_mixin,
                     $provided_return_type,
@@ -846,24 +852,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 return;
             }
 
-            $intersection_method_id = $intersection_types
-                ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
-                : null;
-
             MissingMethodCallHandler::handleMissingOrMagicMethod(
                 $statements_analyzer,
                 $codebase,
                 $stmt,
+                $stmt->name,
                 $method_id,
                 $codebase->interfaceExists($fq_class_name, null, $context),
                 $context,
-                $codebase->config,
                 $all_intersection_return_type,
                 $all_intersection_existent_method_ids,
-                $intersection_method_id,
-                $cased_method_id,
+                $intersection_types
+                    ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
+                    : $cased_method_id,
                 $result,
                 $lhs_type_part,
+                $pseudo_method_static_type,
             );
 
             return;
