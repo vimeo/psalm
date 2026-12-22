@@ -598,10 +598,10 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The clauses, where one about a variable that changed, or an item or property of it, is unknown
+     * The clauses, where one about a variable that changed (see isChangedByAny()) is unknown
      *
      * @param list<Clause> $clauses
-     * @param array<string, mixed> $changed_var_ids
+     * @param array<string, int|true> $changed_var_ids
      * @param list<Clause> $clauses_of_new_values clauses to keep: they are about the variables after the change
      * @return list<Clause>
      * @psalm-pure
@@ -621,7 +621,7 @@ final class IfConditionalAnalyzer
         foreach ($clauses as $clause) {
             if (!in_array($clause, $clauses_of_new_values, true)) {
                 foreach ($clause->possibilities as $key => $_) {
-                    if (isset($changed_var_ids[$key]) || BranchWrites::isItemOfAny($key, $changed_var_ids)) {
+                    if (self::isChangedByAny($key, $changed_var_ids)) {
                         $clause = new Clause([], $cond_object_id, $cond_object_id, true);
                         break;
                     }
@@ -632,6 +632,29 @@ final class IfConditionalAnalyzer
         }
 
         return $remaining_clauses;
+    }
+
+    /**
+     * Whether what is known of $var_id is stale once the variables change: it is one of them, an item or property of
+     * one, or an item whose key is one. A variable marked 0 is only narrowed (`f($i)` with an `int` parameter), so it
+     * is still the same key
+     *
+     * @param array<string, int|true> $changed_var_ids
+     * @psalm-pure
+     */
+    public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
+    {
+        foreach ($changed_var_ids as $changed_var_id => $written) {
+            if ($var_id === $changed_var_id
+                || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
+                    ? BranchWrites::isItemOf($var_id, $changed_var_id)
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

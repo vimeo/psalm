@@ -131,17 +131,6 @@
       <code><![CDATA[getFormula]]></code>
     </ComplexMethod>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/AlgebraAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$clause_1]]></code>
-      <code><![CDATA[$formula_2_clause]]></code>
-      <code><![CDATA[$formula_2_clause]]></code>
-      <code><![CDATA[$mini_formula_2[0]]]></code>
-      <code><![CDATA[$negated_clause_2]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$analyzed_method_id]]></code>
