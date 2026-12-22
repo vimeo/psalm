@@ -4210,9 +4210,9 @@ final class ArrayFunctionCallTest extends TestCase
                         $replaced = $a;
                         $removed = array_splice($a, 0, 1);
                         /** @psalm-check-type-exact $removed = array<array-key, mixed> */;
-                        /** @psalm-check-type-exact $a = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $a = array<int<0, max>|string, int|string> */;
                         array_splice($replaced, 0, 1, [$needle]);
-                        /** @psalm-check-type-exact $replaced = array<array-key, mixed> */;
+                        /** @psalm-check-type-exact $replaced = non-empty-array<int<0, max>|string, int|string> */;
                     }',
             ],
             'arrayFilterCallbackTakesTheKeysOfTheTemplateInAUnionWithAnArray' => [
@@ -6350,10 +6350,10 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arraySpliceOfANullLengthRemovesNothingBeforePhp8' => [
                 'code' => '<?php
-                    /** @param list<int> $a */
-                    function f(array $a): void {
+                    function f(): void {
+                        $a = [1, 2];
                         array_splice($a, 0, null);
-                        /** @psalm-check-type-exact $a = list<int> */
+                        /** @psalm-check-type-exact $a = list<1|2> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['NullArgument'],
@@ -8396,8 +8396,11 @@ final class ArrayFunctionCallTest extends TestCase
                      * @param array{k: int, l?: string, 3?: bool} $shape
                      * @param list<float> $more
                      * @param array<int<-9, -5>, int> $negative
+                     * @param array{k?: int, 3: string} $filled
                      */
-                    function f(array $shape, array $more, array $negative): void {
+                    function f(array $shape, array $more, array $negative, array $filled): void {
+                        array_unshift($filled, ...$more);
+                        /** @psalm-check-type-exact $filled = non-empty-array{k?: int, ...<int<0, max>, float|string>} */
                         $a = $b = $shape;
                         array_push($a, ...$more);
                         /** @psalm-check-type-exact $a = array{3?: bool|float, k: int, l?: string, ...<int<0, max>, float>} */

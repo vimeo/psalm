@@ -71,6 +71,7 @@ use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -481,21 +482,19 @@ final class ArrayFunctionArgumentsAnalyzer
                 || ($key instanceof TIntRange && ($key->min_bound === null || $key->min_bound < 0)),
         ) ? Type::getInt() : Type::getListKey();
 
-        if ($array_type instanceof TKeyedArray
-            && array_any($array_type->properties, static fn(Union $_, int|string $key): bool => is_string($key))
-        ) {
-            $properties = [];
+        $properties = [];
 
-            foreach ($array_type->properties as $key => $property) {
-                if (is_int($key) && $renumbers_keys) {
-                    $added_type = Type::combineUnionTypes($added_type, $property->setPossiblyUndefined(false));
-                } elseif (is_int($key) && $property->possibly_undefined) {
-                    $properties[$key] = Type::combineUnionTypes($property, $added_type)->setPossiblyUndefined(true);
-                } else {
-                    $properties[$key] = $property;
-                }
+        foreach ($array_type instanceof TKeyedArray ? $array_type->properties : [] as $key => $property) {
+            if (is_int($key) && $renumbers_keys) {
+                $added_type = Type::combineUnionTypes($added_type, $property->setPossiblyUndefined(false));
+            } elseif (is_int($key) && $property->possibly_undefined) {
+                $properties[$key] = Type::combineUnionTypes($property, $added_type)->setPossiblyUndefined(true);
+            } else {
+                $properties[$key] = $property;
             }
+        }
 
+        if ($array_type instanceof TKeyedArray && $properties) {
             $shape = TKeyedArray::make(
                 $properties,
                 $array_type->class_strings,
@@ -507,7 +506,11 @@ final class ArrayFunctionArgumentsAnalyzer
                 $array_type->from_docblock,
             );
 
-            return new Union([$surely_adds && $shape instanceof TKeyedArray ? $shape->setNonEmpty() : $shape]);
+            return new Union([
+                $shape instanceof TKeyedArray && ($surely_adds || $array_type->isNonEmpty())
+                    ? $shape->setNonEmpty()
+                    : $shape,
+            ]);
         }
 
         $type = Type::combineUnionTypes(
@@ -828,7 +831,11 @@ final class ArrayFunctionArgumentsAnalyzer
             default => Type::getArray(),
         };
 
-        $replacement_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'replacement')?->value;
+        // it may be named after an unpacked argument
+        $replacement_arg = (ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'replacement') ?? array_find(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->name?->name === 'replacement',
+        ))?->value;
         $replacement_type = $replacement_arg ? $node_data->getType($replacement_arg) : null;
         $surely_adds = false;
 
