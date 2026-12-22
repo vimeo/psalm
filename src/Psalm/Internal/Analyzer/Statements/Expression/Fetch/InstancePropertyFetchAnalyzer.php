@@ -884,11 +884,7 @@ final class InstancePropertyFetchAnalyzer
             $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
         );
 
-        // a property read through __get() holds what the call returns, whatever narrowed its type
-        if (!$in_assignment
-            && $statements_analyzer->data_flow_graph
-            && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
-            && ($property_exists
+        $is_read_by_getter = ($property_exists
                 ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
                     $statements_analyzer,
                     $stmt,
@@ -911,7 +907,13 @@ final class InstancePropertyFetchAnalyzer
                 $stmt,
                 $context,
                 new MethodIdentifier($object_type->value, '__get'),
-            )
+            );
+
+        // a property read through __get() holds what the call returns, whatever narrowed its type
+        if ($is_read_by_getter
+            && !$in_assignment
+            && $statements_analyzer->data_flow_graph
+            && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
         ) {
             $getter_type = AtomicPropertyFetchAnalyzer::analyzeMagicGetterCall(
                 $statements_analyzer,
@@ -940,7 +942,8 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer,
         );
 
-        if ($declaring_property_class !== null) {
+        // __get() is what the code reads then, not the property it hides
+        if ($declaring_property_class !== null && !$is_read_by_getter) {
             PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
 
             $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);

@@ -211,6 +211,41 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::$foo' => 'Ns\A::$fooBar',
                 ],
             ],
+            'renameInstancePropertyLeavesTheMagicPropertyThatHidesIt' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    /** @property int $foo */
+                    final class Doc {
+                        private int $foo = 1;
+
+                        public function __get(string $name): int {
+                            return $name === "foo" ? $this->foo : 0;
+                        }
+                    }
+
+                    function f(Doc $d): int {
+                        return $d->foo + $d->foo;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    /** @property int $foo */
+                    final class Doc {
+                        private int $fooBar = 1;
+
+                        public function __get(string $name): int {
+                            return $name === "foo" ? $this->fooBar : 0;
+                        }
+                    }
+
+                    function f(Doc $d): int {
+                        return $d->foo + $d->foo;
+                    }',
+                'migrations' => [
+                    'Ns\Doc::$foo' => 'Ns\Doc::$fooBar',
+                ],
+            ],
             'renameInstancePropertyLeavesAWriteUnderOneOfSeveralNames' => [
                 'input' => '<?php
                     namespace Ns;
