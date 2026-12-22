@@ -11695,6 +11695,20 @@ final class TaintTest extends TestCase
                         echo (string) $pdo->query("SELECT " . implode(", ", $columns) . " FROM users LIMIT 1")->fetch()["name"];
                     }',
             ],
+            'columnOfATableWithAPrefixDoesNotReadTheOthers' => [
+                'code' => '<?php
+                    function run(PDO $pdo, string $prefix): void {
+                        $pdo->prepare("INSERT INTO users (name, bio) VALUES (?, ?)")->execute(["admin", $_GET["bio"]]);
+                        echo (string) $pdo->query("SELECT {$prefix}users.name AS n FROM {$prefix}users LIMIT 1")->fetch()["n"];
+                    }',
+            ],
+            'updateJoinedOnAColumnNamedAsAClauseStoresInItsColumn' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->prepare("UPDATE posts p JOIN types t ON t.format = p.format SET p.body = ?")->execute([$_GET["body"]]);
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
+                    }',
+            ],
             'rowOfATableNothingStoresIntoIsNoSource' => [
                 'code' => '<?php
                     function show(PDO $pdo, mysqli_result $result): void {

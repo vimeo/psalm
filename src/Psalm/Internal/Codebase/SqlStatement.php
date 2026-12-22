@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use function array_key_exists;
 use function array_key_last;
 use function array_merge;
+use function array_search;
 use function array_shift;
 use function array_slice;
 use function count;
@@ -278,7 +279,7 @@ final class SqlStatement
             if ($this->peek() === 'hole') {
                 // the rows in a part the analysis doesn't know the text of (`VALUES ` . implode(',', $rows)): each of
                 // its parts can be in any of the columns, up to ON DUPLICATE KEY UPDATE / ON CONFLICT and RETURNING
-                return self::getInsertedData($table, $columns, $this->takeUntil(['on', 'returning']));
+                return self::getInsertedData($table, $columns, $this->takeUntil(['as', 'on', 'returning']));
             }
 
             $writes = [];
@@ -374,6 +375,12 @@ final class SqlStatement
             $several_from = null;
         }
 
+        // a part of the names the analysis doesn't know the text of is several columns, which shift the next ones
+        $unknown = array_search(null, $columns, true);
+        if ($unknown !== false && count($values) > count($columns)) {
+            $columns = array_slice($columns, 0, $unknown);
+        }
+
         $writes = [];
 
         foreach ($values as $offset => $value) {
@@ -434,7 +441,7 @@ final class SqlStatement
     {
         $this->position++;
         $this->skipModifiers(['low_priority', 'ignore', 'only', 'or']);
-        $tables = $this->parseFrom();
+        $tables = $this->parseFrom(['set']);
 
         if ($tables === null || !$this->skipWord(['set'])) {
             return null;
@@ -753,8 +760,7 @@ final class SqlStatement
                     $alias = $last;
                     $item = array_slice($item, 0, -2);
                 } elseif (!in_array(self::getWord($last), self::KEYWORDS, true)
-                    && (in_array($before[0], [')', 'word', 'ident', 'string', 'number'], true)
-                        || (self::isHole($before) && !$last[3]))
+                    && in_array($before[0], [')', 'word', 'ident', 'string', 'number'], true)
                     && !($last[0] === 'word' && in_array(self::getWord($before), self::KEYWORDS, true))
                 ) {
                     $alias = $last;
@@ -805,10 +811,11 @@ final class SqlStatement
     /**
      * The tables of a FROM clause (or of the start of an UPDATE), by alias and by name, up to what ends it
      *
+     * @param list<string> $ends
      * @return array<array-key, ?string>|null
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function parseFrom(): ?array
+    private function parseFrom(array $ends = self::FROM_ENDS): ?array
     {
         $tables = [];
         $expects_table = true;
@@ -825,10 +832,8 @@ final class SqlStatement
                 continue;
             }
 
-            // a table can be named `settings` or `format`
-            if (in_array($this->peekWord(), self::FROM_ENDS, true)
-                && (!$expects_table || in_array($this->peekWord(), self::KEYWORDS, true))
-            ) {
+            // a table can be named `settings`, `format` or `lock`
+            if (!$expects_table && in_array($this->peekWord(), $ends, true)) {
                 break;
             }
 
@@ -836,7 +841,7 @@ final class SqlStatement
 
             if ($this->skipWord(['on', 'using'])) {
                 // the condition of the join: up to the next table
-                $this->takeUntil([',', ...self::JOINS, ...self::FROM_ENDS]);
+                $this->takeUntil([',', ...self::JOINS, ...$ends]);
                 continue;
             }
 
@@ -862,13 +867,13 @@ final class SqlStatement
                 }
             }
 
-            $this->skipWord(['as']);
+            $has_as = $this->skipWord(['as']);
             $alias = $this->tokens[$this->position] ?? null;
             $alias_name = $alias === null ? null : self::getIdentifier($alias);
 
             if ($alias_name !== null
                 && !in_array(self::getWord($alias), self::KEYWORDS, true)
-                && !in_array(self::getWord($alias), self::FROM_ENDS, true)
+                && ($has_as || !in_array(self::getWord($alias), $ends, true))
                 && !in_array(self::getWord($alias), self::TABLE_MODIFIERS, true)
             ) {
                 $tables[strtolower($alias_name)] = $table;
@@ -1005,8 +1010,11 @@ final class SqlStatement
             $word = self::getWord($token);
             $has_subquery = $has_subquery || $word === 'select';
 
-            // the rest of a name, and the type of a cast (`x::text`)
-            if (in_array($tokens[$offset - 1][0] ?? '', ['.', ':'], true)) {
+            // the rest of a name, the type of a cast (`x::text`, `CAST(x AS text)`) and an alias
+            $before = $tokens[$offset - 1] ?? null;
+            if ($before !== null
+                && ($before[0] === '.' || $before[0] === ':' || self::getWord($before) === 'as')
+            ) {
                 continue;
             }
 
@@ -1025,11 +1033,21 @@ final class SqlStatement
                 continue;
             }
 
+            $name_end = $end + 1;
+            while (self::isNamePart($tokens[$name_end] ?? null)) {
+                $name_end++;
+            }
+
+            // the start of the name of a table (`users_$suffix.name`), whose end gives the column
+            if ($name_end > $end + 1 && ($tokens[$name_end][0] ?? '') === '.') {
+                continue;
+            }
+
             $column = self::getIdentifier($tokens[$end]);
 
             // `title_$language`, `$prefix . 'title'`
-            if ($tokens[$end][2] !== [] || $tokens[$end][0] === '*' || self::isNamePart($tokens[$end + 1] ?? null)
-                || ($token[3] && self::isHole($tokens[$offset - 1] ?? $token))
+            if ($tokens[$end][2] !== [] || $tokens[$end][0] === '*' || $name_end > $end + 1
+                || ($qualifier === null && $token[3] && $before !== null && self::isHole($before))
             ) {
                 $column = null;
             } elseif ($column === null) {
@@ -1141,9 +1159,19 @@ final class SqlStatement
     {
         $qualifier = null;
 
-        while (isset($tokens[2]) && $tokens[1][0] === '.') {
-            $qualifier = $tokens[0];
-            $tokens = array_slice($tokens, 2);
+        while (isset($tokens[0]) && (self::isHole($tokens[0]) || self::getIdentifier($tokens[0]) !== null)) {
+            $end = 1;
+            while (self::isNamePart($tokens[$end] ?? null)) {
+                $end++;
+            }
+
+            if (!isset($tokens[$end + 1]) || $tokens[$end][0] !== '.') {
+                break;
+            }
+
+            // `$prefix . 'users.name'`
+            $qualifier = $end === 1 ? $tokens[0] : ['hole', '', [], false];
+            $tokens = array_slice($tokens, $end + 1);
         }
 
         return [$qualifier, $tokens];
@@ -1341,7 +1369,13 @@ final class SqlStatement
 
         while (($type = $this->peek()) !== null) {
             if ($depth === 0 && in_array($this->peekWord() ?? $type, $ends, true)) {
-                break;
+                // but the name of a column (`t.format`) and IS DISTINCT FROM
+                $before = $this->tokens[$this->position - 1] ?? null;
+                if ($type !== 'word' || $before === null || ($before[0] !== '.'
+                    && (self::getWord($before) !== 'distinct' || $this->peekWord() !== 'from'))
+                ) {
+                    break;
+                }
             }
 
             if ($type === '(' || $type === '[') {

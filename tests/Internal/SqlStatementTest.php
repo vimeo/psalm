@@ -51,6 +51,18 @@ final class SqlStatementTest extends TestCase
             'SELECT s.value, f.id FROM format f JOIN settings s ON s.id = f.id WHERE f.id = 1',
             'R [value,0] <- h[] p[] c[settings.value]; R [id,1] <- h[] p[] c[format.id]',
         ];
+        yield 'a join on a column named as a clause' => [
+            'SELECT s.v FROM t JOIN f ON f.format = t.format JOIN other s ON s.id = f.id',
+            'R [v,0] <- h[] p[] c[other.v]',
+        ];
+        yield 'a table named as a word that is no alias' => [
+            'SELECT l.name FROM lock l WHERE 1',
+            'R [name,0] <- h[] p[] c[lock.name]',
+        ];
+        yield 'a table aliased as a clause' => [
+            'SELECT settings.v FROM user_settings AS settings',
+            'R [v,0] <- h[] p[] c[user_settings.v]',
+        ];
         yield 'a column named as a function without parentheses' => [
             'SELECT user FROM sessions',
             'R [user,0] <- h[] p[] c[sessions.user]',
@@ -90,6 +102,22 @@ final class SqlStatementTest extends TestCase
         yield 'a column of a table named by a hole' => [
             'SELECT %0%.name FROM users',
             'R [name,0] <- h[0] p[] c[?.name]',
+        ];
+        yield 'a column of a table whose name starts with a hole' => [
+            'SELECT %0%users.name, MAX(%1%users.age) AS age FROM %2%users WHERE 1',
+            'R [name,0] <- h[0] p[] c[users.name]; R [age,1] <- h[1] p[] c[users.age]',
+        ];
+        yield 'a column of a table whose name ends with a hole' => [
+            'SELECT users_%0%.name FROM users_%1% WHERE 1',
+            'R [name,0] <- h[0] p[] c[?.name]',
+        ];
+        yield 'a modifier the analysis doesn\'t know the text of' => [
+            'SELECT %0% name FROM users',
+            'R [0,any] <- h[0] p[] c[users.name]',
+        ];
+        yield 'an alias before a hole' => [
+            'SELECT u.name AS n%0% FROM users u',
+            'R [0,any] <- h[0] p[] c[users.name]',
         ];
         yield 'a column the query doesn\'t name, with an alias' => [
             'SELECT %0% AS label FROM users',
@@ -134,6 +162,10 @@ final class SqlStatementTest extends TestCase
         yield 'values in a string, which can be several columns' => [
             'INSERT INTO t (a, b) VALUES (\'%0%\')',
             'W t.a <- h[0] p[] c[]; W t.b <- h[0] p[] c[]',
+        ];
+        yield 'names of columns in a part the analysis doesn\'t know the text of, which can be several' => [
+            'INSERT INTO t (a, %0%, b) VALUES (?, ?, ?, ?)',
+            'W t.a <- h[] p[0] c[]; W t.* <- h[] p[1] c[]; W t.* <- h[] p[2] c[]; W t.* <- h[] p[3] c[]',
         ];
         yield 'named placeholders and a hole in a string' => [
             'INSERT INTO users (name, email) VALUES (:name, :email), (\'x\', \'%0%\')',
@@ -185,6 +217,10 @@ final class SqlStatementTest extends TestCase
             'INSERT INTO t (a) VALUES (?) AS new ON DUPLICATE KEY UPDATE b = new.a',
             'W t.a <- h[] p[0] c[]; W t.b <- h[] p[] c[t.a]',
         ];
+        yield 'ON DUPLICATE KEY UPDATE with an alias of rows the analysis doesn\'t know the text of' => [
+            'INSERT INTO t (a) VALUES %0% AS new ON DUPLICATE KEY UPDATE b = new.a',
+            'W t.a <- h[0] p[] c[]; W t.b <- h[] p[] c[t.a]',
+        ];
         yield 'the rows in a part the analysis doesn\'t know the text of ending the statement, which can go on with it' => [
             'INSERT INTO t (a, b) VALUES %0%',
             'null',
@@ -208,6 +244,18 @@ final class SqlStatementTest extends TestCase
         yield 'UPDATE of an alias of FROM' => [
             'UPDATE u SET u.name = ?, bio = ? FROM users u WHERE u.id = ?',
             'W users.name <- h[] p[0] c[]; W users.bio <- h[] p[1] c[]',
+        ];
+        yield 'UPDATE with a join on columns named as clauses' => [
+            'UPDATE a JOIN b ON b.format = a.offset AND b.settings = ? SET a.x = ?',
+            'W a.x <- h[] p[1] c[]',
+        ];
+        yield 'UPDATE of tables named or aliased as clauses' => [
+            'UPDATE user_settings AS settings JOIN %0%group format ON 1 SET settings.value = ?',
+            'W user_settings.value <- h[] p[0] c[]',
+        ];
+        yield 'IS DISTINCT FROM, which starts no clause' => [
+            'UPDATE t SET changed = name IS DISTINCT FROM ?, bio = ? WHERE id = 1',
+            'W t.changed <- h[] p[0] c[t.name]; W t.bio <- h[] p[1] c[]',
         ];
         yield 'placeholders of a join before SET' => [
             'UPDATE users u JOIN x ON x.k = ? SET u.name = ? WHERE u.id = ?',
