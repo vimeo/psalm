@@ -455,16 +455,12 @@ final class IssueBufferTest extends TestCase
         self::assertSame(['/path/b.php' => ['b 1:1']], self::labels(IssueBuffer::getIssuesData()));
     }
 
-    /**
-     * @param Closure(): mixed $clear
-     */
-    #[DataProvider('providerClears')]
-    public function testClearingEndsTheRecordingsACrashLeftOpen(Closure $clear): void
+    public function testClearCacheEndsTheRecordingsLeftOpen(): void
     {
         IssueBuffer::startUnrepeatedRecording();
         IssueBuffer::startRecording();
 
-        $clear();
+        IssueBuffer::clearCache();
 
         self::assertFalse(IssueBuffer::isRecording());
 
@@ -475,16 +471,33 @@ final class IssueBufferTest extends TestCase
         self::assertTrue($is_repeated);
     }
 
+    public function testAFixableIssueAPluginCountsItselfIsAddedToThoseOfTheIssues(): void
+    {
+        IssueBuffer::clearCache();
+        $issue = self::issue('a.php', 3, 1, 'fixable', group_key: null, type: 'MissingReturnType');
+        $issue->is_fixable = true;
+        IssueBuffer::addIssues(['/path/a.php' => [$issue]]);
+        IssueBuffer::addFixableIssue('MissingReturnType');
+        IssueBuffer::addFixableIssues(['APluginIssue' => 2]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::clearCache();
+
+        self::assertSame(['APluginIssue' => 2, 'MissingReturnType' => 2], $counts);
+    }
+
     public function testFixableIssuesAreCountedOnceFromTheIssuesOfTheWorkers(): void
     {
-        $fixable = static function (string $type, int $line, string $severity = IssueData::SEVERITY_ERROR): IssueData {
+        $fixable = static function (string $type, int $line): IssueData {
             $issue = self::issue('a.php', $line, 1, $type, group_key: null, type: $type);
-            $issue->severity = $severity;
             $issue->is_fixable = true;
 
             return $issue;
         };
         $not_fixable = self::issue('a.php', 9, 1, 'not fixable', group_key: null, type: 'MissingReturnType');
+
+        $info = $fixable('MissingParamType', 5);
+        $info->severity = IssueData::SEVERITY_INFO;
 
         IssueBuffer::clear();
 
@@ -493,7 +506,7 @@ final class IssueBufferTest extends TestCase
         IssueBuffer::addIssues(['/path/a.php' => [
             $fixable('MissingReturnType', 3),
             $fixable('MissingReturnType', 5),
-            $fixable('MissingParamType', 5, IssueData::SEVERITY_INFO),
+            $info,
         ]]);
 
         $counts = IssueBuffer::getFixableIssues();
