@@ -1499,6 +1499,11 @@ final class OverlayEndToEndTest extends TestCase
     {
         yield 'no reference index' => ['references_not_recorded', false, ['--overlay=src/A.php=src/A.php']];
         yield 'stale reference index' => ['references_stale', true, ['--overlay=src/A.php=src/A.php']];
+        yield 'recording without an option of the analysis' => [
+            'references_not_recorded',
+            true,
+            ['--overlay=src/A.php=src/A.php', '--find-unused-variables'],
+        ];
         yield 'config error before it loads' => ['config', true, ['-c', 'missing.xml', '--overlay=src/A.php=src/A.php']];
         yield 'unreadable replacement' => ['invalid_overlay', true, ['--overlay=src/A.php=missing.php']];
         yield 'deleted file' => ['unsupported', true, ['--overlays-from=-']];
