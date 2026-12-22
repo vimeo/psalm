@@ -1163,7 +1163,7 @@ final class AtomicPropertyFetchAnalyzer
         $property_node = self::addNode(
             $statements_analyzer,
             $graph,
-            $var_property_id ?: $var_id . '->$property',
+            $var_property_id ?? $var_id . '->$property',
             $stmt,
         );
 
@@ -1331,7 +1331,7 @@ final class AtomicPropertyFetchAnalyzer
         $localized_property_node = self::addNode(
             $statements_analyzer,
             $data_flow_graph,
-            ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?: $property_id,
+            ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? $property_id,
             $stmt,
         );
 
