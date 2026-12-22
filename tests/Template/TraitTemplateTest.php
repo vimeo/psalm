@@ -23,6 +23,219 @@ final class TraitTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesThisToAMethodOfItsParamOfTheTraitTemplate' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+                    }',
+            ],
+            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateBoundByAnIntersectionOfAnInterfaceAfterCountable' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface&Countable */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void;
+                    }
+
+                    /** @template TFoo of Countable&FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void {
+                            echo count($foo);
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface, Countable {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateGivenAnInterfaceExtendingItsBound' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<NarrowFoo> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<NarrowFoo> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @extends FooInterface<BarClass> */
+                    interface NarrowFoo extends FooInterface {}',
+            ],
+            'traitMethodPassesItsValueOfTheTraitTemplateToATemplatedFunctionTakingACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template X
+                     * @param iterable<X> $items
+                     * @param callable(X): void $f
+                     */
+                    function eachItem(iterable $items, callable $f): void {}
+
+                    final class User {}
+
+                    /** @template T */
+                    trait Each {
+                        /** @param list<T> $items */
+                        public function run(array $items): void {
+                            eachItem($items, function (User $u): void {});
+                        }
+                    }
+
+                    final class Users {
+                        /** @use Each<User> */
+                        use Each;
+                    }',
+            ],
+            'traitMethodCallsAMethodOfItsParamOfTheTraitTemplateInAClosure' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            (function () use ($foo): void {
+                                $foo->accept($this);
+                            })();
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+                    }',
+            ],
+            'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @template T
+                     * @param iterable<Tk, Tv> $iterable
+                     * @param callable(Tv): T $function
+                     * @return list<T>
+                     */
+                    function map(iterable $iterable, callable $function): array {
+                        $result = [];
+                        foreach ($iterable as $value) {
+                            $result[] = $function($value);
+                        }
+                        return $result;
+                    }
+
+                    /** @template T */
+                    trait Mapper {
+                        /**
+                         * @template Z
+                         * @param callable(T): Z $mapper
+                         * @return list<Z>
+                         */
+                        public function map(callable $mapper): array {
+                            return map($this->getIterator(), $mapper);
+                        }
+                    }
+
+                    final class User {}
+
+                    /** @implements IteratorAggregate<int, User> */
+                    final class UserCollection implements IteratorAggregate {
+                        /** @use Mapper<User> */
+                        use Mapper;
+
+                        /** @param list<User> $users */
+                        public function __construct(private array $users) {}
+
+                        /** @return Traversable<int, User> */
+                        public function getIterator(): Traversable {
+                            yield from $this->users;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentRebuiltForACallableParamKeepsTheTraitTemplateInTheScope' => [
                 'code' => '<?php
                     function takesCallable(callable $c): void {
@@ -1345,6 +1558,190 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesAnotherObjectToAMethodOfItsParamOfTheTraitTemplate' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept(new OtherBar());
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class OtherBar implements BarInterface {
+                        public function test(FooInterface $foo): void {}
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
+            ],
+            'traitMethodCallsAMethodOfAParamOfAContravariantUseType' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    function takesDog(Dog $dog): void {}
+
+                    /** @template A of Animal */
+                    interface Box {
+                        /** @return A */
+                        public function get(): Animal;
+                    }
+
+                    /** @template R of Box */
+                    trait Reads {
+                        /** @param R $box */
+                        public function read(Box $box): void {
+                            takesDog($box->get());
+                        }
+                    }
+
+                    final class Kennel {
+                        /** @use Reads<Box<contravariant Dog>> */
+                        use Reads;
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:38 - Argument 1 of takesDog expects Dog, but parent type Animal provided',
+            ],
+            'traitMethodCallsAMethodOnlyTheUseTypeOfItsTemplateHas' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->reset();
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function reset(): void {}
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35 - Method FooInterface::reset does not exist',
+            ],
+            'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @template T
+                     * @param iterable<Tk, Tv> $iterable
+                     * @param callable(Tv): T $function
+                     * @return list<T>
+                     */
+                    function map(iterable $iterable, callable $function): array {
+                        $result = [];
+                        foreach ($iterable as $value) {
+                            $result[] = $function($value);
+                        }
+                        return $result;
+                    }
+
+                    /** @template T */
+                    trait Mapper {
+                        /**
+                         * @template Z
+                         * @param callable(T): Z $mapper
+                         * @return list<Z>
+                         */
+                        public function map(callable $mapper): array {
+                            return map($this->getIterator(), $mapper);
+                        }
+                    }
+
+                    final class User {}
+                    final class Order {}
+
+                    /** @implements IteratorAggregate<int, User> */
+                    final class UserCollection implements IteratorAggregate {
+                        /** @use Mapper<Order> */
+                        use Mapper;
+
+                        /** @param list<User> $users */
+                        public function __construct(private array $users) {}
+
+                        /** @return Traversable<int, User> */
+                        public function getIterator(): Traversable {
+                            yield from $this->users;
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:36 - Type User should be a subtype of Order',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureInTraitMethodCallsACallableOfTheTraitTemplatesWithSwappedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    trait Enumerates {
+                        /** @param callable(TValue, TKey): void $callback */
+                        public function each(callable $callback): void {
+                            (function () use ($callback): void {
+                                foreach ($this->items as $key => $value) {
+                                    $callback($key, $value);
+                                }
+                            })();
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @use Enumerates<TKey, TValue> */
+                        use Enumerates;
+
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(public array $items) {}
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:47 - Argument 1 expects TValue:Coll as mixed, but TKey:Coll as array-key provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
                 'code' => '<?php
                     interface a {}
@@ -1886,6 +2283,20 @@ final class TraitTemplateTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'badPsalmExtendsShouldBeUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait T1 {
+                        /** @var T */
+                        public $t;
+                    }
+
+                    abstract class A {
+                        /** @psalm-extends T1<int> */
+                        use T1;
+                    }',
+                'error_message' => 'You must use @use or @template-use to parameterize traits',
             ],
             'possiblyNullReferenceOnTraitDefinedMethod' => [
                 'code' => '<?php

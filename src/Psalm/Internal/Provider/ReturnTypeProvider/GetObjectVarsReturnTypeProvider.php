@@ -25,7 +25,6 @@ use Psalm\Type\Union;
 use UnitEnum;
 use stdClass;
 
-use function explode;
 use function reset;
 use function strtolower;
 
@@ -68,9 +67,9 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                     return TKeyedArray::make($properties);
                 }
                 $enum_case_storage = $enum_classlike_storage->enum_cases[$object_type->case_name];
-                $case_value = $enum_case_storage->getValue($statements_source->getCodebase()->classlikes);
+                $case_value = $enum_case_storage->getValueType($statements_source->getCodebase()->classlikes);
 
-                if ($case_value !== null) {
+                if (!$case_value instanceof Atomic\TMixed) {
                     $properties['value'] = new Union([$case_value]);
                 }
 
@@ -138,7 +137,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                                 $codebase,
                                 $property_type,
                                 $declaring_storage,
-                                explode('::$', $property_id)[0],
+                                $property_id,
                                 $object_type,
                                 $class_storage->final,
                             );

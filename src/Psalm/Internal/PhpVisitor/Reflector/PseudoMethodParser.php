@@ -13,8 +13,10 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\ParseTree;
 use Psalm\Internal\Type\ParseTree\GenericTree;
 use Psalm\Internal\Type\ParseTree\MethodParamTree;
@@ -27,19 +29,19 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_shift;
 use function count;
 use function implode;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
-use function str_contains;
 use function str_replace;
 use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -52,9 +54,11 @@ final class PseudoMethodParser
     /**
      * @param array<string, array<string, Union>> $purity_template_map the purity templates of the class
      * @param array<string, mixed> $param_template_map the templates the parameter types may use
+     * @param array<string, true> $type_alias_names the type aliases of the class, which are known once the class is
+     *                                              scanned: they are printed back as written (`Row['id']`), to be
+     *                                              read there
      * @param Doc $node_doc_comment the docblock of $node
-     * @param list<string> $comment_lines the lines of $comment
-     * @param int $offset the offset of the tag in the docblock
+     * @param int $offset the position in the file of the text of the tag, in $comment
      * @throws DocblockParseException
      */
     public static function parse(
@@ -63,11 +67,11 @@ final class PseudoMethodParser
         Node $node,
         Doc $node_doc_comment,
         Doc $comment,
-        array $comment_lines,
         string $method_entry,
         int $offset,
         array $purity_template_map,
         array $param_template_map,
+        array $type_alias_names = [],
     ): ClassMethod {
         $method_entry = (string) preg_replace('/[ \t]+/', ' ', trim($method_entry));
 
@@ -143,9 +147,7 @@ final class PseudoMethodParser
 
                 // Optionally consume return type annotation after the closing paren, which
                 // is a whole type (`: Closure[pure](): int`), and may be followed by a description
-                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)
-                    && isset($return_matches[1])
-                ) {
+                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)) {
                     $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
                     if ($return_type !== '') {
                         $method_entry .= ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
@@ -157,9 +159,10 @@ final class PseudoMethodParser
         $method_entry = str_replace([', ', '( '], [',', '('], $method_entry);
         $method_entry = (string) preg_replace('/ (?!(\$|\.\.\.|&))/', '', trim($method_entry));
 
-        // replace array bracket contents, but not the purity of a type (`Closure[pure]`)
+        // empty the arrays of defaults, whose commas would end the parameter, but not the brackets after the end of a
+        // type: purity (`Closure[pure]`) or an offset (`array{a: int}['a']`, `list<int>[0]`)
         $method_entry = (string) preg_replace(
-            '/(?<!\w)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
+            '/(?<![\w)}\]])(?<![^=]>)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
             '[]',
             $method_entry,
         );
@@ -172,24 +175,32 @@ final class PseudoMethodParser
         $method_name = null;
         $tokenized_entry = $method_entry;
 
-        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)
-            && isset($name_matches[1])
-        ) {
+        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)) {
             $method_name = $name_matches[1];
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
+
+        $parent_fqcln = $node instanceof Class_ && $node->extends !== null
+            ? ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $aliases)
+            : null;
 
         try {
             $method_tokens = TypeTokenizer::getFullyQualifiedTokens(
                 $tokenized_entry,
                 $aliases,
-                $purity_template_map,
+                $purity_template_map + $type_alias_names,
+                parent_fqcln: $parent_fqcln,
             );
 
             if ($param_template_map !== $purity_template_map) {
                 $method_tokens = self::keepTemplatesInParamTypes(
                     $method_tokens,
-                    TypeTokenizer::getFullyQualifiedTokens($tokenized_entry, $aliases, $param_template_map),
+                    TypeTokenizer::getFullyQualifiedTokens(
+                        $tokenized_entry,
+                        $aliases,
+                        $param_template_map + $type_alias_names,
+                        parent_fqcln: $parent_fqcln,
+                    ),
                     $param_template_map,
                     $aliases->uses,
                 );
@@ -224,8 +235,12 @@ final class PseudoMethodParser
                     $return_type = TypeParser::getTypeFromTree(
                         $method_tree->children[1],
                         $codebase,
-                        null,
-                        self::getTemplateMap($method_tree->children[1], $purity_template_map, $param_template_map),
+                        self::getTemplateMap(
+                            $method_tree->children[1],
+                            $purity_template_map,
+                            $param_template_map,
+                            $type_alias_names,
+                        ),
                     );
                 } catch (TypeParseTreeException $e) {
                     throw new DocblockParseException(
@@ -235,8 +250,24 @@ final class PseudoMethodParser
                     );
                 }
 
+                // an import named like a template of the class stays the imported class here, and a class that would be
+                // written as the name of a template is written in full
+                $aliased_classes = array_filter(
+                    $aliases->uses_flipped,
+                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
+                );
+
+                foreach ($param_template_map as $template_name => $_) {
+                    $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
+
+                    $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
+                        ? $aliases->namespace . '\\' . $template_name
+                        : $template_name;
+                    $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
+                }
+
                 $docblock_lines[] = '@return '
-                    . $return_type->toNamespacedString($aliases->namespace, $aliases->uses, null, false);
+                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
             }
 
             $method_tree = $method_tree->children[0];
@@ -256,7 +287,7 @@ final class PseudoMethodParser
             $args[] = ($method_tree_child->byref ? '&' : '')
                 . ($method_tree_child->variadic ? '...' : '')
                 . $method_tree_child->name
-                . ($method_tree_child->default != '' ? ' = ' . $method_tree_child->default : '');
+                . ($method_tree_child->default !== '' ? ' = ' . $method_tree_child->default : '');
 
 
             if ($method_tree_child->children) {
@@ -264,16 +295,18 @@ final class PseudoMethodParser
                     $param_type = TypeParser::getTypeFromTree(
                         $method_tree_child->children[0],
                         $codebase,
-                        null,
                         self::getTemplateMap(
                             $method_tree_child->children[0],
                             $purity_template_map,
                             $param_template_map,
+                            $type_alias_names,
                         ),
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(
-                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e,
+                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
+                        0,
+                        $e,
                     );
                 }
 
@@ -300,8 +333,8 @@ final class PseudoMethodParser
                 $php_string,
                 $codebase->analysis_php_version_id,
             );
-        } catch (Exception) {
-            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
+        } catch (Exception $e) {
+            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry, 0, $e);
         }
 
         if (!$statements
@@ -312,22 +345,17 @@ final class PseudoMethodParser
             throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
         }
 
-        $method_offset = self::getMethodOffset($comment_lines, $method_entry);
+        $tag_position = (int) strrpos(substr($comment->getText(), 0, $offset - $comment->getStartFilePos()), '@');
 
-        $statements[0]->stmts[0]->setAttribute('startLine', $node_doc_comment->getStartLine() + $method_offset);
-        $statements[0]->stmts[0]->setAttribute('startFilePos', $node_doc_comment->getStartFilePos());
-        $statements[0]->stmts[0]->setAttribute('endFilePos', $node->getAttribute('startFilePos'));
+        $statements[0]->stmts[0]->setAttribute('startLine', DocblockParser::getTagLineNumber($comment, $offset));
+        $statements[0]->stmts[0]->setAttribute('startFilePos', $comment->getStartFilePos() + $tag_position);
+        $statements[0]->stmts[0]->setAttribute('endFilePos', (int) $node->getAttribute('startFilePos'));
 
         if ($doc_comment = $statements[0]->stmts[0]->getDocComment()) {
             $statements[0]->stmts[0]->setDocComment(
                 new Doc(
                     $doc_comment->getText(),
-                    $comment->getStartLine() + substr_count(
-                        $comment->getText(),
-                        "\n",
-                        0,
-                        $offset - $comment->getStartFilePos(),
-                    ),
+                    DocblockParser::getTagLineNumber($comment, $offset),
                     $node_doc_comment->getStartFilePos(),
                 ),
             );
@@ -344,12 +372,12 @@ final class PseudoMethodParser
      * there would be read as a same-named import alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $tokens
-     * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
      * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-pure
      */
     private static function keepTemplatesInParamTypes(
@@ -389,27 +417,34 @@ final class PseudoMethodParser
      * The templates to parse a type of the entry with: the purity templates, and the templates of the class the
      * type reads at an offset (`T['a']`) or names in such an offset (`T[K]`), for the offset to be one. Any other
      * name stays what it was, as `T` of `class-string-map<T, T>` in another type declares a template of its own.
+     * A type alias of the class is parsed as a template too, which prints by its name, as in `Row['id']`.
      *
      * @param array<string, array<string, Union>> $template_map
      * @param array<string, mixed> $param_template_map the templates of the class
+     * @param array<string, true> $type_alias_names the type aliases of the class
      * @return array<string, array<string, Union>>
      */
     private static function getTemplateMap(
         ParseTree $tree,
         array $template_map,
         array $param_template_map,
+        array $type_alias_names,
         bool $in_offset = false,
     ): array {
         $reads_offset = false;
 
         // a name an import resolves to a template is not the template
-        if (($tree instanceof GenericTree || $tree instanceof Value)
-            && $tree->text === null
-            && isset($param_template_map[$tree->value])
-        ) {
-            $reads_offset = $tree instanceof GenericTree && $tree->purity !== null && $tree->children === [];
+        if (($tree instanceof GenericTree || $tree instanceof Value) && $tree->text === null) {
+            $is_offset_base = $tree instanceof GenericTree && $tree->purity !== null && $tree->children === [];
 
-            if ($reads_offset || $in_offset) {
+            if (isset($param_template_map[$tree->value])) {
+                $reads_offset = $is_offset_base;
+
+                if ($reads_offset || $in_offset) {
+                    $template_map[$tree->value] ??= ['' => Type::getMixed()];
+                }
+            } elseif (isset($type_alias_names[$tree->value])) {
+                $reads_offset = $is_offset_base;
                 $template_map[$tree->value] ??= ['' => Type::getMixed()];
             }
         }
@@ -419,32 +454,21 @@ final class PseudoMethodParser
                 $tree->purity,
                 $template_map,
                 $param_template_map,
+                $type_alias_names,
                 $in_offset || $reads_offset,
             );
         }
 
         foreach ($tree->children as $child_tree) {
-            $template_map = self::getTemplateMap($child_tree, $template_map, $param_template_map, $in_offset);
+            $template_map = self::getTemplateMap(
+                $child_tree,
+                $template_map,
+                $param_template_map,
+                $type_alias_names,
+                $in_offset,
+            );
         }
 
         return $template_map;
-    }
-
-    /**
-     * @param list<string> $lines
-     * @psalm-pure
-     */
-    private static function getMethodOffset(array $lines, string $method_entry): int
-    {
-        $method_offset = 0;
-
-        foreach ($lines as $i => $line) {
-            if (str_contains($line, $method_entry)) {
-                $method_offset = $i;
-                break;
-            }
-        }
-
-        return $method_offset;
     }
 }

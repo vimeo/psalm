@@ -10,7 +10,7 @@ use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 
 use function array_map;
-use function filemtime;
+use function dirname;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -19,23 +19,71 @@ class ParserCacheProvider
 {
     private const PARSER_CACHE_DIRECTORY = 'php-parser';
 
+    private const LIBRARY_STUBS_CACHE_DIRECTORY = 'library-stubs';
+
     /**
-     * The statements of a file, and the raw message and attributes of each error the parser recovered from, which
-     * are stored rather than the exceptions, as those carry their stack trace
+     * Statements nesting deeper are not kept: serializing them can exhaust the 2 MiB stack of a fiber, and
+     * unserializing them can exceed unserialize_max_depth (#11967)
+     */
+    private const MAX_CACHED_NESTING = 256;
+
+    /**
+     * The statements of a file (null if they nest too deep to be kept), and the raw message and attributes of each
+     * error the parser recovered from, which are stored rather than the exceptions, as those carry their stack trace
      *
-     * @var Cache<array{list<PhpParser\Node\Stmt>, list<array{string, array<string, mixed>}>}>
+     * @var Cache<array{list<PhpParser\Node\Stmt>|null, list<array{string, array<string, mixed>}>}>
      */
     private readonly Cache $stmtCache;
 
-    public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
-    {
+    /**
+     * The class-likes and functions each library stub declares, by stub directory (see Config::getLibraryStubs())
+     *
+     * @var Cache<array<string, array{list<string>, list<lowercase-string>}>>|null
+     */
+    private ?Cache $libraryStubCache = null;
+
+    public function __construct(
+        private readonly Config $config,
+        private readonly CacheMode $mode = CacheMode::Persistent,
+    ) {
+        // the statements of a file depend on its contents, the parser and the PHP version (see Config::computeHash()),
+        // not on the installed packages
         $deps = [
-            $composerLock,
             PHP_PARSER_VERSION,
-            (string) filemtime(__DIR__.DIRECTORY_SEPARATOR.'StatementsProvider.php'),
+            ...Cache::hashFiles([__DIR__ . DIRECTORY_SEPARATOR . 'StatementsProvider.php']),
         ];
 
         $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode);
+    }
+
+    /**
+     * @return array<string, array{list<string>, list<lowercase-string>}>|null
+     */
+    public function loadLibraryStubIndex(string $dir, string $hash): ?array
+    {
+        return $this->getLibraryStubCache()->getItem($dir, $hash);
+    }
+
+    /**
+     * @param array<string, array{list<string>, list<lowercase-string>}> $index
+     */
+    public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
+    {
+        $this->getLibraryStubCache()->saveItem($dir, $index, $hash);
+    }
+
+    /**
+     * @return Cache<array<string, array{list<string>, list<lowercase-string>}>>
+     */
+    private function getLibraryStubCache(): Cache
+    {
+        return $this->libraryStubCache ??= new Cache(
+            $this->config,
+            self::LIBRARY_STUBS_CACHE_DIRECTORY,
+            // an index another version of Config::getLibraryStubs() made is not read
+            [PHP_PARSER_VERSION, ...Cache::hashFiles([dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php'])],
+            $this->mode,
+        );
     }
 
     public function consolidate(): void
@@ -43,8 +91,15 @@ class ParserCacheProvider
         $this->stmtCache->consolidate();
     }
 
+    /** @see Cache::isCold() */
+    public function isCold(): bool
+    {
+        return $this->stmtCache->isCold();
+    }
+
     /**
-     * @return array{list<PhpParser\Node\Stmt>, list<PhpParser\Error>}|null
+     * @return array{list<PhpParser\Node\Stmt>|null, list<PhpParser\Error>}|null the statements are null if they
+     *     nest too deep for the cache to keep them
      */
     public function loadStatementsFromCache(
         string $file_path,
@@ -74,6 +129,32 @@ class ParserCacheProvider
     public function evictStatements(string $file_path): void
     {
         $this->stmtCache->evictItem($file_path);
+    }
+
+    /**
+     * Does evictStatements() for every file whose statements are in memory and not packed
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->stmtCache->evictAll();
+    }
+
+    /**
+     * Keeps the statements of a file in memory only serialized until they are read again (see Cache::packItem())
+     */
+    public function packStatements(string $file_path): void
+    {
+        $this->stmtCache->packItem($file_path);
+    }
+
+    /**
+     * Unserializes the packed statements of a file, for the reads of its analysis to share them
+     */
+    public function unpackStatements(string $file_path): void
+    {
+        $this->stmtCache->unpackItem($file_path);
     }
 
     public function getHash(string $file_path): ?string
@@ -108,7 +189,7 @@ class ParserCacheProvider
         $this->stmtCache->saveItem(
             $file_path,
             [
-                $stmts,
+                StatementsProvider::isNestedDeeperThan($stmts, self::MAX_CACHED_NESTING) ? null : $stmts,
                 array_map(
                     static fn(PhpParser\Error $error): array => [$error->getRawMessage(), $error->getAttributes()],
                     $parse_errors,

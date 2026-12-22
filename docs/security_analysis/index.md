@@ -106,7 +106,8 @@ clears both.
 How the trace is displayed depends on the output format:
 
 - **`console` (default):** prints the full trace in the terminal.
-- **`compact` and `github`:** print the sink location only.
+- **`github`:** adds the full trace to the annotation on the sink.
+- **`compact`:** prints the sink location only.
 - **JSON:** includes the trace in the `taint_trace` field.
 - **[SARIF](#viewing-results-in-a-user-interface):** includes the trace as a navigable code flow for GitHub code
   scanning and IDE SARIF viewers.
@@ -259,6 +260,18 @@ if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
 }
 ```
 
+Base64 has `/`, `+` and `=`, so it keeps `file` and `url_component`. Base64url has none of them and removes both, when
+the calls of `strtr()`, `str_replace()`, `rtrim()` or `trim()` are written around `base64_encode()` with literal
+characters. Replacing the characters again, or decoding them, gives the taints back:
+
+```php
+<?php
+$token = rtrim(strtr(base64_encode($_GET['data']), '+/', '-_'), '=');
+unlink('/data/' . $token); // no issue
+unlink('/data/' . strtr($token, '-_', '+/')); // TaintedFile
+unlink('/data/' . base64_encode($_GET['data'])); // TaintedFile
+```
+
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
 trusts the check as long as the variable holding the URL isn't assigned again:
 
@@ -348,6 +361,30 @@ function stripMarkup(string $str): string {
 
 echo stripMarkup((string) $_GET['text']); // no issue
 echo (string) $_GET['text']; // TaintedHtml
+```
+
+On an interface or abstract method the annotation only escapes what the method's own `@psalm-flow` or taint source
+(or that of a method it overrides) brings to its return value; a call through it runs an implementation that may escape
+nothing:
+
+```php
+<?php
+interface Escaper {
+    /** @psalm-taint-escape html */
+    public function clean(string $s): string; // InvalidDocblock: put it on the implementations
+}
+
+interface FlowEscaper {
+    /**
+     * @psalm-flow ($s) -> return
+     * @psalm-taint-escape html
+     */
+    public function clean(string $s): string; // no issue
+}
+
+function show(FlowEscaper $e): void {
+    echo $e->clean((string) $_GET['text']); // no TaintedHtml
+}
 ```
 
 Use a conditional type when escaping depends on an argument:
@@ -742,8 +779,9 @@ checks and caveats.
 
 ### Suppressing
 
-Taint issues are reported at the **sink**, not at the call site that passes the tainted value, so suppressing a specific
-issue name (like `TaintedHeader`) on the caller has no effect. Instead:
+Taint issues are reported at the **sink**, not at the call site that passes the tainted value. `@psalm-suppress` with a
+specific issue name (like `TaintedHeader`) suppresses the issue where it is reported: on the statement, function or
+class that contains the sink. On a caller of a function with a sink of its own it has no effect. Instead:
 
 - put `@psalm-suppress TaintedInput` on the statement or function to stop taint tracking there; or
 - suppress an issue type project-wide with `<issueHandlers>` in `psalm.xml`.
@@ -755,13 +793,23 @@ issue name (like `TaintedHeader`) on the caller has no effect. Instead:
 function sendHeader(string $value): void {} // TaintedHeader (from a() below)
 
 function a(): void {
-    /** @psalm-suppress TaintedHeader */
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
     sendHeader($_GET['h']); // NOT suppressed — issue is reported at sendHeader()
 }
 
 function b(): void {
     /** @psalm-suppress TaintedInput */
     sendHeader($_GET['h']); // no issue
+}
+
+function c(): void {
+    /** @psalm-suppress TaintedHeader */
+    header($_GET['h']); // no issue: header() is the sink
+}
+
+function d(): void {
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
+    echo $_GET['h']; // TaintedHtml, TaintedTextWithQuotes: only the issue it names
 }
 ```
 
@@ -900,13 +948,17 @@ issue:
 | `url_path` | [TaintedUrlPath](../running_psalm/issues/TaintedUrlPath.md) | `.` or `..` segments in a URL path (including URL-encoded) |
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
-| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
-| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
+| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)), or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()`, or passing it to a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `pii` | [TaintedPii](../running_psalm/issues/TaintedPii.md) | Writing personal data (an email address, a phone number, a name, ...) to a log or to debug output, or passing it to a parameter not marked `#[\SensitiveParameter]` |
+| `hardcoded_secret` | [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md) | A string written in the code used as a key, a private key or its passphrase, an IV, a nonce or a salt (`openssl_encrypt()`, `openssl_sign()`, `sodium_crypto_secretbox()`, `hash_hmac()`, `crypt()`, ...) |
 
-`user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
-of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
-matches all of them except `sleep`.
+`user_secret`, `system_secret`, `secret_key`, `pii` and `hardcoded_secret` aren't user input. All other kinds are, and
+built-in sources carry all of them. `hardcoded_secret` needs no source: Psalm looks for the string literals that may
+reach its sinks. `pii` has no built-in source: mark the functions and methods returning personal data
+`@psalm-taint-source pii`. In annotations, `input` (or its alias `tainted`) matches all user-input kinds,
+`input_except_sleep` matches all of them except `sleep`, and `log` matches what logs must not get (`pii`).
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
 sink reports [TaintedCustom](../running_psalm/issues/TaintedCustom.md):

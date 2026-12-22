@@ -3278,7 +3278,7 @@ return array (
   ),
   'bind_textdomain_codeset' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'domain' => 'string',
     'codeset' => 'string',
     -2 => 'none',
@@ -3291,7 +3291,7 @@ return array (
   ),
   'bindtextdomain' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'domain_name' => 'string',
     'dir' => 'string',
     -2 => 'none',
@@ -7485,7 +7485,7 @@ return array (
   ),
   'collator::getlocale' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'arg1' => 'int',
     -2 => 'none',
   ),
@@ -7536,7 +7536,7 @@ return array (
   ),
   'collator_compare' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'object' => 'collator',
     'arg1' => 'string',
     'arg2' => 'string',
@@ -7569,14 +7569,14 @@ return array (
   ),
   'collator_get_locale' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'object' => 'collator',
     'arg1' => 'int',
     -2 => 'none',
   ),
   'collator_get_sort_key' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'object' => 'collator',
     'arg1' => 'string',
     -2 => 'none',
@@ -8076,12 +8076,12 @@ return array (
   ),
   'connection_aborted' => 
   array (
-    0 => 'int',
+    0 => '0|1',
     -2 => 'none',
   ),
   'connection_status' => 
   array (
-    0 => 'int',
+    0 => 'int<0, 3>',
     -2 => 'none',
   ),
   'connection_timeout' => 
@@ -8104,7 +8104,7 @@ return array (
   ),
   'convert_uudecode' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'data' => 'string',
     -2 => 'none',
   ),
@@ -16273,8 +16273,8 @@ return array (
   ),
   'date_time_set' => 
   array (
-    0 => 'int',
-    'object' => 'int',
+    0 => 'DateTime|false',
+    'object' => 'DateTime',
     'hour' => 'int',
     'minute' => 'int',
     'second=' => 'int',
@@ -16335,7 +16335,7 @@ return array (
   ),
   'datefmt_get_calendar' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'mf' => 'IntlDateFormatter',
     -2 => 'none',
   ),
@@ -17217,7 +17217,7 @@ return array (
   ),
   'dba_firstkey' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'handle' => 'resource',
     -2 => 'none',
   ),
@@ -17248,7 +17248,7 @@ return array (
   ),
   'dba_nextkey' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'handle' => 'resource',
     -2 => 'none',
   ),
@@ -17749,19 +17749,19 @@ return array (
   ),
   'decbin' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
   'dechex' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
   'decoct' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
@@ -18004,7 +18004,7 @@ return array (
   ),
   'directoryiterator::getrealpath' => 
   array (
-    0 => 'non-falsy-string',
+    0 => 'false|non-falsy-string',
     -2 => 'none',
   ),
   'directoryiterator::getsize' => 
@@ -19434,7 +19434,7 @@ return array (
   ),
   'domdocument::xinclude' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'options=' => 'int',
     -2 => 'none',
   ),
@@ -23114,7 +23114,7 @@ return array (
   ),
   'enchant_broker_get_dict_path' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'broker' => 'resource',
     'name' => 'int',
     -2 => 'none',
@@ -23195,7 +23195,7 @@ return array (
   ),
   'enchant_dict_get_error' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'dict' => 'resource',
     -2 => 'none',
   ),
@@ -24156,7 +24156,7 @@ return array (
   ),
   'eventbuffer::readfrom' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'fd' => 'mixed',
     'howmuch=' => 'int',
     -2 => 'none',
@@ -24184,7 +24184,7 @@ return array (
   ),
   'eventbuffer::substr' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'start' => 'int',
     'length=' => 'int',
     -2 => 'none',
@@ -24202,7 +24202,7 @@ return array (
   ),
   'eventbuffer::write' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'fd' => 'mixed',
     'howmuch=' => 'int',
     -2 => 'none',
@@ -24240,7 +24240,7 @@ return array (
   ),
   'eventbufferevent::createpair' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'base' => 'EventBase',
     'options=' => 'int',
     -2 => 'none',
@@ -24652,7 +24652,7 @@ return array (
   ),
   'eventhttpconnection::getbase' => 
   array (
-    0 => 'EventBase',
+    0 => 'EventBase|false',
     -2 => 'none',
   ),
   'eventhttpconnection::getpeer' => 
@@ -24948,13 +24948,13 @@ return array (
   ),
   'eventutil::getlastsocketerrno' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'socket=' => 'mixed',
     -2 => 'none',
   ),
   'eventutil::getlastsocketerror' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'socket=' => 'mixed',
     -2 => 'none',
   ),
@@ -27876,10 +27876,10 @@ return array (
   array (
     0 => 'false|string',
     'filename' => 'string',
+    'use_include_path=' => 'bool',
     'context=' => 'null|resource',
     'offset=' => 'int',
     'maxlen=' => 'int',
-    'use_include_path=' => 'bool',
     -2 => 'none',
   ),
   'file_put_contents' => 
@@ -28085,7 +28085,7 @@ return array (
   ),
   'filesystemiterator::getrealpath' => 
   array (
-    0 => 'non-falsy-string',
+    0 => 'false|non-falsy-string',
     -2 => 'none',
   ),
   'filesystemiterator::getsize' => 
@@ -28473,15 +28473,14 @@ return array (
   ),
   'fscanf' => 
   array (
-    0 => 'list<mixed>',
+    0 => 'false|list<mixed>',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
     -2 => 'none',
   ),
   'fscanf\'1' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'stream' => 'resource',
     'format' => 'string',
     '&...w vars=' => 'float|int|string',
@@ -28684,7 +28683,7 @@ return array (
   ),
   'ftp_nb_get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'resource',
     'local_file' => 'string',
     'remote_file' => 'string',
@@ -28694,7 +28693,7 @@ return array (
   ),
   'ftp_nb_put' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'resource',
     'remote_file' => 'string',
     'local_file' => 'string',
@@ -30672,7 +30671,7 @@ return array (
   ),
   'get_meta_tags' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'filename' => 'string',
     'use_include_path=' => 'bool',
     -2 => 'none',
@@ -30819,7 +30818,7 @@ return array (
   ),
   'getprotobynumber' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'proto' => 'int',
     -2 => 'none',
   ),
@@ -30830,7 +30829,7 @@ return array (
   ),
   'getrusage' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'who=' => 'int',
     -2 => 'none',
   ),
@@ -30856,7 +30855,7 @@ return array (
   ),
   'gettimeofday' => 
   array (
-    0 => 'array<string, int>',
+    0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
     'get_as_float=' => 'mixed',
     -2 => 'none',
   ),
@@ -39082,7 +39081,7 @@ return array (
   ),
   'idate' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'format' => 'string',
     'timestamp=' => 'int',
     -2 => 'none',
@@ -39449,7 +39448,7 @@ return array (
   ),
   'image_type_to_extension' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'imagetype' => 'int',
     'include_dot=' => 'bool',
     -2 => 'none',
@@ -43347,7 +43346,7 @@ return array (
   ),
   'imagickdraw::gettextencoding' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     -2 => 'none',
   ),
   'imagickdraw::gettextinterlinespacing' => 
@@ -45675,14 +45674,14 @@ return array (
   ),
   'intlcal_get_actual_maximum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'calendar' => 'IntlCalendar',
     'field' => 'int',
     -2 => 'none',
   ),
   'intlcal_get_actual_minimum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'calendar' => 'IntlCalendar',
     'field' => 'int',
     -2 => 'none',
@@ -45785,7 +45784,7 @@ return array (
   ),
   'intlcal_get_time' => 
   array (
-    0 => 'float',
+    0 => 'false|float',
     'calendar' => 'IntlCalendar',
     -2 => 'none',
   ),
@@ -45986,19 +45985,19 @@ return array (
   ),
   'intlcalendar::get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
   'intlcalendar::getactualmaximum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
   'intlcalendar::getactualminimum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
@@ -46088,7 +46087,7 @@ return array (
   ),
   'intlcalendar::gettime' => 
   array (
-    0 => 'float',
+    0 => 'false|float',
     -2 => 'none',
   ),
   'intlcalendar::gettimezone' => 
@@ -46983,19 +46982,19 @@ return array (
   ),
   'intlgregoriancalendar::get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
   'intlgregoriancalendar::getactualmaximum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
   'intlgregoriancalendar::getactualminimum' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'field' => 'int',
     -2 => 'none',
   ),
@@ -47090,7 +47089,7 @@ return array (
   ),
   'intlgregoriancalendar::gettime' => 
   array (
-    0 => 'float',
+    0 => 'false|float',
     -2 => 'none',
   ),
   'intlgregoriancalendar::gettimezone' => 
@@ -47222,7 +47221,7 @@ return array (
   ),
   'intlgregoriancalendar::todatetime' => 
   array (
-    0 => 'DateTime',
+    0 => 'DateTime|false',
     -2 => 'none',
   ),
   'intliterator::__construct' => 
@@ -47573,7 +47572,7 @@ return array (
   ),
   'intltz_count_equivalent_ids' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'zoneId' => 'string',
     -2 => 'none',
   ),
@@ -47632,7 +47631,7 @@ return array (
   ),
   'intltz_get_equivalent_id' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'zoneId' => 'string',
     'index' => 'int',
     -2 => 'none',
@@ -47705,7 +47704,7 @@ return array (
   ),
   'intltz_to_date_time_zone' => 
   array (
-    0 => 'DateTimeZone',
+    0 => 'DateTimeZone|false',
     'timeZone' => 'IntlTimeZone',
     -2 => 'none',
   ),
@@ -49984,7 +49983,7 @@ return array (
   ),
   'locale::composelocale' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'subtags' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
@@ -50009,35 +50008,35 @@ return array (
   ),
   'locale::getdisplaylanguage' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale::getdisplayname' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale::getdisplayregion' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale::getdisplayscript' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale::getdisplayvariant' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
@@ -50126,35 +50125,35 @@ return array (
   ),
   'locale_get_display_language' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale_get_display_name' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale_get_display_region' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale_get_display_script' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
   ),
   'locale_get_display_variant' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'locale' => 'string',
     'in_locale=' => 'string',
     -2 => 'none',
@@ -50206,7 +50205,7 @@ return array (
   ),
   'localeconv' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{currency_symbol: string, decimal_point: string, frac_digits: int, grouping: list<int>, int_curr_symbol: string, int_frac_digits: int, mon_decimal_point: string, mon_grouping: list<int>, mon_thousands_sep: string, n_cs_precedes: int, n_sep_by_space: int, n_sign_posn: int, negative_sign: string, p_cs_precedes: int, p_sep_by_space: int, p_sign_posn: int, positive_sign: string, thousands_sep: string}',
     -2 => 'none',
   ),
   'localtime' => 
@@ -52213,7 +52212,7 @@ return array (
   ),
   'memcached::getserverbykey' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'server_key' => 'string',
     -2 => 'none',
   ),
@@ -52230,7 +52229,7 @@ return array (
   ),
   'memcached::getversion' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'memcached::increment' => 
@@ -52675,7 +52674,7 @@ return array (
   ),
   'mhash' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'hash' => 'int',
     'data' => 'string',
     'key=' => 'string',
@@ -52709,7 +52708,7 @@ return array (
   ),
   'microtime' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'get_as_float=' => 'false',
     -2 => 'none',
   ),
@@ -57799,7 +57798,7 @@ return array (
   ),
   'msg_stat_queue' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'queue' => 'resource',
     -2 => 'none',
   ),
@@ -58044,7 +58043,7 @@ return array (
   ),
   'mt_rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
     -2 => 'none',
   ),
   'mt_srand' => 
@@ -61123,7 +61122,7 @@ return array (
   ),
   'number_format' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'number' => 'float',
     'num_decimal_places=' => 'int',
     'dec_separator=' => 'mixed',
@@ -61187,7 +61186,7 @@ return array (
   ),
   'numberformatter::getlocale' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'type=' => 'int',
     -2 => 'none',
   ),
@@ -61241,7 +61240,7 @@ return array (
   array (
     0 => 'bool',
     'attr' => 'int',
-    'symbol' => 'int',
+    'symbol' => 'string',
     -2 => 'none',
   ),
   'numberformatter::settextattribute' => 
@@ -61296,7 +61295,7 @@ return array (
   ),
   'numfmt_get_locale' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'nf' => 'NumberFormatter',
     'type=' => 'int',
     -2 => 'none',
@@ -61359,7 +61358,7 @@ return array (
     0 => 'bool',
     'nf' => 'NumberFormatter',
     'attr' => 'int',
-    'symbol' => 'int',
+    'symbol' => 'string',
     -2 => 'none',
   ),
   'numfmt_set_text_attribute' => 
@@ -61927,49 +61926,49 @@ return array (
   'oci_collection_append' => 
   array (
     0 => 'bool',
-    'collection' => 'string',
-    'value' => 'mixed',
+    'collection' => 'OCICollection',
+    'value' => 'string',
     -2 => 'none',
   ),
   'oci_collection_assign' => 
   array (
     0 => 'bool',
-    'collection_to' => 'object',
-    'collection_from' => 'mixed',
+    'collection_to' => 'OCICollection',
+    'collection_from' => 'OCICollection',
     -2 => 'none',
   ),
   'oci_collection_element_assign' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
-    'index' => 'string',
-    'value' => 'mixed',
+    'collection' => 'OCICollection',
+    'index' => 'int',
+    'value' => 'string',
     -2 => 'none',
   ),
   'oci_collection_element_get' => 
   array (
-    0 => 'string',
-    'collection' => 'int',
-    'index' => 'mixed',
+    0 => 'false|string',
+    'collection' => 'OCICollection',
+    'index' => 'int',
     -2 => 'none',
   ),
   'oci_collection_max' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'collection' => 'mixed',
     -2 => 'none',
   ),
   'oci_collection_size' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'collection' => 'mixed',
     -2 => 'none',
   ),
   'oci_collection_trim' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
-    'number' => 'mixed',
+    'collection' => 'OCICollection',
+    'number' => 'int',
     -2 => 'none',
   ),
   'oci_commit' => 
@@ -62144,8 +62143,8 @@ return array (
   'oci_lob_append' => 
   array (
     0 => 'bool',
-    'lob_descriptor_to' => 'object',
-    'lob_descriptor_from' => 'mixed',
+    'lob_descriptor_to' => 'OCILob',
+    'lob_descriptor_from' => 'OCILob',
     -2 => 'none',
   ),
   'oci_lob_close' => 
@@ -62168,33 +62167,33 @@ return array (
   ),
   'oci_lob_erase' => 
   array (
-    0 => 'int',
-    'lob_descriptor' => 'int',
+    0 => 'false|int',
+    'lob_descriptor' => 'OCILob',
     'offset=' => 'int',
-    'length=' => 'mixed',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_export' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'filename' => 'int',
+    'lob_descriptor' => 'OCILob',
+    'filename' => 'string',
     'start=' => 'int',
-    'length=' => 'mixed',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_flush' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
-    'flag=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'flag=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_import' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'filename' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'filename' => 'string',
     -2 => 'none',
   ),
   'oci_lob_is_equal' => 
@@ -62206,15 +62205,15 @@ return array (
   ),
   'oci_lob_load' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'lob_descriptor' => 'mixed',
     -2 => 'none',
   ),
   'oci_lob_read' => 
   array (
-    0 => 'string',
-    'lob_descriptor' => 'int',
-    'length' => 'mixed',
+    0 => 'false|string',
+    'lob_descriptor' => 'OCILob',
+    'length' => 'int',
     -2 => 'none',
   ),
   'oci_lob_rewind' => 
@@ -62226,44 +62225,44 @@ return array (
   'oci_lob_save' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'data' => 'int',
-    'offset=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'data' => 'string',
+    'offset=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_seek' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
+    'lob_descriptor' => 'OCILob',
     'offset' => 'int',
-    'whence=' => 'mixed',
+    'whence=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_size' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'lob_descriptor' => 'mixed',
     -2 => 'none',
   ),
   'oci_lob_tell' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'lob_descriptor' => 'mixed',
     -2 => 'none',
   ),
   'oci_lob_truncate' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
-    'length=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_write' => 
   array (
-    0 => 'int',
-    'lob_descriptor' => 'string',
-    'string' => 'int',
-    'length=' => 'mixed',
+    0 => 'false|int',
+    'lob_descriptor' => 'OCILob',
+    'string' => 'string',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_write_temporary' => 
@@ -62473,7 +62472,7 @@ return array (
   'ocicollection::assign' => 
   array (
     0 => 'bool',
-    'from' => 'OCI_Collection',
+    'from' => 'OCICollection',
   ),
   'ocicollection::assignelem' => 
   array (
@@ -62905,8 +62904,8 @@ return array (
   'ocisetbufferinglob' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'bool',
-    'mode' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'mode' => 'bool',
     -2 => 'none',
   ),
   'ocisetprefetch' => 
@@ -62999,7 +62998,7 @@ return array (
   ),
   'odbc_cursor' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'result_id' => 'resource',
     -2 => 'none',
   ),
@@ -63054,7 +63053,7 @@ return array (
   ),
   'odbc_fetch_into' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'result_id' => 'resource',
     '&w result_array' => 'array<array-key, mixed>',
     'rownumber=' => 'int',
@@ -63097,7 +63096,7 @@ return array (
   ),
   'odbc_field_precision' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'result_id' => 'resource',
     'field_number' => 'int',
     -2 => 'none',
@@ -63289,7 +63288,7 @@ return array (
   ),
   'opcache_get_configuration' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'opcache_get_status' => 
@@ -64743,12 +64742,12 @@ return array (
   ),
   'password_algos' => 
   array (
-    0 => 'mixed',
+    0 => 'list<string>',
     -2 => 'none',
   ),
   'password_get_info' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
     'hash' => 'string',
     -2 => 'none',
   ),
@@ -64837,7 +64836,7 @@ return array (
   ),
   'pcntl_getpriority' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'pid=' => 'int',
     'process_identifier=' => 'int',
     -2 => 'none',
@@ -64879,7 +64878,7 @@ return array (
   ),
   'pcntl_sigtimedwait' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'set' => 'array<array-key, mixed>',
     '&w info=' => 'array<array-key, mixed>',
     'seconds=' => 'int',
@@ -64888,7 +64887,7 @@ return array (
   ),
   'pcntl_sigwaitinfo' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'set' => 'array<array-key, mixed>',
     '&w info=' => 'array<array-key, mixed>',
     -2 => 'none',
@@ -67162,7 +67161,7 @@ return array (
   ),
   'pdo::lastinsertid' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'seqname=' => 'null|string',
     -2 => 'none',
   ),
@@ -68734,7 +68733,7 @@ return array (
   ),
   'phar::getsignature' => 
   array (
-    0 => 'array{hash: string, hash_type: string}',
+    0 => 'array{hash: string, hash_type: string}|false',
     -2 => 'none',
   ),
   'phar::getsize' => 
@@ -71512,7 +71511,7 @@ return array (
   ),
   'pspell_suggest' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'pspell' => 'int',
     'word' => 'string',
     -2 => 'none',
@@ -72148,7 +72147,7 @@ return array (
   ),
   'rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
     -2 => 'none',
   ),
   'random_bytes' => 
@@ -73048,7 +73047,7 @@ return array (
   ),
   'recursivedirectoryiterator::getrealpath' => 
   array (
-    0 => 'non-falsy-string',
+    0 => 'false|non-falsy-string',
     -2 => 'none',
   ),
   'recursivedirectoryiterator::getsize' => 
@@ -73583,6 +73582,12 @@ return array (
     'value' => 'mixed',
     -2 => 'none',
   ),
+  'redis::_digest' => 
+  array (
+    0 => 'mixed',
+    'value' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::_pack' => 
   array (
     0 => 'mixed',
@@ -73677,6 +73682,24 @@ return array (
     'bybit=' => 'mixed',
     -2 => 'none',
   ),
+  'redis::bitrangeintarray' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'start' => 'mixed',
+    'end' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
+  'redis::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'mixed',
+    'key=' => 'mixed',
+    'directive=' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::blmove' => 
   array (
     0 => 'mixed',
@@ -73685,6 +73708,17 @@ return array (
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
     'timeout' => 'mixed',
+    -2 => 'none',
+  ),
+  'redis::blmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'timeout' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'redis::blmpop' => 
@@ -73875,11 +73909,24 @@ return array (
     'key' => 'array<array-key, string>',
     -2 => 'none',
   ),
+  'redis::delex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::delifeq' => 
   array (
     0 => 'mixed',
     'key' => 'mixed',
     'value' => 'mixed',
+    -2 => 'none',
+  ),
+  'redis::digest' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
     -2 => 'none',
   ),
   'redis::discard' => 
@@ -74029,6 +74076,16 @@ return array (
     0 => 'mixed',
     'operation' => 'mixed',
     '...args=' => 'mixed',
+    -2 => 'none',
+  ),
+  'redis::gcra' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'maxBurst' => 'mixed',
+    'requestsPerPeriod' => 'mixed',
+    'period' => 'mixed',
+    'tokens=' => 'mixed',
     -2 => 'none',
   ),
   'redis::geoadd' => 
@@ -74307,6 +74364,15 @@ return array (
     'member' => 'mixed',
     -2 => 'none',
   ),
+  'redis::himport' => 
+  array (
+    0 => 'mixed',
+    'op' => 'mixed',
+    'hash=' => 'mixed',
+    'fieldset=' => 'mixed',
+    'fields=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::hincrby' => 
   array (
     0 => 'int',
@@ -74468,6 +74534,14 @@ return array (
     'value' => 'float',
     -2 => 'none',
   ),
+  'redis::increx' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'value=' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -74527,6 +74601,16 @@ return array (
     'dst' => 'mixed',
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
+    -2 => 'none',
+  ),
+  'redis::lmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'redis::lmpop' => 
@@ -74628,6 +74712,13 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'redis::msetex' => 
+  array (
+    0 => 'mixed',
+    'key_vals' => 'mixed',
+    'expiry=' => 'mixed',
     -2 => 'none',
   ),
   'redis::msetnx' => 
@@ -74797,6 +74888,11 @@ return array (
     '...args=' => 'mixed',
     -2 => 'none',
   ),
+  'redis::reconnect' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
   'redis::rename' => 
   array (
     0 => 'bool',
@@ -74916,6 +75012,13 @@ return array (
     0 => 'array<array-key, mixed>',
     'key' => 'string',
     '...other_keys=' => 'string',
+    -2 => 'none',
+  ),
+  'redis::sdiffcard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'redis::sdiffstore' => 
@@ -75188,6 +75291,13 @@ return array (
     '...other_keys=' => 'string',
     -2 => 'none',
   ),
+  'redis::sunioncard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::sunionstore' => 
   array (
     0 => 'int',
@@ -75384,6 +75494,15 @@ return array (
     'ids' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
+  'redis::xackdel' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'group' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
+    -2 => 'none',
+  ),
   'redis::xadd' => 
   array (
     0 => 'mixed',
@@ -75423,6 +75542,14 @@ return array (
     0 => 'mixed',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'redis::xdelex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
     -2 => 'none',
   ),
   'redis::xgroup' => 
@@ -75988,6 +76115,31 @@ return array (
     'count=' => 'mixed',
     -2 => 'none',
   ),
+  'redisblessscaniterator::current' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'redisblessscaniterator::key' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'redisblessscaniterator::next' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'redisblessscaniterator::rewind' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'redisblessscaniterator::valid' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::__construct' => 
   array (
     0 => 'void',
@@ -76001,6 +76153,12 @@ return array (
     -2 => 'none',
   ),
   'rediscluster::_compress' => 
+  array (
+    0 => 'mixed',
+    'value' => 'mixed',
+    -2 => 'none',
+  ),
+  'rediscluster::_digest' => 
   array (
     0 => 'mixed',
     'value' => 'mixed',
@@ -76107,6 +76265,25 @@ return array (
     'bybit=' => 'mixed',
     -2 => 'none',
   ),
+  'rediscluster::bitrangeintarray' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'start' => 'mixed',
+    'end' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
+  'rediscluster::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'mixed',
+    'key=' => 'mixed',
+    'directive=' => 'mixed',
+    'options=' => 'mixed',
+    'key_or_address=' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::blmove' => 
   array (
     0 => 'mixed',
@@ -76115,6 +76292,17 @@ return array (
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
     'timeout' => 'mixed',
+    -2 => 'none',
+  ),
+  'rediscluster::blmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'timeout' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::blmpop' => 
@@ -76268,11 +76456,24 @@ return array (
     'key' => 'array<array-key, string>',
     -2 => 'none',
   ),
+  'rediscluster::delex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::delifeq' => 
   array (
     0 => 'mixed',
     'key' => 'mixed',
     'value' => 'mixed',
+    -2 => 'none',
+  ),
+  'rediscluster::digest' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::discard' => 
@@ -76388,6 +76589,16 @@ return array (
     0 => 'bool',
     'key_or_address' => 'array{0: string, 1: int}|string',
     'async=' => 'bool',
+    -2 => 'none',
+  ),
+  'rediscluster::gcra' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'maxBurst' => 'mixed',
+    'requestsPerPeriod' => 'mixed',
+    'period' => 'mixed',
+    'tokens=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::geoadd' => 
@@ -76631,6 +76842,15 @@ return array (
     'member' => 'mixed',
     -2 => 'none',
   ),
+  'rediscluster::himport' => 
+  array (
+    0 => 'mixed',
+    'op' => 'mixed',
+    'hash' => 'mixed',
+    'fieldset=' => 'mixed',
+    'fields=' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::hincrby' => 
   array (
     0 => 'int',
@@ -76793,6 +77013,14 @@ return array (
     'value' => 'float',
     -2 => 'none',
   ),
+  'rediscluster::increx' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'value=' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -76856,6 +77084,16 @@ return array (
     'dst' => 'mixed',
     'wherefrom' => 'mixed',
     'whereto' => 'mixed',
+    -2 => 'none',
+  ),
+  'rediscluster::lmovem' => 
+  array (
+    0 => 'mixed',
+    'src' => 'mixed',
+    'dst' => 'mixed',
+    'wherefrom' => 'mixed',
+    'whereto' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::lmpop' => 
@@ -76938,6 +77176,13 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'rediscluster::msetex' => 
+  array (
+    0 => 'mixed',
+    'key_vals' => 'mixed',
+    'expiry=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::msetnx' => 
@@ -77070,6 +77315,11 @@ return array (
     '...args=' => 'mixed',
     -2 => 'none',
   ),
+  'rediscluster::reconnect' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::rename' => 
   array (
     0 => 'bool',
@@ -77175,6 +77425,13 @@ return array (
     0 => 'list<string>',
     'key' => 'string',
     '...other_keys=' => 'string',
+    -2 => 'none',
+  ),
+  'rediscluster::sdiffcard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::sdiffstore' => 
@@ -77359,6 +77616,13 @@ return array (
     'keys' => 'array<array-key, string>',
     -2 => 'none',
   ),
+  'rediscluster::sunioncard' => 
+  array (
+    0 => 'mixed',
+    'keys' => 'mixed',
+    'options=' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::sunionstore' => 
   array (
     0 => 'int',
@@ -77507,6 +77771,14 @@ return array (
     'options=' => 'mixed',
     -2 => 'none',
   ),
+  'rediscluster::wait' => 
+  array (
+    0 => 'mixed',
+    'key_or_address' => 'mixed',
+    'numreplicas' => 'mixed',
+    'timeout' => 'mixed',
+    -2 => 'none',
+  ),
   'rediscluster::waitaof' => 
   array (
     0 => 'mixed',
@@ -77529,6 +77801,15 @@ return array (
     'key' => 'string',
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'rediscluster::xackdel' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'group' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::xadd' => 
@@ -77569,6 +77850,14 @@ return array (
     0 => 'mixed',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'rediscluster::xdelex' => 
+  array (
+    0 => 'mixed',
+    'key' => 'mixed',
+    'ids' => 'mixed',
+    'mode=' => 'mixed',
     -2 => 'none',
   ),
   'rediscluster::xgroup' => 
@@ -79329,7 +79618,7 @@ return array (
   ),
   'reflectionobject::getreflectionconstant' => 
   array (
-    0 => 'ReflectionClassConstant',
+    0 => 'ReflectionClassConstant|false',
     'name' => 'string',
     -2 => 'none',
   ),
@@ -80020,7 +80309,7 @@ return array (
   ),
   'resourcebundle_locales' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'bundlename' => 'string',
     -2 => 'none',
   ),
@@ -80063,7 +80352,7 @@ return array (
     0 => 'float',
     'number' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'int<0, max>',
+    'mode=' => 'int<1, 4>',
     -2 => 'none',
   ),
   'rpm_close' => 
@@ -80729,6 +81018,18 @@ return array (
   array (
     0 => 'bool',
     'codepage' => 'int',
+  ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable[impure]|null',
+    'add=' => 'bool',
   ),
   'sapi_windows_vt100_support' => 
   array (
@@ -81935,7 +82236,7 @@ return array (
   ),
   'serialize' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'var' => 'mixed',
     -2 => 'none',
   ),
@@ -82187,7 +82488,7 @@ return array (
   ),
   'session_status' => 
   array (
-    0 => 'int',
+    0 => '0|1|2',
     -2 => 'none',
   ),
   'session_unregister' => 
@@ -82316,7 +82617,7 @@ return array (
   'set_error_handler' => 
   array (
     0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):mixed|null',
     'error_types=' => 'int',
     -2 => 'none',
   ),
@@ -82448,7 +82749,7 @@ return array (
   ),
   'sha1' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'str' => 'string',
     'raw_output=' => 'bool',
     -2 => 'none',
@@ -82900,7 +83201,7 @@ return array (
   ),
   'simplexmlelement::getdocnamespaces' => 
   array (
-    0 => 'array<string, string>',
+    0 => 'array<string, string>|false',
     'recursve=' => 'bool',
     'from_root=' => 'bool',
     -2 => 'none',
@@ -84457,7 +84758,7 @@ return array (
     '&w state' => 'string',
     'string' => 'string',
     'string_3=' => 'string',
-    'long=' => 'string',
+    'long=' => 'int',
     -2 => 'none',
   ),
   'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 
@@ -88181,7 +88482,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'obj' => 'object',
     -2 => 'none',
   ),
@@ -90279,7 +90580,7 @@ return array (
   ),
   'sqlite3result::columntype' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'column_number' => 'int',
     -2 => 'none',
   ),
@@ -90343,7 +90644,7 @@ return array (
   ),
   'sqlite3stmt::getsql' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'expanded=' => 'bool',
     -2 => 'none',
   ),
@@ -95188,7 +95489,7 @@ return array (
   ),
   'swoole\\client::getpeername' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\client::getsocket' => 
@@ -95198,7 +95499,7 @@ return array (
   ),
   'swoole\\client::getsockname' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\client::isconnected' => 
@@ -95215,7 +95516,7 @@ return array (
   ),
   'swoole\\client::send' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'data' => 'string',
     'flag=' => 'string',
     -2 => 'none',
@@ -101523,7 +101824,7 @@ return array (
   ),
   'swoole\\http\\request::rawcontent' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     -2 => 'none',
   ),
   'swoole\\http\\response::__destruct' => 
@@ -102702,7 +103003,7 @@ return array (
   ),
   'swoole\\process::read' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'size=' => 'int',
     -2 => 'none',
   ),
@@ -102745,7 +103046,7 @@ return array (
   ),
   'swoole\\process::statqueue' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\process::usequeue' => 
@@ -102758,13 +103059,13 @@ return array (
   ),
   'swoole\\process::wait' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'blocking=' => 'bool',
     -2 => 'none',
   ),
   'swoole\\process::write' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'data' => 'string',
     -2 => 'none',
   ),
@@ -103360,14 +103661,14 @@ return array (
   ),
   'swoole\\server::connection_info' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'fd' => 'int',
     'reactor_id=' => 'int',
     -2 => 'none',
   ),
   'swoole\\server::connection_list' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'start_fd' => 'int',
     'find_count=' => 'int',
     -2 => 'none',
@@ -103411,7 +103712,7 @@ return array (
   ),
   'swoole\\server::getclientlist' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'start_fd' => 'int',
     'find_count=' => 'int',
     -2 => 'none',
@@ -104091,7 +104392,7 @@ return array (
   ),
   'swoole\\table::decr' => 
   array (
-    0 => 'ReturnType',
+    0 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
     'decrby=' => 'int',
@@ -104128,7 +104429,7 @@ return array (
   ),
   'swoole\\table::get' => 
   array (
-    0 => 'int',
+    0 => 'array<array-key, mixed>|false|float|int|string',
     'key' => 'string',
     'field=' => 'string',
     -2 => 'none',
@@ -104145,7 +104446,7 @@ return array (
   ),
   'swoole\\table::incr' => 
   array (
-    0 => 'void',
+    0 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
     'incrby=' => 'int',
@@ -104777,7 +105078,7 @@ return array (
   ),
   'swoole\\websocket\\server::unpack' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'data' => 'binary',
     -2 => 'none',
   ),
@@ -105049,7 +105350,7 @@ return array (
   ),
   'swoole_client_select' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     '&read_array' => 'array<array-key, mixed>',
     '&write_array' => 'array<array-key, mixed>',
     '&error_array' => 'array<array-key, mixed>',
@@ -105345,7 +105646,7 @@ return array (
   ),
   'swoole_event_add' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'fd' => 'int',
     'read_callback' => 'callable[impure]|null',
     'write_callback=' => 'callable[impure]|null',
@@ -106763,7 +107064,7 @@ return array (
   ),
   'swoole_select' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     '&read_array' => 'array<array-key, mixed>',
     '&write_array' => 'array<array-key, mixed>',
     '&error_array' => 'array<array-key, mixed>',
@@ -107544,7 +107845,7 @@ return array (
   ),
   'swoole_timer_after' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ms' => 'int',
     'callback' => 'callable[impure]',
     -2 => 'none',
@@ -107739,7 +108040,7 @@ return array (
   ),
   'swoole_timer_tick' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ms' => 'int',
     'callback' => 'callable[impure]',
     -2 => 'none',
@@ -108738,7 +109039,7 @@ return array (
   ),
   'tidy::getoptdoc' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'optname' => 'string',
     -2 => 'none',
   ),
@@ -108791,7 +109092,7 @@ return array (
   ),
   'tidy::repairfile' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'filename' => 'string',
     'config_file=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -108800,7 +109101,7 @@ return array (
   ),
   'tidy::repairstring' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'data' => 'string',
     'config_file=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -108855,7 +109156,7 @@ return array (
   ),
   'tidy_get_error_buffer' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'object' => 'tidy',
     -2 => 'none',
   ),
@@ -108879,7 +109180,7 @@ return array (
   ),
   'tidy_get_opt_doc' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'resource' => 'tidy',
     'optname' => 'string',
     -2 => 'none',
@@ -108934,7 +109235,7 @@ return array (
   ),
   'tidy_parse_file' => 
   array (
-    0 => 'tidy',
+    0 => 'false|tidy',
     'file' => 'string',
     'config_options=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -108943,7 +109244,7 @@ return array (
   ),
   'tidy_parse_string' => 
   array (
-    0 => 'tidy',
+    0 => 'false|tidy',
     'input' => 'string',
     'config_options=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -108951,7 +109252,7 @@ return array (
   ),
   'tidy_repair_file' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'filename' => 'string',
     'config_file=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -108960,7 +109261,7 @@ return array (
   ),
   'tidy_repair_string' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'data' => 'string',
     'config_file=' => 'array<array-key, mixed>|string',
     'encoding=' => 'string',
@@ -110797,7 +111098,7 @@ return array (
   ),
   'uconverter::convert' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'str' => 'string',
     'reverse=' => 'bool',
     -2 => 'none',
@@ -110897,7 +111198,7 @@ return array (
   ),
   'uconverter::transcode' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'str' => 'string',
     'toEncoding' => 'string',
     'fromEncoding' => 'string',
@@ -114540,7 +114841,7 @@ return array (
   ),
   'xml_parse_into_struct' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'parser' => 'resource',
     'data' => 'string',
     '&w values' => 'array<array-key, mixed>',
@@ -119989,19 +120290,19 @@ return array (
   ),
   'zip_entry_compressedsize' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'zip_entry' => 'resource',
     -2 => 'none',
   ),
   'zip_entry_compressionmethod' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'zip_entry' => 'resource',
     -2 => 'none',
   ),
   'zip_entry_filesize' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'zip_entry' => 'resource',
     -2 => 'none',
   ),

@@ -40,8 +40,12 @@ use Psalm\Type;
 use function array_keys;
 use function array_map;
 use function array_values;
+use function debug_zval_dump;
 use function get_class;
 use function getcwd;
+use function ob_get_clean;
+use function ob_start;
+use function preg_match;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -54,6 +58,8 @@ final class CodebaseTest extends TestCase
     {
         parent::setUp();
         $this->codebase = $this->project_analyzer->getCodebase();
+        // as in an analysis by Psalm
+        $this->codebase->populator->may_share_equal_values = true;
     }
 
     #[DataProvider('typeContainments')]
@@ -189,6 +195,43 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile(
+            'second.php',
+            '<?php namespace Psalm\CurrentTest; class C extends B {} class D extends C {}',
+        );
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c', $ns . 'd'],
+            array_keys($provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTheClassesWhoseParentIsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class C extends B {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile('second.php', '<?php namespace Psalm\CurrentTest; class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $dependents = $this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes;
+
+        self::assertArrayHasKey($ns . 'b', $dependents);
+        self::assertArrayHasKey($ns . 'c', $dependents);
+    }
+
+    #[Test]
     public function dependentClasslikesOnlyIncludeDirectDependentsWithoutTaintAnalysis(): void
     {
         $this->codebase->config->run_taint_analysis = false;
@@ -312,6 +355,99 @@ final class CodebaseTest extends TestCase
         );
     }
 
+    #[Test]
+    public function theMainProcessSharesNoEqualTypesWithSeveralThreads(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    public function f(string $a): void {}
+                    public function g(string $b): void {}
+                }
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+
+        // too few files to fork a worker
+        $this->codebase->scanFiles(2);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertEquals($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+        self::assertNotSame($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+    }
+
+    #[Test]
+    public function equalIdTablesShareOneArray(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                interface I {
+                    public function m(): void;
+                }
+                interface J {
+                    public function n(): void;
+                }
+                class P {
+                    public int $x = 0;
+                    public int $y = 0;
+                }
+                class A extends P implements I {
+                    public int $x = 1;
+                    public function m(): void {}
+                }
+                class P2 extends P {
+                    public int $w = 0;
+                }
+                class B extends P2 implements I, J {
+                    public int $x = 2;
+                    public function m(): void {}
+                    public function n(): void {}
+                }
+                class D extends P implements I {
+                    public function m(): void {}
+                }
+                class Q {
+                    public int $x = 0;
+                }
+                class C extends Q implements \Countable {
+                    public int $x = 1;
+                    public function count(): int { return 0; }
+                }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $provider = $this->codebase->classlike_storage_provider;
+        $a = $provider->get('Psalm\CurrentTest\A');
+        $c = $provider->get('Psalm\CurrentTest\C');
+
+        // A shares its tables of overridden members with B, its other tables with D; C's are its own
+        self::assertGreaterThan(
+            self::refcount($c->overridden_method_ids['count']),
+            self::refcount($a->overridden_method_ids['m']),
+        );
+        self::assertGreaterThan(
+            self::refcount($c->overridden_property_ids['x']),
+            self::refcount($a->overridden_property_ids['x']),
+        );
+        self::assertGreaterThan(self::refcount($c->class_implements), self::refcount($a->class_implements));
+        self::assertGreaterThan(self::refcount($c->parent_classes), self::refcount($a->parent_classes));
+    }
+
+    private static function refcount(array $table): int
+    {
+        ob_start();
+        debug_zval_dump($table);
+
+        return preg_match('/^array\(\d+\) (?:packed )?refcount\((\d+)\)/', (string) ob_get_clean(), $matches) === 1
+            ? (int) $matches[1]
+            : 0;
+    }
     #[Test]
     public function aSharedTypeIsCheckedAgainWhereAnIssueWasSuppressed(): void
     {
@@ -446,6 +582,41 @@ final class CodebaseTest extends TestCase
         $this->analyzeFile('somefile.php', new Context);
 
         self::assertEqualsCanonicalizing([4, 7], $hook::$lines);
+    }
+
+    #[Test]
+    public function aSharedTemplateIsCheckedInEachPosition(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template-covariant T */
+                interface A {
+                    /** @return T */
+                    public function a();
+
+                    /** @param T $x */
+                    public function b($x): void;
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertSame($methods['a']->return_type, $methods['b']->params[0]->type);
+        self::assertSame(
+            [['InvalidTemplateParam', 7]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     #[Test]

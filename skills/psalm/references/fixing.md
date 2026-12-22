@@ -56,8 +56,14 @@ From narrowest to widest:
    </issueHandlers>
    ```
 
-   Some issue types also take `referencedClass`, `referencedMethod`, `referencedProperty` or
-   `referencedVariable`: `docs/running_psalm/dealing_with_code_issues.md`.
+   Some issue types also take `referencedClass`, `referencedMethod`, `referencedFunction`,
+   `referencedProperty` or `referencedVariable`: `docs/running_psalm/dealing_with_code_issues.md`.
+
+   ```xml
+   <referencedClass name="App\*"/>            <!-- App\Foo, not Other\App\Foo -->
+   <referencedMethod name="*::find"/>         <!-- find() of any class -->
+   <referencedFunction name="/^legacy_/"/>    <!-- a regular expression, for referencedMethod too -->
+   ```
 4. A baseline (below).
 
 Suppressing an `Unused*` issue silences the report only; code reachable only through that symbol is still

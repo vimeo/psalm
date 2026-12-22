@@ -1,0 +1,20 @@
+<?php
+
+namespace PhpParser;
+
+/** @psalm-stub-override */
+class Comment
+{
+    /**
+     * @psalm-stub-override
+     * @return non-empty-string
+     */
+    public function getText(): string
+    {
+    }
+}
+
+function broken(): void
+{
+    $x = ;
+}

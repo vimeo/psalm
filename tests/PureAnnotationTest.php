@@ -70,6 +70,30 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'pureFunctionCallingBuiltinFunctions' => [
                 'code' => '<?php
                     namespace Bar;
@@ -253,6 +277,367 @@ final class PureAnnotationTest extends TestCase
                             return new \DateTimeZone($tzString);
                         }
                     }',
+            ],
+            'intlGettersOfAnObject' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function calendar(IntlCalendar $calendar, IntlGregorianCalendar $gregorian): array {
+                        return [
+                            $calendar->getTime(),
+                            $calendar->get(IntlCalendar::FIELD_YEAR),
+                            $calendar->getTimeZone(),
+                            $calendar->before($gregorian),
+                            $gregorian->getTime(),
+                            $gregorian->isLeapYear(2024),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(IntlTimeZone $zone, IntlTimeZone $other): array {
+                        return [
+                            $zone->getRawOffset(),
+                            $zone->getID(),
+                            $zone->useDaylightTime(),
+                            $zone->getDSTSavings(),
+                            $zone->hasSameRules($other),
+                            $zone->getDisplayName(false, IntlTimeZone::DISPLAY_LONG, "en"),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function formatters(
+                        IntlDateFormatter $date,
+                        NumberFormatter $number,
+                        Collator $collator
+                    ): array {
+                        return [
+                            $date->getPattern(),
+                            $date->getTimeZoneId(),
+                            $number->getPattern(),
+                            $number->getSymbol(NumberFormatter::CURRENCY_SYMBOL),
+                            $collator->getStrength(),
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlStaticMethodsReadingTheirArguments' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function locale(string $locale): array {
+                        return [
+                            Locale::getRegion($locale),
+                            Locale::getPrimaryLanguage($locale),
+                            Locale::getScript($locale),
+                            Locale::parseLocale($locale),
+                            Locale::getDisplayLanguage($locale, "en"),
+                            Locale::isRightToLeft($locale),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(string $id): array {
+                        return [
+                            IntlTimeZone::createTimeZone($id),
+                            IntlTimeZone::getRegion($id),
+                            IntlTimeZone::getCanonicalID($id),
+                            IntlTimeZone::getCanonicalID($id, $is_system_id),
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'intlGettersAreReadAgainAfterAChange' => [
+                'code' => '<?php
+                    function calendar(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $calendar->setTime(1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function procedural(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            intlcal_set_time($calendar, 1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                        if ($calendar->getTime() === 2.0) {
+                            intlcal_field_difference($calendar, 86400000.0, IntlCalendar::FIELD_DATE);
+                            if ($calendar->getTime() === 86400000.0) {
+                                echo "advanced";
+                            }
+                        }
+                    }
+
+                    function advance(IntlCalendar $calendar): void {
+                        $calendar->add(IntlCalendar::FIELD_DATE, 1);
+                    }
+
+                    function untilWeekday(IntlCalendar $calendar): void {
+                        if ($calendar->isWeekend()) {
+                            advance($calendar);
+                            if ($calendar->isWeekend()) {
+                                advance($calendar);
+                            }
+                        }
+                    }
+
+                    function setPattern(NumberFormatter $formatter): void {
+                        $formatter->setPattern("b");
+                    }
+
+                    function formatter(NumberFormatter $formatter): void {
+                        if ($formatter->getPattern() === "a") {
+                            setPattern($formatter);
+                            if ($formatter->getPattern() === "b") {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function errors(IntlTimeZone $zone): void {
+                        if ($zone->getErrorCode() !== 0) {
+                            return;
+                        }
+                        echo (string) $zone->getDisplayName(false, 99);
+                        if ($zone->getErrorCode() !== 0) {
+                            echo "failed";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'gettersAreReadAgainAfterAUserFunctionCallsANativeSetter' => [
+                'code' => '<?php
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function fill(SplObjectStorage $storage): void {
+                        $storage->offsetSet(new stdClass());
+                    }
+
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function nativeStorage(SplObjectStorage $storage): void {
+                        if ($storage->count() === 0) {
+                            fill($storage);
+                            if ($storage->count() === 1) {
+                                echo "filled";
+                            }
+                        }
+                    }
+
+                    function reset_time(IntlCalendar $calendar): void {
+                        intlcal_set_time($calendar, 1.0);
+                    }
+
+                    function viaFunction(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            reset_time($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    final class Mover {
+                        public function __construct(IntlCalendar $calendar) {
+                            $calendar->setTime(1.0);
+                        }
+
+                        public static function move(IntlCalendar $calendar): void {
+                            $calendar->setTime(1.0);
+                        }
+                    }
+
+                    function viaConstructor(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $mover = new Mover($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo $mover::class;
+                            }
+                        }
+                    }
+
+                    function viaStaticMethod(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            Mover::move($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function viaClosure(IntlCalendar $calendar): void {
+                        $move = function () use ($calendar): void {
+                            $calendar->setTime(1.0);
+                        };
+                        $moveWithFunction = function () use ($calendar): void {
+                            intlcal_set_time($calendar, 2.0);
+                        };
+                        if ($calendar->getTime() === 0.0) {
+                            $move();
+                            if ($calendar->getTime() === 1.0) {
+                                $moveWithFunction();
+                                if ($calendar->getTime() === 2.0) {
+                                    echo "set";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'gettersOfEachVariadicArgumentAreReadAgainAfterACall' => [
+                'code' => '<?php
+                    interface Mover {
+                        /** @psalm-impure */
+                        public static function move(IntlCalendar ...$calendars): void;
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function second(string $mover, IntlCalendar $a, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move($a, $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function named(string $mover, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move(b: $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeSetterKeepsThePropertiesOfUserCode' => [
+                'code' => '<?php
+                    function reset_date(DateTime $date): void {
+                        date_timestamp_set($date, 1);
+                    }
+
+                    function set_date(DateTime $date): void {
+                        $date->setTimestamp(1);
+                    }
+
+                    final class Direct extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            date_timestamp_set($this, 1);
+                        }
+                    }
+
+                    final class ViaFunction extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            reset_date($this);
+                        }
+                    }
+
+                    final class ViaMethod extends DateTime {
+                        public string $name;
+                        public ?string $label = null;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            set_date($this);
+                        }
+
+                        public function change(): void {
+                            date_timestamp_set($this, 1);
+                        }
+
+                        public function changeViaFunction(): void {
+                            set_date($this);
+                        }
+
+                        public function changed(): string {
+                            if ($this->label === null) {
+                                return "";
+                            }
+                            $this->change();
+                            return $this->label;
+                        }
+                    }
+
+                    function changed(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        $date->change();
+                        $date->changeViaFunction();
+                        return $date->label;
+                    }
+
+                    function label(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        set_date($date);
+                        return $date->label;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'builtinThatMayDoAnythingIsNotKnownToChangeItsArguments' => [
+                'code' => '<?php
+                    final class Label {
+                        public ?string $text = null;
+
+                        /** @psalm-mutation-free */
+                        public function getText(): ?string {
+                            return $this->text;
+                        }
+                    }
+
+                    function dump_label(Label $label): void {
+                        call_user_func("var_dump", $label);
+                    }
+
+                    function text(Label $label): string {
+                        if ($label->getText() === null) {
+                            return "";
+                        }
+                        dump_label($label);
+                        return $label->getText();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ForbiddenCode'],
+                'php_version' => '8.1',
+            ],
+            'intlStubsKeepTheReturnTypesOfTheCallMap' => [
+                'code' => '<?php
+                    $calendar = new IntlGregorianCalendar(2024, 0, 1);
+                    $calendar->set(IntlCalendar::FIELD_YEAR, 2025);
+                    $time = $calendar->getTime();
+                    $zone = IntlTimeZone::createTimeZone("Europe/Paris");
+                    $id = IntlTimeZone::getCanonicalID("Europe/Paris", $is_system_id);',
+                'assertions' => [
+                    '$time===' => 'false|float',
+                    '$zone===' => 'IntlTimeZone|null',
+                    '$id===' => 'false|string',
+                    '$is_system_id===' => 'bool',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.1',
             ],
             'sortFunctionPure' => [
                 'code' => '<?php
@@ -445,6 +830,61 @@ final class PureAnnotationTest extends TestCase
                         return count($countable);
                     }',
             ],
+            'countMethodInheritedCanBePure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        /** @psalm-pure */
+                        public function count(): int {
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    interface Marker {}
+
+                    /**
+                     * @template T of A
+                     * @param T $template
+                     * @param Marker&A $intersection
+                     * @psalm-pure
+                     */
+                    function thePurest(B $inherited, A $template, Marker $intersection, stdClass|array $other): int {
+                        return count($inherited) + count($template) + count($intersection)
+                            + (is_array($other) ? count($other) : 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'existenceOfAClassLikeWithoutAutoloadingIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function isLoaded(string $name): bool {
+                        return class_exists($name, false)
+                            || interface_exists($name, false)
+                            || trait_exists($name, false)
+                            || enum_exists($name, false);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callbackAfterSeveralArraysCanBePure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return [
+                            array_udiff($a, $b, fn(string $x, string $y): int => $x <=> $y),
+                            array_udiff($a, $b, $a, $b, $a, "strcmp"),
+                            array_uintersect($a, $b, ["a", "b"], "strcmp"),
+                        ];
+                    }',
+            ],
             'mutationFreeAssertion' => [
                 'code' => '<?php
                     class A {
@@ -574,6 +1014,56 @@ final class PureAnnotationTest extends TestCase
                     {
                         return Test::foo();
                     }',
+            ],
+            'magicStaticMethodThatRefinesAPureMethodDoesNotRunCallStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-pure */
+                        public static function name(): string { return "a"; }
+
+                        public static function __callStatic(string $name, array $params)
+                        {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+            ],
+            'magicStaticMethodCostsWhatTheMethodItRefinesDoesWithTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        public static function show(mixed $value): string {
+                            if (is_array($value)) { echo "array"; }
+                            return "a";
+                        }
+
+                        /** @psalm-capabilities write-refs */
+                        public static function set(int &$value): string { $value = 1; return "a"; }
+                    }
+
+                    /**
+                     * @method static non-empty-string show(mixed $value)
+                     * @method static non-empty-string set(int &$value)
+                     */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function show(): string { return Child::show(1); }
+
+                    /** @psalm-pure */
+                    function set(): string { $value = 0; return Child::set($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
@@ -732,6 +1222,42 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAMethodRunningAnImpureClosure' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param Closure[_](): int $f
+                         * @psalm-pure
+                         */
+                        public static function run(Closure $f): int { return $f(); }
+                    }
+
+                    /** @method static positive-int run(Closure $f) */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function run(): int
+                    {
+                        return Child::run(function (): int { echo "a"; return 1; });
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'magicStaticMethodThatRefinesAnImpureMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public static function name(): string { echo "called"; return "a"; }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'conflictingParamTagsBetweenClosureVariableAndClosureAreReported' => [
                 'code' => '<?php
@@ -1138,6 +1664,151 @@ final class PureAnnotationTest extends TestCase
                      */
                     function thePurest(A $countable): int {
                         return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodInheritedCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(B $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnInterfaceExtendingCountableCanBeImpure' => [
+                'code' => '<?php
+                    interface Items extends Countable {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(Items $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfATemplateCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(A $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnIntersectionCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @param Marker&A $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnObjectIntersectedWithATemplateCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param Marker&T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterTwoArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_udiff($a, $b, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterFiveArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_uintersect($a, $b, $a, $b, $a, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAClassRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return class_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAnInterfaceRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return interface_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfATraitRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return trait_exists($name, true);
                     }',
                 'error_message' => 'ImpureFunctionCall',
             ],

@@ -31,6 +31,11 @@ final class TConditional extends Atomic
         bool $from_docblock = false,
         /** The type the condition is on, when it isn't the template, as `value-of<T>` in `value-of<T> is string` */
         public ?Union $subject_type = null,
+        /**
+         * Whether a value of the condition may still be of the else branch: the condition is wider than the value it
+         * stands for, as `string` for a `static::NAME` a subclass may override
+         */
+        public bool $is_condition_widened = false,
     ) {
         parent::__construct($from_docblock);
     }
@@ -58,6 +63,16 @@ final class TConditional extends Atomic
         $cloned->conditional_type = $conditional_type;
         $cloned->if_type = $if_type;
         $cloned->else_type = $else_type;
+        return $cloned;
+    }
+
+    public function setIsConditionWidened(): self
+    {
+        if ($this->is_condition_widened) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->is_condition_widened = true;
         return $cloned;
     }
 
@@ -181,6 +196,7 @@ final class TConditional extends Atomic
             $this->else_type,
             $this->from_docblock,
             $this->subject_type,
+            $this->is_condition_widened,
         );
     }
 }

@@ -6,6 +6,8 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use ArgumentCountError;
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Provider\LiteralCallEvaluator;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFunctionCall;
 use Psalm\Issue\TooFewArguments;
@@ -67,6 +69,10 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             $type = $node_type_provider->getType($call_arg->value);
             if ($type === null) {
                 continue;
+            }
+
+            if ($call_arg->unpack) {
+                $type = ArrayAnalyzer::getUnpackedType($statements_source->getCodebase(), $type);
             }
 
             // if it's an array, used with splat operator
@@ -179,7 +185,7 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
 
                 // check if we have enough/too many arguments and a valid format
                 $initial_result = null;
-                while (count($dummy) > -1) {
+                while (true) {
                     $result = null;
                     try {
                         // before PHP 8, an uncatchable Warning is thrown if too few arguments are passed
@@ -291,6 +297,14 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
                     }
                 }
 
+                $literal_type = $event->getFunctionId() === 'sprintf'
+                    ? LiteralCallEvaluator::evaluate($event)
+                    : null;
+
+                if ($literal_type !== null) {
+                    return $literal_type;
+                }
+
                 if ($has_complex_placeholder) {
                     return null;
                 }
@@ -333,12 +347,11 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             }
 
             // check for unions of either
-            $atomic_types = $type->getAtomicTypes();
-            if ($atomic_types === []) {
+            if ($type->isUnionEmpty()) {
                 continue;
             }
 
-            foreach ($atomic_types as $atomic_type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNonEmptyString
                     || $atomic_type instanceof TNonEmptyNonspecificLiteralString
                     || $atomic_type instanceof TClassString

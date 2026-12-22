@@ -143,31 +143,43 @@ const AMQP_DELIVERY_MODE_PERSISTENT = 2;
 
 /**
  * Extension version string
+ *
+ * @var non-empty-string
  */
 const AMQP_EXTENSION_VERSION = '1.1.12alpha3';
 
 /**
  * Extension major version
+ *
+ * @var int<0, max>
  */
 const AMQP_EXTENSION_VERSION_MAJOR = 0;
 
 /**
  * Extension minor version
+ *
+ * @var int<0, max>
  */
 const AMQP_EXTENSION_VERSION_MINOR = 1;
 
 /**
  * Extension patch version
+ *
+ * @var int<0, max>
  */
 const AMQP_EXTENSION_VERSION_PATCH = 12;
 
 /**
  * Extension extra version suffix
+ *
+ * @var string
  */
 const AMQP_EXTENSION_VERSION_EXTRA = 'alpha3';
 
 /**
  * Extension version ID
+ *
+ * @var numeric-string
  */
 const AMQP_EXTENSION_VERSION_ID = '10112';
 
@@ -1162,24 +1174,12 @@ class AMQPConnectionException extends AMQPException
  */
 final /* readonly */ class AMQPDecimal implements AMQPValue
 {
-    /**
-     * @var int
-     */
     public const EXPONENT_MIN = 0;
 
-    /**
-     * @var int
-     */
     public const EXPONENT_MAX = 255;
 
-    /**
-     * @var int
-     */
     public const SIGNIFICAND_MIN = 0;
 
-    /**
-     * @var int
-     */
     public const SIGNIFICAND_MAX = 4294967295;
 
     private int $exponent;
@@ -2030,14 +2030,8 @@ class AMQPQueueException extends AMQPException
  */
 final /* readonly */ class AMQPTimestamp implements AMQPValue
 {
-    /**
-     * @var float
-     */
     public const MIN = 0.0;
 
-    /**
-     * @var float
-     */
     public const MAX = 18446744073709551616;
 
     private float $timestamp;

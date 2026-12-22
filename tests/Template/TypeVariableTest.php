@@ -93,6 +93,47 @@ final class TypeVariableTest extends TestCase
         );
     }
 
+    public function testAValueGivenToANestedVariableAfterItsHolderWasBuiltIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Memo {
+                    /** @param T $v */
+                    public function set($v): void {}
+                }
+
+                /** @template T */
+                final class Holder {
+                    /** @param T $value */
+                    public function __construct(public $value) {}
+                }
+
+                /** @param Holder<Memo<non-empty-string>> $h */
+                function takesHolder(Holder $h): void {}
+
+                function f(string $s): void {
+                    $memo = new Memo();
+                    $memo->set($s);
+                    $holder = new Holder($memo);
+                    takesHolder($holder);
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type;
+        }
+
+        $this->assertSame(['19:32 ArgumentTypeCoercion'], $issues);
+    }
+
     /**
      * @param list<string> $expected_issues
      */
@@ -444,6 +485,344 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'conflictingInvariantArgumentsOfAConstructor' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @template T */
+                final class Pair {
+                    /**
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    public function __construct(public Box $a, public Box $b) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /**
+                 * @param Box<int> $a
+                 * @param Box<string> $b
+                 */
+                function f(Box $a, Box $b): void {
+                    new Pair($a, $b);
+                }',
+            'expected_issues' => [
+                'InvalidArgument 28: Incompatible types found for T (must have only one of int, string)',
+            ],
+        ];
+
+        yield 'valueOutsideOfTheInvariantArgumentOfAConstructor' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @template T */
+                final class Pair {
+                    /**
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    public function __construct(public Box $a, public Box $b) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /** @param Box<int> $box */
+                function f(Box $box): void {
+                    $pair = new Pair($box, $box);
+                    $pair->set("a");
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 26: Incompatible types found for type variable (\'a\' is not in int)',
+            ],
+        ];
+
+        yield 'conflictingInvariantArgumentsForTwoTemplatesOfTheParent' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /**
+                 * @template A
+                 * @template B
+                 */
+                class Two {
+                    /**
+                     * @param Box<A> $a
+                     * @param Box<B> $b
+                     */
+                    public function __construct(public Box $a, public Box $b) {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Two<T, T>
+                 */
+                final class Twin extends Two {
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /**
+                 * @param Box<int> $a
+                 * @param Box<string> $b
+                 */
+                function f(Box $a, Box $b): void {
+                    new Twin($a, $b);
+                    new Twin($a, $a);
+                    new Twin(new Box(rand()), new Box(rand()));
+                }',
+            'expected_issues' => [
+                'InvalidArgument 37: Incompatible types found for T (must have only one of int, string)',
+            ],
+        ];
+
+        yield 'valueOutsideOfOneOfTheInvariantArgumentsOfAConstructor' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @template T */
+                final class Pair {
+                    /**
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    public function __construct(public Box $a, public Box $b) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /** @param Box<int> $box */
+                function f(Box $box, int $i, string $s): void {
+                    $pair = new Pair($box, new Box($i));
+                    $pair->set($i);
+                    $pair->set($s);
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 27: Incompatible types found for type variable (string is not in int, `_0:int)',
+            ],
+        ];
+
+        yield 'suppressionWhereTheObjectIsBuiltAndIssueWhereItIsGiven' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @param Box<int> $_box */
+                function takesBoxOfInt(Box $_box): void {}
+
+                function f(string $s): void {
+                    /** @psalm-suppress IncompatibleTypeParameters */
+                    $box = new Box($s);
+                    takesBoxOfInt($box);
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 17: Type string should be a subtype of int',
+                'UnusedPsalmSuppress 15: This suppression is never used',
+            ],
+        ];
+
+        yield 'conflictOfOneOfTheTemplatesOfTheParentReportedOnce' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /**
+                 * @template A
+                 * @template B
+                 */
+                class Three {
+                    /**
+                     * @param Box<A> $a
+                     * @param Box<A> $a2
+                     * @param Box<B> $b
+                     */
+                    public function __construct(public Box $a, public Box $a2, public Box $b) {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Three<T, T>
+                 */
+                final class Trip extends Three {
+                    /** @param T $v */
+                    public function set($v): void { $this->a->set($v); }
+                }
+
+                /**
+                 * @param Box<int> $a
+                 * @param Box<string> $b
+                 */
+                function f(Box $a, Box $b): void {
+                    new Trip($a, $b, $a);
+                }',
+            'expected_issues' => [
+                'InvalidArgument 38: Incompatible types found for A (must have only one of int, string)',
+            ],
+        ];
+
+        yield 'suppressionWhereTheOuterObjectIsBuiltAndIssueWhereTheInnerOneIs' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @param Box<Box<int>> $_box */
+                function takesBoxOfBoxOfInt(Box $_box): void {}
+
+                function f(): void {
+                    $inner = new Box("a");
+                    /** @psalm-suppress IncompatibleTypeParameters */
+                    $outer = new Box($inner);
+                    takesBoxOfBoxOfInt($outer);
+                }',
+            'expected_issues' => [
+                "IncompatibleTypeParameters 15: Type 'a' should be a subtype of int",
+                'UnusedPsalmSuppress 16: This suppression is never used',
+            ],
+        ];
+
+        yield 'exactTypeConflictSuppressedWhereItIsReported' => [
+            'code' => '<?php
+                /** @template-covariant T */
+                final class ReadOnlyBox {
+                    /** @param callable(T): void $_f */
+                    public function each(callable $_f): void {}
+                }
+
+                /** @return ReadOnlyBox<int> */
+                function f(): ReadOnlyBox {
+                    $box = new ReadOnlyBox();
+                    /** @psalm-suppress IncompatibleTypeParameters */
+                    $box->each(function (string $_s): void {});
+                    return $box;
+                }
+
+                /** @return ReadOnlyBox<int> */
+                function g(): ReadOnlyBox {
+                    $box = new ReadOnlyBox();
+                    $box->each(function (string $_s): void {});
+                    return $box;
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 19: Incompatible types found for type variable (string is not in int)',
+                'IncompatibleTypeParameters 19: Incompatible types found for type variable (string is not in int)',
+            ],
+        ];
+
+        yield 'fourObjectsHoldingEachOtherGivenAsARecursiveType' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @psalm-type R = int|Box<R> */
+                final class A {
+                    /** @param R $_r */
+                    public static function take(int|Box $_r): void {}
+
+                    public static function f(): void {
+                        $v0 = new Box(0);
+                        $v1 = new Box(1);
+                        $v2 = new Box(2);
+                        $v3 = new Box(3);
+                        $v0->set($v1);
+                        $v0->set($v2);
+                        $v0->set($v3);
+                        $v1->set($v0);
+                        $v1->set($v2);
+                        $v1->set($v3);
+                        $v2->set($v0);
+                        $v2->set($v1);
+                        $v2->set($v3);
+                        $v3->set($v0);
+                        $v3->set($v1);
+                        $v3->set($v2);
+                        self::take($v0);
+                    }
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'objectHoldingItselfAndAnotherValueGivenAsARecursiveType' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $v */
+                    public function __construct(public mixed $v) {}
+
+                    /** @param T $v */
+                    public function set($v): void { $this->v = $v; }
+                }
+
+                /** @psalm-type R = int|Box<R> */
+                final class A {
+                    /** @param R $_r */
+                    public static function take(int|Box $_r): void {}
+
+                    public static function f(): void {
+                        $box = new Box("a");
+                        $box->set($box);
+                        self::take($box);
+                    }
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 19: Type \'a\' should be a subtype of A::R',
+            ],
+        ];
+
         yield 'doWhileFirstIteration' => [
             'code' => $sort . '
                 function f(mixed $m): void {
@@ -734,6 +1113,38 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'constructorArrayOrBareTemplateParamIsBoundByTheItemsOfAnArrayArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class MArr
+                    {
+                        /** @param array<TKey, TValue>|TValue $input */
+                        public function __construct(mixed $input = []) {}
+
+                        /** @param Closure(TValue, TKey): bool $f */
+                        public function filter(Closure $f): void {}
+                    }
+
+                    $default = new MArr();
+                    $default->filter(fn (string $p): bool => $p !== "");
+
+                    /** @var list<non-empty-string> $list */
+                    $list = ["a"];
+                    $of_list = new MArr($list);
+                    $of_list->filter(fn (string $p): bool => strlen($p) > 3);
+
+                    $of_string = new MArr("x");',
+                'assertions' => [
+                    '$default===' => 'MArr<`_0:never, `_1:never>',
+                    '$of_list===' => 'MArr<`_2:int<0, max>, `_3:non-empty-string>',
+                    '$of_string===' => "MArr<`_4:array-key, `_5:'x'>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'constructorClassStringParamsAreBoundByEachArgument' => [
                 'code' => '<?php
                     final class Foo {}
@@ -973,6 +1384,554 @@ final class TypeVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedProperty'],
                 'php_version' => '8.0',
+            ],
+            'objectBuiltEmptyThenFilled' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->items[0]; }
+
+                        /** @return array<T> */
+                        public function all(): array { return $this->items; }
+
+                        /** @return array<T|null> */
+                        public function allOrNull(): array { return $this->items; }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void { array_map($callback, $this->items); }
+                    }
+
+                    $default = new Bag();
+                    $still_empty = $default->first();
+                    $default->push("hello");
+                    $first = $default->first();
+                    $get = $default->get();
+                    $all = $default->all();
+                    $all_or_null = $default->allOrNull();
+                    echo $first === null ? "empty" : strlen($first);
+
+                    $given = new Bag([]);
+                    $given->push("hello");
+                    $first_of_given = $given->first();
+                    $given->each(static function (string $item): void { echo $item; });',
+                'assertions' => [
+                    '$still_empty' => 'null',
+                    '$first===' => '\'hello\'|null',
+                    '$get===' => '\'hello\'',
+                    '$all' => 'array<array-key, string>',
+                    '$all_or_null' => 'array<array-key, null|string>',
+                    '$first_of_given===' => '\'hello\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyFromAnIterableThenFilled' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param iterable<T> $items */
+                        public function __construct(iterable $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    $bag = new Bag();
+                    foreach ([1, 2] as $number) {
+                        $bag->push($number);
+                    }
+                    $first = $bag->first();',
+                'assertions' => [
+                    '$first===' => '1|2|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsBuiltEmptyFilledOnOneBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->items[0]; }
+                    }
+
+                    $filled = new Bag();
+                    $filled->push("hello");
+                    $empty = new Bag();
+                    if (rand(0, 1)) {
+                        $either = $empty;
+                    } else {
+                        $either = $filled;
+                    }
+                    $get = $either->get();
+                    $either->push(5);
+                    $first = $either->first();
+                    $first_of_empty = $empty->first();',
+                'assertions' => [
+                    '$get===' => '\'hello\'',
+                    '$first===' => '\'hello\'|5|null',
+                    '$first_of_empty===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsBuiltEmptyMergedIntoEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param Bag<T> $other */
+                        public function merge(Bag $other): void { $this->items = [...$this->items, ...$other->items]; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    $left = new Bag();
+                    $right = new Bag();
+                    $left->merge($right);
+                    $right->merge($left);
+                    $first_of_empty = $left->first();
+                    $right->push(5);
+                    $first = $right->first();',
+                'assertions' => [
+                    '$first_of_empty===' => 'null',
+                    '$first===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyTakesTheTypeOfTheGenericPropertyItIsAssignedTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string> */
+                        public Bag $bag;
+
+                        public function __construct() {
+                            $b = new Bag();
+                            $this->bag = $b;
+                            $this->load();
+                            $first = $b->first();
+                            if ($first !== null) {
+                                echo strlen($first);
+                            }
+                        }
+
+                        private function load(): void { $this->bag->push("x"); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyTakesTheTypeOfThePropertyOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    /** @template U */
+                    final class Holder {
+                        /** @var Bag<U>|null */
+                        public ?Bag $bag = null;
+
+                        /** @param U $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param U $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+
+                        public function load(): void { $this->bag?->push($this->value); }
+                    }
+
+                    /** @param Holder<string> $holder */
+                    function f(Holder $holder): string {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        return $b->first() ?? "none";
+                    }
+
+                    $holder = new Holder("a");
+                    $b = new Bag();
+                    $holder->bag = $b;
+                    $holder->load();
+                    $first = $b->first();
+                    $b->push("b");',
+                'assertions' => [
+                    '$first===' => '\'a\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyOnEachBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Strings {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Ints {
+                        /** @var Bag<int>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    function assignToEither(Strings|Ints $holder): void {
+                        $holder->bag = new Bag();
+                    }
+
+                    function assignOrFill(Strings $strings, bool $condition): void {
+                        $b = new Bag();
+                        if ($condition) {
+                            $strings->bag = $b;
+                            return;
+                        }
+                        $b->push(1);
+                    }
+
+                    function assignOnEachBranch(Strings $strings, Ints $ints, bool $condition): int|string|null {
+                        $b = new Bag();
+                        if ($condition) {
+                            $strings->bag = $b;
+                        } else {
+                            $ints->bag = $b;
+                        }
+                        return $b->first();
+                    }
+
+                    $strings = new Strings();
+                    $b = new Bag();
+                    if (rand(0, 1)) {
+                        $strings->bag = $b;
+                    }
+                    $first = $b->first();',
+                'assertions' => [
+                    '$first' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyInACondition' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    if (($holder->bag = $b) && rand(0, 1)) {
+                        echo $b->first() ?? "none";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyOfSeveralTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Strings {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Ints {
+                        /** @var Bag<int>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Holder {
+                        /** @var Bag<int>|Bag<string>|null */
+                        public ?Bag $either = null;
+
+                        /** @var Bag<string>|object|null */
+                        public ?object $any = null;
+                    }
+
+                    /** @param Bag<int>|Bag<string> $bag */
+                    function takesEither(Bag $bag): void {}
+
+                    /** @return Bag<int>|Bag<string> */
+                    function assignTwice(Holder $one, Holder $other): Bag {
+                        $b = new Bag();
+                        $one->either = $b;
+                        $other->either = $b;
+                        takesEither($b);
+                        return $b;
+                    }
+
+                    /** @param list<Holder> $holders */
+                    function assignInALoop(array $holders): void {
+                        $b = new Bag();
+                        foreach ($holders as $holder) {
+                            $holder->either = $b;
+                        }
+                    }
+
+                    function assignToObjectsOfSeveralTypes(Strings|Ints $one, Strings|Ints $other): void {
+                        $b = new Bag();
+                        $one->bag = $b;
+                        $other->bag = $b;
+                    }
+
+                    function assignToAny(Holder $holder): void {
+                        $b = new Bag();
+                        $holder->any = $b;
+                        $b->push(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'copyOfAnObjectBuiltEmptyHasItsOwnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $strings = null;
+
+                        /** @var Bag<int>|null */
+                        public ?Bag $ints = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $copy = clone $b;
+                    $holder->strings = $b;
+                    $first_of_copy = $copy->first();
+                    $holder->ints = $copy;
+                    $first = $b->first();
+
+                    $filled = new Bag();
+                    $copy_of_filled = clone $filled;
+                    $filled->push("a");
+                    $first_of_copy_of_filled = $copy_of_filled->first();
+
+                    /** @param SplObjectStorage<stdClass, string> $storage */
+                    function takesStrings(SplObjectStorage $storage): void {}
+
+                    /** @param SplObjectStorage<stdClass, int> $storage */
+                    function takesInts(SplObjectStorage $storage): void {}
+
+                    $storage = new SplObjectStorage();
+                    $copy_of_storage = clone $storage;
+                    takesStrings($storage);
+                    takesInts($copy_of_storage);',
+                'assertions' => [
+                    '$first_of_copy' => 'null',
+                    '$first' => 'null|string',
+                    '$first_of_copy_of_filled' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyThenFilledWithWhatItTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+
+                        /** @var Bag<int>|Bag<string>|null */
+                        public ?Bag $either = null;
+
+                        public ?Bag $raw = null;
+                    }
+
+                    $holder = new Holder();
+
+                    $b = new Bag();
+                    foreach (["a", "b"] as $item) {
+                        $holder->bag = $b;
+                        $b->push($item);
+                    }
+                    (new Holder())->bag = $b;
+
+                    $either = new Bag();
+                    $holder->either = $either;
+                    $either->push(1);
+
+                    $raw = new Bag();
+                    $holder->raw = $raw;
+                    $first_of_raw = $raw->first();
+                    $raw->push(1);',
+                'assertions' => [
+                    '$first_of_raw' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToCovariantProperties' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Reader {
+                        /** @return T|null */
+                        public function first(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Reader<T>
+                     */
+                    final class Bag implements Reader {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Reader<string>|null */
+                        public ?Reader $strings = null;
+
+                        /** @var Reader<string|int>|null */
+                        public ?Reader $scalars = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->scalars = $b;
+                    $holder->strings = $b;
+                    $b->push("a");
+                    $first = $b->first();',
+                'assertions' => [
+                    '$first===' => '\'a\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'possiblyEmptyArray' => [
                 'code' => '<?php
@@ -1238,6 +2197,150 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'boxStoredInAPairThatTheBoxIsGivenAnotherBoxTerminates' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxesGivenEachOtherTerminate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T $v */
+                        public function add(mixed $v): void {
+                            $this->items[] = $v;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    $a = new Box();
+                    $b = new Box();
+                    $a->add($b);
+                    $b->add($a);
+                    $a->add(1);
+                    $x = $a->all();',
+                'assertions' => [
+                    '$a===' => 'Box<`_0:1|Box<`_1:Box<`_0>>>',
+                    '$x===' => 'list<`_0:1|Box<`_1:Box<`_0>>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                        takesPair($p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterBeforeTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        takesPair($p);
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'weakMapCreatedInAWeakMapOfTypedWeakMaps' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var ?WeakMap<stdClass, WeakMap<stdClass, array{expansions: array<string, int>}|false>> */
+                        private static ?WeakMap $memo = null;
+
+                        public static function get(stdClass $outer, stdClass $inner): int {
+                            self::$memo ??= new WeakMap();
+                            $by_inner = self::$memo[$outer] ??= new WeakMap();
+
+                            $entry = $by_inner[$inner] ?? null;
+                            /** @psalm-check-type-exact $entry = array{expansions: array<string, int>}|false|null */;
+
+                            if ($entry === null) {
+                                $entry = ["expansions" => []];
+                                $by_inner[$inner] = $entry;
+                            }
+
+                            if ($entry === false) {
+                                return 0;
+                            }
+
+                            $entry["expansions"]["k"] = 1;
+                            $by_inner[$inner] = $entry;
+                            /** @psalm-check-type-exact $entry = array{expansions: array{k: 1, ...<string, int>}} */;
+
+                            return $entry["expansions"]["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyFetchOnTypeVariableIteratorElement' => [
                 // reading an element out of a `list<TValue>` return yields a
                 // bare type variable; used as a property-fetch receiver it must
@@ -1401,6 +2504,329 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newObjectThatNothingCanConstrainIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): string {
+                        return save(new Setting($locale));
+                    }
+
+                    /**
+                     * @param positive-int $port
+                     * @return Setting<int>
+                     */
+                    function port(int $port): Setting {
+                        $setting = new Setting($port);
+
+                        return $setting;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectThatNothingCanConstrainIsWidenedAsItsInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Value {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Value<T>
+                     */
+                    final class Fixed implements Value {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Value<string> $value */
+                    function save(Value $value): string {
+                        return $value->get();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): string {
+                        return save(new Fixed($locale));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWithAnInheritedConstructorThatNothingCanConstrainIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Setting {
+                        /** @param T $value */
+                        public function __construct(protected readonly mixed $value) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @extends Setting<TValue>
+                     */
+                    final class Named extends Setting {}
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Named<string> $setting */
+                    function saveNamed(Named $setting): void {}
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        save(new Named($locale));
+                        saveNamed(new Named($locale));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'eitherOfTwoNewObjectsThatNothingCanConstrainIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param non-empty-string $fallback
+                     */
+                    function saveLocale(string $locale, string $fallback, bool $known): string {
+                        $setting = $known ? new Setting($locale) : new Setting($fallback);
+
+                        return save($setting);
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param numeric-string $number
+                     * @return list<Setting<string>>
+                     */
+                    function settings(string $locale, string $number): array {
+                        return [new Setting($locale), new Setting($number)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newImmutableObjectKeepsItsTypeArgumentAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-immutable
+                     */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Setting<array-key> $setting */
+                    function saveKey(Setting $setting): void {}
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $setting = new Setting(locale());
+                    save($setting);
+                    saveKey($setting);
+                    saveNonEmpty($setting);',
+                'assertions' => [
+                    '$setting===' => 'Setting<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectThatNothingCanConstrainBindsTheTemplateOfACallWithAnotherArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Keys {
+                        /** @param list<T> $keys */
+                        public function __construct(private readonly array $keys) {}
+
+                        /** @param T $key */
+                        private function has(mixed $key): bool {
+                            return in_array($key, $this->keys, true);
+                        }
+
+                        /**
+                         * @template U
+                         * @param Keys<U> $keys
+                         * @param U $key
+                         */
+                        public static function contain(Keys $keys, mixed $key): bool {
+                            return $keys->has($key);
+                        }
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param non-empty-string $name
+                     */
+                    function contain(array $list, int $index, string $name, string $other): bool {
+                        return Keys::contain(new Keys(array_keys($list)), $index)
+                            && Keys::contain(new Keys([$name]), $other);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenForATemplateIsKnownByWhatTheCallBindsItTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /**
+                         * @template U
+                         * @param self<U> $holder
+                         * @param U $value
+                         */
+                        public static function fill(self $holder, mixed $value): void {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param Holder<T>|null $holder
+                     * @param T $value
+                     */
+                    function fill(?Holder $holder, mixed $value): void {
+                        if ($holder) {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @var string $other */
+                    $other = "";
+
+                    $first = new Holder(name());
+                    fill($first, $other);
+                    $named = new Holder(name());
+                    fill(value: $other, holder: $named);
+                    $static = new Holder(name());
+                    Holder::fill($static, $other);',
+                'assertions' => [
+                    '$first===' => 'Holder<string>',
+                    '$named===' => 'Holder<string>',
+                    '$static===' => 'Holder<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWidenedAsAParentOfItsSecondTemplateKeepsTheFirst' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Getter {
+                        /** @return T */
+                        public function get(): mixed;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @implements Getter<V>
+                     */
+                    final class Entry implements Getter {
+                        /**
+                         * @param K $key
+                         * @param V $value
+                         */
+                        public function __construct(private readonly mixed $key, private readonly mixed $value) {}
+
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+
+                        /** @return K */
+                        public function key(): mixed {
+                            return $this->key;
+                        }
+                    }
+
+                    /** @param Getter<string> $getter */
+                    function save(Getter $getter): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $entry = new Entry(random_int(0, 5) > 2, locale());
+                    save($entry);
+                    $literal = new Entry(random_int(0, 5) > 2, "fr");
+                    save($literal);',
+                'assertions' => [
+                    '$entry===' => 'Entry<bool, string>',
+                    '$literal===' => 'Entry<bool, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'earlierInvariantArgumentPinStaysSilent' => [
                 'code' => '<?php
                     /** @template T */
@@ -1422,6 +2848,263 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'invariantArgumentsThatFitEachOther' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @param Collection<Animal>|Collection<Dog> $_c */
+                    function takesEither(Collection $_c): void {}
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_c
+                     */
+                    function takesAny(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = new Collection([new Dog()]);
+                        takesEither($c);
+                        takesAny($c);
+                        takesDogs($c);
+                        takesDogs($c);
+
+                        $c = new Collection([new Dog()]);
+                        foreach ([1, 2] as $_) {
+                            takesAnimals($c);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentsWiderThanTheContent' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param callable(T): void $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @param Collection<int> $_c */
+                    function takesInts(Collection $_c): void {}
+
+                    /** @param Collection<1|2> $_c */
+                    function takesOneOrTwo(Collection $_c): void {}
+
+                    /** @param Collection<int|null> $_c */
+                    function takesNullableInts(Collection $_c): void {}
+
+                    /**
+                     * @template T
+                     * @template L of list<T>
+                     */
+                    final class Lists {
+                        /** @param L $items */
+                        public function __construct(public array $items) {}
+                    }
+
+                    /** @param Lists<Animal, list<Animal>> $_l */
+                    function takesLists(Lists $_l): void {}
+
+                    function f(): void {
+                        $c = new Collection([1, 2]);
+                        $c->each(function (int $_): void {});
+                        takesInts($c);
+
+                        $c = new Collection([new Dog()]);
+                        $c->each(function (Animal $_): void {});
+                        takesAnimals($c);
+
+                        $c = new Collection([1]);
+                        takesOneOrTwo($c);
+                        takesInts($c);
+
+                        $c = new Collection([1]);
+                        takesNullableInts($c);
+                        takesNullableInts($c);
+
+                        $l = new Lists([new Dog()]);
+                        takesLists($l);
+                        takesLists($l);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentsOfTypesNamingTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    class Collection {
+                        /** @param list<T> $items */
+                        final public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return Collection<T|null> */
+                        public function nullable(): Collection { return new Collection([...$this->items, null]); }
+
+                        /** @return Collection<list<T>> */
+                        public function chunk(): Collection { return new Collection([$this->items]); }
+
+                        /** @return Collection<list<T|null>> */
+                        public function nullableChunk(): Collection { return new Collection([[...$this->items, null]]); }
+
+                        /** @return Collection<Collection<T>|Collection<int>> */
+                        public function wrapped(): Collection { return new Collection([new Collection($this->items)]); }
+
+                        /** @return Collection<array{first?: T}> */
+                        public function first(): Collection { return new Collection([[\'first\' => $this->items[0]]]); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T|null>
+                     */
+                    final class NullableCollection extends Collection {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @param Collection<Dog|null> $_c */
+                    function takesNullableDogs(Collection $_c): void {}
+
+                    /** @param NullableCollection<Dog> $_c */
+                    function takesNullableCollectionOfDogs(NullableCollection $_c): void {}
+
+                    /** @param Collection<list<Dog>> $_c */
+                    function takesListsOfDogs(Collection $_c): void {}
+
+                    /** @param Collection<list<Dog|null>> $_c */
+                    function takesListsOfNullableDogs(Collection $_c): void {}
+
+                    /** @param Collection<array{first?: Dog}> $_c */
+                    function takesFirstDogs(Collection $_c): void {}
+
+                    /** @param Collection<Collection<Dog>|Collection<int>> $_c */
+                    function takesWrappedDogs(Collection $_c): void {}
+
+                    /** @return Collection<list<Dog>> */
+                    function chunked(): Collection
+                    {
+                        return (new Collection([new Dog()]))->chunk();
+                    }
+
+                    function f(): void {
+                        $c = new Collection([new Dog()]);
+                        takesNullableDogs($c->nullable());
+                        takesListsOfDogs($c->chunk());
+                        takesListsOfNullableDogs($c->nullableChunk());
+                        takesFirstDogs($c->first());
+                        takesWrappedDogs($c->wrapped());
+                        takesDogs($c);
+
+                        $c = new NullableCollection([new Dog()]);
+                        takesNullableDogs($c);
+                        takesNullableCollectionOfDogs($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'constructorCallbackTakingMoreThanTheTemplate' => [
+                'code' => '<?php
+                    final class Dog {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T|null): void $callback
+                         * @param Closure(T|null): void $fallback
+                         * @param T $last
+                         */
+                        public function __construct(
+                            public Closure $callback,
+                            public Closure $fallback,
+                            public mixed $last,
+                        ) {}
+                    }
+
+                    /** @param Handler<Dog|null> $_h */
+                    function takesNullableHandler(Handler $_h): void {}
+
+                    function f(): void {
+                        takesNullableHandler(new Handler(function (?Dog $_): void {}, function (?Dog $_): void {}, new Dog()));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeTheConstructorCallbackAllows' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void
+                        {
+                            ($this->callback)($item);
+                            $this->last = $item;
+                        }
+                    }
+
+                    /** @return Handler<Animal> */
+                    function animals(): Handler
+                    {
+                        return new Handler(function (Animal $_): void {}, new Dog());
+                    }
+
+                    /** @return Handler<Dog> */
+                    function dogs(): Handler
+                    {
+                        return new Handler(function (object $_): void {}, new Dog());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'boundViolationSuppressed' => [
                 'code' => '<?php
                     /** @template T of int */
@@ -1437,6 +3120,190 @@ final class TypeVariableTest extends TestCase
                         $box = new IntBox();
                         $box->add("nope");
                     }',
+            ],
+            'violationSuppressedWhereTheObjectIsBuilt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @return Box<int> */
+                    function f(): Box {
+                        /** @psalm-suppress IncompatibleTypeParameters */
+                        $box = new Box("a");
+                        return $box;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'violationOfAnInvariantArgumentSuppressedWhereTheValueIsGiven' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /**
+                         * @param Box<T> $a
+                         * @param Box<T> $b
+                         */
+                        public function __construct(public Box $a, public Box $b) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->a->set($v); }
+                    }
+
+                    /** @param Box<int> $box */
+                    function f(Box $box): void {
+                        $pair = new Pair($box, $box);
+                        /** @psalm-suppress IncompatibleTypeParameters */
+                        $pair->set("a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentsOfTwoNewObjectsOfTheSameType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /**
+                         * @param Box<T> $a
+                         * @param Box<T> $b
+                         */
+                        public function __construct(public Box $a, public Box $b) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->a->set($v); }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return Box<T>
+                     */
+                    function box(mixed $v): Box { return new Box($v); }
+
+                    /** @return Pair<int> */
+                    function f(int $i, int $j): Pair {
+                        return new Pair(new Box($i), new Box($j));
+                    }
+
+                    /** @return Pair<int> */
+                    function g(int $i, int $j): Pair {
+                        return new Pair(box($i), box($j));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectHoldingItselfGivenAsARecursiveType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @psalm-type R = int|Box<R> */
+                    final class A {
+                        /** @param R $_r */
+                        public static function take(int|Box $_r): void {}
+
+                        public static function f(): void {
+                            $box = new Box(1);
+                            $box->set($box);
+                            self::take($box);
+                        }
+
+                        public static function g(): void {
+                            $box = new Box(1);
+                            self::take($box);
+                            $box->set($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectHoldingItselfInAShapeGivenAsARecursiveType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @psalm-type L = array{v: int, next: Box<L>|null} */
+                    final class A {
+                        /** @param Box<L> $_box */
+                        public static function take(Box $_box): void {}
+
+                        public static function f(): void {
+                            $box = new Box(["v" => 1, "next" => null]);
+                            $box->set(["v" => 2, "next" => $box]);
+                            self::take($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsHoldingEachOtherGivenAsARecursiveType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void { $this->v = $v; }
+                    }
+
+                    /** @psalm-type R = int|Box<R> */
+                    final class A {
+                        /** @param R $_r */
+                        public static function take(int|Box $_r): void {}
+
+                        public static function f(): void {
+                            $a = new Box(1);
+                            $b = new Box(2);
+                            $a->set($b);
+                            $b->set($a);
+                            self::take($a);
+                            self::take($b);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'untypedClosureParamResolvesInferredArrayContext' => [
                 'code' => '<?php
@@ -2179,8 +4046,200 @@ final class TypeVariableTest extends TestCase
                     $b = new WithConstraint();',
                 'assertions' => [
                     '$a===' => 'WithDefault<int>',
-                    '$b===' => 'WithConstraint<string>',
+                    '$b' => 'WithConstraint<string>',
                 ],
+            ],
+            'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
+                'code' => '<?php
+                    class Collection {
+                        public function __construct() {}
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         */
+                        public function add($x): void {}
+                    }
+
+                    /** @template T = int */
+                    final class ChildCollection extends Collection {
+                        public function __construct() {}
+                    }
+
+                    $c = new ChildCollection();',
+                'assertions' => [
+                    '$c===' => 'ChildCollection<int>',
+                ],
+            ],
+            'constructionOfATemplateOnlyAProtectedInheritedMethodTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Collection {
+                        /** @param T $x */
+                        protected function add($x): void {}
+                    }
+
+                    /**
+                     * @template U = int
+                     * @extends Collection<U>
+                     */
+                    final class ChildCollection extends Collection {}
+
+                    $c = new ChildCollection();',
+                'assertions' => [
+                    '$c===' => 'ChildCollection<int>',
+                ],
+            ],
+            'constructionOfAnInvariantTemplateNothingCanConstrain' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function box(): Box {
+                        return new Box();
+                    }
+
+                    /** @return Coll<int> */
+                    function ints(): Coll {
+                        return new Coll();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructionOfATemplateNothingCanConstrainWhereItsConstraintDoesNotFit' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @template L of list<T>
+                     */
+                    final class Lists {}
+
+                    /** @return Lists<stdClass, list<stdClass>> */
+                    function lists(): Lists {
+                        return new Lists();
+                    }',
+            ],
+            'constructionOfATemplateNothingCanConstrainOrADeclaredObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    final class Boxes {
+                        /** @var array<string, Box<int>> */
+                        private array $boxes = [];
+
+                        /** @return Box<int> */
+                        public function get(string $name): Box {
+                            return $this->boxes[$name] ??= new Box();
+                        }
+                    }',
+            ],
+            'nullArgumentLeavesATemplateNothingCanConstrainOpen' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Listener {
+                        /** @param (callable(T): void)|null $callback */
+                        public function __construct(?callable $callback) {}
+                    }
+
+                    /** @return Listener<int> */
+                    function listener(): Listener {
+                        return new Listener(null);
+                    }
+
+                    /** @template-covariant T of int|string */
+                    final class Producer {
+                        /** @param (callable(): T)|null $callback */
+                        public function __construct(?callable $callback) {}
+                    }
+
+                    $producer = new Producer(null);',
+                'assertions' => [
+                    '$producer===' => 'Producer<never>',
+                ],
+            ],
+            'constructionInsideTheClassOfATemplateOnlyAPrivatePropertyHolds' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     */
+                    final class Table {
+                        /** @var array<K, V> */
+                        private array $rows = [];
+
+                        /**
+                         * @template G of array-key
+                         * @param callable(V): G $key
+                         * @return Table<G, V>
+                         */
+                        public function keyBy(callable $key): self {
+                            $table = new Table();
+                            foreach ($this->rows as $row) {
+                                $table->rows[$key($row)] = $row;
+                            }
+
+                            return $table;
+                        }
+
+                        /**
+                         * @template G of array-key
+                         * @param callable(V): G $_key
+                         * @return Table<G, V>
+                         */
+                        public function emptyBy(callable $_key): self {
+                            return new Table();
+                        }
+                    }',
+            ],
+            'readsOfATemplateNothingCanConstrainGiveItsConstraint' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Repository {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        public function __construct(string $file) {
+                            echo $file;
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+
+                        /** @return T|null */
+                        public function first(): ?object {
+                            return $this->items[0] ?? null;
+                        }
+                    }
+
+                    $repository = new Repository("file");
+                    $first = $repository->first();
+                    $item = null;
+
+                    foreach ($repository->all() as $item) {
+                        echo $item::class;
+                    }',
+                'assertions' => [
+                    '$first' => 'null|object',
+                    '$item' => 'null|object',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'constructorlessWeakMapReturnedAsTypedGeneric' => [
                 'code' => '<?php
@@ -2337,6 +4396,33 @@ final class TypeVariableTest extends TestCase
                             return $this->objectFactory->create($reflectionClass);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringParamOfAnObjectWhoseTypeVariableOnlyValuesBindTakesAWiderClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $o */
+                        public function __construct(public object $o) {}
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+                    }
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $b = new Box(new Sub());
+                    $b->setClass(Foo::class);',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2990,6 +5076,1180 @@ final class TypeVariableTest extends TestCase
                     '$fromFunction===' => '1',
                     '$fromStatic===' => '1',
                     '$fromCallMap===' => '1|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return Setting<R>
+                         */
+                        public static function of(mixed $value): Setting {
+                            return new Setting($value);
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Setting<R>
+                     */
+                    function setting(mixed $value): Setting {
+                        return new Setting($value);
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        save(Setting::of($locale));
+                        save(setting($locale));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfATemplateNothingCanConstrain' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /** @template T */
+                    final class Value {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        public function get(): mixed { return $this->value; }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Value<R>
+                     */
+                    function value(mixed $value): Value { return new Value($value); }
+
+                    /** @return Value<Animal> */
+                    function animal(): Value { return value(new Dog()); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsWidenedPastTheConstraintOfTheCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template R of Animal
+                     * @param R $value
+                     * @return Setting<R>
+                     */
+                    function setting(Animal $value): Setting {
+                        return new Setting($value);
+                    }
+
+                    /** @param Setting<object> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Setting<Animal> $setting */
+                    function saveAnimal(Setting $setting): void {}
+
+                    save(setting(new Dog()));
+                    saveAnimal(setting(new Dog()));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultIsWidenedWhenNoObjectBindsTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param Collection<R>|null $rest
+                     * @return Collection<R>
+                     */
+                    function collect(mixed $value, ?Collection $rest = null): Collection {
+                        return new Collection([$value, ...($rest->items ?? [])]);
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param Collection<R> ...$rest
+                     * @return Collection<R>
+                     */
+                    function merge(mixed $value, Collection ...$rest): Collection {
+                        $items = [$value];
+                        foreach ($rest as $collection) {
+                            foreach ($collection->items as $item) {
+                                $items[] = $item;
+                            }
+                        }
+                        return new Collection($items);
+                    }
+
+                    /**
+                     * @template R
+                     * @param Collection<R>|list<R> $value
+                     * @return Collection<R>
+                     */
+                    function wrap(Collection|array $value): Collection {
+                        return new Collection($value instanceof Collection ? $value->items : $value);
+                    }
+
+                    /** @param Collection<Animal> $animals */
+                    function take(Collection $animals): void {}
+
+                    function test(Dog $dog): void {
+                        take(collect($dog));
+                        take(collect($dog, null));
+                        take(merge($dog));
+                        take(wrap([$dog]));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnObjectKnownNowhereElseIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+                    }
+
+                    /** @param Editor<int> $editor */
+                    function editCount(Editor $editor): void {}
+
+                    /** @param Editor<string> $editor */
+                    function editName(Editor $editor): void {}
+
+                    /**
+                     * @param list<string> $names
+                     * @param non-empty-string $name
+                     */
+                    function edit(array $names, string $name): void {
+                        editCount(new Editor(new Box(count($names))));
+                        editName(new Editor(new Box($name)));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function viaVariable(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "/posts/" . $id);
+
+                        return $urls;
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function viaMethod(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "/posts/" . $id);
+                    }
+
+                    /** @return Collection<string> */
+                    function viaStaticMethod(int $id): Collection { return Collection::of("/posts/" . $id); }
+
+                    /** @return Collection<string> */
+                    function viaFunction(int $id): Collection { return box("/posts/" . $id); }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Animal>
+                     */
+                    function ofObjects(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $_): Animal => new Dog());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultTakesTheTypeOfPropertiesAndParameters' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    final class Holder {
+                        /** @var Collection<Animal> */
+                        private Collection $animals;
+
+                        public function __construct() { $this->animals = box(new Dog()); }
+
+                        /** @return Collection<Animal> */
+                        public function get(): Collection { return $this->animals; }
+                    }
+
+                    /** @param Collection<Animal> $_animals */
+                    function takesAnimals(Collection $_animals): void {}
+
+                    takesAnimals(box(new Dog()));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultKeepsWhatItWasInferredAs' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    $dogs = box(new Dog());
+                    $dogs->first()?->bark();
+                    $dog = $dogs->first();
+
+                    $looped = box(new Dog());
+                    foreach ([1, 2, 3] as $_) {
+                        $looped = $looped->map(fn(Dog $dog): Dog => clone $dog);
+                    }
+                    $item = $looped->first();
+
+                    $widened = box(new Dog());
+                    $widened->add(new Animal());
+                    $animal = $widened->first();',
+                'assertions' => [
+                    '$dog===' => 'Dog|null',
+                    '$item===' => 'Dog|null',
+                    '$animal===' => 'Animal|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultIsWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @param Collection<int> $ids */
+                    function chained(Collection $ids): void
+                    {
+                        $ids->map(fn(int $id): string => "a" . $id)->add(5);
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int|string>
+                     */
+                    function widened(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "a" . $id);
+                        $urls->add(5);
+
+                        return $urls;
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int>|Collection<string>
+                     */
+                    function oneOfTwo(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAClosureThatReturnsAnotherCallResult' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Collection<int>>
+                     */
+                    function viaMethod(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $_): Collection => box(1));
+                    }
+
+                    /** @return Collection<Collection<int|string>> */
+                    function viaStaticMethod(): Collection
+                    {
+                        return Factory::make(fn(int $_): Collection => box(1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenToAParameterNamingATemplateInsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<Collection<T>> $_collections
+                     * @return Collection<T>
+                     */
+                    function flatten(Collection $_collections): Collection { return new Collection([]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<list<T>> $_lists
+                     * @return T
+                     */
+                    function firstOf(Collection $_lists): mixed { throw new Exception(); }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<string> $_names */
+                    function takesStrings(Collection $_names): void {}
+
+                    /** @param Collection<int> $ids */
+                    function f(Collection $ids, int $id): void
+                    {
+                        takesInts(flatten(box(box($id))));
+                        takesInts(flatten($ids->map(fn(int $i): Collection => box($i))));
+                    }
+
+                    $flat = flatten(box(box(random_int(0, 9))));
+                    $first = firstOf(box([random_int(0, 9)]));',
+                'assertions' => [
+                    '$flat' => 'Collection<int<0, 9>>',
+                    '$first' => 'int<0, 9>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultReadAsAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class User { public int $age = 1; }
+
+                    $n = random_int(0, 9);
+
+                    $filtered = array_filter(box($n > 3 ? $n : null)->all());
+                    $column = array_column(box(["id" => $n])->all(), "id");
+                    $ages = array_column(box(new User())->all(), "age");
+                    $merged = array_merge(...box([$n, $n])->all());
+
+                    $boxes = box(box(1))->all();
+                    $boxes[0]->add("a");',
+                'assertions' => [
+                    '$filtered' => 'array<int<0, max>, int<4, 9>>',
+                    '$column' => 'list<int<0, 9>>',
+                    '$ages' => 'list<int>',
+                    '$merged' => 'list<int<0, 9>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWidenedByAFunctionThatAddsToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $collection
+                     * @param T $item
+                     */
+                    function addTo(Collection $collection, mixed $item): void { $collection->add($item); }
+
+                    /** @param Collection<int|string> $_ids */
+                    function takesBoth(Collection $_ids): void {}
+
+                    function f(int $id, string $name): void
+                    {
+                        $ids = box($id);
+                        addTo($ids, $name);
+                        takesBoth($ids);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultsThatDifferByALiteralGivenToAGenericFunction' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_collection
+                     * @return T
+                     */
+                    function peek(Collection $_collection): mixed { throw new Exception(); }
+
+                    function f(int $id, bool $b): int
+                    {
+                        $ids = $b ? box($id) : box(5);
+
+                        return peek($ids) + 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatFitsADeclaredTypeMergedWithIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void { merge($names, box("a"), "b"); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_collection
+                     * @return T
+                     */
+                    function peek(Collection $_collection): mixed { throw new Exception(); }
+
+                    /**
+                     * @param list<int> $ids
+                     * @return list<int>
+                     */
+                    function g(array $ids, bool $b): array { return peek($b ? box($ids) : box([])); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenToAParameterNamingATemplateInAClassStringOrAUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class User {}
+
+                    /**
+                     * @template T of object
+                     * @param Collection<class-string<T>> $_classes
+                     * @return T
+                     */
+                    function make(Collection $_classes): object { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T|null> $_items
+                     * @return T
+                     */
+                    function notNull(Collection $_items): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_items
+                     * @return (T is array ? 1 : 2)
+                     */
+                    function kind(Collection $_items): int { throw new Exception(); }
+
+                    $user = make(box(User::class));
+                    $not_null = notNull(box(rand(0, 1) ? random_int(0, 9) : null));
+                    $kind = kind(box(random_int(0, 9)));',
+                'assertions' => [
+                    '$user' => 'User',
+                    '$not_null' => 'int<0, 9>',
+                    '$kind===' => '2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionOnATemplateNothingBindsMayTakeEitherBranch' => [
+                'code' => '<?php
+                    class Dog {}
+
+                    /** @template T of object|null */
+                    final class Query {
+                        public function __construct(string $sql) {
+                            echo $sql;
+                        }
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+
+                        /** @return (T is null ? null : string) */
+                        public function name(): ?string {
+                            return null;
+                        }
+                    }
+
+                    /** @template T of int|string */
+                    final class Out {}
+
+                    /**
+                     * @template T of int|string
+                     * @param Out<T> $_out
+                     * @return (T is string ? 1 : 2)
+                     */
+                    function kind(Out $_out): int {
+                        return 1;
+                    }
+
+                    $query = new Query("");
+                    $key = $query->key();
+                    $name = $query->name();
+                    $kind = kind(new Out());
+
+                    if ($name !== null) {
+                        echo $name;
+                    }',
+                'assertions' => [
+                    '$key===' => 'int|string',
+                    '$name===' => 'null|string',
+                    '$kind===' => '1|2',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'conditionOnATemplateIsOnTheValuesTheObjectHasSoFar' => [
+                'code' => '<?php
+                    class Dog {}
+                    class Cat {}
+
+                    /** @template T of object */
+                    final class Pets {
+                        /** @param T $pet */
+                        public function add(object $pet): void {}
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+                    }
+
+                    $pets = new Pets();
+                    $of_any = $pets->key();
+                    $pets->add(new Dog());
+                    $of_dogs = $pets->key();
+                    $pets->add(new Cat());
+                    $of_both = $pets->key();',
+                'assertions' => [
+                    '$of_any===' => 'int|string',
+                    '$of_dogs===' => 'int',
+                    '$of_both===' => 'int|string',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'branchOfAConditionOnATemplateStaysOpenToWidening' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param T $item */
+                        public function __construct(mixed $item) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /** @return (T is null ? null : Coll<T>) */
+                        public function filled(): ?Coll {
+                            return null;
+                        }
+                    }
+
+                    $filled = (new Coll(1))->filled();
+                    $filled->add("a");
+
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is null ? never : self<T>) */
+                        public function filled(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function ints(): Box {
+                        return (new Box())->filled();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'callResultWidenedToWhatTheCallbackTakes' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function typed(): Collection { return tap(new Dog(), function (Animal $_): void {}); }
+
+                    /** @return Collection<Animal> */
+                    function untyped(): Collection { return tap(new Dog(), function ($_): void {}); }
+
+                    /** @return Collection<Animal> */
+                    function named(): Collection { return tap(callback: function (Animal $_): void {}, value: new Dog()); }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $first
+                     * @param callable(R): void $second
+                     * @return Collection<R>
+                     */
+                    function tapTwice(mixed $value, callable $first, callable $second): Collection
+                    {
+                        $first($value);
+                        $second($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function typedThenUntyped(): Collection
+                    {
+                        return tapTwice(new Dog(), function (Animal $_): void {}, function ($_): void {});
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfATypeDerivedFromItsTemplates' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template R
+                     * @param T $value
+                     * @param (callable(T): R)|null $callback
+                     * @return Collection<($callback is null ? T : R)>
+                     */
+                    function then(mixed $value, ?callable $callback): Collection { throw new Exception(); }
+
+                    /**
+                     * @template R of array
+                     * @template K of key-of<R>
+                     * @param R $row
+                     * @param K $key
+                     * @return Collection<R[K]>
+                     */
+                    function column(array $row, string $key): Collection { throw new Exception(); }
+
+                    $then = then(1, fn(int $_): string => "a" . rand(0, 9));
+                    $column = column(["name" => "x", "age" => 3], "age");',
+                'assertions' => [
+                    '$then' => 'Collection<string>',
+                    '$column===' => 'Collection<3>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInALoopKeepsOneVariablePerCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @var Collection<string> $query */
+                    $query = new Collection([]);
+                    foreach ([["x", "y"], ["z"]] as $filters) {
+                        foreach ($filters as $filter) {
+                            if ($filter === "x") {
+                                $query = $query->map(fn(string $s): string => $s . "x");
+                            } else {
+                                $query = $query->map(fn(string $s): string => $s . "y");
+                            }
+                        }
+                    }',
+                'assertions' => [
+                    '$query===' => 'Collection<`_0:non-falsy-string>|Collection<`_1:non-falsy-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAClassWithATemplateMixin' => [
+                'code' => '<?php
+                    final class Dog { public function bark(): int { return 1; } }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Proxy {
+                        /** @param T $object */
+                        public function __construct(public mixed $object) {}
+
+                        /** @param T $object */
+                        public function set(mixed $object): void { $this->object = $object; }
+
+                        public function __call(string $_name, array $_args): mixed { return null; }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $object
+                     * @return Proxy<R>
+                     */
+                    function proxy(mixed $object): Proxy { return new Proxy($object); }
+
+                    $ofCall = proxy(new Dog())->bark();
+                    $ofNew = (new Proxy(new Dog()))->bark();',
+                'assertions' => [
+                    '$ofCall' => 'int',
+                    '$ofNew' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -3655,50 +6915,7 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
-                'code' => '<?php
-                    class Collection {
-                        public function __construct() {}
-
-                        /**
-                         * @template T
-                         * @param T $x
-                         */
-                        public function add($x): void {}
-                    }
-
-                    /** @template T */
-                    final class ChildCollection extends Collection {
-                        public function __construct() {}
-                    }
-
-                    /** @return ChildCollection<int> */
-                    function collection(): ChildCollection {
-                        return new ChildCollection();
-                    }',
-                'error_message' => 'MixedReturnTypeCoercion',
-            ],
-            'constructionOfATemplateOnlyAProtectedInheritedMethodTakes' => [
-                'code' => '<?php
-                    /** @template T */
-                    class Collection {
-                        /** @param T $x */
-                        protected function add($x): void {}
-                    }
-
-                    /**
-                     * @template U
-                     * @extends Collection<U>
-                     */
-                    final class ChildCollection extends Collection {}
-
-                    /** @return ChildCollection<int> */
-                    function collection(): ChildCollection {
-                        return new ChildCollection();
-                    }',
-                'error_message' => 'MixedReturnTypeCoercion',
-            ],
-            'constructionOfAnInvariantTemplateNothingCanConstrain' => [
+            'constructionOfATemplateNothingCanConstrainTakenAsTwoTypeArguments' => [
                 'code' => '<?php
                     /** @template T */
                     final class Coll {
@@ -3708,11 +6925,33 @@ final class TypeVariableTest extends TestCase
                         }
                     }
 
-                    /** @return Coll<int> */
-                    function ints(): Coll {
-                        return new Coll();
+                    /** @param Coll<int> $_ints */
+                    function takesInts(Coll $_ints): void {}
+
+                    /** @param Coll<string> $_strings */
+                    function takesStrings(Coll $_strings): void {}
+
+                    $coll = new Coll();
+                    takesInts($coll);
+                    takesStrings($coll);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:34',
+            ],
+            'privatePropertyOfANewObjectGivenAnotherTypeThanTheOneReturned' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Table {
+                        /** @var list<V> */
+                        private array $rows = [];
+
+                        /** @return Table<int> */
+                        public static function ints(): self {
+                            $table = new Table();
+                            $table->rows[] = "a";
+
+                            return $table;
+                        }
                     }',
-                'error_message' => 'MixedReturnTypeCoercion',
+                'error_message' => 'IncompatibleTypeParameters',
             ],
             'falseArgumentIsCheckedAgainstADeclaredTypeArgument' => [
                 'code' => '<?php
@@ -4008,6 +7247,266 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:8:34 - Type array{1: 2} should be a subtype of array<int',
+            ],
+            'writeThenArgumentRequirementOfAnObjectBuiltEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Bag<int> $bag */
+                    function takes(Bag $bag): void {}
+
+                    $bag = new Bag();
+                    $bag->push("hello");
+                    takes($bag);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:27 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeThenNarrowerCallbackOfAnObjectBuiltEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void { array_map($callback, $this->items); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->push("hello");
+                    $bag->each(static function (int $item): void { echo $item; });',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:32 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectBuiltEmptyRejectsWhatThePropertyItIsAssignedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    function f(Holder $holder): void {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        $b->push(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:34 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anotherVariableOfAnObjectBuiltEmptyRejectsWhatThePropertyDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $same = $b;
+                    $holder->bag = $b;
+                    $same->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:23:33 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltFromAnEmptyArrayRejectsWhatTheStaticPropertyItIsAssignedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public static ?Bag $bag = null;
+                    }
+
+                    $b = new Bag([]);
+                    Holder::$bag = $b;
+                    $b->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:21:30 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatTheListPropertyItIsAppendedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var list<Bag<string>> */
+                        public array $bags = [];
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->bags[] = $b;
+                    $b->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:30 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatThePropertyOfItsParentTypeDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {
+                        /** @param T $item */
+                        public function push(mixed $item): void;
+                    }
+
+                    /**
+                     * @template K of string
+                     * @template V
+                     * @implements Collection<V>
+                     */
+                    final class Bag implements Collection {
+                        /**
+                         * @param K $kind
+                         * @param array<V> $items
+                         */
+                        public function __construct(public mixed $kind, private array $items = []) {}
+
+                        /** @param V $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    final class Holder {
+                        /** @var Collection<string>|null */
+                        public ?Collection $items = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag("kind");
+                    $holder->items = $b;
+                    $b->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:32:30 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToPropertiesOfDifferentTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $strings = null;
+
+                        /** @var Bag<int>|null */
+                        public ?Bag $ints = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->strings = $b;
+                    $holder->ints = $b;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:25:37 - $holder->ints with declared type \'Bag<int>|null\' cannot',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatThePropertyOfEachObjectDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class One {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Other {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    function f(One|Other $holder): void {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        $b->push(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:34 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'unionAlternativesAllViolated' => [
                 // what every alternative of the declared union requires is
@@ -4412,6 +7911,513 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newObjectThatNothingCanConstrainOfAnotherTypeArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    function saveDebug(bool $debug): string {
+                        return save(new Setting($debug));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveLocale(Setting $setting): string {
+                        return save($setting);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectOrADeclaredOneThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param Setting<non-empty-string> $setting
+                     * @param non-empty-string $locale
+                     */
+                    function saveLocale(Setting $setting, string $locale, bool $known): string {
+                        return save($known ? $setting : new Setting($locale));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectOrANewOneThatNothingCanConstrainIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param Setting<non-empty-string> $setting
+                     * @param non-empty-string $locale
+                     */
+                    function saveLocale(Setting $setting, string $locale, bool $known): string {
+                        return save($known ? new Setting($locale) : $setting);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnInvariantArgumentIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {
+                        $editor->box()->value = "";
+                    }
+
+                    /** @param Box<non-empty-string> $box */
+                    function clearBox(Box $box): void {
+                        clear(new Editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnotherNewObjectIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {}
+
+                    /** @param non-empty-string $name */
+                    function clearName(string $name): void {
+                        $box = new Box($name);
+                        clear(new Editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenANewObjectIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /** @param Box<T> $box */
+                        public function __construct(private readonly Box $box) {}
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Editor<string> $editor */
+                    function clear(Editor $editor): void {}
+
+                    /**
+                     * @template R
+                     * @param Box<R> $box
+                     * @return Editor<R>
+                     */
+                    function editor(Box $box): Editor {
+                        return new Editor($box);
+                    }
+
+                    /** @param non-empty-string $name */
+                    function clearName(string $name): void {
+                        $box = new Box($name);
+                        clear(editor($box));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(new Editor($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnObjectByNameToAVariadicIsNotWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Editor {
+                        /**
+                         * @param T $seed
+                         * @param Box<T> ...$boxes
+                         */
+                        public function __construct(mixed $seed, Box ...$boxes) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $seed
+                     * @param Box<T> ...$boxes
+                     * @return Editor<T>
+                     */
+                    function make(mixed $seed, Box ...$boxes): Editor {
+                        return new Editor($seed, ...$boxes);
+                    }
+
+                    /** @param Editor<Animal> $editor */
+                    function edit(Editor $editor): void {}
+
+                    /** @param Box<Dog> $box */
+                    function takeDogs(Box $box): void {}
+
+                    function test(Dog $dog): void {
+                        $box = new Box($dog);
+                        edit(make($dog, box: $box));
+                        takeDogs($box);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenACallbackTakingTheTemplateIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $callback
+                         */
+                        public function __construct(private readonly mixed $value, private readonly Closure $callback) {}
+
+                        /** @return Closure(T): void */
+                        public function callback(): Closure {
+                            return $this->callback;
+                        }
+                    }
+
+                    /** @param Handler<string> $handler */
+                    function handle(Handler $handler): void {
+                        ($handler->callback())("");
+                    }
+
+                    /**
+                     * @param non-empty-string $value
+                     * @param Closure(non-empty-string): void $callback
+                     */
+                    function handleNonEmpty(string $value, Closure $callback): void {
+                        handle(new Handler($value, $callback));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectWidenedByACallIsNotNarrowedByTheNextOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /** @param non-empty-string $locale */
+                    function saveLocale(string $locale): void {
+                        $setting = new Setting($locale);
+                        save($setting);
+                        saveNonEmpty($setting);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenAsItsOwnTypeIsNotWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    final class Registry {
+                        /** @var Holder<non-empty-string>|null */
+                        public static ?Holder $holder = null;
+                    }
+
+                    /** @param Holder<non-empty-string> $holder */
+                    function register(Holder $holder): void {
+                        Registry::$holder = $holder;
+                    }
+
+                    /** @param Holder<string> $holder */
+                    function clear(Holder $holder): void {
+                        $holder->box()->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function registerThenClear(string $name): void {
+                        $holder = new Holder($name);
+                        register($holder);
+                        clear($holder);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectGivenForATemplateIsNotWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /**
+                         * @template U
+                         * @param self<U> $holder
+                         * @param U $value
+                         */
+                        public static function fill(self $holder, mixed $value): void {
+                            $holder->box()->value = $value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param Holder<T> $holder
+                     */
+                    function register(Holder $holder): void {}
+
+                    /** @param Holder<string> $holder */
+                    function clear(Holder $holder): void {
+                        $holder->box()->value = "";
+                    }
+
+                    $holder = new Holder(name());
+                    register($holder);
+                    clear($holder);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'declaredObjectThatReplacesANewOneInALoopIsNotWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(private readonly mixed $value) {}
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): string {
+                        return $setting->value();
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @param list<Setting<non-empty-string>> $settings
+                     */
+                    function saveLast(string $locale, array $settings): string {
+                        $last = new Setting($locale);
+
+                        foreach ($settings as $setting) {
+                            $last = $setting;
+                        }
+
+                        return save($last);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'constructorBoundWideningBeyondConstraint' => [
                 'code' => '<?php
                     /**
@@ -4464,6 +8470,250 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:21:40 - Type 1 should be a subtype of string',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'invariantArgumentsTheContentFitsConflict' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = new Collection([new Dog()]);
+                        takesAnimals($c);
+                        takesDogs($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:23:35 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentsTheContentFitsConflictAtTheLaterOne' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = new Collection([new Dog()]);
+                        takesDogs($c);
+                        takesAnimals($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:23:38 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentConflictsWithTheReturnType' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @return Collection<Dog> */
+                    function f(): Collection {
+                        $c = new Collection([new Dog()]);
+                        takesAnimals($c);
+
+                        return $c;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:25:32 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'literalInvariantArgumentConflictsWithAnEarlierWiderOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<int> $_c */
+                    function takesInts(Collection $_c): void {}
+
+                    /** @param Collection<1|2> $_c */
+                    function takesOneOrTwo(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = new Collection([1]);
+                        takesInts($c);
+                        takesOneOrTwo($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:20:39 - Type int should be a subtype of 1|2',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyTypeConflictsWithAnInvariantArgument' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    final class Kennel {
+                        /** @var Collection<Animal> */
+                        public Collection $animals;
+
+                        public function __construct()
+                        {
+                            $c = new Collection([new Dog()]);
+                            takesDogs($c);
+                            $this->animals = $c;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:46 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentWiderThanTheConstructorClassString' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of object */
+                    final class Repository {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+
+                        /** @param T $_o */
+                        public function save(object $_o): void {}
+                    }
+
+                    /** @param Repository<Animal> $_r */
+                    function takesAnimals(Repository $_r): void {}
+
+                    function f(): void {
+                        takesAnimals(new Repository(Dog::class));
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:18:38 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentWiderThanOneOfTheConstructorCallbacks' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param Closure(T|null): void $fallback
+                         * @param T $last
+                         */
+                        public function __construct(
+                            public Closure $callback,
+                            public Closure $fallback,
+                            public mixed $last,
+                        ) {}
+                    }
+
+                    /** @param Handler<Animal> $_h */
+                    function takesAnimalHandler(Handler $_h): void {}
+
+                    function f(): void {
+                        $h = new Handler(function (Dog $_): void {}, function (?Dog $_): void {}, new Dog());
+                        takesAnimalHandler($h);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:24:44 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWiderThanTheConstructorCallbackAllows' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void
+                        {
+                            ($this->callback)($item);
+                            $this->last = $item;
+                        }
+                    }
+
+                    /** @return Handler<Animal> */
+                    function animals(): Handler
+                    {
+                        $handler = new Handler(function (Dog $_): void {}, new Dog());
+
+                        return $handler;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:26:32 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'unboundVariablePassedToConflictingInvariantParams' => [
                 // with no content, two incompatible invariant requirements are
@@ -4601,6 +8851,1297 @@ final class TypeVariableTest extends TestCase
                         takesString($g());
                     }',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int>
+                     */
+                    function ids(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:32 - The inferred type \'Collection<lowercase-string&non-falsy-string>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheParameter' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<int> $ids */
+                    function f(Collection $ids): void
+                    {
+                        takesInts($ids->map(fn(int $id): string => "a" . $id));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:35 - Argument 1 of takesInts expects Collection<int>, '
+                    . 'but Collection<lowercase-string&non-falsy-string> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    final class Ids {
+                        /** @param Collection<int> $ids */
+                        public function __construct(public Collection $ids) {}
+                    }
+
+                    function f(Ids $ids): void
+                    {
+                        $ids->ids = $ids->ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:37 - $ids->ids with declared type \'Collection<int>\' cannot be '
+                    . 'assigned type \'Collection<lowercase-string&non-falsy-string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAParentTypeOfTheDeclaredOne' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Dog>
+                     */
+                    function dogs(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $_): Animal => new Animal());
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:30:32 - The type \'Collection<Animal>\' is more general',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeInAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return array{ids: Collection<int>}
+                     */
+                    function ids(Collection $ids): array
+                    {
+                        return ["ids" => $ids->map(fn(int $id): bool => $id > 5)];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:32 - The inferred type \'array{ids: Collection<bool>}\' does not match the declared return type '
+                    . '\'array{ids: Collection<int>}\' for ids' . "\n"
+                    . '  offset \'ids\' expects Collection<int>, Collection<bool> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnotherTypeByALaterUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function urls(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "a" . $id);
+                        $urls->add(5);
+
+                        return $urls;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:36 - Type 5 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnotherTypeByAFunctionThatAddsToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $collection
+                     * @param T $item
+                     */
+                    function addTo(Collection $collection, mixed $item): void { $collection->add($item); }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    function f(int $id, string $name): void
+                    {
+                        $ids = box($id);
+                        addTo($ids, $name);
+                        takesInts($ids);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:42:35 - Type string should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultsGivenAnotherTypeByAFunctionThatAddsToEach' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $second
+                     * @param T $item
+                     */
+                    function addToBoth(Collection $first, Collection $second, mixed $item): void
+                    {
+                        $first->add($item);
+                        $second->add($item);
+                    }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    function f(int $id, string $name): void
+                    {
+                        $first = box($id);
+                        $second = box($id);
+                        addToBoth($first, $second, $name);
+                        takesInts($second);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:48:35 - Type string should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatDoesNotFitADeclaredTypeMergedWithIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void
+                    {
+                        merge($names, box(""), "b");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:39:25 - Incompatible types found for T (must have only one of non-empty-string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueThatDoesNotFitADeclaredTypeGivenWithACallResult' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void
+                    {
+                        merge($names, box("a"), "");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:39:25 - Incompatible types found for T',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInsideAnotherGivenAnotherTypeByALaterUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /** @return Collection<Collection<int>> */
+                    function boxes(): Collection
+                    {
+                        $box = box(1);
+                        $boxes = Factory::make(fn(int $_): Collection => $box);
+                        $box->add("a");
+
+                        return $boxes;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:45:35 - Type \'a\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInsideAnotherOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /** @return Collection<Collection<int>> */
+                    function boxes(): Collection
+                    {
+                        return Factory::make(fn(int $_): Collection => box("a"));
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:43:32 - The inferred type \'Collection<Collection<\'a\'>>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenToAParameterNamingATemplateInsideItKeepsItsType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<Collection<T>> $_collections
+                     * @return Collection<T>
+                     */
+                    function flatten(Collection $_collections): Collection { return new Collection([]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<list<T>> $_lists
+                     * @return T
+                     */
+                    function firstOf(Collection $_lists): mixed { throw new Exception(); }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<string> $_names */
+                    function takesStrings(Collection $_names): void {}
+
+                    function f(int $id): void
+                    {
+                        takesStrings(flatten(box(box($id))));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:50:38 - Argument 1 of takesStrings expects Collection<string>, but Collection<int> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByAnInvariantArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @template R
+                     * @param callable(): Collection<R> $factory
+                     * @return Collection<R>
+                     */
+                    function call(callable $factory): Collection { return $factory(); }
+
+                    /**
+                     * @param Collection<Dog> $dogs
+                     * @return Collection<Animal>
+                     */
+                    function animals(Collection $dogs): Collection { return call(fn(): Collection => $dogs); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByAClassString' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @template R of object
+                     * @param class-string<R> $class
+                     * @return Collection<R>
+                     */
+                    function ofClass(string $class): Collection { throw new Exception($class); }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return ofClass(Dog::class); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatNothingCanConstrainIsNotWidenedPastWhatACallbackTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $callback
+                         */
+                        public function __construct(private readonly mixed $value, private readonly Closure $callback) {}
+
+                        public function run(): void {
+                            ($this->callback)($this->value);
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param Closure(R): void $callback
+                     * @return Handler<R>
+                     */
+                    function handler(mixed $value, Closure $callback): Handler {
+                        return new Handler($value, $callback);
+                    }
+
+                    /** @param Handler<string> $handler */
+                    function handle(Handler $handler): void {}
+
+                    /**
+                     * @param non-empty-string $value
+                     * @param Closure(non-empty-string): void $callback
+                     */
+                    function handleNonEmpty(string $value, Closure $callback): void {
+                        handle(handler($value, $callback));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAsTwoDifferentTypes' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = box(new Dog());
+                        takesAnimals($c);
+                        takesDogs($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:35 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheTemplateConstraint' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R of Animal
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(Animal $value): Collection { return new Collection([$value]); }
+
+                    /** @return Collection<object> */
+                    function objects(): Collection { return box(new Dog()); }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:32:61 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param callable(R): void $callback
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function tap(callable $callback, mixed $value): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return tap(function (Dog $_): void {}, new Dog()); }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:38:61 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultAlsoGivenOutByReference' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param-out Collection<R> $out
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value, mixed &$out): Collection
+                    {
+                        $out = new Collection([$value]);
+
+                        return $out;
+                    }
+
+                    $c = box(new Dog(), $same);
+                    $c->add(new Cat());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackAllowsAfterTheValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<object> */
+                    function objects(): Collection { return tap(new Dog(), function (Animal $_): void {}); }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:38:61 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackOfAMethodAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @param callable(R): void $callback
+                         * @return Collection<R>
+                         */
+                        public function tap(mixed $value, callable $callback): Collection
+                        {
+                            $callback($value);
+
+                            return new Collection([$value]);
+                        }
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return (new Factory())->tap(new Dog(), function (Dog $_): void {}); }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackOfAStaticMethodAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @param callable(R): void $callback
+                         * @return Collection<R>
+                         */
+                        public static function tap(mixed $value, callable $callback): Collection
+                        {
+                            $callback($value);
+
+                            return new Collection([$value]);
+                        }
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return Factory::tap(new Dog(), function (Dog $_): void {}); }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanAVariadicCallbackAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void ...$callbacks
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable ...$callbacks): Collection
+                    {
+                        foreach ($callbacks as $callback) {
+                            $callback($value);
+                        }
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection
+                    {
+                        return tap(new Dog(), function (Animal $_): void {}, function (Dog $_): void {});
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:42:32 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanACallbackThatTakesAUnionAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template R
+                     * @param Collection<T> $_collection
+                     * @param R $value
+                     * @param callable(T|R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(Collection $_collection, mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Animal>
+                     */
+                    function animals(Collection $ids): Collection
+                    {
+                        return tap($ids, new Dog(), function (int|Dog $_): void {});
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:45:32 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByUnpackedCallbacks' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void ...$callbacks
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable ...$callbacks): Collection
+                    {
+                        foreach ($callbacks as $callback) {
+                            $callback($value);
+                        }
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return tap(new Dog(), ...[function (Dog $_): void {}]); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatIsAnIntersectionNamingItsTemplateTwice' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @template T */
+                    interface HasFirst {
+                        /** @return T */
+                        public function first(): mixed;
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $_value
+                     * @return Collection<R>&HasFirst<R>
+                     */
+                    function box(mixed $_value): Collection { throw new Exception(); }
+
+                    $c = box(new Dog());
+                    $c->add(new Cat());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatIsTheObjectOfASelfOut' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+
+                        /**
+                         * @template R
+                         * @param R $_value
+                         * @psalm-self-out self<R>
+                         * @return self<R>
+                         */
+                        public function become(mixed $_value): self { throw new Exception(); }
+                    }
+
+                    $box = new Box(1);
+                    $same = $box->become(new Dog());
+                    $same->set(new Cat());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWithItsTemplateInAnotherTypeArgument' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    final class Pair {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public function __construct(public mixed $a, public mixed $b) {}
+
+                        /** @param A $a */
+                        public function setA(mixed $a): void { $this->a = $a; }
+
+                        /** @param B $b */
+                        public function setB(mixed $b): void { $this->b = $b; }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Pair<R, list<R>>
+                     */
+                    function pair(mixed $value): Pair { return new Pair($value, [$value]); }
+
+                    /** @return Pair<Animal, list<Dog>> */
+                    function animals(): Pair { return pair(new Dog()); }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -4800,10 +10341,37 @@ final class TypeVariableTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset, '
+                    . 'somefile.php:19:34 - Cannot access value on variable $counts using a 42|string offset $name, '
                     . 'expecting string',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'classStringParamOfAnObjectWhoseTypeVariableAClassStringPinnedIsChecked' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $o */
+                        public function __construct(public object $o) {}
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+                    }
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new Ref(Sub::class);
+                    $r->set(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of Ref::set expects class-string<Sub>, but parent type Foo::class provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'itemReadInALoopSeesWhatALaterIterationAdds' => [
                 'code' => '<?php

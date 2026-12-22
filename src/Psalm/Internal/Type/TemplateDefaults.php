@@ -392,6 +392,17 @@ final class TemplateDefaults
     }
 
     /**
+     * Whether a type argument is the bound of its template with the templates of the class in it: what `Repository`
+     * without type arguments is filled with for `T of Comparable<T>`. It is of the bound, whatever T is.
+     *
+     * @psalm-pure
+     */
+    public static function isLeftToBound(Union $type_argument, Union $bound): bool
+    {
+        return $type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== [];
+    }
+
+    /**
      * Reports the defaults naming undefined classes, as for bounds, and those outside their template's bound, where
      * they are declared. Earlier templates stay templates there, so `@template U of T = T` is within its bound.
      *
@@ -425,6 +436,20 @@ final class TemplateDefaults
 
             $default = TypeExpander::expandUnion($codebase, $default, $self_class, $self_class, $parent_class);
             $bound = TypeExpander::expandUnion($codebase, $bound, $self_class, $self_class, $parent_class);
+
+            // `T of Comparable<T>` is the bound of the default
+            foreach ($bound->getTemplateTypes() as $bound_template) {
+                if ($bound_template->param_name === $template_name
+                    && isset($template_types[$template_name][$bound_template->defining_class])
+                ) {
+                    $bound = TemplateInferredTypeReplacer::replace(
+                        $bound,
+                        new TemplateResult([], [$template_name => [$bound_template->defining_class => $default]]),
+                        $codebase,
+                    );
+                    break;
+                }
+            }
 
             if (!UnionTypeComparator::isContainedBy($codebase, $default, $bound)) {
                 IssueBuffer::maybeAdd(
@@ -541,8 +566,9 @@ final class TemplateDefaults
     }
 
     /**
-     * Whether the arguments of a call or `new` leave a template to its default: no upper bound, and no lower bound but
-     * stand-ins for arguments saying nothing about it ({@see TemplateBound::$from_template_free_argument}).
+     * Whether the arguments of a call or `new` leave a template unbound, or to its default: no upper bound, and no
+     * lower bound but stand-ins for arguments saying nothing about it
+     * ({@see TemplateBound::$from_template_free_argument}).
      *
      * @psalm-mutation-free
      */
@@ -588,7 +614,7 @@ final class TemplateDefaults
      */
     public static function getExpectedParamCount(ClassLikeStorage $storage): string
     {
-        $param_count = count($storage->template_types ?? []);
+        $param_count = PurityArguments::countTypeTemplates($storage);
         $required_param_count = $storage->getRequiredTemplateParamCount();
 
         return $required_param_count < $param_count

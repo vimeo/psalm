@@ -8,7 +8,7 @@
 /**
  * @psalm-pure
  * @param positive-int $length
- * @return list<non-empty-string>
+ * @return ($string is non-empty-string ? non-empty-list<non-empty-string> : list<non-empty-string>)
  *
  * @psalm-flow ($string) -> return
  */

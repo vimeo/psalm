@@ -12,6 +12,34 @@ class A {
 (new A())->foo();
 ```
 
+Creating an object calls its constructor:
+
+```php
+<?php
+
+class A {
+    /** @deprecated */
+    public function __construct() {}
+}
+
+new A(); // DeprecatedMethod
+```
+
+Overriding a deprecated method is reported too, unless the override is deprecated as well:
+
+```php
+<?php
+
+class A {
+    /** @deprecated */
+    public function foo() : void {}
+}
+
+class B extends A {
+    public function foo() : void {} // DeprecatedMethod
+}
+```
+
 Psalm also reports the builtin methods PHP deprecates, whatever PHP version you analyse:
 
 ```php
