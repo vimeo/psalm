@@ -666,6 +666,7 @@ final class UnionTypeComparator
      * @param list<TypeComparisonResult> $failed_results one per container part it was compared with
      * @param bool $can_be_cast_to_string whether the input part is an object
      * @param bool $is_docblock_template_default whether the input is the default of a template, from a docblock
+     * @psalm-capabilities read-props
      */
     private static function mergeFailedResults(
         array $failed_results,
@@ -915,7 +916,6 @@ final class UnionTypeComparator
             self::getTypeParts($codebase, $input_type, $expand_template_projections),
         ));
 
-        $container_has_templates = $container_type->hasTemplateOrStatic();
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
@@ -941,13 +941,14 @@ final class UnionTypeComparator
             if ($input_part instanceof TTemplateParam
                 && (!$input_part->extra_types || $intersected_bound_parts !== null)
                 && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
-                && !($container_has_templates && self::isComparedWhole(
+                && !self::isComparedWhole(
                     $codebase,
                     $input_part,
+                    $container_type,
                     $container_parts,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                ))
+                )
             ) {
                 $input_parts = [
                     ...$input_parts,
@@ -1005,31 +1006,65 @@ final class UnionTypeComparator
     }
 
     /**
-     * Whether a template is compared as itself with a container that has templates: when a template or an intersection
-     * accepts it whole, or when its bound says nothing more. Otherwise each part of its bound has to fit.
+     * Whether a template is compared as itself: when a template, an intersection or `static` accepts it whole, or when
+     * its bound says nothing more. Otherwise each part of its bound has to fit.
      *
      * @param list<Atomic> $container_parts
      */
     private static function isComparedWhole(
         Codebase $codebase,
         TTemplateParam $template,
+        Union $container_type,
         array $container_parts,
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): bool {
         // the mixed of a bound would fit any template without a bound
         if ($template->as->hasMixed()) {
-            return true;
+            return $container_type->hasTemplateOrStatic();
         }
 
+        // `T of U|int` is not a U: only the parts of such a bound tell what it fits
+        $is_bounded_by_several_types_and_a_template = !$template->as->isSingleAtomic()
+            && $template->as->hasTemplate();
         $has_only_templates = true;
 
         foreach ($container_parts as $container_part) {
-            if (!$container_part instanceof TTemplateParam) {
+            if ($container_part instanceof TTemplateParam) {
+                if ($container_part->param_name === $template->param_name
+                    && $container_part->defining_class === $template->defining_class
+                    && !$container_part->extra_types
+                ) {
+                    return true;
+                }
+
+                if ($is_bounded_by_several_types_and_a_template) {
+                    continue;
+                }
+            } else {
                 $has_only_templates = false;
 
+                // a template is accepted where `static` is expected if its whole bound is of the class
+                if ($container_part instanceof TNamedObject
+                    && $container_part->is_static
+                    && !$container_part->extra_types
+                ) {
+                    if (self::isContainedBy(
+                        $codebase,
+                        $template->as,
+                        new Union([$container_part->setIsStatic(false)]),
+                    )) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
                 if (!$container_part instanceof TIntersection
-                    && (!$container_part instanceof TNamedObject || !$container_part->extra_types)
+                    && (!($container_part instanceof TNamedObject
+                            || $container_part instanceof TObjectWithProperties
+                            || $container_part instanceof TIterable)
+                        || !$container_part->extra_types)
                 ) {
                     continue;
                 }
@@ -1046,7 +1081,7 @@ final class UnionTypeComparator
             }
         }
 
-        return $has_only_templates;
+        return $has_only_templates && !$is_bounded_by_several_types_and_a_template;
     }
 
     /**
@@ -1719,14 +1754,14 @@ final class UnionTypeComparator
     /**
      * The bounds of a variable every alternative recorded, or null if they differ
      *
-     * @param non-empty-array<int, list<TemplateBound>> $bounds_by_alternative
+     * @param array<int, list<TemplateBound>> $bounds_by_alternative
      * @return list<TemplateBound>|null
      * @psalm-capabilities read-props
      */
     private static function getSharedBounds(array $bounds_by_alternative): ?array
     {
         return count(array_unique(array_map(self::getBoundsId(...), $bounds_by_alternative))) === 1
-            ? array_values($bounds_by_alternative)[0]
+            ? (array_values($bounds_by_alternative)[0] ?? null)
             : null;
     }
 
