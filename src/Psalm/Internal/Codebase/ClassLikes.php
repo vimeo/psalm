@@ -701,6 +701,17 @@ final class ClassLikes
             || (($this->classlike_kinds[$name] ?? 0) & $kind) !== 0;
     }
 
+    /**
+     * Forgets the statements of the traits: the analysis leaves attributes on their nodes (`memoizable`, `pure`), which
+     * the next file using a trait must not start with
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetTraitNodes(): void
+    {
+        $this->trait_nodes = [];
+    }
+
     public function getTraitNode(string $fq_trait_name): PhpParser\Node\Stmt\Trait_
     {
         $fq_trait_name_lc = strtolower($fq_trait_name);

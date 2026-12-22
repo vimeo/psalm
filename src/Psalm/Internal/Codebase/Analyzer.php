@@ -2027,6 +2027,7 @@ final class Analyzer
         TypeExpander::clearCache();
         $codebase->analyzer->constructors_of_unit = [];
         NamespaceAnalyzer::clearCache();
+        $codebase->classlikes->forgetTraitNodes();
 
         \Psalm\Internal\UnitLog::begin($file_path);
 
