@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Cache;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -247,6 +248,105 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The value of RUNTIME_CONSTANT comes from this process, which another file can change: the storage that has it
+     * is not cached, while the one that only declares the constant is.
+     */
+    public function testConstantOfAConstantDefinedAtRuntimeIsNotCached(): void
+    {
+        if (!defined(self::RUNTIME_CONSTANT)) {
+            define(self::RUNTIME_CONSTANT, '/app');
+        }
+
+        $reads = self::RUNTIME_CONSTANT_TYPE_UNKNOWN . "\nconst COPY = " . self::RUNTIME_CONSTANT . ';';
+        $config = self::createConfig(true);
+        $providers = self::createProviders($config, ['a.php' => self::RUNTIME_CONSTANT_TYPE_UNKNOWN, 'b.php' => $reads]);
+        $this->analyze($config, $providers);
+
+        $src_dir = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $cache = $providers->file_storage_provider->cache;
+        self::assertNotNull($cache);
+        self::assertNotNull($cache->getLatestFromCache($src_dir . 'a.php', self::RUNTIME_CONSTANT_TYPE_UNKNOWN));
+        self::assertNull($cache->getLatestFromCache($src_dir . 'b.php', $reads));
+    }
+
+    /**
+     * What the scan of a file took from another one is not kept when the other one changes.
+     *
+     * @param array<string, string> $files the contents by name in `src`: the issues appear once a.php is $changed
+     * @param list<string> $expected `file:type` of the issues
+     */
+    #[DataProvider('provideNamesOfAnotherFile')]
+    public function testNameOfAnotherFileThatChanges(array $files, string $changed, array $expected): void
+    {
+        if (!defined('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER')) {
+            define('PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER', 1);
+        }
+
+        $config = self::createConfig(true);
+        $providers = self::createProviders($config, $files);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        $files['a.php'] = $changed;
+        self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files)), 'cold');
+        self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files, $providers)), 'warm');
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideNamesOfAnotherFile(): iterable
+    {
+        $invalid_return = ['c.php:InvalidReturnStatement', 'c.php:InvalidReturnType'];
+
+        yield 'constant of a constant' => [
+            [
+                'a.php' => '<?php const BASE = 1;',
+                'b.php' => '<?php const DERIVED = BASE;',
+                'c.php' => '<?php final class C { /** @return 1 */ public function f(): int { return DERIVED; } }',
+            ],
+            '<?php const BASE = 2;',
+            $invalid_return,
+        ];
+
+        yield 'constant of a constant whose type the scan did not know' => [
+            [
+                'a.php' => '<?php /** @return int */ function one() { return 1; } define("BASE", one());',
+                'b.php' => '<?php define("DERIVED", BASE);',
+                'c.php' => '<?php final class C {
+                    /** @psalm-suppress MixedReturnStatement */
+                    public function f(): int { return DERIVED; }
+                }',
+            ],
+            '<?php define("BASE", "a");',
+            $invalid_return,
+        ];
+
+        yield 'constant in an int-mask' => [
+            [
+                'a.php' => '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 1;',
+                'b.php' => '<?php class B {
+                    /** @return int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 4> */
+                    public function f(): int { return 4; }
+                }',
+                'c.php' => '<?php final class C extends B { /** @return int-mask<1, 4> */ public function g(): int { return $this->f(); } }',
+            ],
+            '<?php const PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER = 2;',
+            $invalid_return,
+        ];
+
+        yield 'class_alias of a parent class' => [
+            [
+                'a.php' => '<?php class_alias(Original::class, "Alias");',
+                'b.php' => '<?php abstract class Original { public function one(): int { return 1; } }',
+                'c.php' => '<?php final class C extends Alias { public function f(): int { return $this->one(); } }',
+            ],
+            '<?php',
+            ['c.php:UndefinedClass', 'c.php:UnanalyzedCode'],
+        ];
+    }
+
+    /**
      * @param array<string, string> $files the contents by name in `src`
      * @param list<string> $expected `file:type` of the issues
      */
@@ -255,6 +355,15 @@ final class GlobalConstantsFromCacheTest extends TestCase
         array $expected,
         bool $all_constants_global = true,
     ): void {
+        $config = self::createConfig($all_constants_global);
+        $providers = self::createProviders($config, $files);
+
+        self::assertSame($expected, $this->analyze($config, $providers), 'cold');
+        self::assertSame($expected, $this->analyze($config, $providers), 'warm');
+    }
+
+    private static function createConfig(bool $all_constants_global): Config
+    {
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
             '<?xml version="1.0"?>'
@@ -264,6 +373,15 @@ final class GlobalConstantsFromCacheTest extends TestCase
         );
         $config->setIncludeCollector(new IncludeCollector());
 
+        return $config;
+    }
+
+    /**
+     * @param array<string, string> $files the contents by name in `src`
+     * @param ?Providers $earlier what holds the caches, new ones if null
+     */
+    private static function createProviders(Config $config, array $files, ?Providers $earlier = null): Providers
+    {
         $file_provider = new FakeFileProvider();
         foreach ($files as $name => $contents) {
             $file_provider->registerFile(
@@ -273,17 +391,15 @@ final class GlobalConstantsFromCacheTest extends TestCase
             );
         }
 
-        $providers = new Providers(
+        return new Providers(
             $file_provider,
-            new ParserCacheProvider($config, CacheMode::Memory),
-            new FileStorageCacheProvider($config, '', CacheMode::Memory),
-            new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
+            $earlier->parser_cache_provider ?? new ParserCacheProvider($config, CacheMode::Memory),
+            $earlier->file_storage_provider->cache ?? new FileStorageCacheProvider($config, '', CacheMode::Memory),
+            $earlier->classlike_storage_provider->cache
+                ?? new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
-
-        self::assertSame($expected, $this->analyze($config, $providers), 'cold');
-        self::assertSame($expected, $this->analyze($config, $providers), 'warm');
     }
 
     /**

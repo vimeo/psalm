@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -1697,7 +1698,7 @@ final class TypeParser
 
     /**
      * The atomic type of an `int-mask` member, with the name of a global constant resolved to the constant.
-     * Null for a defined global constant that is not an int.
+     * Null for a native constant that is not an int.
      *
      * @psalm-capabilities read-props
      */
@@ -1711,7 +1712,7 @@ final class TypeParser
             return $atomic_type;
         }
 
-        if (defined($atomic_type->value)) {
+        if (defined($atomic_type->value) && !Config::isUserConstant(ltrim($atomic_type->value, '\\'))) {
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
             $constant_value = @constant($atomic_type->value);
@@ -1719,7 +1720,7 @@ final class TypeParser
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
         }
 
-        // the constants of the analysed code are not known yet: an unqualified name in a namespace
+        // the constants of the analysed code are not known yet, or can change: an unqualified name in a namespace
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
             ltrim($atomic_type->value, '\\'),

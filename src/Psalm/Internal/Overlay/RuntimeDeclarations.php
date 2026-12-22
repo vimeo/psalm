@@ -11,10 +11,8 @@ use Psalm\Config;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
-use function array_key_exists;
 use function array_keys;
 use function array_values;
-use function get_defined_constants;
 use function get_defined_functions;
 use function get_included_files;
 use function getenv;
@@ -22,9 +20,6 @@ use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function strrpos;
-use function strtolower;
-use function substr;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -92,19 +87,13 @@ final class RuntimeDeclarations
     public static function forget(Config $config, array $removed): void
     {
         $user_functions = array_flip(get_defined_functions()['user']);
-        $user_constants = get_defined_constants(true)['user'] ?? [];
 
         $config->forgetPredefined(
             array_values(array_filter(
                 $removed['functions'],
                 static fn(string $function): bool => isset($user_functions[$function]),
             )),
-            array_values(array_filter(
-                $removed['constants'],
-                // a constant can be null
-                static fn(string $constant): bool => array_key_exists($constant, $user_constants)
-                    || array_key_exists(self::getRuntimeName($constant), $user_constants),
-            )),
+            array_values(array_filter($removed['constants'], Config::isUserConstant(...))),
         );
     }
 
@@ -146,19 +135,5 @@ final class RuntimeDeclarations
         }
 
         return $removed;
-    }
-
-    /**
-     * The name PHP gives a constant: its namespace in lowercase
-     *
-     * @psalm-pure
-     */
-    private static function getRuntimeName(string $constant): string
-    {
-        $separator = strrpos($constant, '\\');
-
-        return $separator === false
-            ? $constant
-            : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator);
     }
 }

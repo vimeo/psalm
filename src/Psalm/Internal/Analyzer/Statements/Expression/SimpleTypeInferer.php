@@ -425,6 +425,10 @@ final class SimpleTypeInferer
                 return null;
             }
 
+            if (!ConstFetchAnalyzer::isNative($name)) {
+                $codebase->scanner->addNameLookedUp($name);
+            }
+
             // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
             if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
                 return null;

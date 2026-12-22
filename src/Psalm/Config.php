@@ -4040,15 +4040,40 @@ final class Config
         }
 
         foreach ($constants as $constant) {
-            // the namespace of a constant is case-insensitive
-            $separator = strrpos($constant, '\\');
             unset(
                 $this->predefined_constants[$constant],
-                $this->predefined_constants[$separator === false
-                    ? $constant
-                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
+                $this->predefined_constants[self::withLowercaseNamespace($constant)],
             );
         }
+    }
+
+    /**
+     * Whether code this process ran defined the constant, not PHP or an extension
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public static function isUserConstant(string $constant): bool
+    {
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
+        // a constant can be null
+        return array_key_exists($constant, $user_constants)
+            || array_key_exists(self::withLowercaseNamespace($constant), $user_constants);
+    }
+
+    /**
+     * The namespace of a constant is case-insensitive
+     *
+     * @psalm-pure
+     */
+    private static function withLowercaseNamespace(string $constant): string
+    {
+        $separator = strrpos($constant, '\\');
+
+        return $separator === false
+            ? $constant
+            : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator);
     }
 
     /**
