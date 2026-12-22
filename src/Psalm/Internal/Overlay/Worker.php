@@ -58,6 +58,9 @@ final class Worker
 
     private string $buffer = '';
 
+    /** Whether kill() has sent its signals, and reaps the process or has done so: its pid may be another one's */
+    private bool $reaped = false;
+
     /**
      * @param resource $stream
      * @param resource|null $process of proc_open(), null for a forked one
@@ -219,12 +222,18 @@ final class Worker
     }
 
     /**
-     * Also right for a process that has ended
+     * Also right for a process that has ended, and a second time: the handler of the deadline can interrupt a call,
+     * and make another one before it ends this process
      */
     public function kill(): void
     {
+        if ($this->reaped) {
+            return;
+        }
+
         if ($this->process === null) {
             posix_kill($this->pid, SIGKILL);
+            $this->reaped = true;
             pcntl_waitpid($this->pid, $status);
 
             return;
@@ -238,6 +247,7 @@ final class Worker
             proc_terminate($this->process);
         }
 
+        $this->reaped = true;
         proc_close($this->process);
         $input = $this->input;
         if ($input !== null) {
