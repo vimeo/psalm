@@ -1,0 +1,6 @@
+{
+    "autoload": {
+        "psr-4": {"Edges\\": "src/"},
+        "files": ["src/functions.php", "src/loaded.php"]
+    }
+}
