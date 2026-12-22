@@ -603,6 +603,34 @@ final class IntRangeTest extends TestCase
                     '$f===' => 'int<min, 0>',
                 ],
             ],
+            'modIsLessThanTheLargestDivisor' => [
+                'code' => '<?php
+                    /** @var int $anything */
+                    $anything = 7;
+                    /** @var int<min, 0> $negative */
+                    $negative = -7;
+                    /** @var int<1, 10> $divisor */
+                    $divisor = 5;
+                    /** @var int<-10, -1> $negativeDivisor */
+                    $negativeDivisor = -5;
+                    /** @var int<min, -1> $unboundedDivisor */
+                    $unboundedDivisor = -5;
+
+                    $a = $anything % $divisor;
+                    $b = $negative % $divisor;
+                    $c = $anything % $negativeDivisor;
+                    $d = $anything % $unboundedDivisor;
+                    $e = $anything % (-9223372036854775807 - 1);
+                    $f = $anything % 1;',
+                'assertions' => [
+                    '$a===' => 'int<-9, 9>',
+                    '$b===' => 'int<-9, 0>',
+                    '$c===' => 'int<-9, 9>',
+                    '$d===' => 'int',
+                    '$e===' => 'int<-9223372036854775807, 9223372036854775807>',
+                    '$f===' => 'int<0, 0>',
+                ],
+            ],
             'pow' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}

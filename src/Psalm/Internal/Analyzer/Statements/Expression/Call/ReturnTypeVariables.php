@@ -114,7 +114,7 @@ final class ReturnTypeVariables
             $atomic_types[] = $atomic_type;
         }
 
-        return $opened ? $return_type->getBuilder()->setTypes($atomic_types)->freeze() : $return_type;
+        return $opened ? $return_type->setTypes($atomic_types) : $return_type;
     }
 
     /**
@@ -250,7 +250,6 @@ final class ReturnTypeVariables
         $template_result = MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result);
         $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
-            $codebase,
         );
         $arg_upper_bound = self::getUpperBound($statements_analyzer, $args, $params, $template, $template_result);
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
@@ -328,7 +327,7 @@ final class ReturnTypeVariables
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $arg_type->getBuilder()->setTypes($declared_types)->freeze(),
+                $arg_type->setTypes($declared_types),
                 $offset,
                 replace: false,
             );

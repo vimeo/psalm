@@ -498,6 +498,33 @@ final class TryCatchTest extends TestCase
                         return $foo;
                     }',
             ],
+            'variableAssignedBeforeEveryBreakOfADoWhileInATryIsDefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): int {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+
+                        return 1;
+                    }
+
+                    function g(): void {
+                        try {
+                            do {
+                                $a = f();
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } while (rand(0, 1));
+                        } catch (Exception $e) {
+                            return;
+                        }
+
+                        echo $a;
+                    }
+                    PHP,
+            ],
             'variableAssignedInADoWhileInATryWithAFinallyIsDefinedAfterIt' => [
                 'code' => '<?php
                     function f(): string {

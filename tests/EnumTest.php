@@ -1961,6 +1961,63 @@ final class EnumTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'interfaceGivenWhereAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unitEnumGivenWhereAnEnumIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(UnitEnum $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceGivenWhereACaseOfAnEnumImplementingItIsExpected' => [
+                'code' => '<?php
+                    interface HasLabel {}
+
+                    enum Suit implements HasLabel {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @param Suit::Hearts $suit */
+                    function play(Suit $suit): void {}
+
+                    function f(HasLabel $value): void {
+                        play($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
                 'code' => '<?php
                     enum Id {
@@ -2964,6 +3021,23 @@ final class EnumTest extends TestCase
                     }',
                 'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:7:25 - Enum case value type should be int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumDeclaredAfterAReturn' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        return;
+
+                        enum E {
+                            case A;
+
+                            public function f(): int {
+                                return "a";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
