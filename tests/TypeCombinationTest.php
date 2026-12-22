@@ -33,6 +33,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
@@ -154,11 +155,11 @@ final class TypeCombinationTest extends TestCase
         }
     }
 
-    public function testObjectHoldsTheClosuresIntersectionsAndUnknownClasses(): void
+    public function testObjectHoldsTheClosuresAndIntersections(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
 
-        foreach (['Closure(int): int', 'UnknownFoo&UnknownBar', 'UnknownFoo'] as $type) {
+        foreach (['Closure(int): int', 'Foo&Bar'] as $type) {
             $types = [self::getAtomic($type), new TObject()];
 
             $this->assertSame('object', TypeCombiner::combine($types, $codebase)->getId(), $type);
@@ -166,20 +167,52 @@ final class TypeCombinationTest extends TestCase
         }
     }
 
-    public function testClassStringOfATemplateStaysBesideTheScalarsThatHoldIt(): void
+    public function testClassStringOfATemplateStaysBesideTheScalarsOfADeclaredTypeOnly(): void
     {
         $template = new TTemplateParamClass('T', 'object', null, 'fn-f');
 
-        foreach (['scalar', 'array-key', 'string'] as $type) {
+        foreach (['scalar', 'array-key'] as $type) {
             $types = [$template, self::getAtomic($type)];
 
             foreach ([$types, array_reverse($types)] as $order) {
-                $atomics = TypeCombiner::combine($order)->getAtomicTypes();
+                $this->assertSame($type, TypeCombiner::combine($order)->getId());
+
+                $atomics = TypeCombiner::combineKeepingNeverBoundVariables($order)->getAtomicTypes();
 
                 $this->assertCount(2, $atomics, $type);
                 $this->assertArrayHasKey('class-string<T:fn-f>', $atomics, $type);
             }
         }
+    }
+
+    public function testAStringThatMayBePhpBinaryStaysOneInAUnion(): void
+    {
+        $binary = new TNonFalsyString(is_php_binary: true);
+
+        foreach ([new TLiteralString('php'), new TNonFalsyString(), new TNonEmptyString(), new TString()] as $type) {
+            foreach ([[$binary, $type], [$type, $binary]] as $order) {
+                $string = TypeCombiner::combine($order)->getAtomicTypes()['string'] ?? null;
+
+                $this->assertInstanceOf(TString::class, $string);
+                $this->assertTrue($string->is_php_binary, $type->getId());
+            }
+        }
+    }
+
+    public function testLiteralsBesideAStringTypeArePlacedAgainWithEachNewOne(): void
+    {
+        $get_class = new TDependentGetClass('$a', Type::getObject());
+        $foo = new TLiteralClassString('Foo');
+        $a = new TLiteralString('a');
+
+        foreach ([[$get_class, $foo, $a], [$get_class, $a, $foo], [$foo, $a, $get_class], [$a, $get_class, $foo]] as $order) {
+            $this->assertSame('non-falsy-string', TypeCombiner::combine($order)->getId());
+        }
+
+        $bar = new TLiteralClassString('Bar');
+        $atomics = TypeCombiner::combine([$get_class, $foo, $bar], literal_limit: 1)->getAtomicTypes();
+
+        $this->assertEqualsCanonicalizing(['get-class-of<$a>', 'class-string'], array_keys($atomics));
     }
 
     public function testLiteralsKeepTheirOrderAndTheDocblockFlagOfTheirUnion(): void
