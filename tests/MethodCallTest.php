@@ -4945,6 +4945,47 @@ final class MethodCallTest extends TestCase
                         return $sheet->total() + $sheet->count;
                     }',
             ],
+            'methodOfAClassInTheUnionBoundOfAnIntersectedTemplate' => [
+                'code' => '<?php
+                    interface Sheet {}
+
+                    interface A {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template T of A|null
+                     * @param T&Sheet $sheet
+                     */
+                    function ofNullable($sheet): int {
+                        return $sheet->total();
+                    }
+
+                    /**
+                     * @template T of A|false
+                     * @template U of T
+                     * @param U&Sheet $sheet
+                     */
+                    function ofFalsable($sheet): int {
+                        return $sheet->total();
+                    }',
+            ],
+            'methodOfAnInterfaceIntersectedWithAnIterable' => [
+                'code' => '<?php
+                    interface Sheet {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template T of iterable<int>
+                     * @param iterable<int>&Sheet $a
+                     * @param Sheet&iterable<int> $b
+                     * @param Sheet&T $c
+                     */
+                    function f($a, $b, $c): int {
+                        return $a->total() + $b->total() + $c->total();
+                    }',
+            ],
             'nullsafeCallOnAnAssignmentIsEvaluatedOnceAndNarrowed' => [
                 'code' => <<<'PHP'
                     <?php
