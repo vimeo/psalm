@@ -480,7 +480,7 @@ final class FileReferenceProvider
     /**
      * The files of the code of the nodes
      *
-     * @param array<string, true> $nodes
+     * @param array<string, mixed> $nodes node id => anything
      * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
      */
@@ -573,6 +573,21 @@ final class FileReferenceProvider
         unset($referenced_files[$file]);
 
         return array_values($referenced_files);
+    }
+
+    /**
+     * @return array<string, list<string>> code use graph node of a class member => the files referencing it
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
+     */
+    public function getFilesReferencingMembers(Codebase $codebase): array
+    {
+        $members = [];
+
+        foreach ($this->code_use_graph->getReferencesToMembers() as $member_node => $sources) {
+            $members[$member_node] = array_values($this->getFilesOfNodes($codebase, $sources));
+        }
+
+        return $members;
     }
 
     /**
