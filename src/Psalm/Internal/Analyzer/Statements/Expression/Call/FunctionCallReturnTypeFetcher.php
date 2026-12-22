@@ -2665,7 +2665,7 @@ final class FunctionCallReturnTypeFetcher
             );
 
             // only what every branch the arguments leave possible removes is removed
-            $removed_taints = null;
+            $removed_taints = ~0;
             foreach ($possible_branches->getAtomicTypes() as $branch_number) {
                 $branch_taints = 0;
                 $branch = $branch_number instanceof TLiteralInt ? $branches[$branch_number->value] ?? null : null;
@@ -2677,10 +2677,10 @@ final class FunctionCallReturnTypeFetcher
                     }
                 }
 
-                $removed_taints = ($removed_taints ?? $branch_taints) & $branch_taints;
+                $removed_taints &= $branch_taints;
             }
 
-            $conditionally_removed_taints |= $removed_taints ?? 0;
+            $conditionally_removed_taints |= $removed_taints;
         }
 
         return $conditionally_removed_taints;
@@ -2692,6 +2692,7 @@ final class FunctionCallReturnTypeFetcher
      *
      * @param list<Union> $branches
      * @param-out list<Union> $branches
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function numberBranches(Union $type, array &$branches): Union
     {
