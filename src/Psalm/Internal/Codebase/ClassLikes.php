@@ -576,8 +576,26 @@ final class ClassLikes
             return true;
         }
 
-        return $this->classlike_storage_provider->has($fq_class_name_lc)
-            && isset($this->classlike_storage_provider->get($fq_class_name_lc)->class_implements[$interface_id]);
+        if (!$this->classlike_storage_provider->has($fq_class_name_lc)) {
+            return false;
+        }
+
+        $class_implements = $this->classlike_storage_provider->get($fq_class_name_lc)->class_implements;
+
+        if (isset($class_implements[$interface_id])) {
+            return true;
+        }
+
+        // only an alias can resolve to another name than the one checked above
+        foreach ($class_implements as $implementing_interface_lc => $_) {
+            if (isset($this->classlike_aliases_map[$implementing_interface_lc])
+                && $this->getUnAliasedNameLc($implementing_interface_lc) === $interface_id
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1125,6 +1143,20 @@ final class ClassLikes
                         ))
                     ) {
                         $code_use_graph->markAsPublicApi($appearing_method_node);
+                    }
+
+                    // the body is analysed under the name the trait declares, unless `insteadof` replaces it
+                    $declared_name = $declaring_method_id->method_name;
+
+                    if ($declared_name !== $method_name
+                        && (string) ($classlike_storage->declaring_method_ids[$declared_name] ?? '')
+                            === (string) $declaring_method_id
+                    ) {
+                        $code_use_graph->addEdge(
+                            $appearing_method_node,
+                            CodeUseGraph::functionLikeNode($fq_class_name_lc . '::' . $declared_name),
+                            CodeUseGraph::EDGE_OVERRIDE,
+                        );
                     }
 
                     $code_use_graph->addEdge($method_node, $appearing_method_node, CodeUseGraph::EDGE_OVERRIDE);
@@ -2369,8 +2401,7 @@ final class ClassLikes
 
         foreach ($this->getOwnMethods($classlike_storage) as $method_name => $own_method) {
             [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
-            // `use T { foo as public; }`
-            $visibility = $classlike_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility;
+            $visibility = self::getWidestVisibility($classlike_storage, $method_name, $method_storage);
 
             if ($method_storage->public_api
                 || $this->isPublicApiMember($classlike_storage, $visibility, $method_storage->internal)
@@ -2576,6 +2607,39 @@ final class ClassLikes
                 }
             }
         }
+    }
+
+    /**
+     * The visibility of a method under the name that gives most access to it: `use T { foo as public bar; }` leaves
+     * `foo()` as it is
+     *
+     * @param lowercase-string $method_name
+     * @return ClassLikeAnalyzer::VISIBILITY_*
+     * @psalm-mutation-free
+     */
+    private static function getWidestVisibility(
+        ClassLikeStorage $classlike_storage,
+        string $method_name,
+        MethodStorage $method_storage,
+    ): int {
+        $visibility = $classlike_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility;
+
+        if ($classlike_storage->trait_visibility_map === [] || isset($classlike_storage->methods[$method_name])) {
+            return $visibility;
+        }
+
+        $declaring_method_id = (string) $classlike_storage->declaring_method_ids[$method_name];
+
+        foreach ($classlike_storage->declaring_method_ids as $other_name => $other_method_id) {
+            if ((string) $other_method_id === $declaring_method_id) {
+                $visibility = min(
+                    $visibility,
+                    $classlike_storage->trait_visibility_map[$other_name] ?? $method_storage->visibility,
+                );
+            }
+        }
+
+        return $visibility;
     }
 
     private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void

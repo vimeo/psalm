@@ -2358,8 +2358,6 @@ final class Populator
         array $dependent_classlikes,
         string $implemented_interface_lc,
     ): void {
-        $named_interface_lc = $implemented_interface_lc;
-
         try {
             $implemented_interface_lc = $this->classlikes->getUnAliasedNameLc($implemented_interface_lc);
             $implemented_interface_storage = $storage_provider->get($implemented_interface_lc);
@@ -2368,16 +2366,6 @@ final class Populator
 
             $storage->invalid_dependencies[$implemented_interface_lc] = true;
             return;
-        }
-
-        // The interface was named by a class_alias() that is only scanned after this class
-        if ($named_interface_lc !== $implemented_interface_lc) {
-            unset(
-                $storage->class_implements[$named_interface_lc],
-                $storage->direct_class_interfaces[$named_interface_lc],
-            );
-            $storage->class_implements[$implemented_interface_lc] = $implemented_interface_storage->name;
-            $storage->direct_class_interfaces[$implemented_interface_lc] = $implemented_interface_storage->name;
         }
 
         $this->populateInterfaceData(

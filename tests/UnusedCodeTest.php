@@ -2204,6 +2204,34 @@ final class UnusedCodeTest extends TestCase
                         use T { hidden as public; }
                     }',
             ],
+            'apiClassMakesAPrivateTraitMethodPublicByAnotherName' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait T {
+                        private function hidden(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as public shown; }
+                    }',
+            ],
+            'privateNameOfAPublicTraitMethodOfAnApiClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function shown(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { shown as private hidden; }
+                    }',
+            ],
             'classUsedByATraitMethodOfAnApiClass' => [
                 'code' => '<?php
                     final class Helper {
@@ -5153,6 +5181,18 @@ final class UnusedCodeTest extends TestCase
                         use T { shown as private; }
                     }',
                 'error_message' => 'Cannot find any calls to private method A::shown',
+            ],
+            'privateTraitMethodWithAnotherPrivateName' => [
+                'code' => '<?php
+                    trait T {
+                        private function hidden(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as private other; }
+                    }',
+                'error_message' => 'Cannot find any calls to private method A::hidden',
             ],
             'privateStaticPropertyOfAClassWithGet' => [
                 'code' => '<?php
