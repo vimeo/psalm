@@ -845,6 +845,11 @@ final class IssueDiffTest extends TestCase
             "Argument 1 of f expects '#', but '#' provided",
         ];
 
+        yield 'a bar as the first literal of a type quoted after other words' => [
+            "\$a->p with declared type ''a'|'b'' cannot be assigned type ''|'|5'",
+            "\$a->p with declared type ''#' cannot be assigned type ''#'|#'",
+        ];
+
         yield 'a quoted class is no literal' => [
             "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
             "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
