@@ -3043,7 +3043,7 @@ final class FunctionCallReturnTypeFetcher
                 $arg_position_removed_taints,
                 $arg_restored_taints,
             ] = $function_id === 'sprintf' || $function_id === 'vsprintf'
-                ? self::taintFormattedValues($statements_analyzer, $args, $function_id === 'vsprintf')
+                ? self::taintFormattedValues($statements_analyzer, $args, $function_id === 'vsprintf', $context)
                 : [[], 0, [], []];
 
             if (!self::taintUndoneEncoding(
@@ -3238,6 +3238,7 @@ final class FunctionCallReturnTypeFetcher
         StatementsAnalyzer $statements_analyzer,
         array $args,
         bool $values_in_array,
+        Context $context,
     ): array {
         $format_arg = self::getSprintfFormatArg($args);
         $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
@@ -3302,7 +3303,7 @@ final class FunctionCallReturnTypeFetcher
             $arg_position_removed_taints[$param_offset] = ($arg_position_removed_taints[$param_offset] ?? 0)
                 | $arg_context->getPositionRemovedTaints();
 
-            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value);
+            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value, $context);
         }
 
         return [$arg_removed_taints, $position_removed_taints, $arg_position_removed_taints, $arg_restored_taints];
