@@ -16,8 +16,10 @@ use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonDecimalIntString;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -69,6 +71,13 @@ final class StringTypeComparator
 
             $class_type = $container->as_type->getSingleAtomic();
             $container = new TClassString('object', $class_type instanceof TNamedObject ? $class_type : null);
+        }
+
+        // a class name is taken not to be lowercase: `trim()` of a lowercase-string, which could name a class, stays one
+        if ($input instanceof TClassString
+            && ($container instanceof TLowercaseString || $container instanceof TNonEmptyLowercaseString)
+        ) {
+            return false;
         }
 
         if ($input instanceof TDependentGetClass) {
