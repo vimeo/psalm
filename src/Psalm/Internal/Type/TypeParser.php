@@ -3591,7 +3591,7 @@ final class TypeParser
      * @param TNamedObject|TObjectWithProperties|TCallableObject|TIterable|TTemplateParam $intersection_type
      * @psalm-mutation-free
      */
-    private static function extractIntersectionKey(Atomic $intersection_type): string
+    public static function extractIntersectionKey(Atomic $intersection_type): string
     {
         return $intersection_type instanceof TIterable
             ? $intersection_type->getId()

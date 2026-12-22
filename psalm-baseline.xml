@@ -1823,19 +1823,8 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeExpander.php">
-    <ComplexMethod>
-      <code><![CDATA[expandConditional]]></code>
-    </ComplexMethod>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$params]]></code>
-      <code><![CDATA[$parent_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$self_class]]></code>
-      <code><![CDATA[$static_class_type]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeParser.php">
