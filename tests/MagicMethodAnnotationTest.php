@@ -412,6 +412,68 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
     }
 
+    public function testPseudoMethodsAPluginAddsWithoutDeclaringIdAreCallable(): void
+    {
+        $hook = new class implements AfterClassLikeVisitInterface {
+            /**
+             * @return void
+             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
+             */
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            {
+                $storage = $event->getStorage();
+
+                if ($storage->name === 'Magic') {
+                    $method_storage = new MethodStorage();
+                    $method_storage->cased_name = 'foo';
+                    $method_storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
+                    $method_storage->return_type = Type::getInt();
+                    $storage->pseudo_methods['foo'] = $method_storage;
+
+                    $static_method_storage = clone $method_storage;
+                    $static_method_storage->cased_name = 'bar';
+                    $static_method_storage->is_static = true;
+                    $storage->pseudo_static_methods['bar'] = $static_method_storage;
+                }
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Magic {
+                    public function __call(string $name, array $args): int {
+                        return 1;
+                    }
+
+                    public static function __callStatic(string $name, array $args): int {
+                        return 1;
+                    }
+                }
+
+                /** @return callable(): int */
+                function ofObject(Magic $magic): callable {
+                    return [$magic, "foo"];
+                }
+
+                /** @return callable(): int */
+                function ofClass(): callable {
+                    return [Magic::class, "bar"];
+                }
+
+                $closure = Closure::fromCallable([new Magic(), "foo"]);',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('Closure[impure]():int', $context->vars_in_scope['$closure']->getId());
+    }
+
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdYieldsToProtectedMethodWhereItIsVisible(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
