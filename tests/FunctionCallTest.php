@@ -13022,6 +13022,27 @@ final class FunctionCallTest extends TestCase
                     \eval("return 1;");',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
             ],
+            'undefinedFunctionInTheNameOfAVariableAfterExtract' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $vars */
+                    function f(array $vars): mixed {
+                        extract($vars);
+                        return ${undefinedFunction()};
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'possiblyUndefinedNameOfAnUnsetVariable' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $name = "x";
+                        }
+                        unset($$name);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'languageConstructsCalledWithoutALeadingBackslashAreNotUndefinedFunctions' => [
                 'code' => '<?php
                     $what = 5;

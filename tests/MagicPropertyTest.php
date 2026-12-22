@@ -554,6 +554,29 @@ final class MagicPropertyTest extends TestCase
                     model()->name = "a";
                     open()->anything = 1;',
             ],
+            'unsetOfAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property ?string $s */
+                    final class M {
+                        private ?string $s = null;
+
+                        public function __get(string $n): ?string {
+                            return $n === "s" ? $this->s : null;
+                        }
+
+                        public function __unset(string $n): void {
+                            if ($n === "s") {
+                                $this->s = null;
+                            }
+                        }
+                    }
+
+                    function f(M $m): void {
+                        if ($m->s !== null) {
+                            unset($m->s);
+                        }
+                    }',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {

@@ -495,6 +495,23 @@ final class InternalAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'psalmInternalWithADescription' => [
+                'code' => '<?php
+                    namespace A {
+                        /**
+                         * @psalm-internal A\B
+                         * Only for the cache.
+                         */
+                        final class Foo {
+                            /** @psalm-internal A\B used by the cache */
+                            public static function warm(): void {}
+                        }
+                    }
+
+                    namespace A\B {
+                        \A\Foo::warm();
+                    }',
+            ],
             'internalToClassMethodWithCallSameNamespace' => [
                 'code' => '<?php
                     namespace A\B {
