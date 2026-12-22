@@ -2110,8 +2110,21 @@ final class ArgumentsAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $static_class_type = $template_result->static_class_type;
+        // the arguments of `static<...>` are those of the class the method appears in; a callable object
+        // (`object::__invoke`) has no class
+        $call_method_id = $method_id !== null && MethodIdentifier::isValidMethodIdReference($method_id)
+            ? MethodIdentifier::fromMethodIdReference($method_id)
+            : null;
+        $declaring_class = $call_method_id !== null
+            && $codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($call_method_id->fq_class_name),
+            )
+                ? $codebase->methods->getAppearingMethodId($call_method_id)?->fq_class_name
+                : null;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
-            $static_type !== null ? TypeExpander::expandStatic($codebase, $type, $static_type, $final) : $type;
+            $static_type !== null
+                ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
+                : $type;
 
         $replaced_type = self::getCallableTypeOfClosureArg(
             $statements_analyzer,
@@ -2708,8 +2721,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): void {
-        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
-
         foreach ($args as $i => $arg) {
             if ($i === 0) {
                 continue;
@@ -2747,7 +2758,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer,
                     $arg->value,
                     $param_storage,
-                    $element_marker,
+                    ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args),
                 );
             }
         }

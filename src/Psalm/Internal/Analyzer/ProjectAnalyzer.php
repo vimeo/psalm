@@ -414,6 +414,8 @@ final class ProjectAnalyzer
      */
     private function loadSetup(bool $populate = true): void
     {
+        Perf\Collector::step('preload');
+        Preloader::preloadParser();
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
@@ -1830,9 +1832,7 @@ final class ProjectAnalyzer
         try {
             $analyze($file_analyzer);
         } finally {
-            $file_analyzer->class_analyzers_to_analyze = [];
-            $file_analyzer->interface_analyzers_to_analyze = [];
-            $file_analyzer->conditional_class_analyzers = [];
+            $file_analyzer->clearClassLikeAnalyzers();
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1855,9 +1855,7 @@ final class ProjectAnalyzer
 
         $function_analyzer = $file_analyzer->getFunctionLikeAnalyzer($method_id);
 
-        $file_analyzer->class_analyzers_to_analyze = [];
-        $file_analyzer->interface_analyzers_to_analyze = [];
-        $file_analyzer->conditional_class_analyzers = [];
+        $file_analyzer->clearClassLikeAnalyzers();
 
         return $function_analyzer;
     }

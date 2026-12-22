@@ -116,57 +116,42 @@ final class Functions
             return self::$stubbed_functions[$function_id];
         }
 
-        $file_storage = null;
-
         if ($statements_analyzer) {
             $root_file_path = $statements_analyzer->getRootFilePath();
             $checked_file_path = $statements_analyzer->getFilePath();
-
-            $file_storage = $this->file_storage_provider->get($root_file_path);
-
-            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($function_id);
-
-            if ($function_analyzer !== null) {
-                $function_id = $function_analyzer->getFunctionId();
-
-                if (isset($file_storage->functions[$function_id])) {
-                    return $file_storage->functions[$function_id];
-                }
-            }
-
-            // closures can be returned here
-            if (isset($file_storage->functions[$function_id])) {
-                return $file_storage->functions[$function_id];
-            }
-        } elseif ($root_file_path !== null) {
-            $file_storage = $this->file_storage_provider->get($root_file_path);
         }
 
         if (!$root_file_path || !$checked_file_path) {
-            if ($this->reflection->hasFunction($function_id)) {
-                return $this->reflection->getFunctionStorage($function_id);
-            }
-
-            return null;
+            return $this->reflection->hasFunction($function_id)
+                ? $this->reflection->getFunctionStorage($function_id)
+                : null;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        // a file sees its own functions first (closures included), also when it is analysed because another includes it
+        $checked_file_storage = $this->file_storage_provider->get($checked_file_path);
+
+        if (isset($checked_file_storage->functions[$function_id])) {
+            return $checked_file_storage->functions[$function_id];
+        }
+
+        $root_file_storage = $this->file_storage_provider->get($root_file_path);
+
+        if (isset($root_file_storage->functions[$function_id])) {
+            return $root_file_storage->functions[$function_id];
+        }
+
+        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id] ?? null;
+
+        // PHP skips a polyfill in an included file, but only when the analysed version has the function
+        if (($declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id))
+            && $this->reflection->hasFunction($function_id)
+        ) {
             return $this->reflection->getFunctionStorage($function_id);
         }
 
-        if (!isset($file_storage->declaring_function_ids[$function_id])) {
-            if ($checked_file_path !== $root_file_path) {
-                $file_storage = $this->file_storage_provider->get($checked_file_path);
-
-                if (isset($file_storage->functions[$function_id])) {
-                    return $file_storage->functions[$function_id];
-                }
-            }
-
+        if ($declaring_file_path === null) {
             return null;
         }
-
-        $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
@@ -236,6 +221,27 @@ final class Functions
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * Makes a function that scanned code (not a stub) declares known in every file, if the functions of that code are.
+     * A polyfill of a native function must not replace the native signature (and its purity), whether the analysed
+     * version has the function or predates it: PHP skips the polyfill where the function exists. The polyfill is still
+     * known through its file.
+     */
+    public function addGlobalFunctionOfCode(
+        string $function_id,
+        FunctionStorage $storage,
+        string $file_path,
+        Codebase $codebase,
+    ): void {
+        if (($codebase->all_functions_global
+                || ($codebase->register_autoload_files && !$this->hasStubbedFunction($function_id)))
+            && !InternalCallMapHandler::isNativeFunction($function_id)
+            && !$this->isDeclaredInAnotherCodeFile($function_id, $file_path, $codebase->scanner)
+        ) {
+            $this->addGlobalFunction($function_id, $storage);
+        }
     }
 
     /**
@@ -363,13 +369,18 @@ final class Functions
             }
         }
 
-        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
-
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if ($this->reflection->hasFunction($function_id)) {
             return true;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
+
+        if (isset($file_storage->declaring_function_ids[$function_id])) {
+            if (InternalCallMapHandler::inCallMap($function_id)) {
+                // findStorage() gives it to the files that include a polyfill
+                $this->reflection->registerFunction($function_id);
+            }
+
             return true;
         }
 
@@ -384,7 +395,6 @@ final class Functions
         $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
-            /** @psalm-suppress ArgumentTypeCoercion */
             if ($this->reflection->registerFunction($function_id) === false) {
                 return false;
             }

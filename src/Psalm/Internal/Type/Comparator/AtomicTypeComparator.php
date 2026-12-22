@@ -481,10 +481,8 @@ final class AtomicTypeComparator
             return true;
         }
 
-        // an object shape intersected with classes has their properties too
         if ($container_type_part instanceof TObjectWithProperties
             && $input_type_part instanceof TObjectWithProperties
-            && $input_type_part->extra_types
         ) {
             return KeyedArrayComparator::isContainedByObjectWithProperties(
                 $codebase,
@@ -492,14 +490,11 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
-        if (($container_type_part instanceof TKeyedArray
-                && $input_type_part instanceof TKeyedArray)
-            || ($container_type_part instanceof TObjectWithProperties
-                && $input_type_part instanceof TObjectWithProperties)
-        ) {
+        if ($container_type_part instanceof TKeyedArray && $input_type_part instanceof TKeyedArray) {
             return KeyedArrayComparator::isContainedBy(
                 $codebase,
                 $input_type_part,
@@ -995,6 +990,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                    $allow_float_int_equality,
                 );
             }
 

@@ -191,8 +191,8 @@ final class ArrayAssignmentTest extends TestCase
             [
                 '$a' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\', \'x\'|1|3|float(2.5)|null>',
                 '$b' => 'non-empty-list<\'x\'|1|3|float(2.5)|null>',
-                '$u' => 'non-empty-array<int|string, \'x\'|1|3|float(2.5)|float(3.5)|null|true>',
-                '$w' => 'non-empty-array<5|6|7|8|string, \'u\'|\'v\'|\'w\'|\'x\'|1|9|float(1.5)|float(2.5)|float(3.5)|null>',
+                '$u' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'z\'|int, \'x\'|1|3|float(2.5)|float(3.5)|null|true>',
+                '$w' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'kx\'|5|6|7|8, \'u\'|\'v\'|\'w\'|\'x\'|1|9|float(1.5)|float(2.5)|float(3.5)|null>',
             ],
         ];
 
@@ -211,6 +211,24 @@ final class ArrayAssignmentTest extends TestCase
             [
                 '$t' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'type\', \'smm\'|\'x\'|1|float(2.5)|float(3.5)|null>',
                 '$k' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'smm_count\', \'x\'|1|9|float(2.5)|float(3.5)|null>',
+            ],
+        ];
+
+        yield 'constantsWithAValueDeclaredLater' => [
+            '<?php
+                class C {
+                    const ITEMS = [1, 2, 3, self::LATER];
+                    const KEYED = ["a" => 1, "b" => 2, "c" => 3, "d" => self::LATER];
+                    const SUM = self::ITEMS + ["k" => self::LATER];
+                    const LATER = "z";
+                }
+                $items = C::ITEMS;
+                $keyed = C::KEYED;
+                $sum = C::SUM;',
+            [
+                '$items' => 'non-empty-list<\'z\'|1|2|3>',
+                '$keyed' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\', \'z\'|1|2|3>',
+                '$sum' => 'array{0: \'z\'|1|2|3, k: \'z\', ...<int<0, max>, \'z\'|1|2|3>}',
             ],
         ];
     }
@@ -6834,6 +6852,134 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackIntersectionWithATraversable' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T1
+                     * @template T2
+                     */
+                    interface Pair {}
+
+                    interface Named {}
+
+                    /**
+                     * @param Box<float>&Traversable<string, int> $box
+                     * @return array<string, int>
+                     */
+                    function box(object $box): array {
+                        return [...$box];
+                    }
+
+                    /**
+                     * @param Pair<float, bool>&Traversable<string, int> $pair
+                     * @return array<string, int>
+                     */
+                    function pair(object $pair): array {
+                        return [...$pair];
+                    }
+
+                    /**
+                     * @param Named&Traversable<string, int> $named
+                     * @return array<string, int>
+                     */
+                    function named(object $named): array {
+                        return [...$named];
+                    }
+
+                    /**
+                     * @param Named&IteratorAggregate<string, int> $aggregate
+                     * @return array<string, int>
+                     */
+                    function aggregate(object $aggregate): array {
+                        return [...$aggregate];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Named $last
+                     * @return array<string, int>
+                     */
+                    function traversableFirst(object $last): array {
+                        return [...$last];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackIntersectionOfTraversablesReadsTheOneThatTells' => [
+                'code' => '<?php
+                    /**
+                     * @param Iterator&Traversable<string, int> $iterator
+                     * @return array<string, int>
+                     */
+                    function bareFirst(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Iterator $iterator
+                     * @return array<string, int>
+                     */
+                    function bareLast(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Traversable<string, T>&Iterator $iterator
+                     * @return array<string, T>
+                     */
+                    function template(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Iterator&Traversable<string, T> $iterator
+                     * @return array<string, T>
+                     */
+                    function templateLast(object $iterator): array {
+                        return [...$iterator];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.1',
+            ],
+            'unpackGenericIteratorsThatDoNotSayWhatTheyIterateOver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([1]);
+                        }
+                    }
+
+                    /**
+                     * @template T1
+                     * @template T2
+                     */
+                    class Pair implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([1]);
+                        }
+                    }
+
+                    /**
+                     * @param Box<float> $box
+                     * @param Pair<string, float> $pair
+                     */
+                    function unpack_both(Box $box, Pair $pair): void {
+                        $_box = [...$box];
+                        /** @psalm-check-type-exact $_box = array<array-key, mixed> */
+                        $_pair = [...$pair];
+                        /** @psalm-check-type-exact $_pair = array<array-key, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'MissingTemplateParam'],
+                'php_version' => '8.1',
+            ],
             'unpackShapeOrTraversable' => [
                 'code' => '<?php
                     /**
@@ -10848,6 +10994,52 @@ final class ArrayAssignmentTest extends TestCase
                         $same = $n === $i;
                         if (rand(0, 1)) {
                             $rows = [1];
+                        }
+                        if ($same) {
+                            $rows[$n] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderAnIntComparedWithTheKeyOfAListReplacedInACatch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @param int<0, max> $n
+                     * @return list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        $i = array_key_last($rows);
+                        $same = $n === $i;
+                        try {
+                            echo random_int(0, 1);
+                        } catch (Exception $e) {
+                            $rows = [1];
+                        }
+                        if ($same) {
+                            $rows[$n] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderAnIntComparedWithTheKeyOfAListReplacedInATry' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @param int<0, max> $n
+                     * @return list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        $i = array_key_last($rows);
+                        $same = $n === $i;
+                        try {
+                            $rows = [random_int(0, 1)];
+                        } catch (Exception $e) {
+                            echo 1;
                         }
                         if ($same) {
                             $rows[$n] = 1;

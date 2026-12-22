@@ -430,7 +430,6 @@ final class Methods
                     $function_callables,
                     $args,
                     $source->getNodeTypeProvider(),
-                    (string) $callmap_id,
                 );
 
                 assert($matching_callable->params !== null);

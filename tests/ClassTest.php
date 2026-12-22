@@ -678,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
@@ -812,6 +843,83 @@ final class ClassTest extends TestCase
                     '$a===' => 'bool',
                     '$b===' => 'int',
                 ],
+            ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
@@ -1738,6 +1846,13 @@ final class ClassTest extends TestCase
 
                     echo A_A::class;',
             ],
+            'classAliasWithAFunctionNameInUppercase' => [
+                'code' => '<?php
+                    class A {}
+                    CLASS_ALIAS("A", "B");
+
+                    function b(): B { return new B(); }',
+            ],
             'classAliasTrait' => [
                 'code' => '<?php
                     trait FeatureV1 {}
@@ -2346,6 +2461,60 @@ final class ClassTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'symbolsCheckedByAnElseIfThatReturnsExistAfterIt' => [
+                'code' => '<?php
+                    function checkedClass(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        }
+
+                        Missing\\A::run();
+                    }
+
+                    function checkedFunction(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!function_exists("missing_function")) {
+                            return;
+                        }
+
+                        missing_function();
+                    }
+
+                    function checkedInTheElse(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!function_exists("missing_function")) {
+                            echo 2;
+                        } else {
+                            missing_function();
+                        }
+                    }
+
+                    function checkedConstant(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!defined("MISSING_CONSTANT")) {
+                            echo 2;
+                        } else {
+                            print_r(MISSING_CONSTANT);
+                        }
+                    }
+
+                    function checkedConstantAfterTheIf(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!defined("OTHER_CONSTANT")) {
+                            return;
+                        }
+
+                        print_r(OTHER_CONSTANT);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
             ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php

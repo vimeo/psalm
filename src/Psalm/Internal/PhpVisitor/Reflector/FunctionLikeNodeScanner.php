@@ -18,7 +18,6 @@ use Psalm\Config;
 use Psalm\DocComment;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -45,7 +44,6 @@ use Psalm\Issue\DuplicateFunction;
 use Psalm\Issue\DuplicateMethod;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PrivateFinalMethod;
@@ -316,7 +314,11 @@ final class FunctionLikeNodeScanner
                         $cased_function_id,
                     );
                 } catch (DocblockParseException $e) {
-                    $storage->docblock_issues[] = self::getDocblockIssue($e, $cased_function_id, $code_location);
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        $cased_function_id,
+                        $code_location,
+                    );
                 }
             }
 
@@ -446,21 +448,15 @@ final class FunctionLikeNodeScanner
 
     private function registerFunction(string $function_id, FunctionStorage $storage): void
     {
-        // A polyfill of a native function must not replace the native signature (and its
-        // purity), whether the analysed version has the function or predates it: PHP skips the
-        // polyfill where the function exists. The polyfill is still known through this file.
-        if ($this->codebase->register_stub_files
-            || (($this->codebase->all_functions_global
-                    || ($this->codebase->register_autoload_files
-                        && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                && !InternalCallMapHandler::isNativeFunction($function_id)
-                && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
-                    $function_id,
-                    $this->file_path,
-                    $this->codebase->scanner,
-                ))
-        ) {
+        if ($this->codebase->register_stub_files) {
             $this->codebase->functions->addGlobalFunction($function_id, $storage);
+        } else {
+            $this->codebase->functions->addGlobalFunctionOfCode(
+                $function_id,
+                $storage,
+                $this->file_path,
+                $this->codebase,
+            );
         }
 
         $this->file_storage->functions[$function_id] = $storage;
@@ -741,21 +737,6 @@ final class FunctionLikeNodeScanner
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function getDocblockIssue(
-        DocblockParseException $e,
-        string $cased_function_id,
-        CodeLocation $location,
-    ): InvalidDocblock|MissingDocblockType {
-        $message = $e->getMessage() . ' in docblock for ' . $cased_function_id;
-
-        return $e instanceof IncorrectDocblockException
-            ? new MissingDocblockType($message, $location)
-            : new InvalidDocblock($message, $location);
-    }
-
-    /**
      * Gives the constructor $stmt scanned (see start()), if it is unannotated and trivial, what it needs (see
      * getTrivialConstructorCapabilities()). The body of a stubbed constructor is not what runs, so it is never trivial.
      */
@@ -905,7 +886,7 @@ final class FunctionLikeNodeScanner
 
             return array_pop($var_comments);
         } catch (DocblockParseException $e) {
-            $storage->docblock_issues[] = self::getDocblockIssue(
+            $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
                 $e,
                 $cased_function_id,
                 new CodeLocation($this->file_scanner, $param, null, true),
@@ -1567,7 +1548,7 @@ final class FunctionLikeNodeScanner
                 if ($since_php_version_id === null
                     || $since_php_version_id > $this->codebase->analysis_php_version_id
                 ) {
-                    // see the polyfill rule where the function is first registered
+                    // see the polyfill rule of Functions::addGlobalFunctionOfCode()
                     if ($this->codebase->register_stub_files
                         || !InternalCallMapHandler::isNativeFunction($function_id)
                     ) {
