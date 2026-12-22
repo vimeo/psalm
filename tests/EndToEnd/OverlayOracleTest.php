@@ -110,8 +110,9 @@ final class OverlayOracleTest extends TestCase
                 'src/Original.php' => <<<'PHP'
                     <?php
                     namespace App;
-                    abstract class Original { public function one(): int { return 1; } }
+                    abstract class Original implements One { public function one(): int { return 1; } }
                     PHP,
+                'src/One.php' => '<?php namespace App; interface One { public function one(): int; }',
                 'src/Other.php' => <<<'PHP'
                     <?php
                     namespace App;
@@ -132,6 +133,11 @@ final class OverlayOracleTest extends TestCase
                     namespace App;
                     final class Child extends Alias { public function two(): int { return $this->one() + 1; } }
                     PHP,
+                'src/Unused.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Unused extends Original { public function one(): int { return 3; } }
+                    PHP,
                 'src/Factory.php' => <<<'PHP'
                     <?php
                     namespace App;
@@ -142,7 +148,7 @@ final class OverlayOracleTest extends TestCase
                             $one = 1;
                             echo $one + 1;
 
-                            return new class extends Original {};
+                            return new class extends Original { public function one(): int { return 2; } };
                         }
                     }
                     PHP,
@@ -304,16 +310,6 @@ final class OverlayOracleTest extends TestCase
             'shop', ['src/Price.php', '0|1|2|3', 'int-mask<1, 2>'], 'S2',
             ['IntMaskComparison src/Report.php:22'],
         ];
-        yield 'renamed class with a parent' => [
-            'shop', ['src/Discount.php', 'class Discount', 'class Rebate'], 'S3',
-            [
-                'InvalidArgument src/Checkout.php:11',
-                'UndefinedClass src/Checkout.php:16',
-                'UndefinedClass src/Factory.php:11',
-                'UndefinedClass src/Factory.php:9',
-            ],
-            ['MissingPureAnnotation src/Checkout.php:14', 'UnusedClass src/Discount.php:7'],
-        ];
         yield 'file with a class_alias that stays' => [
             'shop', ['lib/aliases.php', 'declare(strict_types=1);', ''], 'S2', [],
         ];
@@ -374,6 +370,10 @@ final class OverlayOracleTest extends TestCase
                 'InvalidReturnType src/User.php:3',
                 'InvalidReturnType src/z.php:3',
             ],
+        ];
+        yield 'renamed class with a parent' => [
+            'classes', ['src/Unused.php', 'class Unused', 'class Renamed'], 'S3',
+            ['MissingOverrideAttribute src/Unused.php:3'],
         ];
         yield 'body before an anonymous class with a parent' => [
             'classes', ['src/Factory.php', '$one = 1;', '$one = [];'], 'S0', ['InvalidOperand src/Factory.php:8'],
