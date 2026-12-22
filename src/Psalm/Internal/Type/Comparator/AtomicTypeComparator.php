@@ -1108,7 +1108,10 @@ final class AtomicTypeComparator
      */
     private static function getToStringReturnTypes(Codebase $codebase, Atomic $object): array
     {
-        if (!$object instanceof TNamedObject && !$object instanceof TObjectWithProperties) {
+        if (!$object instanceof TNamedObject
+            && !$object instanceof TObjectWithProperties
+            && !$object instanceof TTemplateParam
+        ) {
             return [];
         }
 
@@ -1126,11 +1129,7 @@ final class AtomicTypeComparator
                     $return_types[] = $return_type;
                 }
             } elseif ($part instanceof TTemplateParam) {
-                $return_type = self::getToStringReturnTypeOfBound($codebase, $part->as);
-
-                if ($return_type !== null) {
-                    $return_types[] = $return_type;
-                }
+                $return_types = [...$return_types, ...self::getToStringReturnTypesOfBound($codebase, $part->as)];
             }
         }
 
@@ -1138,23 +1137,28 @@ final class AtomicTypeComparator
     }
 
     /**
-     * What `__toString()` returns if each type of the bound of a template has it
+     * What `__toString()` returns if each type of the bound of a template has it: a type of an intersection for each
+     * type of the bound
+     *
+     * @return list<Union>
      */
-    private static function getToStringReturnTypeOfBound(Codebase $codebase, Union $bound): ?Union
+    private static function getToStringReturnTypesOfBound(Codebase $codebase, Union $bound): array
     {
-        $bound_return_type = null;
+        $bound_return_types = [null];
 
         foreach ($bound->getAtomicTypes() as $bound_part) {
-            $return_types = self::getToStringReturnTypes($codebase, $bound_part);
+            $combined_types = [];
 
-            if ($return_types === []) {
-                return null;
+            foreach (self::getToStringReturnTypes($codebase, $bound_part) as $return_type) {
+                foreach ($bound_return_types as $bound_return_type) {
+                    $combined_types[] = Type::combineUnionTypes($bound_return_type, $return_type, $codebase);
+                }
             }
 
-            $bound_return_type = Type::combineUnionTypes($bound_return_type, $return_types[0], $codebase);
+            $bound_return_types = $combined_types;
         }
 
-        return $bound_return_type;
+        return $bound_return_types;
     }
 
     private static function getToStringReturnTypeOfClass(Codebase $codebase, TNamedObject $object): ?Union
