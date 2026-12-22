@@ -4818,6 +4818,85 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'propertyWrittenByACallInTheMiddleOfAConditionIsForgottenInTheRestOfIt' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function inTheBody(bool $log): void {
+                            if ($this->error !== null && $this->retry() && $log) {
+                                if ($this->error === null) {
+                                    echo "recovered";
+                                }
+                            }
+                        }
+
+                        public function inALaterOperand(bool $log): bool {
+                            return $this->error !== null && $this->retry() && $log && $this->error === null;
+                        }
+
+                        public function afterTheNegatedCondition(bool $log): void {
+                            if (!($this->error !== null && $this->retry() && $log)) {
+                                return;
+                            }
+
+                            if ($this->error === null) {
+                                echo "recovered";
+                            }
+                        }
+                    }',
+            ],
+            'propertyACallDoesNotWriteIsStillNarrowedInTheRestOfTheCondition' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function increment(): bool {
+                            $this->count++;
+
+                            return true;
+                        }
+                    }
+
+                    final class Page {
+                        public ?Counter $counter = null;
+                        public ?string $title = null;
+
+                        private function isLong(): bool {
+                            return $this->title !== null && strlen($this->title) > 10;
+                        }
+
+                        private function clearTitle(): bool {
+                            $this->title = random_int(0, 1) ? "new" : null;
+
+                            return true;
+                        }
+
+                        public function count(bool $log): int {
+                            if ($this->counter !== null && $this->counter->increment() && $log) {
+                                return $this->counter->count;
+                            }
+
+                            return 0;
+                        }
+
+                        public function title(bool $log): string {
+                            return $this->title !== null && $this->isLong() && $log ? $this->title : "";
+                        }
+
+                        public function titleTestedAgain(bool $log): string {
+                            return $this->title !== null && $this->clearTitle() && $this->title !== null && $log
+                                ? $this->title
+                                : "";
+                        }
+                    }',
+            ],
             'getterOfAPropertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
                 'code' => '<?php
                     class Form {
@@ -12479,6 +12558,42 @@ final class PropertyTypeTest extends TestCase
                         if ($o->{$p} !== null) {
                             $o = $o2;
                             takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyWrittenByACallInTheMiddleOfAConditionMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(bool $log): void {
+                            if ($this->error !== null && $this->retry() && $log) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyWrittenByACallInTheMiddleOfAConditionMayBeNullInALaterOperand' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function isLong(bool $log): bool {
+                            return $this->error !== null && $this->retry() && $log && strlen($this->error) > 10;
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',
