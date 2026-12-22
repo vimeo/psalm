@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
@@ -26,7 +27,6 @@ use Psalm\Internal\Scope\IfScope;
 use Psalm\Type\Reconciler;
 
 use function array_diff_assoc;
-use function array_diff_key;
 use function array_filter;
 use function array_merge;
 use function array_values;
@@ -116,8 +116,7 @@ final class ElseIfAnalyzer
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if (array_filter($assigned_in_conditional_var_ids) !== []
-            && ($elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && count(FormulaGenerator::getExprsEvaluatedWhere($elseif->cond, false)) > 1
         ) {
             IfAnalyzer::addConditionallyAssignedVarsToContext(
                 $statements_analyzer,
@@ -125,6 +124,7 @@ final class ElseIfAnalyzer
                 clone $pre_conditional_context,
                 $else_context,
                 $assigned_in_conditional_var_ids,
+                !OrAnalyzer::isOr($elseif->cond),
             );
 
             foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $offset) {
@@ -147,7 +147,7 @@ final class ElseIfAnalyzer
             $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
-        $entry_clauses = self::withoutClausesOfChangedVars(
+        $entry_clauses = IfConditionalAnalyzer::withoutClausesOfChangedVars(
             $if_conditional_scope->entry_clauses,
             $changed_var_ids,
             $elseif_cond_id,
@@ -303,9 +303,6 @@ final class ElseIfAnalyzer
             $has_ending_statements,
         );
 
-        $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
-        $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
-
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
         if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
@@ -314,6 +311,10 @@ final class ElseIfAnalyzer
 
         // update the parent context as necessary
         if (!$has_leaving_statements) {
+            $branch_nodes = [$elseif->cond, ...$elseif->stmts];
+
+            $outer_context->detachReferencesReboundIn($elseif_context, $statements_analyzer, $branch_nodes);
+
             IfAnalyzer::updateIfScope(
                 $statements_analyzer,
                 $if_scope,
@@ -323,7 +324,7 @@ final class ElseIfAnalyzer
                 $new_stmts_possibly_assigned_var_ids,
                 $newly_reconciled_var_ids,
                 assigned_in_conditional_var_ids: $assigned_in_conditional_var_ids,
-                branch_nodes: [$elseif->cond, ...$elseif->stmts],
+                branch_nodes: $branch_nodes,
             );
 
             // the clauses of the condition about what the elseif body assigned don't hold after it
@@ -357,14 +358,7 @@ final class ElseIfAnalyzer
         }
 
         if (!$has_ending_statements) {
-            self::recordVarsPossiblyInScope(
-                $if_scope,
-                $outer_context,
-                $elseif_context,
-                $new_stmts_possibly_assigned_var_ids,
-                $has_leaving_statements,
-                $has_continue_statement || $has_break_statement,
-            );
+            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context, $has_leaving_statements);
         }
 
         if (!$has_leaving_statements) {
@@ -438,41 +432,6 @@ final class ElseIfAnalyzer
     }
 
     /**
-     * @param array<string, bool> $new_stmts_possibly_assigned_var_ids
-     */
-    private static function recordVarsPossiblyInScope(
-        IfScope $if_scope,
-        Context $outer_context,
-        Context $elseif_context,
-        array $new_stmts_possibly_assigned_var_ids,
-        bool $has_leaving_statements,
-        bool $leaves_by_break_or_continue,
-    ): void {
-        $vars_possibly_in_scope = array_diff_key(
-            $elseif_context->vars_possibly_in_scope,
-            $outer_context->vars_possibly_in_scope,
-        );
-
-        if ($has_leaving_statements && $elseif_context->loop_scope) {
-            if (!$leaves_by_break_or_continue) {
-                $if_scope->new_vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_scope->new_vars_possibly_in_scope,
-                ];
-                $if_scope->possibly_assigned_var_ids += $new_stmts_possibly_assigned_var_ids;
-            }
-
-            $elseif_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
-        } elseif (!$has_leaving_statements) {
-            // updateIfScope() recorded what the branch possibly assigned
-            $if_scope->new_vars_possibly_in_scope = [
-                ...$vars_possibly_in_scope,
-                ...$if_scope->new_vars_possibly_in_scope,
-            ];
-        }
-    }
-
-    /**
      * @param array<string, mixed> $changed_var_ids
      */
     private static function forgetWhatWasSaidOfPreviousValues(
@@ -493,41 +452,5 @@ final class ElseIfAnalyzer
                 }
             }
         }
-    }
-
-    /**
-     * @param list<Clause> $clauses
-     * @param array<string, mixed> $changed_var_ids
-     * @return list<Clause>
-     * @psalm-pure
-     */
-    private static function withoutClausesOfChangedVars(array $clauses, array $changed_var_ids, int $cond_id): array
-    {
-        if (!$changed_var_ids) {
-            return $clauses;
-        }
-
-        $changed_var_patterns = [];
-
-        foreach ($changed_var_ids as $var_id => $_) {
-            $changed_var_patterns[] = '/^' . preg_quote($var_id, '/') . '(\[|-|$)/';
-        }
-
-        $remaining_clauses = [];
-
-        foreach ($clauses as $c) {
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($changed_var_patterns as $changed_var_pattern) {
-                    if (preg_match($changed_var_pattern, $key)) {
-                        $c = new Clause([], $cond_id, $cond_id, true);
-                        break 2;
-                    }
-                }
-            }
-
-            $remaining_clauses[] = $c;
-        }
-
-        return $remaining_clauses;
     }
 }

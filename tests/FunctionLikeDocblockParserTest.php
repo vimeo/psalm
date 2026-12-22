@@ -5,18 +5,22 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase as BaseTestCase;
 use PhpParser\Comment\Doc;
 use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockParser;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
+use Psalm\Issue\InvalidDocblock;
+use Psalm\Issue\MissingDocblockType;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+
+use function array_column;
 
 final class FunctionLikeDocblockParserTest extends BaseTestCase
 {
@@ -130,21 +134,100 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
         $this->assertSame('The result.', $function_docblock->return_type_description);
     }
 
-    public function testMisplacedVariableOnNextLine(): void
+    public function testDocblockParamDescriptionInAClass(): void
     {
         $doc = '/**
- * @param
- *          $p
- */';
-        $php_parser_doc = new Doc($doc);
-        $this->expectException(IncorrectDocblockException::class);
-        $this->expectExceptionMessage('Misplaced variable');
-        FunctionLikeDocblockParser::parse(
+     * @param array{
+     *     a: int, // the first
+     *     b: string
+     * } $shape The shape
+     *            of the row.
+     */';
+        $function_docblock = FunctionLikeDocblockParser::parse(
             ProjectAnalyzer::getInstance()->getCodebase(),
-            $php_parser_doc,
+            new Doc($doc),
             $this->test_code_location,
             $this->test_cased_function_id,
         );
+
+        $this->assertSame('The shape of the row.', $function_docblock->params[0]['description'] ?? null);
+    }
+
+    /**
+     * @param class-string $issue_class
+     * @param non-empty-string $message
+     */
+    #[DataProvider('providerMalformedTag')]
+    public function testMalformedTagLeavesTheOtherTags(string $tag, string $issue_class, string $message): void
+    {
+        $doc = '/**
+ * ' . $tag . '
+ * @param list<int> $a
+ * @return list<string>
+ * @throws \Exception
+ * @psalm-assert int $b
+ */';
+        $function_docblock = FunctionLikeDocblockParser::parse(
+            ProjectAnalyzer::getInstance()->getCodebase(),
+            new Doc($doc),
+            $this->test_code_location,
+            $this->test_cased_function_id,
+        );
+
+        $this->assertCount(1, $function_docblock->docblock_issues);
+        $this->assertInstanceOf($issue_class, $function_docblock->docblock_issues[0]);
+        $this->assertStringStartsWith($message, $function_docblock->docblock_issues[0]->message);
+        $this->assertStringEndsWith(' in docblock for hello_world', $function_docblock->docblock_issues[0]->message);
+
+        $this->assertSame(['$a'], array_column($function_docblock->params, 'name'));
+        $this->assertSame('list<string>', $function_docblock->return_type);
+        $this->assertSame(['\Exception'], array_column($function_docblock->throws, 0));
+        $this->assertSame([['type' => 'int', 'param_name' => 'b']], $function_docblock->assertions);
+    }
+
+    /**
+     * @return iterable<string, array{string, class-string, non-empty-string}>
+     * @psalm-pure
+     */
+    public static function providerMalformedTag(): iterable
+    {
+        yield 'paramWithoutType' => ["@param\n *     \$p", MissingDocblockType::class, 'Misplaced variable'];
+        yield 'paramWithUnclosedBracket' => ['@param array<int]> $p', InvalidDocblock::class, 'Invalid string'];
+        yield 'paramOut' => ['@param-out array<int]> $p', InvalidDocblock::class, 'Invalid string'];
+        yield 'paramClosureThis' => ['@param-closure-this array<int]> $p', InvalidDocblock::class, 'Invalid string'];
+        yield 'global' => ['@global array<int]> $p', InvalidDocblock::class, 'Invalid string'];
+        yield 'selfOut' => ['@psalm-self-out self<int]>', InvalidDocblock::class, 'Invalid string'];
+        yield 'ifThisIs' => ['@psalm-if-this-is self<int]>', InvalidDocblock::class, 'Invalid string'];
+        yield 'throws' => ['@throws', MissingDocblockType::class, 'Unexpectedly empty @throws'];
+        yield 'assert' => ['@psalm-assert int', MissingDocblockType::class, 'Misplaced variable'];
+        yield 'assertIfTrue' => ['@psalm-assert-if-true int', MissingDocblockType::class, 'Misplaced variable'];
+        yield 'taintSink' => ['@psalm-taint-sink (int]) $p', InvalidDocblock::class, 'Invalid string'];
+        yield 'taintSource' => ['@psalm-taint-source (int])', InvalidDocblock::class, 'Invalid string'];
+        yield 'taintEscape' => ['@psalm-taint-escape (int])', InvalidDocblock::class, 'Invalid string'];
+        yield 'internal' => ['@psalm-internal', InvalidDocblock::class, 'psalm-internal annotation used without'];
+        yield 'namedArguments' => [
+            "@no-named-arguments\n * @arguments-by-name",
+            InvalidDocblock::class,
+            '@no-named-arguments and @arguments-by-name cannot be used together',
+        ];
+    }
+
+    public function testMalformedReturnLeavesTheOtherTags(): void
+    {
+        $function_docblock = FunctionLikeDocblockParser::parse(
+            ProjectAnalyzer::getInstance()->getCodebase(),
+            new Doc('/**
+ * @param list<int> $a
+ * @return $a
+ */'),
+            $this->test_code_location,
+            $this->test_cased_function_id,
+        );
+
+        $this->assertCount(1, $function_docblock->docblock_issues);
+        $this->assertInstanceOf(MissingDocblockType::class, $function_docblock->docblock_issues[0]);
+        $this->assertNull($function_docblock->return_type);
+        $this->assertSame(['$a'], array_column($function_docblock->params, 'name'));
     }
 
     public function testPreferPsalmPrefixedAnnotationsOverPhpstanOnes(): void

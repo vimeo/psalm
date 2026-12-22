@@ -493,8 +493,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         foreach ($classlike_node_scanner->type_aliases as $type_alias) {
             // a recursive alias of the class itself is no import, and has no line
-            if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
-                $this->file_storage->type_imports[] = $type_alias;
+            if ($storage && $type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$storage->name][] = $type_alias;
             }
         }
 

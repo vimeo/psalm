@@ -36,6 +36,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\ImpurePropertyFetch;
 use Psalm\Issue\InaccessibleProperty;
@@ -1264,16 +1265,23 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        $object_type = InstancePropertyFetchAnalyzer::getReceiverType(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $stmt_var_id,
+        $object_type = $stmt_var_id !== null && $context->hasVariable($stmt_var_id)
+            ? $context->vars_in_scope[$stmt_var_id]
+            : $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($object_type === null) {
+            return $type;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $object_type = TypeExpander::expandTemplateKeyOfAndValueOf(
+            $codebase,
+            TypeVariableResolver::resolveTopLevel($object_type, $codebase),
         );
 
-        foreach ($object_type?->getAtomicTypes() ?? [] as $atomic_type) {
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
             foreach (self::getObjectIntersections($atomic_type) as $members) {
-                $storages = self::getMostSpecificStorages($statements_analyzer->codebase, $members);
+                $storages = self::getMostSpecificStorages($codebase, $members);
 
                 foreach ($prop_names as $prop_name) {
                     // as in a class implementing the interfaces, a 0 of a class opts the interfaces out
@@ -2310,7 +2318,7 @@ final class AtomicPropertyFetchAnalyzer
      * @param array<Atomic> $types
      * @psalm-pure
      */
-    private static function findShapeWithProperty(array $types, string $prop_name): ?TObjectWithProperties
+    public static function findShapeWithProperty(array $types, string $prop_name): ?TObjectWithProperties
     {
         foreach ($types as $type) {
             if ($type instanceof TObjectWithProperties && isset($type->properties[$prop_name])) {

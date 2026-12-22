@@ -11,6 +11,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Assertion;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_values;
@@ -261,6 +262,27 @@ final class IfScope
             $clauses,
             static fn(Clause $clause): bool => !isset($stale_hashes[$clause->hash]),
         ));
+    }
+
+    /**
+     * What a branch possibly defines is possibly defined after the if when the branch reaches its end, and after the
+     * loop when it leaves for there
+     */
+    public function recordVarsPossiblyInScope(
+        Context $branch_context,
+        Context $outer_context,
+        bool $has_leaving_statements,
+    ): void {
+        $vars_possibly_in_scope = array_diff_key(
+            $branch_context->vars_possibly_in_scope,
+            $outer_context->vars_possibly_in_scope,
+        );
+
+        if (!$has_leaving_statements) {
+            $this->new_vars_possibly_in_scope += $vars_possibly_in_scope;
+        } elseif ($branch_context->loop_scope) {
+            $branch_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
+        }
     }
 
     /**

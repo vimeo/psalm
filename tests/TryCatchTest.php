@@ -174,6 +174,17 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = random_int(0, 1);
+                            echo $x;
+                        } catch (Exception $e) {
+                        }
+                        unset($x);
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
@@ -236,6 +247,64 @@ final class TryCatchTest extends TestCase
                         }
 
                         return strlen($o);
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchCallsANeverFunction' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void {
+                        exit(1);
+                    }
+
+                    function f(?string $o): int {
+                        try {
+                            $ok = $o !== null;
+                            echo random_int(0, 1);
+                        } catch (Exception $e) {
+                            fail();
+                        }
+
+                        return $ok ? strlen($o) : 0;
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchLeavesTheLoopIteration' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $o) {
+                            try {
+                                $ok = $o !== null;
+                                echo random_int(0, 1);
+                            } catch (RuntimeException $e) {
+                                continue;
+                            } catch (Exception $e) {
+                                break;
+                            }
+
+                            if ($ok) {
+                                echo strlen($o);
+                            }
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyIsReachableThroughTheOnlyCatchThatGoesOn' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $o) {
+                            try {
+                                if ($o === "a") {
+                                    throw new Exception();
+                                }
+                            } catch (RuntimeException $e) {
+                                continue;
+                            } catch (Exception $e) {
+                            }
+
+                            if ($o === "a") {
+                                echo 1;
+                            }
+                        }
                     }',
             ],
             'conditionBeforeTheTryHoldsAfterACatchThatContinues' => [
@@ -822,6 +891,59 @@ final class TryCatchTest extends TestCase
                                 fail();
                             }
                         } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatThrowsAnInterfaceAssigned' => [
+                'code' => '<?php
+                    interface ParentError extends Throwable {}
+                    interface ChildError extends ParentError {}
+
+                    function caughtByTheParent(bool $missing, ChildError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ParentError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function alwaysCaughtByTheParent(ChildError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if (random_int(0, 1)) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ParentError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        } catch (Throwable $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function maybeCaughtByTheChild(bool $missing, ParentError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ChildError $e) {
                             /** @psalm-check-type-exact $reason = "missing file"|null */
                             echo $e->getMessage();
                         }
@@ -3677,6 +3799,17 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'unsetOfAnItemOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = ["a" => random_int(0, 1)];
+                        } catch (Exception $e) {
+                        }
+                        unset($x["a"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php
