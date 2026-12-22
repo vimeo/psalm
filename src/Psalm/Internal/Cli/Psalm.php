@@ -439,7 +439,7 @@ final class Psalm
         }
 
         if ($overlay_mode) {
-            $loaded_stamps = ProjectState::stampBaseline($options, $config);
+            $loaded_stamps = ProjectState::stampBaseline($options, $config) + ProjectState::stampPlugins($config);
             $issue_baseline = self::readBaselineForOverlays($options, $config);
         } else {
             $loaded_stamps = [];

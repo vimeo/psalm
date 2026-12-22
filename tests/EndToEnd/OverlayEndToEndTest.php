@@ -1242,6 +1242,61 @@ final class OverlayEndToEndTest extends TestCase
         ];
     }
 
+    public function testAnEditedPluginIsAChangeAndItsOverlayIsRefused(): void
+    {
+        $this->skipWithoutServer();
+        file_put_contents(
+            $this->project . '/composer.json',
+            '{"autoload": {"psr-4": {"App\\\\": "src/", "Tools\\\\": "tools/"}}}',
+        );
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="Tools\Plugin" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        mkdir($this->project . '/tools');
+        $plugin_files = [
+            'tools/Plugin.php' => '<?php namespace Tools;
+                final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface {
+                    public function __invoke(
+                        \Psalm\Plugin\RegistrationInterface $registration,
+                        ?\SimpleXMLElement $config = null,
+                    ): void {}
+                }',
+            // the plugin can load it at any time
+            'tools/Helper.php' => '<?php namespace Tools; final class Helper {}',
+        ];
+        foreach ($plugin_files as $path => $contents) {
+            file_put_contents($this->project . '/' . $path, $contents);
+        }
+        $a = '<?php namespace App; final class A { public const X = 1; }';
+        $this->writeFiles(['A.php' => $a]);
+        $this->recordReferences();
+        $body = ['src/A.php' => $a . ' // changed'];
+        $fresh = ['src/A.php' => str_replace('1', '2', $a)];
+
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $answer = $this->ask($server, $input, self::analyzeMessage(1, $body));
+        $this->assertSame('S0', $answer['result']['strategy'] ?? $answer);
+        $answer = $this->ask($server, $input, self::analyzeMessage(2, $fresh));
+        $this->assertSame('S3-fresh', $answer['result']['strategy'] ?? $answer);
+
+        foreach ($plugin_files as $path => $contents) {
+            // Psalm would run the file as it is on disk
+            $answer = $this->ask($server, $input, self::analyzeMessage(3, [$path => $contents . ' // changed']));
+            $this->assertSame('invalid_overlay', $answer['error']['data']['kind'] ?? $answer);
+
+            file_put_contents($this->project . '/' . $path, $contents . ' // changed');
+            $this->assertProjectChanged($server, $input, basename($path) . ' changed', $body, $fresh);
+            file_put_contents($this->project . '/' . $path, $contents);
+        }
+
+        $answer = $this->ask($server, $input, self::analyzeMessage(4, $body));
+        $this->assertSame('S0', $answer['result']['strategy'] ?? $answer);
+        $this->stopServer($server, $input);
+    }
+
     /**
      * @psalm-pure
      */

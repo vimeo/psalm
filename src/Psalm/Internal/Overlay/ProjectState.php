@@ -12,17 +12,19 @@ use function array_diff_key;
 use function array_key_exists;
 use function array_keys;
 use function clearstatcache;
+use function explode;
 use function file_exists;
 use function filectime;
 use function hash;
 use function is_string;
 use function ksort;
 use function serialize;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
 /**
- * The project a snapshot was made of: what its files, its config and its composer.lock held
+ * The project a snapshot was made of: what its files, its config, its plugins and its composer.lock held
  *
  * @internal
  */
@@ -33,7 +35,7 @@ final class ProjectState
      * @param array<string, ?string> $stamps see ReferenceIndex
      * @param array<string, int> $change_times of the files that changed last before they were verified
      * @param array<string, string> $project_files with the extra files
-     * @param list<string> $loaded_files the baseline and composer.lock
+     * @param list<string> $loaded_files the baseline, composer.lock and the files of the plugins
      */
     private function __construct(
         public readonly string $identity,
@@ -48,8 +50,8 @@ final class ProjectState
      * @param ReferenceIndex $index verified to describe the project as it is
      * @param array<string, string> $project_files with the extra files
      * @param int $verified_at when the verification started
-     * @param array<string, ?string> $loaded_stamps of the baseline and composer.lock, taken before Psalm read them:
-     *      older than what it read is a change, newer would be a stale answer
+     * @param array<string, ?string> $loaded_stamps of the baseline, composer.lock and the files of the plugins, taken
+     *      before Psalm read them: older than what it read is a change, newer would be a stale answer
      */
     public static function take(
         Config $config,
@@ -95,6 +97,25 @@ final class ProjectState
         return is_string($path) && $path !== ''
             ? ReferenceIndex::stampFiles([Path::makeAbsolute($path, $config->base_dir)])
             : [];
+    }
+
+    /**
+     * Before Psalm loads the plugins: their files as the key of the caches has them
+     *
+     * @return array<string, ?string>
+     */
+    public static function stampPlugins(Config $config): array
+    {
+        $stamps = [];
+        foreach ($config->getPluginCacheDependencies() as $dependency) {
+            // the others are the names of the classes
+            if (str_contains($dependency, "\0")) {
+                [$file, $hash] = explode("\0", $dependency);
+                $stamps[$file] = $hash === '' ? null : $hash;
+            }
+        }
+
+        return $stamps;
     }
 
     /**
