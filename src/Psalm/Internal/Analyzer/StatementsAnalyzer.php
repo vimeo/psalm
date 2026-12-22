@@ -2383,13 +2383,21 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public function isInTrait(): bool
     {
+        return $this->getClassLikeAnalyzer() instanceof TraitAnalyzer;
+    }
+
+    /**
+     * The analyzer of the class-like the code is in, through the closures and functions around it
+     */
+    public function getClassLikeAnalyzer(): ?ClassLikeAnalyzer
+    {
         $source = $this->source;
 
         while (!$source instanceof ClassLikeAnalyzer && !$source instanceof FileAnalyzer) {
             $source = $source->getSource();
         }
 
-        return $source instanceof TraitAnalyzer;
+        return $source instanceof ClassLikeAnalyzer ? $source : null;
     }
 
     /**

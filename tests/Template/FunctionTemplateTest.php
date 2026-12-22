@@ -6862,6 +6862,101 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrListOfItOrNullBindsTheItemsOfANullableList' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T>|null $value
+                     * @return T
+                     */
+                    function first($value) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T>|false|null $value
+                     * @return list<T>
+                     */
+                    function wrap($value): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T>|null $value
+                     * @return T
+                     */
+                    function forward($value) {
+                        return first($value);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @return T
+                     */
+                    function notNull($value) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @return T
+                     */
+                    function forwardNotNull($value) {
+                        return notNull($value);
+                    }
+
+                    /** @param list<int>|null $ids */
+                    function test(?array $ids): void {
+                        $first = first($ids);
+                        /** @psalm-check-type-exact $first = int */;
+
+                        $wrapped = wrap($ids ?? false);
+                        /** @psalm-check-type-exact $wrapped = list<int> */;
+                    }',
+            ],
+            'templateOrListOfItOrNullGivenTheSameTemplateBindsItToo' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param T|list<T>|null $value */
+                        public function __construct($value) {}
+
+                        /** @param T|list<int>|null $value */
+                        public function with($value): void {
+                            $box = new self($value);
+                            /** @psalm-check-type-exact $box = Box<T|int> */;
+                        }
+                    }',
+            ],
+            'eachTemplateOfAUnionGivenTheSameUnionBindsItself' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param K|V|null $either
+                     * @param array<K, V> $map
+                     * @return array<K, V>
+                     */
+                    function fill($either, array $map): array {
+                        return count($map) > 2 ? $map : fill($either, $map);
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param K|V $either
+                     * @return array{K, V}
+                     */
+                    function split($either): array {
+                        $both = split($either);
+                        /** @psalm-check-type-exact $both = list{K, V} */;
+                        return $both;
+                    }',
+            ],
             'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
                 'code' => '<?php
                     /**
@@ -8275,6 +8370,72 @@ final class FunctionTemplateTest extends TestCase
                     function addListener(string $eventName, string $className): void {}
 
                     addListener(RemoteWipeStarted::class, RemoteWipeListener::class);',
+            ],
+            'classStringOfGenericInterfaceGivenALiteralClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @implements Box<int> */
+                    class IntBox implements Box {}
+
+                    /**
+                     * @template U
+                     * @implements Box<U>
+                     */
+                    class AnyBox implements Box {}
+
+                    /**
+                     * @template V of DateTimeInterface
+                     * @implements Box<V>
+                     */
+                    class DateBox implements Box {}
+
+                    /**
+                     * @template T
+                     * @param class-string<Box<T>> $class
+                     * @return T
+                     */
+                    function make(string $class) {
+                        throw new Exception();
+                    }
+
+                    $int = make(IntBox::class);
+                    $any = make(AnyBox::class);
+                    $box = make(Box::class);
+                    $date = make(DateBox::class);
+
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Pair {}
+
+                    /**
+                     * @template U
+                     * @implements Pair<int, U>
+                     */
+                    class IntPair implements Pair {}
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param class-string<Pair<K, V>> $class
+                     * @return K
+                     */
+                    function makeKey(string $class) {
+                        throw new Exception();
+                    }
+
+                    $key = makeKey(IntPair::class);',
+                'assertions' => [
+                    '$int===' => 'int',
+                    '$any===' => 'mixed',
+                    '$box===' => 'mixed',
+                    '$date===' => 'DateTimeInterface',
+                    '$key===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'iterableTemplateFromSingleArgIterableSubclass' => [
                 'code' => '<?php

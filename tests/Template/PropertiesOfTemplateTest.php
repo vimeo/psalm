@@ -55,6 +55,44 @@ final class PropertiesOfTemplateTest extends TestCase
                     $cConcat = $c . "foo";
                 ',
             ],
+            'propertiesOfTemplateBoundByAnEarlierArgument' => [
+                'code' => '<?php
+                    class A { public string $a = ""; }
+                    class B { public int $b = 1; }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function set(object $object, array $properties): void {}
+
+                    set(new A(), ["a" => "x"]);
+                    set(new B(), ["b" => 2]);
+
+                    /** @param A|B $object */
+                    function setAny(object $object): void {
+                        set($object, ["b" => 2]);
+                    }
+
+                    function setMixed(mixed $object): void {
+                        /** @psalm-suppress MixedArgument */
+                        set($object, ["b" => 2]);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function forward(object $object, array $properties): void {
+                        set($object, $properties);
+                        set($object, ["b" => 2]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
                     /**
@@ -289,6 +327,21 @@ final class PropertiesOfTemplateTest extends TestCase
                     $d = $objAsArray["d"];
                 ',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'propertiesOfTheOtherClassOfTheBound' => [
+                'code' => '<?php
+                    class A { public string $a = ""; }
+                    class B { public int $b = 1; }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function set(object $object, array $properties): void {}
+
+                    set(new B(), ["a" => "x"]);',
+                'error_message' => 'InvalidArgument',
             ],
             'privatePropertiesPicksNoPublic' => [
                 'code' => '<?php

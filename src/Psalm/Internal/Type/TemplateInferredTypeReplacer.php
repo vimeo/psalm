@@ -1734,6 +1734,17 @@ final class TemplateInferredTypeReplacer
             $refined_template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] = [
                 new TemplateBound($candidate_type),
             ];
+
+            // `T` in `($value is false ? never : T)`, with `@param T $value`
+            $param_template = $template_result->templates_of_one_param
+                [$conditional->param_name]
+                [$conditional->defining_class] ?? null;
+
+            if ($param_template !== null) {
+                $refined_template_result->lower_bounds[$param_template][$conditional->defining_class] = [
+                    new TemplateBound($candidate_type),
+                ];
+            }
         } else {
             (new ConditionalSubjectReplacer($conditional->subject_type, $candidate_type, $codebase))
                 ->traverse($branch_type);
