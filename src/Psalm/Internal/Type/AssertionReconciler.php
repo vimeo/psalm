@@ -2683,11 +2683,15 @@ final class AssertionReconciler extends Reconciler
 
         // a final class has the public members it declares, unless it takes others through __call(), __get() or
         // dynamic properties
-        if ($storage->final
-            && !isset($storage->declaring_method_ids['__call'])
-            && array_diff_key($shape->methods, $storage->declaring_method_ids)
-        ) {
-            return null;
+        if ($storage->final) {
+            $missing_methods = array_diff_key($shape->methods, $storage->declaring_method_ids);
+
+            // PHP never calls __toString() through __call()
+            if (isset($missing_methods['__tostring'])
+                || ($missing_methods && !isset($storage->declaring_method_ids['__call']))
+            ) {
+                return null;
+            }
         }
 
         $has_only_public_properties = $storage->final && !isset($storage->declaring_method_ids['__get']);

@@ -2209,6 +2209,22 @@ final class TypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'stringableObjectAssertedOfAFinalClassWithMagicCall' => [
+                'code' => '<?php
+                    final class Subject {
+                        public function __call(string $name, array $arguments): int { return 1; }
+                    }
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'stringableObjectAssertedOfAnEnum' => [
                 'code' => '<?php
                     enum Subject { case A; }
