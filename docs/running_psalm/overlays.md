@@ -49,7 +49,7 @@ return "2";        // not new: the same issue with another string
 return [];         // InvalidReturnStatement: array<never, never> is another type
 ```
 
-So an edit that only changes a literal in code that already has the issue is never reported. Another enum case is not a literal: `return Suit::Clubs;` instead of `return Suit::Hearts;` counts as another issue.
+So an edit that only changes a literal in code that already has the issue is not reported, as long as the issue keeps its type and the types it prints apart from the literal. Another enum case is not a literal: `return Suit::Clubs;` instead of `return Suit::Hearts;` counts as another issue.
 
 The baseline and `issueHandlers` apply as in a normal run, under the original path. The baseline covers the issues that were there before the overlay first: a new issue becomes `info` only through an entry nothing else uses. `UnusedPsalmSuppress`, `UnusedBaselineEntry` and `UnusedIssueHandlerSuppression` are never new.
 
@@ -118,7 +118,9 @@ In these cases the exit status can be `0` although a normal run reports a new is
 
 ```php
 // in a file Composer always loads ("files" in the autoload section)
-class_alias(\App\A::class, 'App\Old');    // removed: new \App\Old() stays valid
+if (!class_exists('App\Old')) {
+    class_alias(\App\A::class, 'App\Old');  // removed: new \App\Old() stays valid
+}
 
 // in one such file, with const BASE = 1; in another
 const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
@@ -126,6 +128,7 @@ const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
 
+// a method in another file than class A
 /** @return ($x is 1 ? int : string) */
 public function f(int $x = A::X)           // A::X = 2: f() still returns int
 ```
