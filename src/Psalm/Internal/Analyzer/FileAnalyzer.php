@@ -115,6 +115,9 @@ class FileAnalyzer extends SourceAnalyzer
 
     private int $first_statement_offset = -1;
 
+    /** Whether the top-level code of the file always leaves it before its end */
+    private bool $end_is_unreachable = false;
+
     private ?NodeDataProvider $node_data = null;
 
     private ?Union $return_type = null;
@@ -189,7 +192,6 @@ class FileAnalyzer extends SourceAnalyzer
         $this->node_data = new NodeDataProvider();
 
         $leftover_stmts = $this->populateCheckers($stmts);
-        $namespaces_have_returned = $this->context->has_returned;
 
         // statements outside a namespace (a shebang line) come before it, so its return or exit doesn't affect them
         $this->context->has_returned = false;
@@ -206,10 +208,7 @@ class FileAnalyzer extends SourceAnalyzer
             $this->analyzeTopLevelStatements($this, $leftover_stmts);
         }
 
-        if ($this->parent_file_paths
-            && !$this->analysis_stopped
-            && ($namespaces_have_returned || $this->context->has_returned)
-        ) {
+        if ($this->parent_file_paths && !$this->analysis_stopped && $this->end_is_unreachable) {
             $returned_types = self::getReturnedTypes($stmts, $this->node_data);
 
             if ($returned_types) {
@@ -276,6 +275,10 @@ class FileAnalyzer extends SourceAnalyzer
             $this->analysis_stopped = true;
         }
 
+        if ($this->context->has_returned) {
+            $this->end_is_unreachable = true;
+        }
+
         if ($statements_analyzer->owns_type_variable_tracker) {
             $statements_analyzer->type_variable_tracker->reconcile(
                 new CodeLocation($source, $stmts[0]),
@@ -302,9 +305,16 @@ class FileAnalyzer extends SourceAnalyzer
                     $types[] = $type->isVoid() ? Type::getNull() : $type;
                 }
             } else {
-                $nested_stmts = $stmt instanceof PhpParser\Node\Stmt\Namespace_
-                    ? $stmt->stmts
-                    : StatementsAnalyzer::getNestedStatements($stmt);
+                $nested_stmts = match (true) {
+                    $stmt instanceof PhpParser\Node\Stmt\Namespace_ => $stmt->stmts,
+                    // a `finally` that always leaves discards what the other blocks return
+                    $stmt instanceof PhpParser\Node\Stmt\TryCatch
+                        && $stmt->finally !== null
+                        && ScopeAnalyzer::leavesScope(
+                            ScopeAnalyzer::getControlActions($stmt->finally->stmts, $node_data, []),
+                        ) => $stmt->finally->stmts,
+                    default => StatementsAnalyzer::getNestedStatements($stmt),
+                };
 
                 $types = [...$types, ...self::getReturnedTypes($nested_stmts, $node_data)];
             }
@@ -515,10 +525,7 @@ class FileAnalyzer extends SourceAnalyzer
         self|NamespaceAnalyzer $source,
         bool $conditional = false,
     ): void {
-        if (!$stmt->name
-            || $stmt instanceof PhpParser\Node\Stmt\Trait_
-            || ($conditional && $stmt instanceof PhpParser\Node\Stmt\Interface_)
-        ) {
+        if (!$stmt->name) {
             return;
         }
 
@@ -538,13 +545,17 @@ class FileAnalyzer extends SourceAnalyzer
             return;
         }
 
-        if ($stmt instanceof PhpParser\Node\Stmt\Interface_) {
+        if ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
+            $class_analyzer = new ClassAnalyzer($stmt, $source, $fq_class_name);
+
+            if ($conditional) {
+                $this->conditional_class_analyzers[$fq_class_name_lc] = $class_analyzer;
+            } else {
+                $this->class_analyzers_to_analyze[$fq_class_name_lc] = $class_analyzer;
+            }
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Interface_ && !$conditional) {
             $this->interface_analyzers_to_analyze[$fq_class_name_lc]
                 = new InterfaceAnalyzer($stmt, $source, $fq_class_name);
-        } elseif ($conditional) {
-            $this->conditional_class_analyzers[$fq_class_name_lc] = new ClassAnalyzer($stmt, $source, $fq_class_name);
-        } else {
-            $this->class_analyzers_to_analyze[$fq_class_name_lc] = new ClassAnalyzer($stmt, $source, $fq_class_name);
         }
     }
 
