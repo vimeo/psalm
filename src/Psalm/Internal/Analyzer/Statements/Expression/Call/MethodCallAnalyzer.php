@@ -83,55 +83,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
         bool $receiver_analyzed = false,
     ): bool {
         $codebase = $statements_analyzer->codebase;
-        $was_inside_call = $context->inside_call;
-
-        $context->inside_call = true;
 
         NullsafeChainState::reset($stmt);
 
-        $existing_stmt_var_type = null;
-
-        if (!$real_method_call || $receiver_analyzed) {
-            $existing_stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
-        }
-
-        if ($existing_stmt_var_type) {
-            // the call uses its receiver, which may have been analysed only as the target of an assignment
-            // (offsetSet() for `$a[] = $v`)
-            if ($receiver_analyzed && $statements_analyzer->data_flow_graph) {
-                foreach ($existing_stmt_var_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-call',
-                    );
-                }
-            }
-        } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
-            $context->inside_call = $was_inside_call;
-
+        if (!self::analyzeReceiverAndName(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            !$real_method_call || $receiver_analyzed,
+            $receiver_analyzed,
+        )) {
             return false;
         }
-
-        if (!$stmt->name instanceof PhpParser\Node\Identifier) {
-            $context->inside_call = true;
-            // the name is read even in isset mode
-            $was_inside_isset = $context->inside_isset;
-            $context->inside_isset = false;
-
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
-                $context->inside_call = $was_inside_call;
-                $context->inside_isset = $was_inside_isset;
-
-                return false;
-            }
-
-            $context->inside_isset = $was_inside_isset;
-
-            self::addMethodNameSink($statements_analyzer, $stmt, $stmt->name, $context);
-        }
-
-        $context->inside_call = $was_inside_call;
 
         // `$object->$name()` with `$name` one of known strings calls each of those methods
         $literal_method_names = self::getLiteralMethodNames($statements_analyzer, $stmt);
@@ -315,25 +278,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        $stmt_type = $result->return_type;
-
-        // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
-        if ($receiver_state !== NullsafeChainState::None
-            && TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->isNullable()
-        ) {
-            $receiver_state->afterLink($stmt_type)->markOn($stmt);
-
-            if ($stmt_type && !$stmt_type->isNullable()) {
-                $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
-            }
-        }
-
-        if ($result->returns_by_ref && !$result->returns_by_value) {
-            $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
-        } elseif ($stmt_type?->by_ref) {
-            // a method of another receiver returns a value, whatever the return type of the first one says
-            $stmt_type = $stmt_type->setByRef(false);
-        }
+        $stmt_type = self::getTypeOfCall($codebase, $stmt, $class_type, $result, $receiver_state);
 
         if ($stmt_type) {
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -375,6 +320,94 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * @param bool $may_have_type whether the receiver is not evaluated again when it has a type
+     * @param bool $receiver_analyzed see analyze()
+     */
+    private static function analyzeReceiverAndName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        bool $may_have_type,
+        bool $receiver_analyzed,
+    ): bool {
+        $was_inside_call = $context->inside_call;
+
+        $context->inside_call = true;
+
+        $existing_stmt_var_type = $may_have_type ? $statements_analyzer->node_data->getType($stmt->var) : null;
+
+        if ($existing_stmt_var_type) {
+            // the call uses its receiver, which may have been analysed only as the target of an assignment
+            // (offsetSet() for `$a[] = $v`)
+            if ($receiver_analyzed && $statements_analyzer->data_flow_graph) {
+                foreach ($existing_stmt_var_type->parent_nodes as $parent_node) {
+                    $statements_analyzer->data_flow_graph->addPath(
+                        $parent_node,
+                        DataFlowNode::getForVariableUse(),
+                        'use-inside-call',
+                    );
+                }
+            }
+        } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
+            $context->inside_call = $was_inside_call;
+
+            return false;
+        }
+
+        if (!$stmt->name instanceof PhpParser\Node\Identifier) {
+            $context->inside_call = true;
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
+
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
+                $context->inside_call = $was_inside_call;
+                $context->inside_isset = $was_inside_isset;
+
+                return false;
+            }
+
+            $context->inside_isset = $was_inside_isset;
+
+            self::addMethodNameSink($statements_analyzer, $stmt, $stmt->name, $context);
+        }
+
+        $context->inside_call = $was_inside_call;
+
+        return true;
+    }
+
+    private static function getTypeOfCall(
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Union $class_type,
+        AtomicMethodCallAnalysisResult $result,
+        NullsafeChainState $receiver_state,
+    ): ?Union {
+        $stmt_type = $result->return_type;
+
+        // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
+        if ($receiver_state !== NullsafeChainState::None
+            && TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->isNullable()
+        ) {
+            $receiver_state->afterLink($stmt_type)->markOn($stmt);
+
+            if ($stmt_type && !$stmt_type->isNullable()) {
+                $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
+            }
+        }
+
+        if ($result->returns_by_ref && !$result->returns_by_value) {
+            $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
+        } elseif ($stmt_type?->by_ref) {
+            // a method of another receiver returns a value, whatever the return type of the first one says
+            $stmt_type = $stmt_type->setByRef(false);
+        }
+
+        return $stmt_type;
     }
 
     /**
