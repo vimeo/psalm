@@ -182,15 +182,15 @@ final class Scanner
      */
     private array $files_to_scan_afresh = [];
 
-    /**
-     * The global constants and the names a class_alias() gives that the scan of the current file looked up
-     *
-     * @var array<string, true>
-     */
-    private array $names_looked_up = [];
+    /** Whether the contents of the current file alone tell what its storage has so far */
+    private bool $is_current_file_cacheable = true;
 
-    /** Whether the current file gives a constant another type if this process has the constant than if it does not */
-    private bool $depends_on_process = false;
+    /**
+     * The global constants the current file defined so far, with the types they were registered with
+     *
+     * @var array<string, Union>
+     */
+    private array $own_constants = [];
 
     /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
@@ -856,8 +856,8 @@ final class Scanner
         $from_cache = !isset($this->files_to_scan_afresh[$file_path])
             && $this->file_storage_provider->has($file_path, $file_contents);
         unset($this->files_to_scan_afresh[$file_path]);
-        $this->names_looked_up = [];
-        $this->depends_on_process = false;
+        $this->is_current_file_cacheable = true;
+        $this->own_constants = [];
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
@@ -947,7 +947,7 @@ final class Scanner
         if (!$from_cache) {
             if (!$file_storage->has_visitor_issues
                 && $this->file_storage_provider->cache
-                && !$this->dependsOnAnotherFile($file_storage)
+                && $this->isCurrentFileCacheable()
             ) {
                 $this->file_storage_provider->cache->writeToCache($file_storage, $file_contents);
             }
@@ -1030,14 +1030,48 @@ final class Scanner
     }
 
     /**
-     * The storage of the scanned file has what the name stands for, which another file can declare: such a storage is
-     * not cached, as the key of the cache is the contents of the file
+     * The storage of the current file has something that another file or this process tells: it is not cached, as the
+     * key of the cache is the contents of the file
      *
      * @psalm-external-mutation-free
      */
-    public function addNameLookedUp(string $name): void
+    public function doNotCacheCurrentFile(): void
     {
-        $this->names_looked_up[$name] = true;
+        $this->is_current_file_cacheable = false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function isCurrentFileCacheable(): bool
+    {
+        return $this->is_current_file_cacheable;
+    }
+
+    /**
+     * The type of a global constant the current file defined before
+     *
+     * @psalm-mutation-free
+     */
+    public function getOwnConstantType(string $name): ?Union
+    {
+        return $this->own_constants[$name] ?? null;
+    }
+
+    /**
+     * The current file reads a global constant, which another file can define unless this one did before
+     *
+     * @param ?Union $type what it reads, null if that is only known after the scan
+     * @psalm-external-mutation-free
+     */
+    public function addConstantRead(string $name, ?Union $type): void
+    {
+        $own_type = $this->getOwnConstantType($name);
+
+        // this process may have the value of a constant whose type the scan can't tell
+        if ($own_type === null || ($type !== null && ($type !== $own_type || $type->isMixed()))) {
+            $this->is_current_file_cacheable = false;
+        }
     }
 
     /**
@@ -1052,39 +1086,19 @@ final class Scanner
         Union $type,
         Union $registered_type,
     ): void {
-        $earlier_type = $file_storage->registered_constants[$name] ?? null;
+        $earlier_type = $this->own_constants[$name] ?? null;
 
         // a definition whose type the scan can't tell counts only if this process does not have the constant
         if ($earlier_type !== null && $earlier_type->isMixed() !== $type->isMixed()) {
-            $this->depends_on_process = true;
+            $this->is_current_file_cacheable = false;
         }
 
+        $this->own_constants[$name] = $registered_type;
+
+        // overlays need the last type the scan knows
         if ($earlier_type === null || !$type->isMixed() || !defined($name)) {
             $file_storage->registered_constants[$name] = $registered_type;
         }
-    }
-
-    /**
-     * Whether what the scan found so far depends on another file, or on what this process has
-     *
-     * @psalm-capabilities read-props
-     */
-    public function dependsOnAnotherFile(FileStorage $file_storage): bool
-    {
-        if ($this->depends_on_process) {
-            return true;
-        }
-
-        foreach ($this->names_looked_up as $name => $_) {
-            // the value of a constant whose type the scan can't tell is the one it has in this process
-            if (!isset($file_storage->classlike_aliases[$name])
-                && ($file_storage->constants[$name] ?? null)?->isMixed() !== false
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

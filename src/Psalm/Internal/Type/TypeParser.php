@@ -1732,8 +1732,8 @@ final class TypeParser
         $name = ltrim($atomic_type->value, '\\');
 
         if (defined($name) && !isset($codebase->config->outdated_constants[$name])) {
-            if (!ConstFetchAnalyzer::isNative($name)) {
-                $codebase->scanner->addNameLookedUp($name);
+            if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
+                $codebase->scanner->doNotCacheCurrentFile();
             }
 
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
@@ -1743,11 +1743,22 @@ final class TypeParser
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
         }
 
+        $unqualified_name = $member_tree->text !== null && !str_contains($member_tree->text, '\\')
+            ? $member_tree->text
+            : null;
+
+        // a later process can have the constant, and another value than the default the file defines
+        if (($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name))
+            && $codebase->scanner->getOwnConstantType($name)?->isSingleIntLiteral() !== true
+        ) {
+            $codebase->scanner->doNotCacheCurrentFile();
+        }
+
         // the constants of the analysed code are not known yet: an unqualified name in a namespace
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
             $name,
-            $member_tree->text !== null && !str_contains($member_tree->text, '\\') ? $member_tree->text : null,
+            $unqualified_name,
             $from_docblock,
         );
     }

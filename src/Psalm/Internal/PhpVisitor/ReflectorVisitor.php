@@ -1443,7 +1443,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
             if (!$this->file_storage->has_visitor_issues
                 && !($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path))
-                && !$this->codebase->scanner->dependsOnAnotherFile($this->file_storage)
+                && $this->codebase->scanner->isCurrentFileCacheable()
             ) {
                 $this->codebase->cacheClassLikeStorage($classlike_storage, $this->file_path);
             }
