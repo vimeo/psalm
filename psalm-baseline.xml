@@ -977,11 +977,6 @@
       <code><![CDATA[strpos(__NAMESPACE__, 'HumbugBox')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Codebase/Analyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!strpos($changed_member, '&')]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Codebase/ClassLikes.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$destination_name]]></code>
@@ -1437,7 +1432,6 @@
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_maps]]></code>
-      <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_references]]></code>
       <code><![CDATA[self::$file_references]]></code>
       <code><![CDATA[self::$files_inheriting_classes]]></code>
@@ -1481,8 +1475,6 @@
       <code><![CDATA[self::$mixed_counts]]></code>
       <code><![CDATA[self::$mixed_counts]]></code>
       <code><![CDATA[self::$mixed_counts]]></code>
-      <code><![CDATA[self::$references_to_mixed_member_names]]></code>
-      <code><![CDATA[self::$references_to_mixed_member_names]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$this->cache->getFileMapCache()]]></code>

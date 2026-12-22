@@ -28,7 +28,6 @@ final class FileReferenceCacheProvider
     private const ISSUES_CACHE_NAME = 'issues';
     private const FILE_MAPS_CACHE_NAME = 'file_maps';
     private const TYPE_COVERAGE_CACHE_NAME = 'type_coverage';
-    private const UNKNOWN_MEMBER_CACHE_NAME = 'unknown_member_references';
     private const METHOD_PARAM_USE_CACHE_NAME = 'method_param_use_files';
     private const CODE_USE_GRAPH_CACHE_NAME = 'code_use_graph';
     /** @var Cache<array> */
@@ -62,11 +61,6 @@ final class FileReferenceCacheProvider
     public function getCachedMethodDependencies(): ?array
     {
         return $this->load(self::METHOD_DEPENDENCIES_CACHE_NAME);
-    }
-
-    public function getCachedMixedMemberNameReferences(): ?array
-    {
-        return $this->load(self::UNKNOWN_MEMBER_CACHE_NAME);
     }
 
     public function getCachedMethodParamUses(): ?array
@@ -132,11 +126,6 @@ final class FileReferenceCacheProvider
     public function setCachedMethodDependencies(array $member_references): void
     {
         $this->cache->saveItem(self::METHOD_DEPENDENCIES_CACHE_NAME, $member_references);
-    }
-
-    public function setCachedMixedMemberNameReferences(array $references): void
-    {
-        $this->cache->saveItem(self::UNKNOWN_MEMBER_CACHE_NAME, $references);
     }
 
     public function setCachedMethodParamUses(array $uses): void
