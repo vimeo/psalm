@@ -406,7 +406,7 @@ final class ReturnAnalyzer
                 $source->getParentFQCLN(),
                 true,
                 true,
-                $storage instanceof MethodStorage && $storage->final,
+                self::isStaticTheClass($statements_analyzer->codebase, $storage, $context),
             );
         }
 
@@ -482,6 +482,23 @@ final class ReturnAnalyzer
     }
 
     /**
+     * Whether `static` can only be the class the code is in
+     */
+    private static function isStaticTheClass(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): bool {
+        if ($storage instanceof MethodStorage) {
+            return $storage->final;
+        }
+
+        return $context->self !== null
+            && $codebase->classlike_storage_provider->has($context->self)
+            && $codebase->classlike_storage_provider->get($context->self)->final;
+    }
+
+    /**
      * The declared return type in the terms of the class the method is analysed in
      */
     private static function getLocalReturnType(
@@ -494,7 +511,7 @@ final class ReturnAnalyzer
     ): Union {
         $local_return_type = $source->getLocalReturnType(
             $declared_return_type,
-            $storage instanceof MethodStorage && $storage->final,
+            self::isStaticTheClass($codebase, $storage, $context),
             $context->self,
         );
 
