@@ -510,10 +510,11 @@ final class BinaryOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical;
 
         foreach ($stmt_right_type->getAtomicTypes() as $literal) {
-            $message = $literal . ($is_equality ? ' string is longer than ' : ' string is always longer than ')
+            $literal_id = $literal->getId();
+            $message = $literal_id . ($is_equality ? ' string is longer than ' : ' string is always longer than ')
                 . $string_length;
             $location = new CodeLocation($statements_analyzer, $stmt);
-            $dupe_key = "strlen($literal) > $string_length";
+            $dupe_key = "strlen($literal_id) > $string_length";
 
             if ($is_equality) {
                 $issue = $literal->from_docblock
@@ -890,6 +891,8 @@ final class BinaryOpAnalyzer
 
     /**
      * `false === is_int($x)` holds exactly when `!is_int($x)` does, so the call is analysed as a negated one
+     *
+     * @psalm-capabilities read-props
      */
     private static function isCallComparedToFalse(
         PhpParser\Node\Expr\BinaryOp $stmt,
