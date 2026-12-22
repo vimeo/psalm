@@ -154,6 +154,28 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * What was known of a variable or an item a call writes to no longer holds, nor what was known of the whole array
+     * when the key isn't known
+     */
+    public static function forgetClausesOfWrittenLocation(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): void {
+        $class_name = $statements_analyzer->getFQCLN();
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $class_name, $statements_analyzer)
+            ?? ExpressionIdentifier::getRootVarId($stmt, $class_name, $statements_analyzer);
+
+        if ($var_id !== null) {
+            $context->removeVarFromConflictingClauses(
+                $var_id,
+                $context->vars_in_scope[$var_id] ?? null,
+                $statements_analyzer,
+            );
+        }
+    }
+
+    /**
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
@@ -377,15 +399,7 @@ final class ArrayAssignmentAnalyzer
 
         // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
         if ($by_reference) {
-            $item_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($item_var_id !== null) {
-                $context->removeVarFromConflictingClauses($item_var_id, $assignment_type, $statements_analyzer);
-            }
+            self::forgetClausesOfWrittenLocation($statements_analyzer, $stmt, $context);
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
