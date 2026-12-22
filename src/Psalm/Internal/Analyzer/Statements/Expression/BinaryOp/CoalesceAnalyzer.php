@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
@@ -21,11 +22,14 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_shift;
 use function is_string;
 use function preg_replace;
 use function str_starts_with;
 use function strlen;
 use function strpbrk;
+use function strpos;
+use function strtolower;
 use function substr;
 
 /**
@@ -63,19 +67,60 @@ final class CoalesceAnalyzer
     /**
      * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
      * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
-     * receiver
+     * receiver. A static property is shown as one of the trait whose code uses it, not of the class using the trait, so
+     * that the issue is the same for each class.
      *
      * @return ($var_id is null ? null : string)
      */
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
-            return NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
+            $name = NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
+            $class_length = $name === null || $name[0] === '$' ? false : strpos($name, '::$');
+
+            if ($name === null || $class_length === false) {
+                return $name;
+            }
+
+            $trait = self::getTraitUsedBy(substr($name, 0, $class_length), $code_location);
+
+            return $trait === null ? $name : $trait . substr($name, $class_length);
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
 
         return self::$operand_names[$code_location->file_path][$offset] ?? $var_id;
+    }
+
+    /**
+     * The trait the location is in, if the class uses it, directly or through another trait
+     */
+    private static function getTraitUsedBy(string $class_name, CodeLocation $code_location): ?string
+    {
+        $storages = ClassLikeStorageProvider::getAll();
+        $traits = $storages[strtolower($class_name)]->used_traits ?? [];
+
+        while ($traits !== []) {
+            $trait_name = array_shift($traits);
+            $trait_storage = $storages[strtolower($trait_name)] ?? null;
+            $trait_location = $trait_storage?->stmt_location;
+
+            if ($trait_storage === null) {
+                continue;
+            }
+
+            if ($trait_location !== null
+                && $trait_location->file_path === $code_location->file_path
+                && $trait_location->raw_file_start <= $code_location->raw_file_start
+                && $trait_location->raw_file_end >= $code_location->raw_file_end
+            ) {
+                return $trait_storage->name;
+            }
+
+            $traits += $trait_storage->used_traits;
+        }
+
+        return null;
     }
 
     public static function analyze(
