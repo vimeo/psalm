@@ -62,7 +62,6 @@ use function unserialize;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
-use const PHP_BINARY;
 use const PHP_INT_MAX;
 use const PHP_OS_FAMILY;
 use const STDIN;
@@ -486,10 +485,7 @@ final class OverlayCommand
     private static function getPassCommand(array $argv, string $cwd): array
     {
         return [
-            PHP_BINARY,
-            // the caches are keyed on it
-            '-d',
-            'disable_functions=' . (string) ini_get('disable_functions'),
+            ...OverlayProcess::getPhpCommand(),
             Path::makeAbsolute($argv[0] ?? '', $cwd),
             ...self::getAnalysisArguments($argv),
             '--overlays-from=-',

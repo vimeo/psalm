@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use function fopen;
+use function ini_get;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_BINARY;
 use const STDERR;
 use const STDOUT;
 
@@ -29,6 +31,17 @@ final class OverlayProcess
     public static function getAnswersDescriptor(): int
     {
         return DIRECTORY_SEPARATOR === '/' ? 3 : 1;
+    }
+
+    /**
+     * PHP as it runs here. The caches are keyed on the functions it has.
+     *
+     * @return non-empty-list<string>
+     * @psalm-capabilities read-globals
+     */
+    public static function getPhpCommand(): array
+    {
+        return [PHP_BINARY, '-d', 'disable_functions=' . (string) ini_get('disable_functions')];
     }
 
     /**

@@ -37,7 +37,6 @@ use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
-use const PHP_BINARY;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
@@ -138,7 +137,7 @@ final class OverlayServer
      */
     private static function getSnapshotCommand(array $argv): array
     {
-        return [PHP_BINARY, (string) realpath($argv[0] ?? ''), ...array_slice($argv, 1)];
+        return [...OverlayProcess::getPhpCommand(), (string) realpath($argv[0] ?? ''), ...array_slice($argv, 1)];
     }
 
     private function serve(): never

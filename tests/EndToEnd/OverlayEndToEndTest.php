@@ -1028,6 +1028,20 @@ final class OverlayEndToEndTest extends TestCase
         $this->stopServer($server, $input);
     }
 
+    public function testTheServerHasTheDisabledFunctionsOfItsPhp(): void
+    {
+        $this->skipWithoutServer();
+        $php_options = ['-d', 'disable_functions=phpinfo'];
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $this->recordReferences([], $php_options);
+
+        // the caches are keyed on them
+        [$server, $input] = $this->startServer([PHP_BINARY, ...$php_options, $this->psalm, '--overlay-server']);
+        $answer = $this->ask($server, $input, self::analyzeMessage(1, ['src/A.php' => self::A]));
+        $this->assertSame([], $answer['result']['new_issues'] ?? $answer);
+        $this->stopServer($server, $input);
+    }
+
     public function testProjectChangedFailsLikeTheSnapshotItStarts(): void
     {
         $this->skipWithoutServer();
