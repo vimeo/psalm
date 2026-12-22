@@ -960,6 +960,28 @@ final class PureAnnotationTest extends TestCase
                         return Test::foo();
                     }',
             ],
+            'magicStaticMethodThatRefinesAPureMethodDoesNotRunCallStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-pure */
+                        public static function name(): string { return "a"; }
+
+                        public static function __callStatic(string $name, array $params)
+                        {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+            ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
                     /**
@@ -1117,6 +1139,22 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAnImpureMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public static function name(): string { echo "called"; return "a"; }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'conflictingParamTagsBetweenClosureVariableAndClosureAreReported' => [
                 'code' => '<?php

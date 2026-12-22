@@ -1407,6 +1407,77 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticMagicMethodOverloadsAreInherited' => [
+                'code' => '<?php
+                    /**
+                     * @method static int load(string $id)
+                     * @method static string load(int $id)
+                     */
+                    class Repository {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class UserRepository extends Repository {}
+
+                    $byName = UserRepository::load("a");
+                    $byId = UserRepository::load(1);',
+                'assertions' => [
+                    '$byName===' => 'int',
+                    '$byId===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfAMagicStaticMethodCalledThroughParentIsTheCallingClass' => [
+                'code' => '<?php
+                    /** @method static static make() */
+                    class Base {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    class Child extends Base {
+                        public static function create(): static { return parent::make(); }
+                    }
+
+                    $child = Child::create();
+                    $base = Base::make();',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$base===' => 'Base',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'magicStaticMethodsOfAUnionOfClassStringsGiveTheTypesOfEach' => [
+                'code' => '<?php
+                    final class Declared {
+                        public static function make(): string { return ""; }
+                    }
+
+                    final class Hidden {
+                        private static function make(): void {}
+
+                        public static function __callStatic(string $name, array $args): int { self::make(); return 1; }
+                    }
+
+                    /** @var class-string<Declared>|class-string<Hidden> $class */
+                    $class = Declared::class;
+                    $made = $class::make();
+
+                    /** @var class-string<Hidden>|class-string<Declared> $class */
+                    $class = Declared::class;
+                    $madeInReverse = $class::make();',
+                'assertions' => [
+                    '$made===' => 'int|string',
+                    '$madeInReverse===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'psalmMethodOverloadsReplaceTheMethodsOfTheSameName' => [
                 'code' => '<?php
                     /**

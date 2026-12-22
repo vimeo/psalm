@@ -1494,8 +1494,10 @@ final class NewAnalyzer extends CallAnalyzer
         return false;
     }
 
-    private static function addCalleeCapabilities(PhpParser\Node\Expr\New_ $stmt, int $capabilities): void
-    {
+    public static function addCalleeCapabilities(
+        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
+        int $capabilities,
+    ): void {
         $stmt->setAttribute(
             self::CALLEE_CAPABILITIES_ATTRIBUTE,
             (self::getCalleeCapabilities($stmt) ?? Capabilities::NONE) | $capabilities,
@@ -1662,9 +1664,9 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
     }
 
-    private static function checkStringNamesClass(
+    public static function checkStringNamesClass(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\New_ $stmt,
+        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
         TString $string,
     ): void {
         if (!$statements_analyzer->codebase->config->allow_string_standin_for_class
