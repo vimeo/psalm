@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Overlay;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Overlay\CalledFunctions;
 use Psalm\Internal\Overlay\Pass;
 use Psalm\Internal\Overlay\Strategy;
 use Psalm\Tests\TestCase;
@@ -43,7 +44,7 @@ final class StorageFingerprintTest extends TestCase
      * @param list<string> $members
      */
     #[DataProvider('provideOverlays')]
-    public function testClassification(string $overlay, Strategy $strategy, array $members = []): void
+    public function testClassification(string $overlay, string $strategy, array $members = []): void
     {
         $file_path = self::$src_dir_path . 'A.php';
         $this->addFile($file_path, self::ORIGINAL);
@@ -58,61 +59,111 @@ final class StorageFingerprintTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: Strategy, 2?: list<string>}>
+     * @return iterable<string, array{0: string, 1: string, 2?: list<string>}>
      * @psalm-pure
      */
     public static function provideOverlays(): iterable
     {
         yield 'positions only' => [
             "<?php\n// a comment that moves everything\n\n" . substr(self::ORIGINAL, 6),
-            Strategy::Body,
+            Strategy::BODY,
         ];
 
         yield 'a method body' => [
             str_replace('return $f($i);', 'return $f($i + 1);', self::ORIGINAL),
-            Strategy::Body,
+            Strategy::BODY,
         ];
 
         yield 'a closure moved inside a body' => [
             str_replace('$f = fn', "\n\n        \$f = fn", self::ORIGINAL),
-            Strategy::Body,
+            Strategy::BODY,
         ];
 
         yield 'the visibility of a method' => [
             str_replace('public function foo', 'protected function foo', self::ORIGINAL),
-            Strategy::Visibility,
+            Strategy::VISIBILITY,
             ['func app\a::foo', 'return app\a::foo'],
         ];
 
         yield 'a return type' => [
             str_replace('): int' . "\n", '): ?int' . "\n", self::ORIGINAL),
-            Strategy::Signature,
+            Strategy::SIGNATURE,
         ];
 
         yield 'an interface' => [
             str_replace("class B\n", "class B implements \\Countable\n", self::ORIGINAL),
-            Strategy::Declarations,
+            Strategy::DECLARATIONS,
         ];
 
         yield 'a parameter default naming a constant of another class' => [
             str_replace('int $i = B::Y', 'int $i = 2', self::ORIGINAL),
-            Strategy::Signature,
+            Strategy::SIGNATURE,
         ];
 
         yield 'an added method' => [
             str_replace('public const X = 1;', "public const X = 1;\n    public function bar(): void {}", self::ORIGINAL),
-            Strategy::Declarations,
+            Strategy::DECLARATIONS,
         ];
 
         yield 'a removed class' => [
             str_replace("class B\n{\n    public const Y = 1;\n}\n", '', self::ORIGINAL),
-            Strategy::Fresh,
+            Strategy::FRESH,
         ];
 
         yield 'the value of a class constant' => [
             str_replace('public const X = 1;', 'public const X = 2;', self::ORIGINAL),
-            Strategy::Fresh,
+            Strategy::FRESH,
         ];
+    }
+
+    /**
+     * @param array<string, string> $stubs
+     */
+    #[DataProvider('provideCalls')]
+    public function testCallAddedToABody(
+        string $call,
+        string $strategy,
+        string $other_file = '<?php',
+        array $stubs = [],
+    ): void {
+        $file_path = self::$src_dir_path . 'A.php';
+        $original = '<?php namespace App; class A {
+            public function f(int $i, \DateTime $d, \DateInterval $v): int { return abs($i); }
+        }';
+        $this->addFile($file_path, $original);
+        $this->addFile(self::$src_dir_path . 'functions.php', $other_file);
+        foreach ($stubs as $stub => $contents) {
+            $this->addStubFile(self::$src_dir_path . $stub, $contents);
+        }
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanFilesWithoutPopulating();
+
+        $signatures = Pass::applyOverlays(
+            $this->project_analyzer,
+            [$file_path => str_replace('return abs', $call . '; return abs', $original)],
+        );
+        $codebase->config->visitStubFiles($codebase);
+        $signatures = CalledFunctions::withoutUndeclared($signatures, CalledFunctions::getDeclared($codebase));
+
+        $this->assertSame([$strategy, []], Pass::classify($signatures, []));
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2?: string, 3?: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideCalls(): iterable
+    {
+        $function = '<?php namespace App; function max(int $a, int $b): int { return $a + $b; }';
+
+        yield 'a builtin called in a namespace' => ['max($i, 1)', Strategy::BODY];
+        yield 'a function of the namespace named like a builtin' => ['max($i, 1)', Strategy::SIGNATURE, $function];
+        yield 'a function a stub declares' => ['max($i, 1)', Strategy::SIGNATURE, '<?php', ['a.phpstub' => $function]];
+        yield 'a function of this process' => ['\Amp\delay($i)', Strategy::SIGNATURE];
+        yield 'a method called in a body' => ['$this->f($i, $d, $v)', Strategy::SIGNATURE];
+        yield 'a builtin that writes its argument' => ['date_add($d, $v)', Strategy::SIGNATURE];
     }
 
     public function testFunctionOfAFileTheScanRegisteredGloballyNeedsAFreshProcess(): void
@@ -129,8 +180,8 @@ final class StorageFingerprintTest extends TestCase
             [$file_path => '<?php function helper(int $i): string { return (string) $i; }'],
         );
 
-        $this->assertSame([Strategy::Signature, []], Pass::classify($signatures, []));
-        $this->assertSame([Strategy::Fresh, []], Pass::classify($signatures, [$file_path]));
+        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
+        $this->assertSame([Strategy::FRESH, []], Pass::classify($signatures, [$file_path]));
     }
 
     public function testAClassNamedLikeAnAnonymousClassIsNotAPosition(): void
@@ -148,6 +199,6 @@ final class StorageFingerprintTest extends TestCase
             [$file_path => str_replace('foo_php_1_2', 'foo_php_1_3', $original)],
         );
 
-        $this->assertSame([Strategy::Signature, []], Pass::classify($signatures, []));
+        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
     }
 }

@@ -23,7 +23,6 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
-use Psalm\Internal\Overlay\ProjectState;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -113,9 +112,6 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
-require_once __DIR__ . '/OverlayProcess.php';
-require_once __DIR__ . '/OverlayServer.php';
-require_once __DIR__ . '/OverlaySnapshotProcess.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -204,7 +200,6 @@ final class Psalm
         'overlay:',
         'overlays-from:',
         'overlay-timeout:',
-        'overlay-server',
     ];
 
     /**
@@ -439,10 +434,12 @@ final class Psalm
         }
 
         if ($overlay_mode) {
-            $loaded_stamps = ProjectState::stampBaseline($options, $config) + ProjectState::stampPlugins($config);
-            $issue_baseline = self::readBaselineForOverlays($options, $config);
+            try {
+                $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
+            } catch (ProjectBootstrapException $exception) {
+                OverlayExitGuard::fail('config', $exception->getMessage());
+            }
         } else {
-            $loaded_stamps = [];
             $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
         }
 
@@ -498,30 +495,61 @@ final class Psalm
         $start_time = microtime(true);
 
         if ($overlay_mode) {
-            $loaded_stamps += ProjectState::stampLockFile($current_dir);
+            $rebootstrap = static function () use (
+                $path_to_config,
+                $current_dir,
+                $output_format,
+                $autoloaders,
+                $run_taint_analysis,
+                $options,
+                $include_collector,
+                $stdout_report_options,
+                $file_report_options,
+                $threads,
+                $scanThreads,
+                $progress,
+                $plugins,
+            ): ProjectAnalyzer {
+                $config = ProjectBootstrap::loadConfig(
+                    $path_to_config,
+                    $current_dir,
+                    $output_format,
+                    $autoloaders,
+                    $run_taint_analysis,
+                    $options,
+                );
+                $config->setIncludeCollector($include_collector);
+
+                // before the caches, which are keyed on the plugins
+                /** @var string $plugin_path */
+                foreach ($plugins as $plugin_path) {
+                    $config->addPluginPath($plugin_path);
+                }
+
+                return ProjectBootstrap::createProjectAnalyzer(
+                    $options,
+                    $config,
+                    ProjectBootstrap::initProviders($options, $config, $current_dir, CacheMode::ReadOnly),
+                    $stdout_report_options,
+                    $file_report_options,
+                    $threads,
+                    $scanThreads,
+                    $progress,
+                    null,
+                    $run_taint_analysis,
+                );
+            };
 
             InternalCallMapHandler::getCallMap();
-
-            if (isset($options['overlay-server'])) {
-                OverlayCommand::serve(
-                    $argv,
-                    $overlay_cwd,
-                    $project_analyzer,
-                    $include_collector,
-                    $issue_baseline,
-                    $loaded_stamps,
-                    $threads,
-                );
-            }
 
             OverlayCommand::run(
                 $options,
                 $argv,
                 $overlay_cwd,
                 $project_analyzer,
+                $rebootstrap,
                 $include_collector,
                 $issue_baseline,
-                $loaded_stamps,
             );
         }
 
@@ -1286,10 +1314,6 @@ final class Psalm
             exit;
         }
 
-        if (isset($options['overlay-server']) && getenv(OverlayServer::ROLE_ENV) !== OverlayServer::ROLE_SNAPSHOT) {
-            OverlayServer::run($argv);
-        }
-
         if (isset($options['language-server'])) {
             require_once __DIR__ . '/LanguageServer.php';
             LanguageServer::run($argv);
@@ -1373,18 +1397,6 @@ final class Psalm
             $config->run_taint_analysis = false;
         }
         return [$config, $init_source_dir];
-    }
-
-    /**
-     * @return array<string,array<string,array{o:int, s: list<string>}>>
-     */
-    private static function readBaselineForOverlays(array $options, Config $config): array
-    {
-        try {
-            return ProjectBootstrap::readBaseline($options, $config);
-        } catch (ProjectBootstrapException $exception) {
-            OverlayExitGuard::fail('config', $exception->getMessage());
-        }
     }
 
     /**
@@ -1734,9 +1746,6 @@ final class Psalm
 
             --overlay-timeout=SECONDS
                 Give up SECONDS after the start, bootstrap and scan included (exit 255)
-
-            --overlay-server
-                Answer overlay requests as JSON-RPC lines on standard input (experimental)
 
         Miscellaneous:
             -h, --help

@@ -182,8 +182,8 @@ final class Cache
 
         $this->dir = $dir.DIRECTORY_SEPARATOR;
         if ($this->read_only) {
-            // the lock of a cache that exists keeps consolidate() from replacing the index while it is read;
-            // --clear-cache can delete the lock after is_file()
+            // the lock of a cache that exists keeps consolidate() from replacing the data file under the reader;
+            // --clear-cache can delete it after is_file()
             $lock = is_file($this->dir . 'lock') ? self::quietly(fn() => fopen($this->dir . 'lock', 'r')) : false;
             if ($lock !== false) {
                 flock($lock, LOCK_SH);
@@ -208,14 +208,6 @@ final class Cache
         }
 
         $this->readConsolidatedIndex();
-
-        if ($this->read_only && $this->lock !== null && DIRECTORY_SEPARATOR === '/') {
-            // an entry another process replaces or removes later is a missing one: whoever reads it asks for the hash
-            // of the contents it wants. Windows cannot replace a file that is open, so the lock stays there.
-            $lock = $this->lock;
-            $this->lock = null;
-            fclose($lock);
-        }
     }
 
     /**

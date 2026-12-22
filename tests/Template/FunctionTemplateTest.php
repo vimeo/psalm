@@ -2059,6 +2059,32 @@ final class FunctionTemplateTest extends TestCase
                         return $model;
                     }',
             ],
+            'classStringOfAFunctionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /**
+                     * @template Q of Model<Q>
+                     * @param class-string<Q> $class
+                     */
+                    function same(string $class): void {}',
+            ],
+            'classStringOfAMethodTemplateBoundedByAContravariantTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template-covariant V */
+                    interface Source {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Source<T>
+                         * @param class-string<U> $class
+                         * @return class-string<U>
+                         */
+                        public function pick(string $class): string;
+                    }',
+            ],
             'methodTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
                 'code' => '<?php
                     /** @template T of Model<T> */
@@ -11511,6 +11537,21 @@ final class FunctionTemplateTest extends TestCase
                         f($pair);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:27 - Argument 1 of f expects Comparable<Pair<Eur, Usd>>, but Pair<Eur, Usd> provided',
+            ],
+            'classStringOfAMethodTemplateReturnedWithAContravariantTemplateInItsBound' => [
+                'code' => '<?php
+                    /** @template-contravariant V */
+                    interface Sink {}
+
+                    /** @template-contravariant T */
+                    interface Registry {
+                        /**
+                         * @template U of Sink<T>
+                         * @return class-string<U>
+                         */
+                        public function pick(): string;
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Template param T of Registry is marked contravariant and cannot be used here',
             ],
             'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
                 'code' => '<?php

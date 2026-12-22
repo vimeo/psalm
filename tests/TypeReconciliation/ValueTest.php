@@ -1992,6 +1992,17 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'lowercaseStringMayBeTheNameOfAClass' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string $lowercase
+                     * @param non-falsy-string&lowercase-string $nonFalsy
+                     * @param class-string $class
+                     */
+                    function same(string $lowercase, string $nonFalsy, string $class, object $object): bool {
+                        return $lowercase === get_class($object) || $nonFalsy === $class;
+                    }',
+            ],
             'nonEmptyLiteralStringIdenticalToALowercaseStringStaysALiteralString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2367,7 +2378,7 @@ final class ValueTest extends TestCase
                             /** @psalm-check-type-exact $c = callable */
                         }
                         if (!is_countable($i)) { // a Generator
-                            /** @psalm-check-type-exact $i = iterable<mixed, mixed> */
+                            /** @psalm-check-type-exact $i = Traversable */
                         }
                     }
                     PHP,

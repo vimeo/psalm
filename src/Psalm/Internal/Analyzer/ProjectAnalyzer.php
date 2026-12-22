@@ -299,23 +299,10 @@ final class ProjectAnalyzer
      */
     public function initExtraFiles(): array
     {
-        if (!$this->extra_files_initialized) {
-            $this->extra_files = $this->findExtraFiles();
-            $this->extra_files_initialized = true;
+        if ($this->extra_files_initialized) {
+            return $this->extra_files;
         }
-
-        return $this->extra_files;
-    }
-
-    /**
-     * Those there are now
-     *
-     * @internal
-     * @return array<string, string>
-     */
-    public function findExtraFiles(): array
-    {
-        $extra_files = [];
+        $this->extra_files = [];
         $file_extensions = $this->config->getFileExtensions();
         foreach ($this->config->getExtraDirectories() as $dir_name) {
             $file_paths = $this->file_provider->getFilesInDir(
@@ -325,11 +312,12 @@ final class ProjectAnalyzer
             );
 
             foreach ($file_paths as $file_path) {
-                $extra_files[$file_path] = $file_path;
+                $this->extra_files[$file_path] = $file_path;
             }
         }
+        $this->extra_files_initialized = true;
 
-        return $extra_files;
+        return $this->extra_files;
     }
 
     private bool $project_files_initialized = false;
@@ -340,21 +328,9 @@ final class ProjectAnalyzer
      */
     public function initProjectFiles(): array
     {
-        if (!$this->project_files_initialized || $this->project_files === null) {
-            $this->project_files = $this->findProjectFiles();
-            $this->project_files_initialized = true;
+        if ($this->project_files_initialized && $this->project_files !== null) {
+            return $this->project_files;
         }
-
-        return $this->project_files;
-    }
-
-    /**
-     * The project files there are now
-     *
-     * @return array<string,string>
-     */
-    public function findProjectFiles(): array
-    {
         $project_files = [];
         $file_extensions = $this->config->getFileExtensions();
         foreach ($this->config->getProjectDirectories() as $dir_name) {
@@ -372,8 +348,9 @@ final class ProjectAnalyzer
         foreach ($this->config->getProjectFiles() as $file_path) {
             $project_files[$file_path] = $file_path;
         }
+        $this->project_files_initialized = true;
 
-        return $project_files;
+        return $this->project_files = $project_files;
     }
 
     /**
@@ -437,10 +414,16 @@ final class ProjectAnalyzer
      */
     private function loadSetup(bool $populate = true): void
     {
+        Perf\Collector::step('preload');
+        Preloader::preloadParser();
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
         $this->config->initializePlugins($this);
+        if ($this->reference_stamps !== null) {
+            // the stubs the plugins registered
+            $this->reference_stamps += ReferenceIndex::stampFiles(array_values($this->config->getStubFiles()));
+        }
         Perf\Collector::step('autoload');
         $this->visitAutoloadFiles();
 
@@ -1849,9 +1832,7 @@ final class ProjectAnalyzer
         try {
             $analyze($file_analyzer);
         } finally {
-            $file_analyzer->class_analyzers_to_analyze = [];
-            $file_analyzer->interface_analyzers_to_analyze = [];
-            $file_analyzer->conditional_class_analyzers = [];
+            $file_analyzer->clearClassLikeAnalyzers();
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1874,9 +1855,7 @@ final class ProjectAnalyzer
 
         $function_analyzer = $file_analyzer->getFunctionLikeAnalyzer($method_id);
 
-        $file_analyzer->class_analyzers_to_analyze = [];
-        $file_analyzer->interface_analyzers_to_analyze = [];
-        $file_analyzer->conditional_class_analyzers = [];
+        $file_analyzer->clearClassLikeAnalyzers();
 
         return $function_analyzer;
     }

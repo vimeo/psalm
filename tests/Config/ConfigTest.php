@@ -89,7 +89,6 @@ use function is_link;
 use function is_readable;
 use function is_subclass_of;
 use function json_encode;
-use function libxml_get_errors;
 use function mkdir;
 use function preg_match;
 use function preg_quote;
@@ -684,6 +683,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         string $directory_name,
         string $link_path,
         string $link_target,
+        string $resolve_symlinks = 'true',
     ): void {
         $root = (string) realpath(sys_get_temp_dir()) . '/psalm_symlink_options_' . uniqid();
         mkdir($root . '/src', 0777, true);
@@ -703,7 +703,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 '<?xml version="1.0"?>
                 <psalm>
                     <projectFiles>
-                        <directory name="' . $directory_name . '" resolveSymlinks="true"
+                        <directory name="' . $directory_name . '" resolveSymlinks="' . $resolve_symlinks . '"
                             useStrictTypes="true" ignoreTypeStats="true" />
                     </projectFiles>
                 </psalm>',
@@ -732,11 +732,12 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
     /**
      * @psalm-pure
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3?: string}>
      */
     public static function providerSymlinkedDirectoryKeepsDirectoryOptions(): iterable
     {
         yield 'absolute link target' => ['src', 'src/lib', '{root}/outside'];
+        yield 'resolveSymlinks="1"' => ['src', 'src/lib', '{root}/outside', '1'];
         yield 'relative link target' => ['src', 'src/lib', '../outside'];
         yield 'link in a wildcard directory' => ['pkgs/*', 'pkgs/a/lib', '{root}/outside'];
         yield 'link target sharing the directory prefix' => ['src', 'src/lib', '{root}/src-shared'];
@@ -5535,44 +5536,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             $filesystem->dumpFile($dir . '/included.xml', '<projectFiles><file name="./A.php"/></projectFiles>');
 
             $this->assertNotSame($hash, Config::loadFromXMLFile($dir . '/psalm.xml', $dir)->computeHash());
-        } finally {
-            $filesystem->remove($dir);
-        }
-    }
-
-    public function testAConfigFileIsChangedWhenItOrWhatItIncludesIs(): void
-    {
-        ErrorHandler::install();
-        $filesystem = new Filesystem();
-        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-xinclude-', true);
-        $file = $dir . '/psalm.xml';
-        $included = '<projectFiles><file name="./A.php"/></projectFiles>';
-        $filesystem->dumpFile($dir . '/A.php', '');
-        $filesystem->dumpFile($dir . '/included.xml', $included);
-        $filesystem->dumpFile(
-            $file,
-            '<psalm xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="included.xml">'
-                . '<xi:fallback><projectFiles><file name="A.php"/></projectFiles></xi:fallback></xi:include></psalm>',
-        );
-
-        try {
-            $config = Config::loadFromXMLFile($file, $dir);
-            $this->assertFalse($config->isFileChanged());
-
-            $filesystem->dumpFile($dir . '/included.xml', '<projectFiles><fi');
-            $this->assertTrue($config->isFileChanged(), 'an included file is half written');
-            $filesystem->remove($dir . '/included.xml');
-            $this->assertTrue($config->isFileChanged(), 'an included file is gone');
-            $filesystem->dumpFile($dir . '/included.xml', $included);
-            $this->assertFalse($config->isFileChanged());
-
-            $filesystem->dumpFile($file, '<psalm><proj');
-            $this->assertTrue($config->isFileChanged(), 'the file is half written');
-            $filesystem->dumpFile($file, '');
-            $this->assertTrue($config->isFileChanged(), 'the file is empty');
-            $filesystem->remove($dir);
-            $this->assertTrue($config->isFileChanged(), 'the file is gone');
-            $this->assertSame([], libxml_get_errors());
         } finally {
             $filesystem->remove($dir);
         }

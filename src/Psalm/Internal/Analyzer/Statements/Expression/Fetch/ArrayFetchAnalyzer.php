@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -1362,7 +1363,14 @@ final class ArrayFetchAnalyzer
                     $has_valid_expected_offset,
                 );
 
-                if ($type !== $accessed_type) {
+                if ($type !== $accessed_type
+                    // the array a write makes is not one of the template: its shapes replace it
+                    || ($in_assignment
+                        && $key_values
+                        && $original_type instanceof TTemplateParam
+                        && $type instanceof TKeyedArray
+                        && $type->disjoint_shapes !== null)
+                ) {
                     $changed = true;
                     unset($types[$type_string]);
                     $types[$type->getKey()] = $type;
@@ -1715,10 +1723,7 @@ final class ArrayFetchAnalyzer
         }
 
         foreach ($offsets as $offset) {
-            $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset->value);
-            $item_var_id = $array_var_id . '['
-                . ($int_offset === false ? ExpressionIdentifier::quoteOffset((string) $offset->value) : $int_offset)
-                . ']';
+            $item_var_id = $array_var_id . '[' . ExpressionIdentifier::getLiteralOffsetId($offset->value) . ']';
 
             if (!isset($context->vars_in_scope[$item_var_id])
                 || $context->vars_in_scope[$item_var_id]->possibly_undefined
@@ -1908,7 +1913,10 @@ final class ArrayFetchAnalyzer
         $statements_analyzer->countMixed($context, true);
 
         // an item passed by reference was reported as accessed when the argument was read
-        if (!$context->inside_isset && !$by_reference) {
+        if (!$context->inside_isset
+            && !$by_reference
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_OFFSET_ATTRIBUTE) !== true
+        ) {
             if ($in_assignment) {
                 IssueBuffer::maybeAdd(
                     new MixedArrayAssignment(
@@ -2788,6 +2796,11 @@ final class ArrayFetchAnalyzer
                     $has_valid_offset,
                 );
                 $written_shapes[] = $shape;
+            }
+
+            // reading the array a nested write goes through leaves its shapes as they are
+            if ($written_shapes === $type->disjoint_shapes) {
+                return;
             }
 
             $written_type = TypeCombiner::combine($written_shapes, $codebase)->getSingleAtomic();

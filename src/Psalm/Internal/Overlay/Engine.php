@@ -4,23 +4,31 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Overlay;
 
+use Closure;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Composer;
+use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
+use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function file_get_contents;
+use function fwrite;
+use function getenv;
 use function in_array;
 use function realpath;
 use function sort;
 
+use const STDERR;
+
 /**
- * A project scanned once and never populated (the snapshot), and the parts of an answer that need it. Each pass runs in
- * a process of its own, as it populates the snapshot: one forked from this one, or a new one, see Job.
+ * Answers requests against a project scanned once and never populated (the snapshot). A pass uses it up, so it runs in
+ * a process forked from this one, or in this one if no other pass needs the snapshot. Where nothing can fork, this
+ * process builds the snapshot again for the next pass.
  *
- * @psalm-import-type Envelope from Protocol
  * @psalm-import-type IssueArray from IssueDiff
  * @psalm-import-type Removed from RuntimeDeclarations
  * @internal
@@ -34,43 +42,46 @@ final class Engine
      * @param list<string> $not_checked the passes over the whole project the configuration runs
      * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
      * @param bool $taint whether the configuration runs a taint analysis
+     * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
     public function __construct(
         public readonly ProjectAnalyzer $project_analyzer,
         public readonly array $project_files,
         public readonly ReferenceIndex $index,
-        public readonly ProjectState $state,
         private readonly array $baseline,
         private readonly array $registry_files,
         private readonly array $not_checked,
         private readonly array $not_modelled,
         private readonly bool $taint,
+        private readonly Closure $rebootstrap,
     ) {
     }
 
     /**
      * Builds the snapshot: what check() scans, nothing populated, no taint analysis
      *
-     * @param array<string, string> $overlays registered before anything is scanned (Strategy::Fresh)
-     * @param Removed $removed what the overlays no longer declare, see RuntimeDeclarations
+     * @param array<string, string> $overlays registered before anything is scanned (a fresh run of the overlays)
+     * @param Removed $removed the functions the overlays no longer declare, see RuntimeDeclarations
      * @return array{array<string, string>, bool} the project files, and whether the configuration runs taints
      */
     public static function scanSnapshot(
         ProjectAnalyzer $project_analyzer,
         array $overlays = [],
-        array $removed = ['functions' => [], 'constants' => []],
+        array $removed = [],
     ): array {
         $codebase = $project_analyzer->getCodebase();
         $taint = $codebase->taint_flow_graph !== null;
         $codebase->taint_flow_graph = null;
         $codebase->code_use_graph->record_edges = false;
+        // sharing equal types would take about a tenth of the time of a run, to use a fifth less memory in each pass
+        $codebase->populator->may_share_equal_values = false;
 
         foreach ($overlays as $path => $contents) {
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
         $project_files = $project_analyzer->scanWithoutPopulating();
-        RuntimeDeclarations::forget($project_analyzer->getConfig(), $removed);
+        $project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
 
         return [$project_files, $taint];
     }
@@ -81,22 +92,31 @@ final class Engine
     public function validate(Request $request): void
     {
         $config = $this->project_analyzer->getConfig();
-        $snapshot_inputs = array_map(
-            self::canonical(...),
-            [
-                ...ReferenceIndex::getInputFiles($config),
-                ...$this->state->loaded_files,
-                ...($config->source_filename !== null ? [$config->source_filename] : []),
-            ],
-        );
+        $snapshot_inputs = [...ReferenceIndex::getInputFiles($config), Composer::getLockFilePath($config->base_dir)];
+        if ($config->source_filename !== null) {
+            $snapshot_inputs[] = $config->source_filename;
+        }
+        $snapshot_inputs = array_map(self::canonical(...), $snapshot_inputs);
+        $codebase = $this->project_analyzer->getCodebase();
+        $scanned_files = $codebase->scanner->getScannedFiles();
 
-        foreach (array_keys($request->overlays) as $path) {
+        foreach ($request->overlays as $path => $contents) {
             if (in_array(self::canonical($path), $snapshot_inputs, true)) {
                 throw new OverlayFailure(
                     OverlayFailure::INVALID_OVERLAY,
                     $path . ' configures the analysis: it cannot be overlaid',
                 );
             }
+
+            // also a file given in another case than the one it has, where the file system ignores the case
+            if (!isset($scanned_files[$path])) {
+                throw new OverlayFailure(
+                    OverlayFailure::INVALID_OVERLAY,
+                    $path . ' is not a file Psalm analyses or scans in this project',
+                );
+            }
+
+            RuntimeDeclarations::requireSameDefinitions($codebase, $path, $contents);
         }
     }
 
@@ -110,20 +130,27 @@ final class Engine
     /**
      * The overlay pass up to the choice of the files to analyse, in a process that is not usable afterwards
      *
-     * @return array{Strategy, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
-     * @throws OverlayFailure
+     * @return array{Strategy::*, list<string>, Removed} and what a fresh run forgets, see RuntimeDeclarations
      */
     public function chooseFiles(Request $request): array
     {
         $paths = array_keys($request->overlays);
         $codebase = $this->project_analyzer->getCodebase();
-        $declarations = RuntimeDeclarations::getDeclarations($codebase, $paths);
-        $signatures = Pass::applyOverlays($this->project_analyzer, $request->overlays);
-        $removed = RuntimeDeclarations::getRemoved(
-            $declarations,
-            RuntimeDeclarations::getDeclarations($codebase, $paths),
+        $functions = RuntimeDeclarations::getFunctions($codebase, $paths);
+        $signatures = CalledFunctions::withoutUndeclared(
+            Pass::applyOverlays($this->project_analyzer, $request->overlays),
+            $this->index->functions,
         );
-        RuntimeDeclarations::forget($this->project_analyzer->getConfig(), $removed);
+        $removed = array_keys(array_diff_key($functions, RuntimeDeclarations::getFunctions($codebase, $paths)));
+        $this->project_analyzer->getConfig()->forgetPredefinedFunctions($removed);
+
+        if (getenv(Strategy::DEBUG_ENV) === '1') {
+            foreach ($signatures as $path => $signature) {
+                foreach (StorageFingerprint::getDifferences($signature[0], $signature[1]) as [$leaf, $kind]) {
+                    fwrite(STDERR, Protocol::encode(['path' => $path, 'leaf' => $leaf, 'kind' => $kind]) . "\n");
+                }
+            }
+        }
 
         $registry_files = $this->registry_files;
         $config = $this->project_analyzer->getConfig();
@@ -137,19 +164,21 @@ final class Engine
             if (IssueBuffer::getIssuesDataForFile($path)) {
                 // the scan reports some issues itself (a method declared twice, a syntax error): those of the file as
                 // it is on disk are still there, next to those of the overlay
-                $strategy = Strategy::Fresh;
+                $strategy = Strategy::FRESH;
             }
         }
 
-        if ($strategy === Strategy::Fresh) {
-            // another process loads the project as it is now, and would fail for a reason of its own
-            $this->requireUnchangedProject();
+        if ($request->forced_strategy !== null) {
+            $strategy = $request->forced_strategy;
+        }
+
+        if ($strategy === Strategy::FRESH) {
             Pass::rejectRemovedLoadedClass($signatures, $this->registry_files);
         }
 
         if ($request->whole_project) {
             // every project file, in a fresh process too when the scan registered what changed
-            $strategy = $strategy === Strategy::Fresh ? Strategy::Fresh : Strategy::WholeProject;
+            $strategy = $strategy === Strategy::FRESH ? Strategy::FRESH : Strategy::WHOLE_PROJECT;
             $members = [];
         }
 
@@ -161,34 +190,89 @@ final class Engine
     }
 
     /**
-     * One pass, in a process that is not usable afterwards
-     *
      * @param list<string> $files
      * @return list<IssueArray>
-     * @throws OverlayFailure if the project is not the one that was scanned any more
      */
-    public function analyze(array $files, bool $whole_project): array
+    public function analyze(ProjectAnalyzer $project_analyzer, array $files, bool $whole_project): array
     {
-        try {
-            return $files ? Pass::analyze($this->project_analyzer, $files, $whole_project, $this->taint) : [];
-        } finally {
-            // also when it failed: the analysis reads the files again
-            $this->requireUnchangedProject();
-        }
+        return Pass::analyze($project_analyzer, $files, $whole_project, $this->taint);
     }
 
     /**
-     * @throws OverlayFailure
+     * Both passes in this process, one after the other, each on a snapshot of its own
+     *
+     * @return array{Strategy::*, list<string>, list<IssueArray>, list<IssueArray>} the
+     *      strategy, the files, the issues without and with the overlays
      */
-    private function requireUnchangedProject(): void
+    public function runWithoutFork(Request $request, bool $fresh): array
     {
-        $change = $this->state->getChange(
-            $this->project_analyzer->findProjectFiles() + $this->project_analyzer->findExtraFiles(),
-            $this->project_analyzer->getConfig(),
-        );
-        if ($change !== null) {
-            throw ProjectState::getFailure($change);
+        if ($fresh) {
+            $strategy = Strategy::FRESH;
+            $files = $this->getProjectFileList();
+            $overlay_issues = $this->analyze($this->project_analyzer, $files, $request->whole_project);
+        } else {
+            [$strategy, $files, $removed] = $this->chooseFiles($request);
+
+            if ($strategy === Strategy::FRESH) {
+                $project_analyzer = $this->rebuildSnapshot($request->overlays, $removed);
+
+                return [Strategy::FRESH, ...$this->runFreshPasses($project_analyzer, $request)];
+            }
+
+            $overlay_issues = $files ? $this->analyze($this->project_analyzer, $files, $request->whole_project) : [];
         }
+
+        $base_issues = $files
+        ? $this->analyze($this->rebuildSnapshot([]), $files, $request->whole_project)
+        : [];
+
+        return [$strategy, $files, $base_issues, $overlay_issues];
+    }
+
+    /**
+     * @return array{list<string>, list<IssueArray>, list<IssueArray>}
+     */
+    private function runFreshPasses(ProjectAnalyzer $project_analyzer, Request $request): array
+    {
+        $files = $this->getProjectFileList();
+        $overlay_issues = $this->analyze($project_analyzer, $files, $request->whole_project);
+        $base_issues = $this->analyze($this->rebuildSnapshot([]), $files, $request->whole_project);
+
+        return [$files, $base_issues, $overlay_issues];
+    }
+
+    /**
+     * The engine on a new snapshot, for another request in this process: the passes of the last one populated it
+     */
+    public function rebuilt(): self
+    {
+        return new self(
+            $this->rebuildSnapshot([]),
+            $this->project_files,
+            $this->index,
+            $this->baseline,
+            $this->registry_files,
+            $this->not_checked,
+            $this->not_modelled,
+            $this->taint,
+            $this->rebootstrap,
+        );
+    }
+
+    /**
+     * @param array<string, string> $overlays
+     * @param Removed $removed see RuntimeDeclarations
+     */
+    private function rebuildSnapshot(
+        array $overlays,
+        array $removed = [],
+    ): ProjectAnalyzer {
+        // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
+        RuntimeCaches::clearAll();
+        $project_analyzer = ($this->rebootstrap)();
+        self::scanSnapshot($project_analyzer, $overlays, $removed);
+
+        return $project_analyzer;
     }
 
     /**
@@ -204,48 +288,29 @@ final class Engine
     }
 
     /**
-     * What the overlaid files hold. Read before the passes, which find out whether the project changed meanwhile.
-     *
-     * @return array<string, string>
-     * @throws OverlayFailure
-     */
-    public static function readOriginals(Request $request): array
-    {
-        $originals = [];
-        foreach (array_keys($request->overlays) as $path) {
-            $contents = @file_get_contents($path);
-            if ($contents === false) {
-                throw ProjectState::getFailure($path . ' changed');
-            }
-
-            $originals[$path] = $contents;
-        }
-
-        return $originals;
-    }
-
-    /**
-     * Reads no file: each pass has found the project unchanged after it read the last one, see analyze()
-     *
-     * @param array<string, string> $originals see readOriginals()
      * @param list<string> $files
      * @param list<IssueArray> $base_issues
      * @param list<IssueArray> $overlay_issues
-     * @return Envelope
+     * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
+     *     not_checked: list<string>, not_modelled: list<string>}
      */
-    public function buildEnvelope(
-        Request $request,
-        array $originals,
-        Strategy $strategy,
-        array $files,
-        array $base_issues,
-        array $overlay_issues,
-    ): array {
+    public function buildEnvelope(Request $request, array $files, array $base_issues, array $overlay_issues): array
+    {
         $config = $this->project_analyzer->getConfig();
 
+        // both passes have read the files by now
+        foreach ($files as $file) {
+            if (!ReferenceIndex::isUnchanged($file, $this->index->stamps[$file] ?? null)) {
+                throw new OverlayFailure(
+                    OverlayFailure::PROJECT_CHANGED,
+                    $file . ' changed since the analysis started',
+                );
+            }
+        }
+
         $contents = [];
-        foreach ($originals as $path => $original) {
-            $contents[$path] = [$original, $request->overlays[$path] ?? ''];
+        foreach ($request->overlays as $path => $overlay) {
+            $contents[$path] = [(string) file_get_contents($path), $overlay];
         }
 
         $new_issues = IssueDiff::getNewIssues(
@@ -262,7 +327,6 @@ final class Engine
             array_map(static fn(string $file): string => self::relativePath($config, $file), $files),
             $request->whole_project ? [] : $this->not_checked,
             $this->not_modelled,
-            $strategy,
         );
     }
 

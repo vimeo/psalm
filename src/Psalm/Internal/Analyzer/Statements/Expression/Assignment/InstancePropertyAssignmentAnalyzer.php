@@ -142,7 +142,9 @@ final class InstancePropertyAssignmentAnalyzer
             object_analyzed: $object_analyzed,
         );
 
-        $assigned_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+        $assigned_var_id = $stmt->getAttribute(self::CLONE_WITH) === true
+            ? null
+            : ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
         if ($assigned_var_id !== null) {
             $context->forgetNarrowedShapeProperty($assigned_var_id);
@@ -629,7 +631,8 @@ final class InstancePropertyAssignmentAnalyzer
                 $assignment_location,
                 $var_id ?? $name_for_message ?? $assigned_property->id,
                 $assigned_property->id,
-                $context->strict_types,
+                // clone() writes the properties itself, and what is internal to PHP converts scalars in any file
+                $context->strict_types && $stmt->getAttribute(self::CLONE_WITH) !== true,
                 true,
                 can_fit: count($not_callable_here) < count($assignment_type->getAtomicTypes()),
             );
@@ -722,6 +725,12 @@ final class InstancePropertyAssignmentAnalyzer
     public const STORED_VALUE_TYPE = 'psalm-property-stored-value-type';
 
     /**
+     * Set on the property fetch that stands for an item of `clone($object, [...])`, which writes a property of a copy
+     * no variable holds yet
+     */
+    public const CLONE_WITH = 'psalm-clone-with';
+
+    /**
      * Whether the class a class-string names is within the bound of one of the templates whose class-strings the
      * type has: outside of them, it is no class-string of the template at all
      */
@@ -770,7 +779,7 @@ final class InstancePropertyAssignmentAnalyzer
      * @param bool $assigns_property false when only an item of the property is written: ArrayAssignmentAnalyzer
      *                               forgets the items
      */
-    private static function addAssignedTypeToPossibleAliases(
+    public static function addAssignedTypeToPossibleAliases(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $assigned_var_id,
@@ -866,8 +875,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * The properties in scope, or with something under them in scope, that may be the one written, of another
-     * variable that may hold the same object
+     * The properties in scope or in a clause, or with something under them there, that may be the one written, of
+     * another variable that may hold the same object
      *
      * @return array<string, string> the id of the object of each of them
      */
@@ -885,7 +894,7 @@ final class InstancePropertyAssignmentAnalyzer
         $suffix_length = strlen($suffix);
         $alias_ids = [];
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($context->getKnownVarIds() as $var_id) {
             // `#found $this->p` tells what a check found, not what the property holds
             if (str_starts_with($var_id, '#')) {
                 continue;
@@ -924,7 +933,7 @@ final class InstancePropertyAssignmentAnalyzer
      *                                property can be one of several (`$o->{$name}`)
      * @psalm-pure
      */
-    public static function splitPropertyVarId(string $property_var_id): array
+    private static function splitPropertyVarId(string $property_var_id): array
     {
         $divider = (int) strrpos($property_var_id, '->');
         $suffix = substr($property_var_id, $divider);
@@ -936,7 +945,7 @@ final class InstancePropertyAssignmentAnalyzer
      * Whether two variables or properties may hold the same object, as far as their types and what the function-like
      * assigns to them tell
      */
-    public static function mayBeTheSameObject(
+    private static function mayBeTheSameObject(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $first_id,
@@ -1167,6 +1176,34 @@ final class InstancePropertyAssignmentAnalyzer
 
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
+        // PHP lets the readonly properties of a copy be set again, where they can be set at all
+        if ($stmt->getAttribute(self::CLONE_WITH) === true) {
+            if ($appearing_property_class !== null
+                && $property_storage->native_readonly
+                && !$property_storage->readonly_public_set
+                && $property_storage->set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                && $appearing_property_class !== $context->self
+                && ($context->self === null
+                    || !ClassLikeAnalyzer::isProtectedPropertyVisible(
+                        $codebase,
+                        $appearing_property_class,
+                        Properties::splitPropertyId($property_id)[1],
+                        $context->self,
+                    ))
+            ) {
+                IssueBuffer::maybeAdd(
+                    new InaccessibleProperty(
+                        'Cannot modify protected(set) readonly property ' . $property_id
+                            . ($context->self !== null ? ' from context ' . $context->self : ''),
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            return true;
+        }
+
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
             $can_set_readonly_property = $context->self
@@ -1362,7 +1399,9 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $var_property_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer);
+        $var_property_id = $stmt->getAttribute(self::CLONE_WITH) === true
+            ? $property_id
+            : ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer);
 
         if (!$class_storage->specialize_instance) {
             self::taintUnspecializedProperty(
@@ -1723,11 +1762,13 @@ final class InstancePropertyAssignmentAnalyzer
             $statements_analyzer,
         );
 
-        $var_id = ExpressionIdentifier::getVarId(
-            $stmt,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        $var_id = $stmt->getAttribute(self::CLONE_WITH) === true
+            ? null
+            : ExpressionIdentifier::getVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
 
         // `$this->$name = ...` and `$this->{'name'} = ...` assign the property their literal name resolves to
         if ($var_id === null

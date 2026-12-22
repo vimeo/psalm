@@ -27,8 +27,6 @@ use const JSON_UNESCAPED_UNICODE;
  * The request and the answer as every transport spells them: the `analyze` params, the envelope, the error object
  *
  * @psalm-import-type IssueArray from IssueDiff
- * @psalm-type Envelope = array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
- *     not_checked: list<string>, not_modelled: list<string>, strategy: value-of<Strategy>}
  * @internal
  */
 final class Protocol
@@ -163,7 +161,8 @@ final class Protocol
      * @param list<string> $analyzed_files
      * @param list<string> $not_checked
      * @param list<string> $not_modelled
-     * @return Envelope
+     * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
+     *     not_checked: list<string>, not_modelled: list<string>}
      * @psalm-pure
      */
     public static function envelope(
@@ -171,7 +170,6 @@ final class Protocol
         array $analyzed_files,
         array $not_checked,
         array $not_modelled,
-        Strategy $strategy,
     ): array {
         return [
             'protocol' => self::VERSION,
@@ -179,7 +177,6 @@ final class Protocol
             'analyzed_files' => $analyzed_files,
             'not_checked' => $not_checked,
             'not_modelled' => $not_modelled,
-            'strategy' => $strategy->value,
         ];
     }
 

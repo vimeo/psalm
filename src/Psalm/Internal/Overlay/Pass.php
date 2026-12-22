@@ -52,11 +52,7 @@ final class Pass
         foreach ($overlays as $path => $contents) {
             $signatures[$path] = [StorageFingerprint::getSignature($codebase, $path), null];
             $codebase->addTemporaryFileChanges($path, $contents);
-
-            // nothing scanned depends on a file that was not
-            if (isset($scanned_files[$path])) {
-                $codebase->invalidateInformationForFile($path);
-            }
+            $codebase->invalidateInformationForFile($path);
         }
 
         $codebase->rescanAutoloadedFiles();
@@ -85,11 +81,12 @@ final class Pass
     /**
      * @param array<string, array{mixed, mixed}> $signatures see applyOverlays()
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
-     * @return array{Strategy, list<string>} and the code use graph nodes of the members whose visibility changed
+     * @return array{Strategy::BODY|Strategy::VISIBILITY|Strategy::SIGNATURE|Strategy::DECLARATIONS|Strategy::FRESH,
+     *     list<string>} and the code use graph nodes of the members whose visibility changed
      */
     public static function classify(array $signatures, array $registry_files): array
     {
-        $strategy = Strategy::Body;
+        $strategy = Strategy::BODY;
         $members = [];
 
         foreach ($signatures as $path => $signature) {
@@ -104,13 +101,13 @@ final class Pass
             foreach ($differences as [$leaf, $kind]) {
                 $leaf_strategy = self::classifyDifference($leaf, $kind, $is_registry_file, $members);
 
-                if ($leaf_strategy->getRank() > $strategy->getRank()) {
+                if (self::RANK[$leaf_strategy] > self::RANK[$strategy]) {
                     $strategy = $leaf_strategy;
                 }
             }
         }
 
-        return [$strategy, $strategy === Strategy::Visibility ? array_values($members) : []];
+        return [$strategy, $strategy === Strategy::VISIBILITY ? array_values($members) : []];
     }
 
     /** What code only finds with a reference to the class, and what only the classes inheriting from it see */
@@ -118,19 +115,32 @@ final class Pass
         . '|initialized_properties/|properties/[^/]+/(?!(?:signature_)?type(?:/|$)|(?:set_)?visibility$|is_static$)'
         . '|aliases/|(?:docblock_)?suppressed_issues/|string_starts/|description$)#';
 
+    private const RANK = [
+        Strategy::BODY => 0,
+        Strategy::VISIBILITY => 1,
+        Strategy::SIGNATURE => 2,
+        Strategy::DECLARATIONS => 3,
+        Strategy::FRESH => 4,
+    ];
+
     /**
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
+     * @return key-of<self::RANK>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
         string $kind,
         bool $is_registry_file,
         array &$members,
-    ): Strategy {
-        // the process loaded the file as it is on disk, or the scan made what it declares known to every file
-        if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
-            return Strategy::Fresh;
+    ): string {
+        // the process loaded the file as it is on disk, or the scan made what it declares known to every file. Other
+        // files have the value of a constant, and the class an alias stands for, since they were scanned
+        if (($is_registry_file && str_starts_with($leaf, '/file/functions/'))
+            || preg_match('#^/file/(\w*constants|classlike_aliases)/#', $leaf)
+        ) {
+            return Strategy::FRESH;
         }
 
         // the scan skipped the declaration another file may have of it too
@@ -138,34 +148,30 @@ final class Pass
             && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
             && !self::isLoaded($matches[1])
         ) {
-            return Strategy::Fresh;
+            return Strategy::FRESH;
         }
 
         // other files resolve parameter defaults naming a class constant when they are scanned
         if (preg_match('#^/classlikes/[^/]+/(constants|enum_cases)/[^/]+/#', $leaf)) {
-            return Strategy::Fresh;
+            return Strategy::FRESH;
         }
 
         // a private method is not inherited: this follows the visibility leaf of the method
         if (preg_match('#^/classlikes/[^/]+/inheritable_method_ids/[^/]+$#', $leaf)) {
-            return Strategy::Visibility;
+            return Strategy::VISIBILITY;
         }
 
         if ($leaf === '' || $leaf === '/classlikes' || $leaf === '/file') {
             // a file that was not scanned before, or is not now
-            return Strategy::Declarations;
+            return Strategy::DECLARATIONS;
         }
 
         if ($kind !== 'changed'
             && (preg_match('#^/classlikes/[^/]+$#', $leaf)
-                || preg_match('#^/file/(functions|constants)/[^/]+$#', $leaf)
+                || preg_match('#^/file/functions/[^/]+$#', $leaf)
                 || preg_match('#^/classlikes/[^/]+/(methods|properties|constants|enum_cases)/[^/]+$#', $leaf))
         ) {
-            return Strategy::Declarations;
-        }
-
-        if (str_starts_with($leaf, '/file/constants/')) {
-            return Strategy::Declarations;
+            return Strategy::DECLARATIONS;
         }
 
         if ($kind === 'changed' && preg_match('#^/classlikes/([^/]+)/methods/([^/]+)/visibility$#', $leaf, $matches)) {
@@ -178,21 +184,23 @@ final class Pass
                 $members[$node] = $node;
             }
 
-            return Strategy::Visibility;
+            return Strategy::VISIBILITY;
         }
 
         // Comparing types tells what a class is: its parents and interfaces, their template arguments, the signature of
         // __invoke(), the properties an object shape asks for. That happens too in a file that only gets an object of
         // it from another class, which no reference to the class leads to
         if (str_starts_with($leaf, '/classlikes/') && !preg_match(self::MEMBER_LEAVES, $leaf)) {
-            return Strategy::Declarations;
+            return Strategy::DECLARATIONS;
         }
 
-        return Strategy::Signature;
+        return Strategy::SIGNATURE;
     }
 
     /**
      * A fresh process loads the class of an autoload file again, as it is on disk
+     *
+     * @psalm-pure
      */
     private static function isLoaded(string $class): bool
     {
@@ -228,26 +236,30 @@ final class Pass
     }
 
     /**
+     * @param Strategy::* $strategy
      * @param list<string> $paths the overlaid files
      * @param list<string> $members see classify()
      * @param array<string, string> $project_files
      * @return list<string> the files both passes analyse
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getAffectedFiles(
-        Strategy $strategy,
+        string $strategy,
         array $paths,
         array $members,
         ReferenceIndex $index,
         array $project_files,
     ): array {
-        if ($strategy === Strategy::Declarations
-            || $strategy === Strategy::Fresh
-            || $strategy === Strategy::WholeProject
+        if ($strategy === Strategy::SIGNATURE && Strategy::getSignatureScope() === Strategy::SCOPE_PROJECT) {
+            $strategy = Strategy::DECLARATIONS;
+        }
+
+        if ($strategy === Strategy::DECLARATIONS
+            || $strategy === Strategy::FRESH
+            || $strategy === Strategy::WHOLE_PROJECT
         ) {
             $files = $project_files;
         } else {
-            $files = $strategy === Strategy::Signature ? $index->getDependents($paths) : $index->getInheritors($paths);
+            $files = $strategy === Strategy::SIGNATURE ? $index->getDependents($paths) : $index->getInheritors($paths);
 
             // the files including them, directly or through other files
             $included = $paths;
@@ -270,7 +282,7 @@ final class Pass
                 }
             }
 
-            if ($strategy === Strategy::Visibility) {
+            if ($strategy === Strategy::VISIBILITY) {
                 $files += $index->getFilesReferencingMembers($members);
             }
         }

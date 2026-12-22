@@ -16,13 +16,11 @@ use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
-use function ini_set;
 use function intval;
 use function is_numeric;
 use function is_string;
 use function json_encode;
 use function microtime;
-use function pack;
 use function pcntl_async_signals;
 use function pcntl_fork;
 use function pcntl_signal;
@@ -32,7 +30,6 @@ use function posix_kill;
 use function posix_setpgid;
 use function putenv;
 use function register_shutdown_function;
-use function serialize;
 use function set_time_limit;
 use function str_contains;
 use function str_starts_with;
@@ -75,7 +72,6 @@ final class OverlayExitGuard
         'overlay' => true,
         'overlays-from' => true,
         'overlay-timeout' => true,
-        'overlay-server' => true,
         'c' => true,
         'config' => true,
         'r' => true,
@@ -115,7 +111,7 @@ final class OverlayExitGuard
         'debug-by-line' => true,
         'debug-emitted-issues' => true,
     ];
-    private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-server', '--overlay-timeout'];
+    private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-timeout'];
 
     /**
      * Of the answers. 0 while overlay analysis is experimental: they may change without another number. It is here, as
@@ -123,8 +119,8 @@ final class OverlayExitGuard
      */
     public const PROTOCOL_VERSION = 0;
 
-    /** Set for a process that runs one pass of a request for the process that started it, see Worker::spawn() */
-    public const PASS_ENV = 'PSALM_OVERLAY_PASS';
+    /** Set for the process that answers a request with fresh runs of the overlays, see Strategy::FRESH */
+    public const FRESH_ENV = 'PSALM_OVERLAY_FRESH';
 
     /** The absolute deadline (a microtime(true)) of a run, for the processes it starts */
     public const DEADLINE_ENV = 'PSALM_OVERLAY_DEADLINE';
@@ -169,9 +165,6 @@ final class OverlayExitGuard
     /** @var list<int> the processes this one works for: it stops with what it started when one of them is gone */
     private static array $owners = [];
 
-    /** @var (Closure(array<string, mixed>): void)|null see reportTo() */
-    private static ?Closure $send = null;
-
     private static bool $leads_group = false;
 
     /** @var (Closure(): void)|null */
@@ -209,7 +202,6 @@ final class OverlayExitGuard
     public static function installIfRequested(array $argv): bool
     {
         $overlay = false;
-        $server = false;
         $timeout = null;
         foreach ($argv as $i => $arg) {
             if ($arg === '--') {
@@ -223,9 +215,7 @@ final class OverlayExitGuard
                 }
             }
 
-            if ($arg === '--overlay-server') {
-                $server = true;
-            } elseif (str_starts_with($arg, '--overlay-timeout=')) {
+            if (str_starts_with($arg, '--overlay-timeout=')) {
                 $timeout = substr($arg, 18);
             } elseif ($arg === '--overlay-timeout') {
                 $timeout = $argv[$i + 1] ?? null;
@@ -263,24 +253,19 @@ final class OverlayExitGuard
             }
         }
 
-        // a process that another one started: it stops with the processes it works for
+        $started = getenv(self::STARTED_ENV);
+        self::$started = is_string($started) && is_numeric($started) ? (float) $started : microtime(true);
+        // the process Psalm restarts into, and a fresh process, keep the time this one started
+        putenv(self::STARTED_ENV . '=' . (string) self::$started);
+
+        // a process started for a run: it stops with the processes it works for
         $owners = getenv(self::OWNER_ENV);
         if (is_string($owners) && $owners !== '' && self::canWatch()) {
             self::$owners = array_map(intval(...), explode(',', $owners));
             self::startWatchdog();
         }
 
-        if ($server) {
-            // each request has a deadline of its own
-            return true;
-        }
-
-        $started = getenv(self::STARTED_ENV);
-        self::$started = is_string($started) && is_numeric($started) ? (float) $started : microtime(true);
-        // the process Psalm restarts into, and those that run a pass, keep the time this one started
-        putenv(self::STARTED_ENV . '=' . (string) self::$started);
-
-        // a process that runs a pass gets the deadline of the request
+        // a fresh process gets the deadline of the run it answers for
         $inherited = getenv(self::DEADLINE_ENV);
         if (is_string($inherited) && is_numeric($inherited)) {
             self::setDeadline((float) $inherited);
@@ -298,19 +283,11 @@ final class OverlayExitGuard
      */
     public static function rejectOptions(array $options): void
     {
-        if (isset($options['overlay-server']) && (isset($options['overlay']) || isset($options['overlays-from']))) {
-            self::fail('invalid_request', '--overlay-server takes its overlays as requests');
-        }
-
-        if (isset($options['overlay-server']) && isset($options['overlay-timeout'])) {
-            self::fail('invalid_request', '--overlay-server takes a "timeout_ms" with each request');
-        }
-
         if (isset($options['overlay']) && isset($options['overlays-from'])) {
             self::fail('invalid_request', '--overlay and --overlays-from exclude each other');
         }
 
-        if (!isset($options['overlay']) && !isset($options['overlays-from']) && !isset($options['overlay-server'])) {
+        if (!isset($options['overlay']) && !isset($options['overlays-from'])) {
             self::fail('invalid_request', 'No overlay given: use --overlay or --overlays-from');
         }
 
@@ -332,31 +309,6 @@ final class OverlayExitGuard
     public static function setPhase(string $kind): void
     {
         self::$phase = $kind;
-    }
-
-    /**
-     * In a forked process: why it stops goes to the one it was forked from
-     *
-     * @param Closure(array<string, mixed>): void $send
-     */
-    public static function reportTo(Closure $send): void
-    {
-        self::$owners = self::getOwners();
-        self::$pid = (int) getmypid();
-        self::$send = $send;
-        // those of the process it was forked from, which stops this one
-        self::$watchdog = null;
-        self::$teardown = null;
-    }
-
-    /**
-     * The processes that one started by this one works for. Each can stay a zombie, which looks alive.
-     *
-     * @return list<int>
-     */
-    public static function getOwners(): array
-    {
-        return [...self::$owners, (int) self::$pid];
     }
 
     /**
@@ -400,8 +352,19 @@ final class OverlayExitGuard
 
         self::leaveOutput();
 
-        if (!OverlayProcess::write(STDOUT, $answer)) {
-            self::fail('worker_failed', 'The answer could not be written');
+        while ($answer !== '') {
+            $written = @fwrite(STDOUT, $answer);
+
+            if ($written === false) {
+                self::fail('worker_failed', 'The answer could not be written');
+            }
+
+            if ($written === 0) {
+                // the caller made its end of the pipe non-blocking, and it is full
+                usleep(1_000);
+            }
+
+            $answer = substr($answer, $written);
         }
 
         self::answered($exit_code);
@@ -521,6 +484,14 @@ final class OverlayExitGuard
         return self::$started;
     }
 
+    /**
+     * The process that answers: this one, or the one it was forked from
+     */
+    public static function getAnsweringProcess(): int
+    {
+        return self::$pid ?? (int) getmypid();
+    }
+
     public static function isInstalled(): bool
     {
         return self::$pid !== null;
@@ -586,18 +557,11 @@ final class OverlayExitGuard
             return;
         }
 
-        // a process that used up its memory has none left for the answer
-        @ini_set('memory_limit', '-1');
-
         $error = error_get_last();
         $message = self::$explanation
             ?? $error['message']
             ?? 'Psalm stopped before it answered, see the messages above';
-        $kind = match (true) {
-            str_contains($message, 'Maximum execution time') => 'timeout',
-            str_contains($message, 'Allowed memory size') => 'memory_limit',
-            default => self::$phase,
-        };
+        $kind = str_contains($message, 'Maximum execution time') ? 'timeout' : self::$phase;
 
         self::report($kind, $message);
 
@@ -617,34 +581,7 @@ final class OverlayExitGuard
 
     private static function report(string $kind, string $message): void
     {
-        if (self::$send !== null && getmypid() === self::$pid) {
-            (self::$send)(['error' => $message, 'kind' => $kind]);
-
-            return;
-        }
-
         self::writeWithoutWaiting(STDERR, 'Overlay analysis failed (' . $kind . '): ' . $message . PHP_EOL);
-
-        if (getenv(self::PASS_ENV) === '1') {
-            // a frame, see Worker::send()
-            $frame = serialize(['error' => $message, 'kind' => $kind]);
-            @fwrite(OverlayProcess::getAnswers(), pack('N', strlen($frame)) . $frame);
-
-            return;
-        }
-
-        if (getenv(OverlayServer::ROLE_ENV) === OverlayServer::ROLE_SNAPSHOT) {
-            // what the supervisor answers in its place
-            @fwrite(OverlayProcess::getAnswers(), json_encode(
-                ['jsonrpc' => '2.0', 'method' => OverlayServer::SNAPSHOT_FAILED, 'params' => [
-                    'kind' => $kind,
-                    'message' => $message,
-                ]],
-                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
-            ) . "\n");
-
-            return;
-        }
 
         if (self::$json) {
             // a message that is not valid UTF-8 is still an answer

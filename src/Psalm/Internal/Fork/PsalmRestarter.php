@@ -17,6 +17,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function getenv;
+use function getmypid;
 use function hash;
 use function implode;
 use function in_array;
@@ -190,7 +191,7 @@ final class PsalmRestarter extends XdebugHandler
     /**
      * @psalm-pure
      */
-    public static function toBytes(string $value): int
+    private static function toBytes(string $value): int
     {
         if ($value === '') {
             return 0;
@@ -249,17 +250,9 @@ final class PsalmRestarter extends XdebugHandler
                 }
             }
 
-            // not only options of the command: overlay mode starts processes with this file, to have the same
-            // extensions, and the JIT that --force-jit insists on
+            // not an option of the command: overlay mode starts processes with this file, to have the same extensions
             if (!$opcache_loaded) {
                 $content .= 'zend_extension=opcache' . PHP_EOL;
-            }
-            if ($this->enableJit) {
-                $settings = $this->getEffectiveOpcacheSettings();
-                $settings['memory_consumption'] = $this->getRequiredMemoryConsumption();
-                foreach ($settings as $name => $value) {
-                    $content .= 'opcache.' . $name . '=' . $value . PHP_EOL;
-                }
             }
 
             file_put_contents($this->tmpIni, $content);
@@ -378,7 +371,7 @@ final class PsalmRestarter extends XdebugHandler
         }
 
         // it stops once this process is gone: the caller may kill only the process it started
-        putenv(OverlayExitGuard::OWNER_ENV . '=' . implode(',', OverlayExitGuard::getOwners()));
+        putenv(OverlayExitGuard::OWNER_ENV . '=' . (string) getmypid());
         $process = @proc_open($command, [], $pipes);
         if ($process === false) {
             @unlink((string) $this->tmpIni);

@@ -84,10 +84,11 @@ use stdClass;
 use function array_any;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
-use function array_map;
 use function array_merge;
 use function array_pad;
 use function array_pop;
@@ -152,6 +153,7 @@ use function rtrim;
 use function scandir;
 use function simplexml_import_dom;
 use function sort;
+use function spl_autoload_functions;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -442,13 +444,6 @@ final class Config
      */
     private array $stub_files = [];
 
-    /**
-     * The directories of `<stubs>`
-     *
-     * @var list<string>
-     */
-    private array $stub_directories = [];
-
     public bool $hide_external_errors = false;
 
     public bool $hide_all_errors_except_passed_files = false;
@@ -705,6 +700,13 @@ final class Config
 
     /** @var list<ClassLoader> $autoloaders */
     private array $autoloaders = [];
+
+    /**
+     * The class loaders registered by the file of the `autoloader` config attribute
+     *
+     * @var list<ClassLoader>
+     */
+    private array $config_autoloader_class_loaders = [];
 
     public string $hash = '';
 
@@ -1151,41 +1153,6 @@ final class Config
     }
 
     /**
-     * Whether the config file, with what it includes, no longer holds what this config was read from
-     *
-     * @internal
-     */
-    public function isFileChanged(): bool
-    {
-        if ($this->source_filename === null) {
-            return false;
-        }
-
-        $file_contents = @file_get_contents($this->source_filename);
-        if ($file_contents === false || $file_contents === '') {
-            return true;
-        }
-
-        // it may be half written
-        $prev_xml_internal_errors = libxml_use_internal_errors(true);
-        $hash = self::hashDocument(self::loadDomDocument(dirname($this->source_filename), $file_contents));
-        libxml_clear_errors();
-        libxml_use_internal_errors($prev_xml_internal_errors);
-
-        return $hash !== $this->hash;
-    }
-
-    /**
-     * With what it includes through XInclude
-     *
-     * @psalm-pure
-     */
-    private static function hashDocument(DOMDocument $dom_document): string
-    {
-        return hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
-    }
-
-    /**
      * @param non-empty-string $file_contents
      */
     private static function loadDomDocument(string $base_dir, string $file_contents): DOMDocument
@@ -1568,7 +1535,8 @@ final class Config
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
 
         if (null !== $config_path) {
-            $config->hash = self::hashDocument($dom_document);
+            // with what it includes through XInclude
+            $config->hash = hash('xxh3', $dom_document->saveXML() . PSALM_VERSION);
 
             self::processConfigDeprecations(
                 $config,
@@ -2118,35 +2086,25 @@ final class Config
                         throw new ConfigException('Cannot resolve stubs directory path ' . $stub_directory_name);
                     }
 
-                    $config->stub_directories[] = $directory_path;
+                    $stub_file_paths = [];
+                    foreach (new RecursiveIteratorIterator(
+                        new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
+                    ) as $file) {
+                        assert($file instanceof SplFileInfo);
+                        if (in_array($file->getExtension(), ['php', 'phpstub'], true)) {
+                            $stub_file_paths[] = $file->getPathname();
+                        }
+                    }
 
-                    foreach (self::findStubFilesIn($directory_path) as $file_path) {
+                    // a stub may use the classes of another one, so keep the order the same on every machine
+                    sort($stub_file_paths);
+
+                    foreach ($stub_file_paths as $file_path) {
                         $config->addStubFileFromXml($file_path, $stub);
                     }
                 }
             }
         }
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function findStubFilesIn(string $directory_path): array
-    {
-        $stub_file_paths = [];
-        foreach (new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($directory_path, FilesystemIterator::SKIP_DOTS),
-        ) as $file) {
-            assert($file instanceof SplFileInfo);
-            if (in_array($file->getExtension(), ['php', 'phpstub'], true)) {
-                $stub_file_paths[] = $file->getPathname();
-            }
-        }
-
-        // a stub may use the classes of another one, so keep the order the same on every machine
-        sort($stub_file_paths);
-
-        return $stub_file_paths;
     }
 
     /**
@@ -4065,8 +4023,10 @@ final class Config
      */
     public function forgetPredefinedFunctions(array $function_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+        $functions = array_intersect_key($this->predefined_functions, array_flip($function_names));
+
+        foreach (array_keys($functions) as $function_name) {
+            if ((new ReflectionFunction($function_name))->isUserDefined()) {
                 unset($this->predefined_functions[$function_name]);
             }
         }
@@ -4093,33 +4053,6 @@ final class Config
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
-        }
-    }
-
-    /**
-     * Functions and constants this process defines, which the analysed code no longer declares: they are not taken
-     * from the process
-     *
-     * @param list<string> $functions lowercase ids
-     * @param list<string> $constants
-     * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function forgetPredefined(array $functions, array $constants): void
-    {
-        foreach ($functions as $function) {
-            unset($this->predefined_functions[$function]);
-        }
-
-        foreach ($constants as $constant) {
-            // the namespace of a constant is case-insensitive
-            $separator = strrpos($constant, '\\');
-            unset(
-                $this->predefined_constants[$constant],
-                $this->predefined_constants[$separator === false
-                    ? $constant
-                    : strtolower(substr($constant, 0, $separator)) . substr($constant, $separator)],
-            );
         }
     }
 
@@ -4479,12 +4412,19 @@ final class Config
             $codebase->classlikes->forgetMissingClassLikes();
 
             $autoloader = $this->autoloader;
+            $class_loaders_before = self::getRegisteredClassLoaders();
             $this->include_collector->runAndCollect(
                 fn() => ErrorHandler::runProjectCode(
                     'loading the autoloader ' . $autoloader,
                     $this->requireAutoloader(...),
                 ),
             );
+
+            foreach (self::getRegisteredClassLoaders() as $class_loader) {
+                if (!in_array($class_loader, $class_loaders_before, true)) {
+                    $this->config_autoloader_class_loaders[] = $class_loader;
+                }
+            }
         }
 
         $this->collectPredefinedConstants();
@@ -4519,6 +4459,46 @@ final class Config
                 return $f;
             }
         }
+        return false;
+    }
+
+    /**
+     * ClassLoader::getRegisteredLoaders() leaves out the loaders created without a vendor directory
+     *
+     * @return list<ClassLoader>
+     */
+    private static function getRegisteredClassLoaders(): array
+    {
+        $class_loaders = [];
+        foreach (spl_autoload_functions() as $autoload_function) {
+            if (is_array($autoload_function) && $autoload_function[0] instanceof ClassLoader) {
+                $class_loaders[] = $autoload_function[0];
+            }
+        }
+
+        return $class_loaders;
+    }
+
+    /**
+     * Whether a Composer class loader of the project has a file for the class-like, outside the packages the project
+     * doesn't depend on
+     *
+     * @internal
+     */
+    public function isClassLikeInProjectAutoloaders(string $fq_classlike_name): bool
+    {
+        $file_path = $this->getComposerFilePathForClassLike($fq_classlike_name);
+        if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+            return true;
+        }
+
+        foreach ($this->config_autoloader_class_loaders as $class_loader) {
+            $file_path = $class_loader->findFile($fq_classlike_name);
+            if ($file_path !== false && !$this->isInUnrequiredPackage($file_path)) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -4567,16 +4547,7 @@ final class Config
                 }
             }
 
-            if ($file_path === null) {
-                foreach ($this->eventDispatcher->file_path_provider_interface as $provider) {
-                    /** @psalm-suppress ArgumentTypeCoercion */
-                    $candidate = $provider::getClassFilePath($fq_classlike_name);
-                    if ($candidate !== null && file_exists($candidate)) {
-                        $file_path = $candidate;
-                        break;
-                    }
-                }
-            }
+            $file_path ??= $this->eventDispatcher->dispatchClassFilePath($fq_classlike_name);
 
             if ($file_path !== null) {
                 $found[] = $file_path;
@@ -4774,21 +4745,6 @@ final class Config
     public function getStubFiles(): array
     {
         return $this->stub_files;
-    }
-
-    /**
-     * The stub files there are now in the directories of `<stubs>`: Psalm registers those it finds when it loads the
-     * config
-     *
-     * @internal
-     * @return list<string>
-     */
-    public function findStubFilesInDirectories(): array
-    {
-        return array_merge(...array_map(
-            self::findStubFilesIn(...),
-            array_values(array_filter($this->stub_directories, is_dir(...))),
-        ));
     }
 
     /**
