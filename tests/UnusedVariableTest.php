@@ -536,6 +536,18 @@ final class UnusedVariableTest extends TestCase
                         };
                     }',
             ],
+            'objectAClosureIsCalledOnIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public int $value = 1;
+                    }
+
+                    function f(Closure $closure, A $given): void {
+                        $a = new A();
+                        $closure->call($a);
+                        $closure->call($given);
+                    }',
+            ],
             'possiblyUndefinedVariableReadInAnArrowFunctionIsUsed' => [
                 'code' => '<?php
                     function f(bool $b): ?int {
