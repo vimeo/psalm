@@ -813,6 +813,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 );
 
                 if (!$new_call_context) {
+                    self::markMagicCallUnmemoizable($stmt, $result, $method_id);
+
                     return;
                 }
 
@@ -869,6 +871,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $lhs_type_part,
                 $pseudo_method_static_type,
             );
+
+            self::markMagicCallUnmemoizable($stmt, $result, $method_id);
 
             return;
         }
@@ -1134,6 +1138,19 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         return array_values($method_ids);
+    }
+
+    /**
+     * Records the call of a `@method`, whose body is not known to return the same value each time
+     */
+    private static function markMagicCallUnmemoizable(
+        PhpParser\Node\Expr\MethodCall $stmt,
+        AtomicMethodCallAnalysisResult $result,
+        MethodIdentifier $method_id,
+    ): void {
+        if (isset($result->existent_method_ids[(string) $method_id])) {
+            MethodCallPurityAnalyzer::markUnmemoizable($stmt, $result);
+        }
     }
 
     private static function updateResultReturnType(
