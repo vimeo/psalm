@@ -3015,7 +3015,7 @@ final class ArrayAssignmentAnalyzer
         $item_above_may_be_missing = false;
         for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
             $item_above_may_be_missing = $item_above_may_be_missing
-                || (($statements_analyzer->node_data->getType($child_stmts[$i])?->possibly_undefined ?? false)
+                || (($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false)
                     && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1);
             $items_may_be_missing[$i] = $item_above_may_be_missing;
         }
@@ -3326,7 +3326,7 @@ final class ArrayAssignmentAnalyzer
      * The type of an array written under a key that isn't literal, which may also have been missing or null: such an
      * array becomes one holding only the written offset
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function withAnArrayOfTheWrittenOffsetOnly(Union $written_type, Union $array_assignment_type): Union
     {
