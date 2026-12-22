@@ -590,7 +590,9 @@ final class NegatedAssertionReconciler extends Reconciler
 
         $narrowed_type = $existing_var_type;
 
-        if ($types !== $existing_types) {
+        if ($types === []) {
+            $narrowed_type = Type::getNever();
+        } elseif ($types !== $existing_types) {
             $builder = $existing_var_type->getBuilder()->setTypes($types);
             $builder->from_docblock = $existing_var_type->from_docblock;
             $narrowed_type = $builder->freeze();
@@ -613,7 +615,7 @@ final class NegatedAssertionReconciler extends Reconciler
         if ($always_equal || ($has_literals && (!$may_be_equal || count($existing_types) === 1))) {
             if ($key && $code_location) {
                 self::triggerIssueForImpossible(
-                    $narrowed_type,
+                    $existing_var_type,
                     $old_var_type->getId(),
                     $key,
                     $assertion,
@@ -636,7 +638,7 @@ final class NegatedAssertionReconciler extends Reconciler
             );
         }
 
-        return $always_equal ? Type::getNever() : $narrowed_type;
+        return $narrowed_type;
     }
 
     /**
