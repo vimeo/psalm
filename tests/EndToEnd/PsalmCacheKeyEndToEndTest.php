@@ -282,7 +282,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         /** @var array{require: array<string, string>} $composer */
         $composer = json_decode($composer_json, true, 512, JSON_THROW_ON_ERROR);
         foreach ($composer['require'] as $package => $_) {
-            $kept[(string) preg_replace('/^ext-/', '', $package)] = true;
+            $kept[strtolower((string) preg_replace('/^ext-/', '', $package))] = true;
         }
 
         foreach (get_loaded_extensions() as $name) {
