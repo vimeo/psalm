@@ -227,6 +227,6 @@ vendor/bin/psalm --record-references     # finishes while the server runs
 → {"jsonrpc":"2.0","id":7,"method":"analyze","params":{...}}      # answered
 ```
 
-Two changes go unnoticed, so record again and send `projectChanged` after them: a new `psalm.xml` next to the `psalm.xml.dist` the server uses, and a new stub file that only a plugin registers.
+Two changes go unnoticed, so record again and send `projectChanged` after them: a new `psalm.xml` next to the `psalm.xml.dist` the server uses, and a new or edited stub file that only a plugin registers.
 
 `psalm --clear-cache` and `psalm --consolidate-cache` do not wait for the server either. On Windows they wait for the overlay commands that are running, a few seconds each.

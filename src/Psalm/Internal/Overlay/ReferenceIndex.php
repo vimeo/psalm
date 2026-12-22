@@ -291,7 +291,6 @@ final class ReferenceIndex
             Composer::getJsonFilePath($config->base_dir),
             ...array_values($config->getStubFiles()),
             ...array_values($config->getPreloadedStubFiles()),
-            ...$config->findStubFilesInDirectories(),
             ...array_values($config->plugin_paths),
         ];
 

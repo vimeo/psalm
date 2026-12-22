@@ -138,9 +138,9 @@ final class ProjectState
             return $file . ' is new';
         }
 
-        foreach (ReferenceIndex::getInputFiles($config) as $file) {
-            // a stub file that a plugin registers need not exist
-            if (!array_key_exists($file, $this->stamps) && file_exists($file)) {
+        // not the other stub files: the recording run has no stamp of those that a plugin registers
+        foreach ($config->findStubFilesInDirectories() as $file) {
+            if (!array_key_exists($file, $this->stamps)) {
                 return $file . ' is new';
             }
         }
