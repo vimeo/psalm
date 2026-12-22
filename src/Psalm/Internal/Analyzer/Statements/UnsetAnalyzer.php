@@ -34,13 +34,17 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_pop;
 use function array_shift;
 use function array_unshift;
 use function array_values;
 use function count;
+use function end;
+use function implode;
 use function is_int;
 use function is_string;
 use function max;
@@ -411,7 +415,7 @@ final class UnsetAnalyzer
         }
 
         if ($fallback_params !== null) {
-            if ($is_list && is_int($key)) {
+            if ($is_list) {
                 $fallback_params[0] = match ($key) {
                     0 => Type::getIntRange(1, null),
                     1 => new Union([new TLiteralInt(0), new TIntRange(2, null)]),
@@ -434,13 +438,17 @@ final class UnsetAnalyzer
                 : Type::getEmptyArrayAtomic()->setNextKey($next_key);
         }
 
-        return TKeyedArray::make(
+        $shape_left = TKeyedArray::make(
             $properties,
             $shape->class_strings,
             $fallback_params,
             $is_list,
             $shape->from_docblock,
         )->setNextKey($next_key);
+
+        return $shape_left instanceof TKeyedArray
+            ? $shape_left->setRefinesNativeArray($shape->refines_native_array)
+            : $shape_left;
     }
 
     /**
@@ -518,7 +526,7 @@ final class UnsetAnalyzer
             );
             $key_type = $statements_analyzer->node_data->getType($element->dim);
 
-            if (!$array_var_id || $key_type === null || !isset($context->vars_in_scope[$array_var_id])) {
+            if ($array_var_id === null || $key_type === null || !isset($context->vars_in_scope[$array_var_id])) {
                 return;
             }
 
@@ -565,21 +573,92 @@ final class UnsetAnalyzer
             $context->releaseKeysBoundToList($array_var_id);
             $context->removeVarFromConflictingClauses($array_var_id, $new_type, $statements_analyzer);
 
-            // what is bound by reference to the array, or holds something bound to it, loses the element too
-            $context->writeToReferencesPossiblyBound($array_var_id, $new_type, $codebase);
-            if ($context->references_in_scope) {
-                ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
-                    $statements_analyzer,
-                    $context,
-                    $array_var_id,
-                    new CodeLocation($statements_analyzer, $var),
-                );
-            }
+            array_unshift($path, $key_type);
+            self::updateBoundArrays($statements_analyzer, $context, $array_var_id, $path);
 
             $element = $element->var;
             $element_type = $new_type;
-            array_unshift($path, $key_type);
         }
+    }
+
+    /**
+     * Removes the element unset under the keys $path of the array $array_var_id from what is, or may be, bound to
+     * that array by reference, and from the arrays holding it
+     *
+     * @param non-empty-list<Union> $path
+     */
+    private static function updateBoundArrays(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $array_var_id,
+        array $path,
+    ): void {
+        // the variables bound to the array share its type already
+        foreach ($context->getVarsBoundTo($array_var_id) as $bound_var_id) {
+            if (isset($context->vars_in_scope[$bound_var_id])) {
+                self::updateArraysHoldingItem($statements_analyzer, $context, $bound_var_id, $path, false);
+            }
+        }
+
+        foreach ($context->references_possibly_bound_to[$array_var_id] ?? [] as $target_id => $_) {
+            if (isset($context->vars_in_scope[$target_id])) {
+                self::removeFromBoundArray($statements_analyzer, $context, $target_id, $path, true);
+            }
+
+            self::updateArraysHoldingItem($statements_analyzer, $context, $target_id, $path, true);
+        }
+    }
+
+    /**
+     * Removes the element unset under the keys $path of the item $item_id (`$a['k']`) from the arrays holding the item
+     *
+     * @param non-empty-list<Union> $path
+     */
+    private static function updateArraysHoldingItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $item_id,
+        array $path,
+        bool $is_possible,
+    ): void {
+        $key_parts = Reconciler::breakUpPathIntoParts($item_id);
+
+        while (count($key_parts) > 3 && end($key_parts) === ']') {
+            array_pop($key_parts);
+            $offset = array_pop($key_parts);
+            array_pop($key_parts);
+            $array_id = implode('', $key_parts);
+
+            if ($offset === null || !isset($context->vars_in_scope[$array_id])) {
+                return;
+            }
+
+            array_unshift($path, ArrayAssignmentAnalyzer::getTypeOfOffset($context, $offset));
+            self::removeFromBoundArray($statements_analyzer, $context, $array_id, $path, $is_possible);
+        }
+    }
+
+    /**
+     * @param non-empty-list<Union> $path
+     */
+    private static function removeFromBoundArray(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $array_id,
+        array $path,
+        bool $is_possible,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $old_type = $context->vars_in_scope[$array_id];
+        $new_type = self::removePath($codebase, $old_type, $path);
+
+        if ($is_possible) {
+            $new_type = Type::combineUnionTypes($old_type, $new_type, $codebase);
+        }
+
+        $context->vars_in_scope[$array_id] = $new_type;
+        $context->possibly_assigned_var_ids[$array_id] = true;
+        $context->removeVarFromConflictingClauses($array_id, $new_type, $statements_analyzer);
     }
 
     /**
@@ -730,8 +809,9 @@ final class UnsetAnalyzer
     /**
      * The array $array_var_id is once $element is unset, or an element is unset in it, of type $new_type: what it held
      * under its other keys flows into it, and under that key only what $element, of type $element_type, still holds
-     * (see ArrayAssignmentAnalyzer::getOverwritePathType()). Null for a key that isn't a single literal: the array
-     * then keeps the nodes it had, since what it held under each of the keys may still be there.
+     * (see ArrayAssignmentAnalyzer::getOverwritePathType()). Null when the array
+     * keeps the nodes it had: for a key that isn't a single literal, what it held under each of the keys may still be
+     * there.
      */
     private static function taintHoldingArray(
         StatementsAnalyzer $statements_analyzer,
@@ -754,6 +834,14 @@ final class UnsetAnalyzer
 
         if ($graph === null) {
             return $new_type;
+        }
+
+        // the element only has the nodes of what the array held under the key where its fetch was added below
+        $fetched_type = $statements_analyzer->node_data->getType($element->var);
+        if ($element_type !== null
+            && ($fetched_type === null || ArrayAssignmentAnalyzer::getCopyPathType($fetched_type, [$key]) === '=')
+        ) {
+            return null;
         }
 
         $old_nodes = ArrayAssignmentAnalyzer::fetchItemOfAnOverwrittenKey(

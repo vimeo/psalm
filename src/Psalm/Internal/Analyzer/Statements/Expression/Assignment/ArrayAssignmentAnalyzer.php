@@ -2481,7 +2481,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<TLiteralInt|TLiteralString> $key_values
      * @psalm-pure
      */
-    private static function getCopyPathType(Union $array_type, array $key_values): string
+    public static function getCopyPathType(Union $array_type, array $key_values): string
     {
         return count($key_values) === 1 && !$array_type->by_ref
             ? self::getOverwritePathType($array_type, $key_values[0])
@@ -3977,7 +3977,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * The type of the offset of a var id (`'k'`, `0`, `$k`), array-key when it isn't known
      */
-    private static function getTypeOfOffset(Context $context, string $offset): Union
+    public static function getTypeOfOffset(Context $context, string $offset): Union
     {
         $key = self::getLiteralKeyOfOffset($offset);
 
