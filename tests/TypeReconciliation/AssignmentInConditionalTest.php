@@ -1097,6 +1097,16 @@ final class AssignmentInConditionalTest extends TestCase
             ],
             'whatIsKnownOfAnArrayItemHoldsAfterACallWritesInAnotherOne' => [
                 'code' => '<?php
+                    /** @param array{e: ?string, l: array<string, int>} $x */
+                    function writtenUnderAnUnknownKey(array $x, int $n): string {
+                        if ($n > 3 && $x["e"] === null) {
+                            return "";
+                        }
+
+                        preg_match("/a/", "a", $x["l"][uniqid()]);
+                        return $n > 3 ? $x["e"] : "";
+                    }
+
                     /** @param array{e: ?string, l: list<int>} $x */
                     function sorted(array $x, int $n): string {
                         if ($n > 3 && $x["e"] === null) {
