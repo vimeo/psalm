@@ -2043,8 +2043,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Records the overrides specialized by call that the virtual calls dispatching through $node go to with nodes of
-     * their own (see $call_specialized_dispatches)
+     * Records the overrides that the virtual calls dispatching through $node go to with nodes of their own (see
+     * $call_specialized_dispatches)
      *
      * @param list<CallSpecializedOverride> $overrides
      * @psalm-external-mutation-free
@@ -2055,8 +2055,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The overrides specialized by call that the virtual calls dispatching through $node go to with nodes of their own,
-     * or null if they weren't looked for yet (see $call_specialized_dispatches)
+     * The overrides that the virtual calls dispatching through $node go to with nodes of their own, or null if they
+     * weren't looked for yet (see $call_specialized_dispatches)
      *
      * @return list<CallSpecializedOverride>|null
      * @psalm-mutation-free
