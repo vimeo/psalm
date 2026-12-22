@@ -137,7 +137,9 @@ final class OverlayOracle
             throw new InvalidArgumentException('There is no ' . $path . ' in the project');
         }
 
-        $process = $this->run(['--overlay=' . $file . '=' . $replacement_file, '--output-format=json']);
+        // the option is split at the first "=", which the path of the project may hold
+        $relative_path = Path::makeRelative($file, $this->project);
+        $process = $this->run(['--overlay=' . $relative_path . '=' . $replacement_file, '--output-format=json']);
         $exit_code = (int) $process->getExitCode();
         if ($exit_code === 255) {
             throw self::getFailure($process);
@@ -273,8 +275,10 @@ final class OverlayOracle
     {
         /** @var array|scalar|null $output */
         $output = json_decode($process->getOutput(), true);
-        if (!is_array($output) || !isset($output['new_issues'], $output['analyzed_files'], $output['not_checked'])) {
-            return null;
+        foreach (['new_issues', 'analyzed_files', 'not_checked'] as $list) {
+            if (!is_array($output) || !is_array($output[$list] ?? null)) {
+                return null;
+            }
         }
 
         /** @var array{new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>, ...} */

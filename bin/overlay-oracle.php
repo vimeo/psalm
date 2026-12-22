@@ -6,7 +6,7 @@
  * Usage: php bin/overlay-oracle.php [--config=FILE] PROJECT FILE=MUTANT...
  *
  * PROJECT is a copy made for this: the mutants are written into it, one at a time, and the cache too, unless its
- * config names an absolute `cacheDirectory`, which is used as configured. The config is a file in PROJECT. FILE is
+ * config names a `cacheDirectory` outside of it, which is used as configured. The config is a file in PROJECT. FILE is
  * relative to PROJECT, MUTANT is a file with its other contents.
  *
  * Prints one JSON object for each mutant, and exits with
