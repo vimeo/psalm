@@ -1992,6 +1992,17 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'lowercaseStringMayBeTheNameOfAClass' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string $lowercase
+                     * @param non-falsy-string&lowercase-string $nonFalsy
+                     * @param class-string $class
+                     */
+                    function same(string $lowercase, string $nonFalsy, string $class): bool {
+                        return $lowercase === $class || $nonFalsy === $class;
+                    }',
+            ],
             'nonEmptyLiteralStringIdenticalToALowercaseStringStaysALiteralString' => [
                 'code' => <<<'PHP'
                     <?php
