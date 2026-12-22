@@ -165,7 +165,8 @@ final class OverlayExitGuard
 
     /**
      * PHP destructs what is left after the shutdown functions, even if one of them ended the process with an exit code
-     * of its own. An object that a destructor creates comes after all others, so what they clean up is gone.
+     * of its own. An object that a destructor creates comes after all others, so what they clean up is gone. A
+     * destructor of the project that calls exit() still wins: PHP then skips the remaining ones.
      */
     public function __destruct()
     {
