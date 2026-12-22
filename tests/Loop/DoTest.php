@@ -500,16 +500,23 @@ final class DoTest extends TestCase
                         /** @psalm-check-type-exact $s = "a"|5 */;
                     }',
             ],
-            'doWhileFalseKeepsACallRememberedBeforeIt' => [
+            'doWhileFalseForgetsACallWhoseArgumentIsAssignedBeforeABreak' => [
                 'code' => '<?php
-                    function f(string $s): int {
+                    function f(string $s, string $o): int {
                         if (strpos($s, "a") === false) {
                             return 0;
                         }
                         do {
-                            $p = strpos($s, "a");
-                            $s = "b" . $s;
+                            if (rand(0, 1)) {
+                                $s = $o;
+                                break;
+                            }
+                            echo ".";
                         } while (false);
+                        $p = strpos($s, "a");
+                        if ($p === false) {
+                            return 1;
+                        }
                         return $p;
                     }',
             ],
