@@ -7,6 +7,7 @@ namespace Psalm\Tests\EndToEnd;
 use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -453,15 +454,21 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('invalid_overlay', self::decodeError($process->getOutput()));
     }
 
-    public function testAnEditedStubFileMakesTheIndexStale(): void
+    #[TestWith(['<stubs><file name="stub.phpstub" /></stubs>'])]
+    #[TestWith(['<plugins><pluginClass class="App\StubPlugin" /></plugins>'])]
+    public function testAnEditedStubFileMakesTheIndexStale(string $config): void
     {
         file_put_contents($this->project . '/stub.phpstub', '<?php class StubBase {}');
-        file_put_contents($this->project . '/psalm.xml', str_replace(
-            '</psalm>',
-            '<stubs><file name="stub.phpstub" /></stubs></psalm>',
-            self::CONFIG,
-        ));
-        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        file_put_contents($this->project . '/psalm.xml', str_replace('</psalm>', $config . '</psalm>', self::CONFIG));
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B, 'StubPlugin.php' => '<?php namespace App;
+            final class StubPlugin implements \Psalm\Plugin\PluginEntryPointInterface {
+                public function __invoke(
+                    \Psalm\Plugin\RegistrationInterface $registration,
+                    ?\SimpleXMLElement $config = null,
+                ): void {
+                    $registration->addStubFile(dirname(__DIR__) . "/stub.phpstub");
+                }
+            }']);
         $this->recordReferences();
 
         file_put_contents($this->project . '/stub.phpstub', '<?php class StubBase { public int $x = 1; }');
@@ -1872,6 +1879,8 @@ final class OverlayEndToEndTest extends TestCase
         yield 'baseline update' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--update-baseline']];
         yield 'baseline that is another XML file' => ['config', true, ['--overlay=src/A.php=src/A.php', '--use-baseline=psalm.xml']];
         yield 'overlay of the config' => ['invalid_overlay', true, ['--overlay=psalm.xml=psalm.xml']];
+        yield 'overlay of a file that is not scanned'
+            => ['invalid_overlay', true, ['--overlay=vendor/autoload.php=src/A.php']];
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
@@ -1880,6 +1889,46 @@ final class OverlayEndToEndTest extends TestCase
         yield 'version' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--version']];
         yield 'file option' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '-f', 'missing.php']];
         yield 'reference cache off' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--no-reference-cache']];
+    }
+
+    /**
+     * The process has them as they are on disk
+     */
+    public function testAnOverlayCannotChangeTheConstantsAndClassAliasesOfAnAutoloadedFile(): void
+    {
+        $functions = '<?php namespace App;
+            const LIMIT = 1;
+            if (!defined("App\\\\MODE")) { define("App\\\\MODE", PHP_INT_SIZE); }
+            class_alias(One::class, "App\\\\Alias");
+            function helper(int $i): int { return $i; }';
+        $this->writeFiles([
+            'functions.php' => $functions,
+            'One.php' => '<?php namespace App; final class One {}',
+            'Two.php' => '<?php namespace App; final class Two {}',
+        ]);
+        $this->autoloadFunctions();
+        $this->recordReferences();
+
+        foreach ([
+            ['LIMIT = 1', 'LIMIT = 2'],
+            ['const LIMIT = 1;', ''],
+            ['const LIMIT = 1;', 'const LIMIT = 1, MORE = 2;'],
+            ['namespace App;', 'namespace Other;'],
+            ['!defined', 'defined'],
+            ['One::class', 'Two::class'],
+        ] as [$search, $replace]) {
+            file_put_contents($this->project . '/changed.php', str_replace($search, $replace, $functions));
+            $this->assertSame('unsupported', $this->failure(['--overlay=src/functions.php=changed.php'])[0], $replace);
+        }
+
+        [$code, $envelope] = $this->overlay([
+            'src/functions.php' => str_replace(['const', 'return $i'], ["// more\nconst", 'return "a"'], $functions),
+        ]);
+        $this->assertSame(2, $code);
+        $this->assertSame([
+            ['InvalidReturnStatement', 'src/functions.php', 'error'],
+            ['InvalidReturnType', 'src/functions.php', 'error'],
+        ], self::summarize($envelope));
     }
 
     /**
@@ -2175,67 +2224,6 @@ final class OverlayEndToEndTest extends TestCase
             ['src/functions.php' => '<?php
                     if (!function_exists("unix_os")) { function unix_os(): bool { return true; } }'],
             [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedFunction', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const LIMIT = 1; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a computed name removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; define(__NAMESPACE__ . "\\\\LIMIT", 3); function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a computed name renamed in an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; define(__NAMESPACE__ . "\\\\LIMIT", 3); function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): int { return LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App;
-                define(__NAMESPACE__ . "\\\\MAXIMUM", 3); function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a null value removed from an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const OPTIONAL_LIMIT = null; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): ?int { return OPTIONAL_LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        yield 'constant with a null value renamed in an autoloaded file' => [
-            [
-                'functions.php' => '<?php namespace App; const OPTIONAL_LIMIT = null; function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): ?int { return OPTIONAL_LIMIT; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App; const OPTIONAL_MAXIMUM = null; function helper(): int { return 1; }'],
-            [['MixedReturnStatement', 'src/UseFn.php', 'error'], ['UndefinedConstant', 'src/UseFn.php', 'error']],
-        ];
-
-        // the call is to App\define: PHP_OS stays what PHP defines
-        yield 'call removed to a function of the project named define' => [
-            [
-                'functions.php' => '<?php namespace App;
-                    function define(string $name, int $value): void {}
-                    define("PHP_OS", 99);
-                    function helper(): int { return 1; }',
-                'UseFn.php' => '<?php namespace App; final class UseFn { public function f(): string { return PHP_OS; } }',
-            ],
-            ['src/functions.php' => '<?php namespace App;
-                    function define(string $name, int $value): void {}
-                    function helper(): int { return 1; }'],
-            [],
         ];
 
         yield 'first-class callables in an ordinary and an autoloaded file' => [
