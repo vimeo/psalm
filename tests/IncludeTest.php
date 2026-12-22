@@ -2182,6 +2182,117 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The body of a polyfill is checked against its own signature, whether or not another file used the native
+     * function before. The file that includes it calls the native function if the analysed version has it.
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerPolyfillsInFileOrders')]
+    public function testPolyfillOfANativeFunctionInAnIncludedFile(
+        string $polyfill,
+        string $first_caller,
+        string $second_caller,
+        string $php_version,
+        array $file_names,
+    ): void {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $this->project_analyzer->getCodebase()->config->setCustomErrorLevel(
+            'DuplicateFunction',
+            Config::REPORT_SUPPRESS,
+        );
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'polyfill.php', '<?php ' . $polyfill);
+        $this->addFile($directory . 'first_caller.php', '<?php
+            require_once __DIR__ . "/polyfill.php";
+            ' . $first_caller);
+        $this->addFile($directory . 'second_caller.php', '<?php ' . $second_caller);
+
+        $this->analyzeFilesInOrder($file_names);
+
+        foreach (['polyfill.php', 'first_caller.php'] as $file_name) {
+            $this->assertSame([], array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($directory . $file_name),
+            ));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerPolyfillsInFileOrders(): iterable
+    {
+        $polyfills = [
+            'function of the analysed version' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return string|bool
+                     */
+                    function ctype_alpha($s) { return $s; }
+                }',
+                'function isAlpha(string $s): bool { return (ctype_alpha(...))($s); }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+            'function of a later version' => [
+                'if (!function_exists("array_last")) {
+                    /**
+                     * @template T
+                     * @param non-empty-list<T> $items
+                     * @return T
+                     */
+                    function array_last(array $items) { return $items[count($items) - 1]; }
+                }',
+                'function lastItem(): int { return array_last([1, 2]); }',
+                '$b = array_last([1]);',
+                '8.1',
+            ],
+            'conditional type in the body' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string|int $mine
+                     * @return ($mine is string ? string : int)
+                     */
+                    function ctype_alpha($mine) {
+                        /** @var ($mine is string ? string : int) $result */
+                        $result = $mine;
+                        return $result;
+                    }
+                }',
+                'function isAlpha(string $s): bool { return ctype_alpha($s); }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+            'function the including file declares too' => [
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return string
+                     */
+                    function ctype_alpha($s) { return $s; }
+                }',
+                'if (!is_callable("ctype_alpha")) {
+                    /**
+                     * @param string $s
+                     * @return int
+                     */
+                    function ctype_alpha($s) { return strlen($s); }
+                }',
+                '$b = ctype_alpha("a");',
+                '8.1',
+            ],
+        ];
+
+        foreach ($polyfills as $name => $polyfill) {
+            foreach (self::providerFileOrders() as $order => [$file_names]) {
+                yield $name . ', ' . $order => [...$polyfill, $file_names];
+            }
+        }
+    }
+
+    /**
      * @return iterable<string, array{list<string>}>
      * @psalm-pure
      */

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
@@ -115,8 +116,7 @@ final class ElseIfAnalyzer
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if (array_filter($assigned_in_conditional_var_ids) !== []
-            && ($elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $elseif->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && count(FormulaGenerator::getExprsEvaluatedWhere($elseif->cond, false)) > 1
         ) {
             IfAnalyzer::addConditionallyAssignedVarsToContext(
                 $statements_analyzer,
@@ -124,6 +124,7 @@ final class ElseIfAnalyzer
                 clone $pre_conditional_context,
                 $else_context,
                 $assigned_in_conditional_var_ids,
+                !OrAnalyzer::isOr($elseif->cond),
             );
 
             foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $offset) {
@@ -146,7 +147,7 @@ final class ElseIfAnalyzer
             $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
-        $entry_clauses = self::withoutClausesOfChangedVars(
+        $entry_clauses = IfConditionalAnalyzer::withoutClausesOfChangedVars(
             $if_conditional_scope->entry_clauses,
             $changed_var_ids,
             $elseif_cond_id,
@@ -451,41 +452,5 @@ final class ElseIfAnalyzer
                 }
             }
         }
-    }
-
-    /**
-     * @param list<Clause> $clauses
-     * @param array<string, mixed> $changed_var_ids
-     * @return list<Clause>
-     * @psalm-pure
-     */
-    private static function withoutClausesOfChangedVars(array $clauses, array $changed_var_ids, int $cond_id): array
-    {
-        if (!$changed_var_ids) {
-            return $clauses;
-        }
-
-        $changed_var_patterns = [];
-
-        foreach ($changed_var_ids as $var_id => $_) {
-            $changed_var_patterns[] = '/^' . preg_quote($var_id, '/') . '(\[|-|$)/';
-        }
-
-        $remaining_clauses = [];
-
-        foreach ($clauses as $c) {
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($changed_var_patterns as $changed_var_pattern) {
-                    if (preg_match($changed_var_pattern, $key)) {
-                        $c = new Clause([], $cond_id, $cond_id, true);
-                        break 2;
-                    }
-                }
-            }
-
-            $remaining_clauses[] = $c;
-        }
-
-        return $remaining_clauses;
     }
 }
