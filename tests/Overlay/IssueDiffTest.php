@@ -353,6 +353,19 @@ final class IssueDiffTest extends TestCase
                 "The inferred type 'array{a: 'x'}' does not match the declared return type 'int' for App\K::f",
                 "The inferred type 'array{a: ' - y'}' does not match the declared return type 'int' for App\K::f",
             ],
+            'another string literal in the explanation of a mismatch is not new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'x'} provided\n"
+                    . "  offsets 'a', 'b' expect int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int, b: int}, but array{a: 'x', b: 'y'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided\n"
+                    . "  offset 'b' expects int, 'y' provided",
+            ],
+            'another string literal with a line break in a condition is not new' => [
+                'ParadoxicalCondition',
+                "Condition (\$s is string(a\nb)) contradicts a previously-established condition (\$s is not string(a\nb))",
+                "Condition (\$s is string(a\nc)) contradicts a previously-established condition (\$s is not string(a\nc))",
+            ],
             'another int literal is not new' => [
                 'InvalidReturnStatement',
                 "The inferred type '5' does not match the declared return type 'string' for App\K::f",
@@ -476,6 +489,13 @@ final class IssueDiffTest extends TestCase
                 'InvalidReturnType',
                 "The declared return type 'stdClass' for App\K::f is incorrect, got 'string'",
                 "The declared return type 'stdClass' for App\K::f is incorrect, got 'int'",
+            ],
+            'another type in a message with an explanation is new' => [
+                'InvalidArgument',
+                "Argument 1 of App\sh expects array{a: int}, but array{a: 'x'} provided\n"
+                    . "  offset 'a' expects int, 'x' provided",
+                "Argument 1 of App\sh expects array{a: int}, but array{a: null} provided\n"
+                    . "  offset 'a' expects int, null provided",
             ],
             'another type in a union is new' => [
                 'NullableReturnStatement',
