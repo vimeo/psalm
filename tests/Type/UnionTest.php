@@ -70,6 +70,12 @@ final class UnionTest extends TestCase
         self::assertFalse($nest(Type::getString())->isNonEmptyString(true));
     }
 
+    public function testClassStringIsANonEmptyString(): void
+    {
+        self::assertTrue(Type::parseString('class-string|non-empty-string')->isNonEmptyString());
+        self::assertFalse(Type::parseString('class-string|string')->isNonEmptyString());
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, int, string|null}>
