@@ -1565,7 +1565,8 @@ final class TemplateInferredTypeReplacer
         $has_unresolved_branch = false;
 
         $as_type = $atomic_type->as_type;
-        $conditional_type = $atomic_type->conditional_type;
+        // a condition in `@extends` is not expanded yet
+        $conditional_type = TypeExpander::expandUnion($codebase, $atomic_type->conditional_type, null, null, null);
 
         if ($template_type) {
             $as_type = self::replace(
