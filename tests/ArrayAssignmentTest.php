@@ -1675,6 +1675,15 @@ final class ArrayAssignmentTest extends TestCase
                     '$test===' => 'array<int|string, int>',
                 ],
             ],
+            'unsetOfAnotherLiteralOffsetKeepsTheOffset' => [
+                'code' => '<?php
+                    $a = ["k" => "x", "j" => null];
+                    unset($a["j"]);
+                    $x = $a["k"];',
+                'assertions' => [
+                    '$x===' => "'x'",
+                ],
+            ],
             'issetOfANestedOffsetUnderAKeyWithAQuoteNarrowsTheParent' => [
                 'code' => <<<'PHP'
                     <?php
@@ -11089,6 +11098,37 @@ final class ArrayAssignmentTest extends TestCase
                          * @psalm-suppress MixedReturnStatement
                          */
                         return $cache[$b][$a];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'unsetOfAnUnknownOffsetForgetsAnotherOffsetItMayBe' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $k, string $z): string {
+                        $a[$k] = "x";
+                        unset($a[$z]);
+                        return $a[$k];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'unsetOfAnUnknownOffsetForgetsAnOffsetOfAnArrayBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $k, string $z): string {
+                        $r = &$a;
+                        $a[$k] = "x";
+                        unset($r[$z]);
+                        return $a[$k];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'unsetOfTheWrittenKeyForgetsItsValue' => [
+                'code' => '<?php
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $k): string {
+                        $a[$k] = "x";
+                        unset($a[$k]);
+                        return $a[$k] ?? null;
                     }',
                 'error_message' => 'NullableReturnStatement',
             ],
