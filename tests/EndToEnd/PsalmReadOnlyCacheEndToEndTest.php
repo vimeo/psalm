@@ -15,20 +15,25 @@ use SplFileInfo;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Process\Process;
 
+use function array_diff;
 use function array_keys;
 use function chmod;
 use function file_put_contents;
 use function function_exists;
+use function glob;
 use function hash;
 use function hash_file;
 use function ksort;
 use function mkdir;
 use function posix_getuid;
 use function realpath;
+use function reset;
 use function sys_get_temp_dir;
+use function touch;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const GLOB_ONLYDIR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
@@ -157,21 +162,38 @@ final class PsalmReadOnlyCacheEndToEndTest extends TestCase
         );
     }
 
+    /**
+     * Both caches differ in the PHP version and the level: the one written to last is named
+     */
     public function testNamesWhatTheClosestCacheDiffersIn(): void
     {
-        $this->psalm(['--php-version=8.1', '--error-level=5', '--find-unused-code']);
-        $this->psalm(['--php-version=8.0']);
-        $cache = $this->readCacheDirectory();
+        $directories = [];
+        foreach (['8.1' => '5', '8.0' => '1'] as $php_version => $level) {
+            $this->psalm(['--php-version=' . $php_version, '--error-level=' . $level]);
+            $written = array_diff((array) glob($this->getCacheDirectory() . '/file_cache/*', GLOB_ONLYDIR), $directories);
+            $this->assertCount(1, $written);
+            $directories[$php_version] = (string) reset($written);
+        }
 
-        $process = $this->psalm(['--read-only-cache', '--php-version=7.4', '--error-level=3']);
+        foreach ([
+            '8.1' => 'php (8.1, this run 7.4), config.level (5, this run 3)',
+            '8.0' => 'php (8.0, this run 7.4), config.level (1, this run 3)',
+        ] as $newest => $differences) {
+            foreach ($directories as $php_version => $directory) {
+                touch($directory, $php_version === $newest ? 1_000_000_060 : 1_000_000_000);
+            }
+            $cache = $this->readCacheDirectory();
 
-        $this->assertSame(2, $process->getExitCode());
-        $this->assertSame(
-            '--read-only-cache: no cache for this run in ' . $this->getCacheDirectory()
-                . '. The closest one differs in php (8.0, this run 7.4), config.level (1, this run 3)' . PHP_EOL,
-            $process->getErrorOutput(),
-        );
-        $this->assertSame($cache, $this->readCacheDirectory());
+            $process = $this->psalm(['--read-only-cache', '--php-version=7.4', '--error-level=3']);
+
+            $this->assertSame(2, $process->getExitCode());
+            $this->assertSame(
+                '--read-only-cache: no cache for this run in ' . $this->getCacheDirectory()
+                    . '. The closest one differs in ' . $differences . PHP_EOL,
+                $process->getErrorOutput(),
+            );
+            $this->assertSame($cache, $this->readCacheDirectory());
+        }
     }
 
     public function testSaysThatTheConfigTurnsTheCacheOff(): void
