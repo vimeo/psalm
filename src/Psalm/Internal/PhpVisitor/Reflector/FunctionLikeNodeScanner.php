@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
@@ -1048,9 +1049,9 @@ final class FunctionLikeNodeScanner
      */
     private function inferAssertions(array $stmts, FunctionLikeStorage $storage, array $existing_params): array
     {
-        // `elseif (...) { throw ...; }` proves the same as another `if`
-        $conditions = [];
-        $has_other_branch = false;
+        // the conditions that are false once the function returns, and the branches that may run between them
+        $steps = [];
+        $may_have_returned = false;
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
@@ -1061,24 +1062,27 @@ final class FunctionLikeNodeScanner
                 return [];
             }
 
-            // it may return before the next conditions
-            if ($has_other_branch) {
+            if ($may_have_returned) {
                 continue;
             }
 
-            $conditions[] = $stmt->cond;
+            $steps[] = $stmt->cond;
+            $has_other_branch = false;
 
-            foreach ($stmt->elseifs as $elseif) {
-                if (!self::alwaysThrows($elseif->stmts)) {
+            foreach ([...$stmt->elseifs, ...($stmt->else ? [$stmt->else] : [])] as $branch) {
+                if (!self::alwaysThrows($branch->stmts)) {
                     $has_other_branch = true;
-                    break;
+                    $may_have_returned = $may_have_returned
+                        || ScopeAnalyzer::getControlActions($branch->stmts, null, [], false)
+                            !== [ScopeAnalyzer::ACTION_NONE];
+                } elseif ($branch instanceof PhpParser\Node\Stmt\Else_) {
+                    continue;
                 }
 
-                $conditions[] = $elseif->cond;
-            }
-
-            if ($stmt->else && !self::alwaysThrows($stmt->else->stmts)) {
-                $has_other_branch = true;
+                // the condition of an `elseif` is not checked after another branch
+                $steps[] = $branch instanceof PhpParser\Node\Stmt\ElseIf_ && !$has_other_branch
+                    ? $branch->cond
+                    : $branch;
             }
         }
 
@@ -1089,7 +1093,25 @@ final class FunctionLikeNodeScanner
         $assigned_var_ids = [];
         $class_name = $this->classlike_storage->name ?? null;
 
-        foreach ($conditions as $condition) {
+        foreach ($steps as $step) {
+            if (!$step instanceof PhpParser\Node\Expr) {
+                $assignment_mapper = new AssignmentMapVisitor($class_name);
+                $traverser = new PhpParser\NodeTraverser();
+                $traverser->addVisitor($assignment_mapper);
+                $traverser->traverse([$step]);
+
+                $assigned_var_ids += $assignment_mapper->getWrittenVarIds() + $assignment_mapper->getDefinedVarIds();
+                $assertions = self::getLastingAssertions(
+                    $assertions,
+                    $storage,
+                    $existing_params,
+                    $assignment_mapper->getAssignedVarIds(),
+                );
+
+                continue;
+            }
+
+            $condition = $step;
             $cond_id = spl_object_id($condition);
 
             $if_clauses = FormulaGenerator::getFormula(
@@ -1151,10 +1173,6 @@ final class FunctionLikeNodeScanner
             foreach ($new_assertions as $var_id => $var_assertions) {
                 $assertions[$var_id] = [...$assertions[$var_id] ?? [], ...$var_assertions];
             }
-        }
-
-        if ($has_other_branch) {
-            $assertions = self::getLastingAssertions($assertions, $storage, $existing_params, null);
         }
 
         return array_merge(...array_values($assertions));
