@@ -801,13 +801,13 @@ final class Populator
      */
     private function addStaticPropertyMutationsOfCalledMethods(): void
     {
-        /** @var array<string, array{MethodStorage, ClassLikeStorage}|false> $callees by the id of the call */
+        /** @var array<string, array{MethodStorage, ClassLikeStorage, string}|false> $callees by the id of the call */
         $callees = [];
         // the methods making a call, by its id: those of the class it names or of a child class, and the others
         $forwarding_callers = [];
         $other_callers = [];
-        // by object id of the method called: its calls, with the class each names, and what it writes that its callers
-        // don't have yet
+        // by object id of the method called: its calls, with the class and the method each names, and what it writes
+        // that its callers don't have yet
         $calls = [];
         $added_mutations = [];
 
@@ -821,7 +821,7 @@ final class Populator
 
                         if ($callee !== false) {
                             $callee_id = spl_object_id($callee[0]);
-                            $calls[$callee_id][$call_id] = $callee[1];
+                            $calls[$callee_id][$call_id] = [$callee[1], $callee[2]];
 
                             if ($callee[0]->static_property_mutations !== null) {
                                 $added_mutations[$callee_id] = $callee[0]->static_property_mutations;
@@ -849,11 +849,11 @@ final class Populator
             $added_mutations = [];
 
             foreach ($callee_mutations as $callee_id => $mutations) {
-                foreach ($calls[$callee_id] as $call_id => $callee_class_storage) {
+                foreach ($calls[$callee_id] as $call_id => [$callee_class_storage, $callee_method_name]) {
                     [$translated, $forwarded] = $this->translateStaticPropertyMutations(
                         $mutations,
                         $callee_class_storage,
-                        explode('::', $call_id, 2)[1],
+                        $callee_method_name,
                     );
 
                     foreach ([
@@ -882,9 +882,9 @@ final class Populator
     }
 
     /**
-     * The method a call of FunctionLikeStorage::$called_function_like_ids runs, and the class the call names
+     * The method a call of FunctionLikeStorage::$called_function_like_ids runs, and the class and method the call names
      *
-     * @return ?array{MethodStorage, ClassLikeStorage}
+     * @return ?array{MethodStorage, ClassLikeStorage, string}
      * @psalm-mutation-free
      */
     private function getCallee(string $call_id): ?array
@@ -898,7 +898,7 @@ final class Populator
         $class_storage = $this->classlike_storage_provider->get($parts[0]);
         $method_storage = $this->getDeclaringMethodStorage($class_storage, $parts[1]);
 
-        return $method_storage === null ? null : [$method_storage, $class_storage];
+        return $method_storage === null ? null : [$method_storage, $class_storage, $parts[1]];
     }
 
     /**
