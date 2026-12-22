@@ -10857,6 +10857,52 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'writeUnderAnIntComparedWithTheKeyOfAListReplacedInACatch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @param int<0, max> $n
+                     * @return list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        $i = array_key_last($rows);
+                        $same = $n === $i;
+                        try {
+                            echo random_int(0, 1);
+                        } catch (Exception $e) {
+                            $rows = [1];
+                        }
+                        if ($same) {
+                            $rows[$n] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderAnIntComparedWithTheKeyOfAListReplacedInATry' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @param int<0, max> $n
+                     * @return list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        $i = array_key_last($rows);
+                        $same = $n === $i;
+                        try {
+                            $rows = [random_int(0, 1)];
+                        } catch (Exception $e) {
+                            echo 1;
+                        }
+                        if ($same) {
+                            $rows[$n] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'writeUnderAnIntComparedWithTheKeyOfAListReplacedInALoop' => [
                 'code' => '<?php
                     /**

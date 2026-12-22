@@ -905,6 +905,24 @@ final class TryCatchTest extends TestCase
                         }
                     }
 
+                    function alwaysCaughtByTheParent(ChildError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if (random_int(0, 1)) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ParentError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        } catch (Throwable $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
                     function maybeCaughtByTheChild(bool $missing, ParentError $error): void
                     {
                         $reason = null;
