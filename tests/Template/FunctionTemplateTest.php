@@ -3144,6 +3144,100 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'recursiveCallGivenAUnionOfATemplateAndAnObjectHoldingIt' => [
+                'code' => '<?php
+                    /**
+                     * @template TV
+                     * @template TR
+                     */
+                    interface P {}
+
+                    final class Utils {
+                        /**
+                         * @template TV
+                         * @template TR
+                         * @param TV|P<TV, TR> $p
+                         * @return P<TV, TR>
+                         */
+                        public static function all($p) {
+                            $all = self::all($p);
+                            /** @psalm-check-type-exact $all = P<TV, TR> */
+                            return $all;
+                        }
+
+                        /**
+                         * @template TK
+                         * @template TV
+                         * @template TR
+                         * @param iterable<TK, TV|P<TV, TR>> $p
+                         */
+                        public static function each($p): void {
+                            self::each($p);
+                        }
+
+                        /**
+                         * @template TV
+                         * @template TR
+                         * @param TV|P<TV, TR> $p
+                         */
+                        public function instance($p): void {
+                            $this->instance($p);
+                        }
+                    }',
+            ],
+            'recursiveCallSwappingItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TV
+                     * @template TR
+                     */
+                    interface P {}
+
+                    final class Utils {
+                        /**
+                         * @template TV
+                         * @template TR
+                         * @param TV|P<TV, TR> $p
+                         * @return P<TV, TR>
+                         */
+                        public static function swap($p) {
+                            /** @var TR|P<TR, TV> $q */
+                            $q = $p;
+                            $swapped = self::swap($q);
+                            /** @psalm-check-type-exact $swapped = P<TR, TV> */
+                            return self::swap($p);
+                        }
+                    }',
+            ],
+            'recursiveCallGivenAnInvariantArgumentOfABoundedTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    final class Utils {
+                        /**
+                         * @template T of string
+                         * @param Inv<T> $i
+                         * @return Inv<T>
+                         */
+                        public static function wrap(Inv $i): Inv {
+                            return self::wrap($i);
+                        }
+                    }',
+            ],
+            'recursiveCallGivenACallableOfABoundedTemplate' => [
+                'code' => '<?php
+                    final class Utils {
+                        /**
+                         * @template T of string
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each($e, $f);
+                        }
+                    }',
+            ],
             'receiverBindingAClassTemplateToAListOfItself' => [
                 'code' => '<?php
                     /** @template T */
@@ -11567,7 +11661,7 @@ final class FunctionTemplateTest extends TestCase
                             self::each([$e], function (int $_x): void {});
                         }
                     }',
-                'error_message' => 'Argument 2 of Vec::each expects callable',
+                'error_message' => 'Type list<T:fn-vec::each as mixed> should be a subtype of int',
             ],
             'callableOfARecursiveCallTakesAMixedTemplateBound' => [
                 'code' => '<?php
@@ -11581,7 +11675,57 @@ final class FunctionTemplateTest extends TestCase
                             self::each([$e, 1], function (string $_x): void {});
                         }
                     }',
-                'error_message' => 'Argument 2 of Vec::each expects callable',
+                'error_message' => 'Type 1|(list<T:fn-vec::each as mixed>) should be a subtype of string',
+            ],
+            'callableOfARecursiveCallTakesTheTemplateItself' => [
+                'code' => '<?php
+                    final class Vec {
+                        /**
+                         * @template T
+                         * @param list<T> $e
+                         * @param callable(T):void $f
+                         */
+                        public static function each(array $e, callable $f): void {
+                            self::each($e, function (int $_x): void {});
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'recursiveCallGivenConflictingInvariantArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    final class Utils {
+                        /**
+                         * @template T
+                         * @param Inv<T> $a
+                         * @param Inv<T> $b
+                         * @param Inv<list<T>> $c
+                         */
+                        public static function pair(Inv $a, Inv $b, Inv $c): void {
+                            self::pair($a, $c, $c);
+                        }
+                    }',
+                'error_message' => 'Incompatible types found for T',
+            ],
+            'recursiveCallGivenAConflictingReference' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    final class Utils {
+                        /**
+                         * @template T
+                         * @param T $a
+                         * @param Inv<T> $b
+                         * @param Inv<string> $c
+                         */
+                        public static function set($a, Inv &$b, Inv $c): void {
+                            self::set($a, $c, $c);
+                        }
+                    }',
+                'error_message' => 'Incompatible types found for T',
             ],
             'receiverBindingAClassTemplateToAListOfItselfChecksTheArgument' => [
                 'code' => '<?php
