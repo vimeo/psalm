@@ -334,6 +334,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
         self::assertSame([], $this->analyze($config, $providers));
 
         $files['a.php'] = $changed;
+        // the next runs are in this process too, which can't define the constant again
+        $config->outdated_constants = ['PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER' => true];
         self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files)), 'cold');
         $providers = self::createProviders($config, $files, $providers);
         self::assertSame($expected, $this->analyze($config, $providers), 'warm');
