@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -118,6 +119,11 @@ final class NegatedAssertionReconciler extends Reconciler
         // `class-string<T>` names any class of T: a value of T, or the name of one, may still not be of that class
         if ($assertion instanceof IsNotAClass && $assertion->type instanceof TTemplateParamClass) {
             return $existing_var_type;
+        }
+
+        // the types left are named, not the alias
+        if ($existing_var_type instanceof RecursiveUnion) {
+            $existing_var_type = $existing_var_type->getBuilder()->freeze();
         }
 
         $original_var_type = $existing_var_type;
