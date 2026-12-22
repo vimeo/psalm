@@ -1454,21 +1454,10 @@ final class ProjectAnalyzer
             $this->project_cache_provider->processSuccessfulRun($start_time, $psalm_version);
         }
 
-        $read_log_index = null;
         if ($this->reference_stamps !== null && $this->file_reference_provider->cache) {
-            $read_log_index = ReferenceIndex::build(
-                $this->codebase,
-                array_values($this->initProjectFiles()),
-                $this->reference_stamps,
-            );
-            $read_log_index->save($this->file_reference_provider->cache);
+            ReferenceIndex::build($this->codebase, array_values($this->initProjectFiles()), $this->reference_stamps)
+                ->save($this->file_reference_provider->cache);
         }
-        \Psalm\Internal\ReadLog::dump(
-            $this->codebase,
-            array_values($this->initProjectFiles()),
-            $read_log_index?->files,
-            $read_log_index?->members,
-        );
     }
 
     /**
