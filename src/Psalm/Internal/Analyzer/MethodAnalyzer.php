@@ -9,11 +9,13 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidEnumMethod;
 use Psalm\Issue\InvalidStaticInvocation;
 use Psalm\Issue\MethodSignatureMustOmitReturnType;
@@ -490,6 +492,44 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         return new MethodIdentifier(
             $context_self ?: (string) $this->source->getFQCLN(),
             strtolower($function_name),
+        );
+    }
+
+    /**
+     * A call through a method without a body runs an implementation, so its `@psalm-taint-escape` only removes taints
+     * from what the method itself makes flow to its return: a `@psalm-flow` or a taint source, its own or one of the
+     * methods it overrides
+     */
+    protected function checkTaintEscapeWithoutEffect(): void
+    {
+        $storage = $this->storage;
+
+        if ($this->function->stmts !== null
+            || ($storage->removed_taints === 0 && $storage->conditionally_removed_taints === [])
+            || $storage->return_source_params !== []
+            || $storage->return_source_this !== null
+            || $storage->return_source_callable_params !== []
+            || $storage->taint_source_types !== 0
+            || $storage->taint_source_keys !== []
+            || $storage->conditional_taint_sources !== []
+            // `@psalm-taint-source none` hides the sources of the overridden methods, which the escape would apply to
+            || (!$storage->no_taint_source
+                && (MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
+                    || MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources(
+                        $this->codebase,
+                        $this->getMethodId(),
+                    ) !== []))
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidDocblock(
+                '@psalm-taint-escape on an abstract or interface method has no effect without a @psalm-flow or a'
+                    . ' taint source: put it on the implementations',
+                new CodeLocation($this, $this->function, null, true),
+            ),
+            $this->getSuppressedIssues(),
         );
     }
 
