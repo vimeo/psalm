@@ -3055,6 +3055,26 @@ final class ArrayAccessTest extends TestCase
                         return $kept;
                     }',
             ],
+            'refinedStringOffsetOfAShapeMayBeOneOfItsKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int} $shape
+                     * @param non-falsy-string&lowercase-string $lowercase
+                     * @param non-falsy-string&literal-string $literal
+                     * @param non-decimal-int-string $nonDecimal
+                     */
+                    function sum(array $shape, string $lowercase, string $literal, string $nonDecimal): int {
+                        return $shape[$lowercase] + $shape[$literal] + $shape[$nonDecimal];
+                    }
+
+                    /**
+                     * @param array{ArrayObject: int, SplStack: int} $byClass
+                     * @param class-string $class
+                     */
+                    function ofClass(array $byClass, string $class): int {
+                        return $byClass[$class];
+                    }',
+            ],
             'stringOffsetCombinedWithOtherNonEmptyStrings' => [
                 'code' => '<?php
                     /**

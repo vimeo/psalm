@@ -131,6 +131,7 @@ final class Pass
      * @param 'changed'|'added'|'removed' $kind
      * @param array<string, string> $members
      * @return key-of<self::RANK>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function classifyDifference(
         string $leaf,
@@ -203,6 +204,8 @@ final class Pass
 
     /**
      * A fresh process loads the class of an autoload file again, as it is on disk
+     *
+     * @psalm-pure
      */
     private static function isLoaded(string $class): bool
     {

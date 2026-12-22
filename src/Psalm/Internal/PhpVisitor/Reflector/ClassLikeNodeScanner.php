@@ -20,7 +20,6 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
@@ -64,7 +63,6 @@ use Psalm\Issue\InvalidEnumBackingType;
 use Psalm\Issue\InvalidEnumCaseValue;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\MissingClassConstType;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\ParseError;
 use Psalm\IssueBuffer;
@@ -1743,22 +1741,23 @@ final class ClassLikeNodeScanner
 
             $taint_source_types = $this->getTaintSources($comments, $storage, $stmt_line_location, 'constant') ?? 0;
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    [],
-                    $this->type_aliases,
-                );
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $comment,
+                $this->file_scanner,
+                $this->aliases,
+                [],
+                $this->type_aliases,
+                static function (DocblockParseException $e) use ($storage, $stmt_line_location): void {
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        null,
+                        $stmt_line_location,
+                    );
+                },
+            );
 
-                $var_comment = array_pop($var_comments);
-            } catch (IncorrectDocblockException $e) {
-                $storage->docblock_issues[] = new MissingDocblockType($e->getMessage(), $stmt_line_location);
-            } catch (DocblockParseException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $stmt_line_location);
-            }
+            $var_comment = array_pop($var_comments);
         }
 
         // the value a stub gives to a constant is the one of the build it was written for: its docblock type is
@@ -2062,18 +2061,16 @@ final class ClassLikeNodeScanner
             if ($comment) {
                 try {
                     $comments = DocComment::parsePreservingLength($comment);
-
-                    if (isset($comments->tags['deprecated'])) {
-                        $deprecated = true;
-                    }
-
-                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
                 } catch (DocblockParseException $e) {
-                    $storage->docblock_issues[] = new InvalidDocblock(
-                        $e->getMessage(),
-                        $case_location,
-                    );
+                    $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $case_location);
+                    $comments = DocComment::parsePreservingLength($comment, true);
                 }
+
+                if (isset($comments->tags['deprecated'])) {
+                    $deprecated = true;
+                }
+
+                $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
                 $enum_value,
@@ -2156,41 +2153,42 @@ final class ClassLikeNodeScanner
 
             $taint_source_types = $this->getTaintSources($docblock, $storage, $stmt_line_location, 'property');
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    $this->class_template_types,
-                    $this->type_aliases,
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $comment,
+                $this->file_scanner,
+                $this->aliases,
+                $this->class_template_types,
+                $this->type_aliases,
+                static function (DocblockParseException $e) use ($storage, $stmt_line_location): void {
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        null,
+                        $stmt_line_location,
+                    );
+                },
+            );
+
+            $var_comment = array_pop($var_comments);
+
+            // a static property is one slot for a class and its children, so no binding of a class template
+            // holds for it
+            if ($stmt->isStatic() && $var_comment->type && $this->class_template_types) {
+                $bound_type = TemplateInferredTypeReplacer::replace(
+                    $var_comment->type,
+                    new TemplateResult([], $this->class_template_types),
+                    null,
                 );
 
-                $var_comment = array_pop($var_comments);
-
-                // a static property is one slot for a class and its children, so no binding of a class template
-                // holds for it
-                if ($stmt->isStatic() && $var_comment?->type && $this->class_template_types) {
-                    $bound_type = TemplateInferredTypeReplacer::replace(
-                        $var_comment->type,
-                        new TemplateResult([], $this->class_template_types),
-                        null,
+                if ($bound_type->getId() !== $var_comment->type->getId()) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        'A class template cannot be used in the type of a static property: '
+                            . 'the class declaring it shares it with its child classes',
+                        $stmt_line_location,
                     );
 
-                    if ($bound_type->getId() !== $var_comment->type->getId()) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            'A class template cannot be used in the type of a static property: '
-                                . 'the class declaring it shares it with its child classes',
-                            $stmt_line_location,
-                        );
-
-                        $var_comment->type = $bound_type;
-                    }
+                    $var_comment->type = $bound_type;
                 }
-            } catch (IncorrectDocblockException $e) {
-                $storage->docblock_issues[] = new MissingDocblockType($e->getMessage(), $stmt_line_location);
-            } catch (DocblockParseException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $stmt_line_location);
             }
         }
 

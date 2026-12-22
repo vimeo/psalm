@@ -2044,6 +2044,186 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The values of a captured variable are those the code around the closure or arrow function gives it: the
+     * variables and the `self::` they read are the ones of that code.
+     */
+    public function testValuesOfCapturedFlagsAreReadInTheScopeAssigningThem(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function shadowed(int $o): void {
+                $flags = $o;
+                $encode = function (mixed $v) use ($flags): string {
+                    $o = JSON_HEX_TAG | JSON_HEX_AMP;
+                    return (string) json_encode($v, $flags) . $o;
+                };
+                echo $encode($_GET["a"]);
+            }
+
+            function chained(): void {
+                $tag = JSON_HEX_TAG;
+                $flags = $tag | JSON_HEX_AMP;
+                $encode = function (mixed $v) use ($flags): string {
+                    return (string) json_encode($v, $flags);
+                };
+                echo $encode($_GET["b"]);
+            }
+
+            function sameName(): void {
+                $own = JSON_HEX_TAG | JSON_HEX_AMP;
+                $flags = $own;
+                $encode = function (mixed $v) use ($flags): string {
+                    $own = $flags;
+                    return (string) json_encode($v, $own);
+                };
+                echo $encode($_GET["g"]);
+            }
+
+            final class Encoder {
+                private const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+
+                public function inMethod(): void {
+                    $flags = self::FLAGS;
+                    $encode = fn(mixed $v): string => (string) json_encode($v, $flags);
+                    echo $encode($_GET["c"]);
+                    $nested = fn(): Closure => fn(mixed $v): string => (string) json_encode($v, $flags);
+                    echo $nested()($_GET["d"]);
+                }
+            }
+
+            trait Encodes {
+                private const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+
+                public function inTrait(): void {
+                    $flags = self::FLAGS;
+                    $encode = fn(mixed $v): string => (string) json_encode($v, $flags);
+                    echo $encode($_GET["e"]);
+                }
+            }
+
+            final class UsesTrait {
+                use Encodes;
+            }
+
+            $top = JSON_HEX_TAG | JSON_HEX_AMP;
+            $encode = fn(mixed $v): string => (string) json_encode($v, $top);
+            echo $encode($_GET["f"]);
+        ');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [8, 48],
+            array_map(static fn(IssueData $issue): int => $issue->line_from, $issues),
+        );
+    }
+
+    /**
+     * An inherited constant has the value its class or interface declares, with the `self::` and `parent::` of that
+     * class. The `self::` of the value of a constant of a trait is the class using it, so its bits are unknown.
+     */
+    public function testInheritedConstantFlagsHaveTheValueTheirClassDeclares(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface HasFlags {
+                public const FROM_INTERFACE = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            class Root {
+                public const TAG = JSON_HEX_TAG;
+            }
+
+            class Base extends Root implements HasFlags {
+                public const AMP = JSON_HEX_AMP;
+                public const FROM_BASE = parent::TAG | self::AMP;
+                public const REDECLARED = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            trait HasTraitFlags {
+                public const FROM_TRAIT = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            final class Child extends Base {
+                use HasTraitFlags;
+
+                public const AMP = 0;
+                public const REDECLARED = 0;
+
+                public function f(): void {
+                    echo json_encode($_GET["a"], self::FROM_INTERFACE);
+                    echo json_encode($_GET["b"], self::FROM_BASE);
+                    echo json_encode($_GET["c"], parent::REDECLARED);
+                    echo json_encode($_GET["d"], self::REDECLARED);
+                    echo json_encode($_GET["e"], self::FROM_TRAIT);
+                }
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [30, 31],
+            array_map(static fn(IssueData $issue): int => $issue->line_from, $issues),
+        );
+    }
+
+    /** PHP always runs the statements of a `declare` block: what they declare is as known as without it */
+    public function testFlagsOfAClassInADeclareBlockEscape(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            declare(ticks=1) {
+                final class Flags {
+                    public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+                }
+
+                define("FLAGS", JSON_HEX_TAG | JSON_HEX_AMP);
+
+                if (!class_exists("Maybe")) {
+                    final class Maybe {
+                        public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+                    }
+                }
+            }
+
+            echo json_encode($_GET["a"], Flags::FLAGS);
+            echo json_encode($_GET["b"], FLAGS);
+            echo json_encode($_GET["c"], Maybe::FLAGS);
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertSame([18], array_map(static fn(IssueData $issue): int => $issue->line_from, $issues));
+    }
+
+    /**
      * A define() of a name psalm doesn't know may declare any constant of the project, and a write to `$GLOBALS` under
      * a name it doesn't know any variable of the global code. A builtin constant stays known, also unqualified in a
      * namespace: such a define() isn't taken to declare the constant of the namespace shadowing it.
@@ -8756,6 +8936,111 @@ final class TaintTest extends TestCase
                     shell_exec((string) $values["a"]); // TaintedShell
                 }
                 filtered(["a" => ["options" => ["default" => (string) $_GET["default"]]]]);',
+            // as filter_input_array() does
+            'filterVarArray' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "text" => FILTER_SANITIZE_FULL_SPECIAL_CHARS,
+                    "quoted" => ["filter" => FILTER_SANITIZE_FULL_SPECIAL_CHARS, "flags" => FILTER_FLAG_NO_ENCODE_QUOTES],
+                    "encoded" => FILTER_SANITIZE_ENCODED,
+                    "raw" => FILTER_DEFAULT,
+                    "unfiltered" => ["flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                echo (string) $values["text"];
+                echo (string) $values["quoted"]; // TaintedTextWithQuotes
+                echo (string) $values["encoded"];
+                echo (string) $values["raw"]; // TaintedHtml, TaintedTextWithQuotes
+                echo (string) $values["unfiltered"][0]; // TaintedHtml, TaintedTextWithQuotes
+                $given = filter_var_array(["a" => "a", "b" => (string) $_GET["b"]], ["a" => FILTER_DEFAULT, "b" => FILTER_DEFAULT]);
+                echo (string) $given["a"];
+                echo (string) $given["b"]; // TaintedHtml, TaintedTextWithQuotes
+                /** @param array<string, int> $filters */
+                function filtered(array $filters): void {
+                    $values = (array) filter_var_array($_POST, $filters);
+                    echo (string) $values["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                echo (string) filter_var_array(...[$_POST, ["a" => FILTER_SANITIZE_SPECIAL_CHARS]])["a"];
+                /** @param array{0: array, 1?: array{a: 515}} $args */
+                function unpacked(array $args): void {
+                    $args[0] = $_POST;
+                    echo (string) filter_var_array(...$args)["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                /** @param array{a?: 515} $optional */
+                function optional(array $optional): void {
+                    $values = (array) filter_var_array($_POST, $optional);
+                    echo (string) $values["a"];
+                }',
+            // the same filter for all
+            'filterVarArrayWithOneFilter' => '<?php
+                $all = (array) filter_var_array((array) $_GET["a"], FILTER_SANITIZE_SPECIAL_CHARS);
+                echo (string) $all["b"];
+                foreach ($all as $key => $value) {
+                    echo $key; // TaintedHtml, TaintedTextWithQuotes
+                    foreach ((array) $value as $inner_key => $inner) {
+                        echo $inner_key; // TaintedHtml, TaintedTextWithQuotes
+                        echo (string) $inner;
+                    }
+                }
+                echo (string) filter_var_array($_POST, FILTER_DEFAULT)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                echo (string) filter_var_array($_POST)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                function filtered(int $filter): void {
+                    echo (string) filter_var_array($_POST, $filter)["b"]; // TaintedHtml, TaintedTextWithQuotes
+                }',
+            'filterVarArrayKeys' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "id" => FILTER_VALIDATE_INT,
+                ]);
+                foreach ($values as $name => $_) {
+                    shell_exec((string) $name);
+                }
+                foreach ((array) $values["ids"] as $key => $first) {
+                    shell_exec((string) $key); // TaintedShell
+                    foreach ((array) $first as $second => $value) {
+                        shell_exec((string) $second); // TaintedShell
+                        shell_exec((string) $value);
+                    }
+                }',
+            // the keys are followed however many the variables are, though the taint resolution then takes the values
+            // for them
+            'filterVarArrayKeysOfManyNames' => '<?php
+                $values = (array) filter_var_array($_POST, [
+                    "a" => FILTER_VALIDATE_INT,
+                    "b" => FILTER_VALIDATE_INT,
+                    "c" => FILTER_VALIDATE_INT,
+                    "d" => FILTER_VALIDATE_INT,
+                    "e" => FILTER_VALIDATE_INT,
+                    "f" => FILTER_VALIDATE_INT,
+                    "g" => FILTER_VALIDATE_INT,
+                    "quantities" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "prices" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                shell_exec((string) $values["a"]);
+                foreach ((array) $values["quantities"] as $row) {
+                    foreach ((array) $row as $size => $quantity) {
+                        shell_exec((string) $size); // TaintedShell
+                        shell_exec((string) $quantity); // TaintedShell
+                    }
+                }',
+            // only what each of the filters removes is
+            'oneOfTwoFilters' => '<?php
+                function either(bool $raw): void {
+                    $filter = $raw ? ["filter" => FILTER_DEFAULT, "flags" => FILTER_NULL_ON_FAILURE] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_var_array($_POST, ["a" => $filter]))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    echo (string) ((array) filter_input_array(INPUT_POST, ["a" => $filter]))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    $definition = $raw ? ["a" => FILTER_DEFAULT] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_input_array(INPUT_POST, $definition))["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    $safe = $raw ? ["filter" => FILTER_SANITIZE_ENCODED] : FILTER_SANITIZE_SPECIAL_CHARS;
+                    echo (string) ((array) filter_var_array($_POST, ["a" => $safe]))["a"];
+                    echo (string) ((array) filter_input_array(INPUT_POST, ["a" => $safe]))["a"];
+                }',
+            // which are no flags
+            'filterEmptyOptions' => '<?php
+                foreach ((array) filter_var($_GET["a"], FILTER_VALIDATE_INT, []) as $key => $_) {
+                    shell_exec((string) $key);
+                }
+                foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, []) as $key => $_) {
+                    shell_exec((string) $key);
+                }',
             'filterCallbacks' => '<?php
                 function runNamed(string $value): string {
                     shell_exec($value); // TaintedShell
@@ -9015,6 +9300,20 @@ final class TaintTest extends TestCase
                     $y = clone $x;
                     /** @psalm-suppress UndefinedPropertyFetch */
                     echo $y->other;',
+            ],
+            'propertyIsNotTaintedByTheOneCloneWithSets' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class User {
+                        public string $id = "";
+                        public string $name = "";
+                    }
+
+                    $original = new User();
+                    $u = clone($original, ["id" => (string) $_GET["user_id"]]);
+                    echo $u->name;
+                    echo $original->id;',
+                'php_version' => '8.5',
             ],
             'itemOfAnArrayNarrowedByIssetDoesNotTakeWhatAnArrayAccessClassReturns' => [
                 'code' => '<?php
@@ -26604,6 +26903,16 @@ final class TaintTest extends TestCase
                     $value = $_GET["value"];
                     callIt($value);',
                 'error_message' => 'TaintedCallable',
+            ],
+            'taintAVariableWithAVarAboveAStatic' => [
+                'code' => '<?php // --taint-analysis
+                    function f(): void {
+                        $b = (string) $_GET["b"];
+                        /** @var non-empty-string $b */
+                        static $a = 1;
+                        echo $a, $b;
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
                 'code' => '<?php // --taint-analysis
@@ -45444,6 +45753,29 @@ final class TaintTest extends TestCase
                     echoId($u);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintPropertySetByCloneWith' => [
+                'code' => '<?php
+                    class User {
+                        public string $id = "";
+                    }
+
+                    $u = clone(new User(), ["id" => (string) $_GET["user_id"]]);
+                    echo $u->id;',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.5',
+            ],
+            'taintPropertyOfSpecializedInstanceSetByCloneWith' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    class User {
+                        public string $id = "";
+                    }
+
+                    $u = clone(new User(), ["id" => (string) $_GET["user_id"]]);
+                    echo $u->id;',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.5',
+            ],
             'taintSpecializedInstancePropertySetByChildClass' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -46917,6 +47249,21 @@ final class TaintTest extends TestCase
 
                     (new A())->dispatch((string) $_GET["method"]);',
                 'error_message' => 'TaintedCallable',
+            ],
+            'taintReturnOfAMethodMissingOnAnotherReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Text {
+                        public function html(): string { return (string) $_GET['html']; }
+                    }
+                    final class Blank {}
+
+                    function show(Text|Blank $t): void {
+                        /** @psalm-suppress PossiblyUndefinedMethod */
+                        echo $t->html();
+                    }
+                PHP,
+                'error_message' => 'TaintedHtml',
             ],
             'taintNameOfAMethodCallReachingMagicCall' => [
                 'code' => '<?php
