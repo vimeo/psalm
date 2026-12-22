@@ -1730,23 +1730,26 @@ final class TypeParser
         }
 
         $name = ltrim($atomic_type->value, '\\');
-        $unqualified_name = $member_tree->text !== null && !str_contains($member_tree->text, '\\')
-            ? $member_tree->text
-            : null;
-
-        // whether this process has the constant, and its value, does not depend on the file alone
-        if (!ConstFetchAnalyzer::isProvidedByPhp($name)
-            && ($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name))
-        ) {
-            $codebase->scanner->doNotCacheCurrentFile();
-        }
 
         if (defined($name)) {
+            if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
+                $codebase->scanner->doNotCacheCurrentFile();
+            }
+
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
             $constant_value = @constant($name);
 
             return is_int($constant_value) ? new TLiteralInt($constant_value, $from_docblock) : null;
+        }
+
+        $unqualified_name = $member_tree->text !== null && !str_contains($member_tree->text, '\\')
+            ? $member_tree->text
+            : null;
+
+        // a later process can have the constant, then its value counts
+        if ($unqualified_name === null || !ConstFetchAnalyzer::isProvidedByPhp($unqualified_name)) {
+            $codebase->scanner->addConstantRead($name, null);
         }
 
         // the constants of the analysed code are not known yet: an unqualified name in a namespace
