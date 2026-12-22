@@ -191,8 +191,8 @@ final class ArrayAssignmentTest extends TestCase
             [
                 '$a' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\', \'x\'|1|3|float(2.5)|null>',
                 '$b' => 'non-empty-list<\'x\'|1|3|float(2.5)|null>',
-                '$u' => 'non-empty-array<int|string, \'x\'|1|3|float(2.5)|float(3.5)|null|true>',
-                '$w' => 'non-empty-array<5|6|7|8|string, \'u\'|\'v\'|\'w\'|\'x\'|1|9|float(1.5)|float(2.5)|float(3.5)|null>',
+                '$u' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'z\'|int, \'x\'|1|3|float(2.5)|float(3.5)|null|true>',
+                '$w' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'kx\'|5|6|7|8, \'u\'|\'v\'|\'w\'|\'x\'|1|9|float(1.5)|float(2.5)|float(3.5)|null>',
             ],
         ];
 
@@ -211,6 +211,24 @@ final class ArrayAssignmentTest extends TestCase
             [
                 '$t' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'type\', \'smm\'|\'x\'|1|float(2.5)|float(3.5)|null>',
                 '$k' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'smm_count\', \'x\'|1|9|float(2.5)|float(3.5)|null>',
+            ],
+        ];
+
+        yield 'constantsWithAValueDeclaredLater' => [
+            '<?php
+                class C {
+                    const ITEMS = [1, 2, 3, self::LATER];
+                    const KEYED = ["a" => 1, "b" => 2, "c" => 3, "d" => self::LATER];
+                    const SUM = self::ITEMS + ["k" => self::LATER];
+                    const LATER = "z";
+                }
+                $items = C::ITEMS;
+                $keyed = C::KEYED;
+                $sum = C::SUM;',
+            [
+                '$items' => 'non-empty-list<\'z\'|1|2|3>',
+                '$keyed' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\', \'z\'|1|2|3>',
+                '$sum' => 'array{0: \'z\'|1|2|3, k: \'z\', ...<int<0, max>, \'z\'|1|2|3>}',
             ],
         ];
     }

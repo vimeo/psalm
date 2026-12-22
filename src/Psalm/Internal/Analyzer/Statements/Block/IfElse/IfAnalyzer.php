@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
@@ -274,6 +275,7 @@ final class IfAnalyzer
                     $if_scope->post_leaving_if_context,
                     $outer_context,
                     $if_conditional_scope->assigned_in_conditional_var_ids,
+                    false,
                 );
             }
         }
@@ -457,7 +459,11 @@ final class IfAnalyzer
     }
 
     /**
+     * Gives $post_if_context the types that the variables the condition assigns have where it has $cond_result: every
+     * expression that ran there is asserted in turn, from the context before the condition
+     *
      * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param bool $keeps_mixed_assignments see NodeDataProvider::startTrial()
      */
     public static function addConditionallyAssignedVarsToContext(
         StatementsAnalyzer $statements_analyzer,
@@ -465,6 +471,8 @@ final class IfAnalyzer
         Context $post_leaving_if_context,
         Context $post_if_context,
         array $assigned_in_conditional_var_ids,
+        bool $keeps_mixed_assignments,
+        bool $cond_result = false,
     ): void {
         // this filters out coercions to expected types in ArgumentAnalyzer
         $assigned_in_conditional_var_ids = array_filter($assigned_in_conditional_var_ids);
@@ -473,28 +481,28 @@ final class IfAnalyzer
             return;
         }
 
-        $exprs = self::getDefinitelyEvaluatedOredExpressions($cond);
-
         // if there was no assignment in the first expression it's safe to proceed
-        $statements_analyzer->node_data->startTrial();
+        $statements_analyzer->node_data->startTrial($keeps_mixed_assignments);
         $edits_before = IssueBuffer::startDiscardedRecording(is_trial: true);
 
         try {
-            foreach ($exprs as $expr) {
-                if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
-                    $fake_not = new VirtualBooleanOr(
+            foreach (FormulaGenerator::getExprsEvaluatedWhere($cond, $cond_result) as [$expr, $result]) {
+                if ($result) {
+                    $asserted_expr = $expr;
+                } elseif ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
+                    $asserted_expr = new VirtualBooleanOr(
                         self::negateExpr($expr->left),
                         self::negateExpr($expr->right),
                         $expr->getAttributes(),
                     );
                 } else {
-                    $fake_not = self::negateExpr($expr);
+                    $asserted_expr = self::negateExpr($expr);
                 }
 
-                $fake_negated_expr = new VirtualFuncCall(
+                $fake_assert = new VirtualFuncCall(
                     new VirtualFullyQualified('assert'),
                     [new VirtualArg(
-                        $fake_not,
+                        $asserted_expr,
                         false,
                         false,
                         $expr->getAttributes(),
@@ -506,7 +514,7 @@ final class IfAnalyzer
 
                 ExpressionAnalyzer::analyze(
                     $statements_analyzer,
-                    $fake_negated_expr,
+                    $fake_assert,
                     $post_leaving_if_context,
                 );
 
@@ -522,26 +530,6 @@ final class IfAnalyzer
                 $post_if_context->vars_in_scope[$var_id] = $post_leaving_if_context->vars_in_scope[$var_id];
             }
         }
-    }
-
-    /**
-     * Returns all expressions inside an ored expression
-     *
-     * @return non-empty-list<PhpParser\Node\Expr>
-     * @psalm-mutation-free
-     */
-    private static function getDefinitelyEvaluatedOredExpressions(PhpParser\Node\Expr $stmt): array
-    {
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-        ) {
-            return [
-                ...self::getDefinitelyEvaluatedOredExpressions($stmt->left),
-                ...self::getDefinitelyEvaluatedOredExpressions($stmt->right),
-            ];
-        }
-
-        return [$stmt];
     }
 
     private static function negateExpr(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
