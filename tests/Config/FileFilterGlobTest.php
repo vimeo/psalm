@@ -156,6 +156,14 @@ final class FileFilterGlobTest extends TestCase
             ['src/a/A.php', 'src/b/B.php'],
         ];
 
+        yield 'a character class of the config selects a directory with a bracket' => [
+            ['pages/[id]/cache/A.php', 'pages/i/cache/B.php'],
+            'directory',
+            'pages/[[]id]/*',
+            ['pages/[id]/cache/'],
+            ['pages/[id]/cache/A.php'],
+        ];
+
         yield 'backslashes around **' => [
             ['src/a/b/cache/A.php', 'src/a/B.php'],
             'directory',
@@ -202,6 +210,23 @@ final class FileFilterGlobTest extends TestCase
         yield 'directory with **' => ['directory', '**/a'];
         yield 'file with *' => ['file', 'src/a/*.php'];
         yield 'file with **' => ['file', 'src/**/*.php'];
+    }
+
+    #[RequiresOperatingSystem('^(?!WIN)')]
+    public function testDirectoriesWithABackslashInTheirName(): void
+    {
+        try {
+            $this->createFiles(['my\app/pages/x\y/cache/A.php']);
+
+            $directories = FileFilter::loadFromArray(
+                ['directory' => [['name' => 'pages/**/cache']]],
+                $this->path('my\app'),
+                true,
+            )->getDirectories();
+            self::assertSame([$this->root . '/my\app/pages/x\y/cache/'], $directories);
+        } finally {
+            self::removeTree($this->root);
+        }
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]
