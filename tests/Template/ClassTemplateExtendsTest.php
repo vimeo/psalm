@@ -729,6 +729,98 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newThroughAnInheritedConstructorBindsATemplateGivenToSeveralParentTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class Pair {
+                        /** @param B $b */
+                        final public function __construct(public mixed $b) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<T, T>
+                     */
+                    final class Twin extends Pair {}
+
+                    $value = (new Twin(1))->b;',
+                'assertions' => [
+                    '$value===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorIgnoresTheParentTemplatesTheArgumentsSayNothingAbout' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class Pair {
+                        /**
+                         * @param A $a
+                         * @param list<B> $list
+                         */
+                        final public function __construct(public mixed $a, public array $list) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<T, T>
+                     */
+                    final class Twin extends Pair {}
+
+                    /**
+                     * @template T of int
+                     * @extends Pair<T, T>
+                     */
+                    final class IntTwin extends Pair {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class NullablePair {
+                        /**
+                         * @param A $a
+                         * @param B|null $b
+                         * @param list<B> $list
+                         */
+                        final public function __construct(
+                            public mixed $a,
+                            public mixed $b = null,
+                            public array $list = [],
+                        ) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends NullablePair<T, T>
+                     */
+                    final class NullableTwin extends NullablePair {}
+
+                    $twin = (new Twin(1, []))->a;
+                    $two_values_twin = (new Twin(1, [2]))->a;
+                    $omitted_twin = (new NullableTwin(1))->a;
+                    $null_twin = (new NullableTwin(1, null))->a;
+                    $null_and_values_twin = (new NullableTwin(1, null, [2]))->a;
+                    $null_value_twin = (new NullableTwin(1, null, [null]))->a;
+                    $int_twin = (new IntTwin(1, []))->a;',
+                'assertions' => [
+                    '$twin===' => '1',
+                    '$two_values_twin===' => '1|2',
+                    '$omitted_twin===' => '1',
+                    '$null_twin===' => '1',
+                    '$null_and_values_twin===' => '1|2',
+                    '$null_value_twin===' => '1|null',
+                    '$int_twin===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
