@@ -4716,6 +4716,27 @@ final class ArrayAccessTest extends TestCase
                         sortIt($shape["present"]);
                     }',
             ],
+            'offsetThatIsNoKeyOfTheRestOfAShapeIsCreatedByReferenceAndByCoalesceAssignment' => [
+                'code' => '<?php
+                    function set(?string &$s): void { $s = "x"; }
+
+                    /** @param array{id: string, ...<int, string>} $a */
+                    function passed(array $a): void { set($a["name"]); }
+
+                    /** @param array{id: string, ...<int, string>} $a */
+                    function referenced(array $a): void {
+                        $r = &$a["name"];
+                        $r = "x";
+                    }
+
+                    /** @param array{id: string, ...<int, string>} $a */
+                    function coalesced(array $a): string {
+                        $a["name"] ??= "x";
+                        return $a["name"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'issetArrayAccessOffsetHasTheValueTypeOfTheObject' => [
                 'code' => '<?php
                     /**

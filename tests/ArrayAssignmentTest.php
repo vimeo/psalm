@@ -8677,6 +8677,16 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'writeUnderANullableStringKeyGivesTheShapeAStringKey' => [
+                'code' => '<?php
+                    /** @param array{a: int} $a */
+                    function f(array $a, ?string $k): int {
+                        $a[$k] = "q";
+                        return $a;
+                    }',
+                'error_message' => "array{a: 'q'|int, ...<string, 'q'>}' does not match",
+                'error_levels' => ['PossiblyNullArrayOffset'],
+            ],
             'unsetOfAStringOffsetIsInvalid' => [
                 'code' => '<?php
                     function f(string $s, int $i): void {
