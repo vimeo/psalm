@@ -1714,6 +1714,16 @@ final class ArrayAssignmentAnalyzer
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
+                $written_type = $has_several_keys
+                    ? null
+                    : TypeCombiner::writeItemOfEachShape($type, $key_values[0]->value, $current_type, $codebase);
+                if ($written_type !== null) {
+                    $types[$written_type->getKey()] = $written_type;
+                    $has_matching_objectlike_property = true;
+                    $changed = true;
+                    continue;
+                }
+
                 // each shape, sealed, gets the item under the key, whether it has the key or not
                 $written_shapes = [];
                 foreach ($type->disjoint_shapes as $shape) {
