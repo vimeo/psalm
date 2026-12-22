@@ -147,8 +147,10 @@ final class IssueHandler
      */
     private function getLevelOfFirst(Closure $selects): ?string
     {
-        foreach ($this->custom_levels as $custom_level) {
+        foreach ($this->custom_levels as $i => $custom_level) {
             if ($selects($custom_level)) {
+                \Psalm\Internal\UnitLog::$unit === null
+                    || \Psalm\Internal\UnitLog::add('handlers', 'handler', [$i, $custom_level->getErrorLevel()]);
                 $custom_level->suppressions++;
                 return $custom_level->getErrorLevel();
             }

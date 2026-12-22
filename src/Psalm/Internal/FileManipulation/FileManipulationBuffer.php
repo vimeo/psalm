@@ -48,6 +48,8 @@ final class FileManipulationBuffer
      */
     public static function add(string $file_path, array $file_manipulations): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('edits', __FUNCTION__, \func_get_args());
         if ($file_manipulations === []) {
             return;
         }

@@ -616,6 +616,8 @@ final class TaintFlowGraph extends DataFlowGraph
             return false;
         }
 
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', 'speculative', [$call_location, $function_node_id]);
         $graph->speculative_calls[DataFlowNode::getSpecializationKey($call_location)][$function_node_id] = true;
 
         return true;
@@ -801,6 +803,8 @@ final class TaintFlowGraph extends DataFlowGraph
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->nodes[$node->id] = $this->table->encode($node);
 
         if ($node->unspecialized_id !== null) {
@@ -835,6 +839,8 @@ final class TaintFlowGraph extends DataFlowGraph
         int $position_removed_taints = 0,
         int $restored_taints = 0,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         if ($removed_taints === TaintKind::ALL
             || $to->id === DataFlowNode::VARIABLE_USE
             || $to->id === DataFlowNode::CLOSURE_USE
@@ -955,6 +961,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGenerator(DataFlowNode $return_node, DataFlowNode $sent_node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->generator_sent_nodes[$return_node->id] = $sent_node;
     }
 
@@ -966,6 +974,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGeneratorSend(DataFlowNode $sent_node, array $generator_nodes): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->nodes[$sent_node->id] = $this->table->encode($sent_node);
 
         foreach ($generator_nodes as $generator_node) {
@@ -982,6 +992,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addLiteralGeneratorSend(DataFlowNode $sent_node, array $generator_nodes): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         foreach ($generator_nodes as $generator_node) {
             $this->literal_generator_sends[$sent_node->id][$generator_node->id] = true;
         }
@@ -1003,6 +1015,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSource(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $row = $this->sources[$node->id] ?? null;
         $taints = self::withSecretKeys($node->taints) | ($row === null ? 0 : $this->table->getTaints($row));
         if ($taints !== $node->taints) {
@@ -1027,6 +1041,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSink(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         // A complement doesn't ask for a key search. A separate sink with this id can ask for one explicitly.
         $taints = $node->taints < 0 ? $node->taints & ~TaintKind::HARDCODED_SECRET : $node->taints;
         $existing = $this->sinks[$node->id] ?? null;
@@ -1044,6 +1060,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSinkMessage(string $sink_id, int $taints, string $message): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         // the hook adding it runs again each time the expression is analysed again (loops, traits)
         if (!in_array([$taints, $message], $this->sink_messages[$sink_id] ?? [], true)) {
             $this->sink_messages[$sink_id][] = [$taints, $message];
@@ -1071,6 +1089,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSuppressions(array $suppressed_issues, string $file_path, int $start, int $end): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         foreach ($suppressed_issues as $offset => $issue_type) {
             if ($issue_type !== 'TaintedInput' && str_starts_with($issue_type, 'Tainted')) {
                 $this->suppressions[$file_path][$offset] = [$issue_type, $start, $end];
@@ -1105,6 +1125,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addStackTraceSink(DataFlowNode $sink, array $arguments): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->stack_trace_sinks[$sink->id] = $this->table->encode($sink);
 
         foreach ($arguments as $argument) {
@@ -1124,6 +1146,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addObjectParameter(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->object_parameters[$node->id] = true;
     }
 
@@ -1134,6 +1158,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addArgument(DataFlowNode $argument, DataFlowNode $param, bool $may_be_object): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->non_object_arguments[$param->id][$argument->id] = !$may_be_object
             && ($this->non_object_arguments[$param->id][$argument->id] ?? true);
     }
@@ -1145,6 +1171,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addReturnedValue(DataFlowNode $value, DataFlowNode $return, bool $may_be_object): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->non_object_returns[$return->id][$value->id] = !$may_be_object
             && ($this->non_object_returns[$return->id][$value->id] ?? true);
     }
@@ -1167,6 +1195,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 $narrowed_node = DataFlowNode::getForNarrowingToObject($parent_node);
                 $graph->addNode($narrowed_node);
                 $graph->addPath($parent_node, $narrowed_node, '=');
+                \Psalm\Internal\UnitLog::$unit === null
+                    || \Psalm\Internal\UnitLog::add('taint', 'narrowing', [$narrowed_node->id, $parent_node->id]);
                 $this->object_narrowings[$narrowed_node->id] = $parent_node->id;
                 $parent_node = $narrowed_node;
             }
@@ -1486,6 +1516,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addCliOutputSink(string $sink_id, string $method_id): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->cli_output_sinks[$sink_id][$method_id] = true;
     }
 
@@ -1496,6 +1528,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addCliOutputPath(string $from_id, string $to_id, string $method_id): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->cli_output_paths[$from_id][$to_id][$method_id] = true;
     }
 
@@ -1638,6 +1672,8 @@ final class TaintFlowGraph extends DataFlowGraph
         bool $is_constant_time = false,
         bool $is_equality = false,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->compared_operands[$first[0]->id] = $second[0]->id;
         $this->compared_operands[$second[0]->id] = $first[0]->id;
 
@@ -1673,6 +1709,8 @@ final class TaintFlowGraph extends DataFlowGraph
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->hashes[$result->id] = [
             'function' => $function_id,
             'is_secret' => $is_secret,
@@ -1695,6 +1733,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addOutputStream(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->output_streams[$node->id] = true;
     }
 
@@ -1706,6 +1746,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSharedState(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->shared_state[$node->id] = true;
     }
 
@@ -1719,6 +1761,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addClosure(DataFlowNode $node, array $creators): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->closures[$node->id] = $creators;
     }
 
@@ -1730,6 +1774,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addClosureParams(DataFlowNode $node, array $params): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->closure_params[$node->id] = $params;
     }
 
@@ -1746,6 +1792,8 @@ final class TaintFlowGraph extends DataFlowGraph
         int|string $param,
         array $callee_nodes,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         foreach ($callee_nodes as $callee_node) {
             $this->closure_calls[$callee_node->id][$argument_node->id] = $param;
         }
@@ -1873,6 +1921,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addStringStart(DataFlowNode $node, string $start): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->string_starts[$node->id] = $start;
     }
 
@@ -1882,6 +1932,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addDatabaseStatements(DataFlowNode $node, array $statements): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->database_statements[$node->id] = [...$this->database_statements[$node->id] ?? [], ...$statements];
     }
 
@@ -1908,6 +1960,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addUrlHost(DataFlowNode $node, array $url): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->url_hosts[$node->id] = $url;
     }
 
@@ -1940,6 +1994,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addTaintValidations(DataFlowNode $node, array $validations): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->taint_validations[$node->id] = [...$this->taint_validations[$node->id] ?? [], ...$validations];
     }
 
@@ -1949,6 +2005,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addTaintValidationOfCall(string $call, array $validation): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->taint_validations_of_calls[$call][$validation[0]] = $validation;
     }
 
@@ -1986,6 +2044,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addCanonicalPath(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->canonical_paths[$node->id] = true;
     }
 
@@ -2013,6 +2073,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addEmptyArray(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->empty_arrays[$node->id] = true;
     }
 
@@ -2031,6 +2093,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addEmptyDispatch(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->empty_dispatches[$node->id] = true;
     }
 
@@ -2051,6 +2115,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addCallSpecializedDispatch(DataFlowNode $node, array $overrides): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->call_specialized_dispatches[$node->id] = $overrides;
     }
 
@@ -2074,6 +2140,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addOverrideArraySinks(string $method_id, int $offset, array $sinks): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->override_array_sinks[$method_id][$offset] = $sinks;
     }
 
@@ -2096,6 +2164,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addVariadicOverrides(string $method_id, array $overrides): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->variadic_overrides[$method_id] = $overrides;
     }
 
@@ -2118,6 +2188,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addMemoryStream(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         $this->memory_streams[$node->code_location->file_path ?? ''][] = $node->id;
     }
 
@@ -2162,6 +2234,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function removeStringStart(DataFlowNode $node): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('taint', __FUNCTION__, \func_get_args());
         unset($this->string_starts[$node->id]);
     }
 

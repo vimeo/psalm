@@ -535,6 +535,8 @@ final class FileReferenceProvider
      */
     public function addFileInheritanceToClass(string $source_file, string $fq_class_name_lc): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('params', __FUNCTION__, \func_get_args());
         self::$files_inheriting_classes[$fq_class_name_lc][$source_file] = true;
     }
 
@@ -547,6 +549,8 @@ final class FileReferenceProvider
         string $referencing_method_id,
         string $referencing_file_path,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('params', __FUNCTION__, \func_get_args());
         self::$method_param_uses[$method_id][$offset][$referencing_method_id] = $referencing_file_path;
     }
 
@@ -867,6 +871,8 @@ final class FileReferenceProvider
         string $calling_function_id,
         string $referenced_member_id,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('params', __FUNCTION__, \func_get_args());
         if (!isset(self::$method_dependencies[$referenced_member_id])) {
             self::$method_dependencies[$referenced_member_id] = [$calling_function_id => true];
         } else {

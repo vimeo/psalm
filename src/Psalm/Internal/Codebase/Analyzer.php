@@ -482,10 +482,7 @@ final class Analyzer
 
         $this->progress->expand(count($this->files_to_analyze));
 
-        ksort($this->files_to_analyze);
-        if (\getenv('PSALM_READLOG_REVERSE') === '1') {
-            \krsort($this->files_to_analyze);
-        }
+        $this->files_to_analyze = \Psalm\Internal\UnitLog::order($this->files_to_analyze);
 
         $codebase = $project_analyzer->getCodebase();
 
@@ -546,7 +543,10 @@ final class Analyzer
             Perf\Collector::poolEnd();
         } elseif ($in_copy && Snapshot::isSupported()) {
             $this->analyzeInCopy($codebase);
-        } else {
+        } elseif (!\Psalm\Internal\UnitLog::runIsolated(
+            $this->files_to_analyze,
+            fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
+        )) {
             foreach ($this->files_to_analyze as $file_path => $_) {
                 try {
                     $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
@@ -557,6 +557,7 @@ final class Analyzer
                     $this->throwUnlessFileChanged($codebase, TaskCrashedException::inProcess($file_path, $e));
                 }
             }
+            \Psalm\Internal\UnitLog::checkStorages();
         }
     }
 
@@ -1241,6 +1242,8 @@ final class Analyzer
      */
     public function addMixedMemberName(string $member_id, string $reference): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('names', __FUNCTION__, \func_get_args());
         $this->mixed_member_names[$member_id][$reference] = true;
     }
 
@@ -1289,6 +1292,8 @@ final class Analyzer
      */
     public function setMixedCountsForFile(string $file_path, array $mixed_counts): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         $this->mixed_counts[$file_path] = $mixed_counts;
     }
 
@@ -1297,6 +1302,8 @@ final class Analyzer
      */
     public function incrementMixedCount(string $file_path): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1309,6 +1316,8 @@ final class Analyzer
      */
     public function decrementMixedCount(string $file_path): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             return;
         }
@@ -1325,6 +1334,8 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1347,6 +1358,8 @@ final class Analyzer
         string $node_type,
         ?PhpParser\Node $parent_node = null,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('maps', __FUNCTION__, \func_get_args());
         if ($node_type === '') {
             throw new UnexpectedValueException('non-empty node_type expected');
         }
@@ -1368,6 +1381,8 @@ final class Analyzer
         string $reference,
         int $argument_number,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('maps', __FUNCTION__, \func_get_args());
         if ($reference === '') {
             throw new UnexpectedValueException('non-empty reference expected');
         }
@@ -1386,6 +1401,8 @@ final class Analyzer
      */
     public function addNodeReference(string $file_path, PhpParser\Node $node, string $reference): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('maps', __FUNCTION__, \func_get_args());
         if (!$reference) {
             throw new UnexpectedValueException('non-empty node_type expected');
         }
@@ -1402,6 +1419,8 @@ final class Analyzer
      */
     public function addOffsetReference(string $file_path, int $start, int $end, string $reference): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('maps', __FUNCTION__, \func_get_args());
         if (!$reference) {
             throw new UnexpectedValueException('non-empty node_type expected');
         }
@@ -1668,6 +1687,8 @@ final class Analyzer
      */
     public function removeExistingDataForFile(string $file_path, int $start, int $end, ?string $issue_type = null): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('maps', __FUNCTION__, \func_get_args());
         if (isset($this->existing_issues[$file_path])) {
             foreach ($this->existing_issues[$file_path] as $i => $issue_data) {
                 if ($issue_data->from >= $start && $issue_data->from <= $end) {
@@ -1784,6 +1805,8 @@ final class Analyzer
         int $offset,
         Union $type,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('params', __FUNCTION__, \func_get_args());
         $method_id_lc = strtolower((string) $declaring_method_id);
 
         if (!($this->param_type_inference_targets[$method_id_lc]
@@ -1887,6 +1910,8 @@ final class Analyzer
      */
     public function addMutableClass(string $fqcln, int $capabilities): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('mutation', __FUNCTION__, \func_get_args());
         $fqcln = strtolower($fqcln);
         $this->mutable_classes[$fqcln] = ($this->mutable_classes[$fqcln] ?? Capabilities::NONE) | $capabilities;
     }
@@ -1896,6 +1921,8 @@ final class Analyzer
      */
     public function setAnalyzedMethod(string $file_path, string $method_id, bool $is_constructor = false): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('methods', __FUNCTION__, \func_get_args());
         $this->analyzed_methods[$file_path][$method_id] = $is_constructor ? 2 : 1;
         unset($this->removed_analyzed_methods[$file_path][$method_id]);
     }
@@ -1905,6 +1932,8 @@ final class Analyzer
      */
     public function removeAnalyzedMethod(string $file_path, string $method_id): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('methods', __FUNCTION__, \func_get_args());
         unset($this->analyzed_methods[$file_path][$method_id]);
         $this->removed_analyzed_methods[$file_path][$method_id] = true;
     }
@@ -1963,6 +1992,7 @@ final class Analyzer
         if ($read_log) {
             \Psalm\Internal\ReadLog::$unit = $file_path;
         }
+        \Psalm\Internal\UnitLog::begin($file_path);
 
         try {
             $file_analyzer->analyze();
@@ -1986,6 +2016,7 @@ final class Analyzer
             $codebase->statements_provider->evictStatements($file_path);
             $codebase->file_provider->forgetContents($file_path);
         }
+        \Psalm\Internal\UnitLog::end();
 
         $has_error = false;
         $has_info = false;

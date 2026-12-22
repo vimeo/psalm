@@ -216,6 +216,8 @@ final class IssueBuffer
      */
     public static function accepts(CodeIssue $e, array $suppressed_issues = [], bool $is_fixable = false): bool
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('candidates', __FUNCTION__, \func_get_args());
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
 
@@ -334,6 +336,8 @@ final class IssueBuffer
         string $issue_type,
         bool $taint_analysis,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('suppressions', __FUNCTION__, \func_get_args());
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
         if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
@@ -474,6 +478,8 @@ final class IssueBuffer
         }
 
         if (is_int($position)) {
+            \Psalm\Internal\UnitLog::$unit === null
+                || \Psalm\Internal\UnitLog::add('suppressions', 'used', [$file_path, $position]);
             self::$used_suppressions[$file_path][$position] = true;
         }
 
@@ -529,6 +535,15 @@ final class IssueBuffer
                     . ' - ' . $message,
             );
         }
+
+        // before the issues at the same place and those of a group are left out
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('issues', 'issue', [
+                $e,
+                $reporting_level,
+                $is_fixable,
+                self::toIssueData($e, $reporting_level, $is_fixable)->taint_trace,
+            ]);
 
         $is_new = str_starts_with($issue_type, 'Tainted')
             || !self::alreadyEmitted(self::getEmittedKey(
@@ -602,6 +617,8 @@ final class IssueBuffer
      */
     private static function addIssueData(string $file_path, IssueData $issue): bool
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('reported', __FUNCTION__, \func_get_args());
         if ($issue->group_key === null) {
             self::$issues_data[$file_path][] = $issue;
 
@@ -764,6 +781,8 @@ final class IssueBuffer
         int $file_offset,
         bool $enclosing_levels = true,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('removed', __FUNCTION__, \func_get_args());
         if (self::$recording_level > 0) {
             self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
         }
@@ -794,6 +813,8 @@ final class IssueBuffer
      */
     public static function addFixableIssue(string $issue_type): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('fixable', __FUNCTION__, \func_get_args());
         self::addFixableIssues([$issue_type => 1]);
     }
 
@@ -1153,6 +1174,8 @@ final class IssueBuffer
      */
     public static function markIssueFixable(string $issue_type, ?CodeLocation $location): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('fixable', __FUNCTION__, \func_get_args());
         if ($location === null) {
             return;
         }

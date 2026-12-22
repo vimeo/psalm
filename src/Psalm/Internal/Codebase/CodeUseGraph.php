@@ -543,6 +543,8 @@ final class CodeUseGraph
      */
     public function addEdge(string $source_node, string $target_node, string $type = self::EDGE_USE): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('use', __FUNCTION__, \func_get_args());
         if (!$this->recordsEdgeTo($target_node) || $source_node === $target_node) {
             return;
         }
@@ -617,6 +619,8 @@ final class CodeUseGraph
         string $type = self::EDGE_USE,
         ?string $file_path = null,
     ): void {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('use', __FUNCTION__, \func_get_args());
         if (!$this->recordsEdgeTo($target_node)) {
             return;
         }
@@ -662,6 +666,8 @@ final class CodeUseGraph
      */
     private function noteNodeFile(string $node_id, string $file_path): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('use', __FUNCTION__, \func_get_args());
         if (isset($this->node_files[$node_id])) {
             return;
         }
@@ -753,6 +759,8 @@ final class CodeUseGraph
      */
     public function addMutationInfo(string $node_id, array $info): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('mutation', __FUNCTION__, \func_get_args());
         $existing = $this->mutation_info[$node_id] ?? null;
 
         if ($existing !== null && $existing['fresh'] && !$info['fresh']) {
@@ -841,6 +849,8 @@ final class CodeUseGraph
      */
     public function markMutationInfoStale(string $node_id): void
     {
+        \Psalm\Internal\UnitLog::$unit === null
+            || \Psalm\Internal\UnitLog::add('use', __FUNCTION__, \func_get_args());
         if (isset($this->mutation_info[$node_id])) {
             $this->mutation_info[$node_id]['fresh'] = false;
         }

@@ -86,6 +86,8 @@ trait CanAlias
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);
+                        \Psalm\Internal\UnitLog::$unit === null
+                            || \Psalm\Internal\UnitLog::add('names', 'use', [$use_path_lc, $location]);
                         $codebase->use_referencing_locations[$use_path_lc][$location->getHash()] = $location;
                     }
 
@@ -179,6 +181,8 @@ trait CanAlias
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);
+                        \Psalm\Internal\UnitLog::$unit === null
+                            || \Psalm\Internal\UnitLog::add('names', 'use', [strtolower($use_path), $location]);
                         $codebase->use_referencing_locations[strtolower($use_path)][$location->getHash()] = $location;
                     }
 
