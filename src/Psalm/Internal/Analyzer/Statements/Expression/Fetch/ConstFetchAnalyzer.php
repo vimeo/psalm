@@ -937,6 +937,20 @@ final class ConstFetchAnalyzer
     }
 
     /**
+     * The types of the global constants a type names, by name: those of its namespace, or else the global ones
+     *
+     * @return array<string, Union>
+     */
+    public static function getTypesOfGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
+    {
+        $types = self::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
+
+        return $types === [] && $constant->fallback_const_name !== null
+            ? self::getGlobalConstTypesByWildcard($codebase, $constant->fallback_const_name)
+            : $types;
+    }
+
+    /**
      * @return array<string, Union>
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array

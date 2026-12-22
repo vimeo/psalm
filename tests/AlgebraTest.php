@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 
 use function array_map;
@@ -980,9 +981,9 @@ final class AlgebraTest extends TestCase
         yield 'identical to another operand is not a negation' => [
             [
                 ['$a' => [new IsIdentical(new TString(), '$b')]],
-                ['$a' => [new IsNotIdentical(new TString(), '$c'), new IsType(new TInt())]],
+                ['$a' => [new IsNotIdentical(new TString(), '$c'), new IsType(new TNumericString())]],
             ],
-            ['$a is string', '($a is not string) || ($a is int)'],
+            ['$a is string', '($a is not string) || ($a is numeric-string)'],
         ];
 
         yield 'single clause' => [
@@ -1139,6 +1140,39 @@ final class AlgebraTest extends TestCase
                 ['$b' => [new Falsy()], '$c' => [new Truthy()]],
             ],
             ['$c'],
+        ];
+
+        yield 'clause left with one variable removes its negation in turn' => [
+            [
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()]],
+            ],
+            ['!$a', '$b', '$c'],
+        ];
+
+        yield 'clause that dropped a variable removes the negation of the other one' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$a', '$c'],
+        ];
+
+        yield 'values remove those that none of them is' => [
+            [
+                ['$a' => [new IsIdentical(new TLiteralInt(1)), new IsIdentical(new TLiteralInt(2))]],
+                [
+                    '$a' => [
+                        new IsIdentical(new TLiteralInt(2)),
+                        new IsIdentical(new TLiteralInt(3)),
+                        new IsType(new TString()),
+                    ],
+                    '$b' => [new Truthy()],
+                ],
+            ],
+            ['($a is int(1)) || ($a is int(2))', '($a is int(2)) || ($b)'],
         ];
 
         yield 'clause that dropped its first variable is compared again by the next one' => [

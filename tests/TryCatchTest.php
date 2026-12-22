@@ -174,6 +174,17 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = random_int(0, 1);
+                            echo $x;
+                        } catch (Exception $e) {
+                        }
+                        unset($x);
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
@@ -3788,6 +3799,17 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'unsetOfAnItemOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = ["a" => random_int(0, 1)];
+                        } catch (Exception $e) {
+                        }
+                        unset($x["a"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php
