@@ -1383,6 +1383,13 @@ final class FileReferenceTest extends TestCase
                     'return foo\\d::__construct' => [
                         'file /var/www/somefile.php' => true,
                     ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
+                    'use-alias use:C:bcf863c38be34a3d' => [
+                        'func foo\\b::bar' => true,
+                    ],
                 ],
             ],
             'interpolateClassCalls' => [
@@ -1445,6 +1452,9 @@ final class FileReferenceTest extends TestCase
                     'return foo\\c::__construct' => [
                         'func foo\\d::bat' => true,
                     ],
+                    'use-alias use:C:bcf863c38be34a3d' => [
+                        'func foo\\d::bat' => true,
+                    ],
                 ],
             ],
             'constantRefs' => [
@@ -1472,6 +1482,10 @@ final class FileReferenceTest extends TestCase
                         'func foo\\c::foo' => true,
                     ],
                     'const foo\\a::C' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
                         'func foo\\b::__construct' => true,
                         'func foo\\c::foo' => true,
                     ],
@@ -1503,6 +1517,10 @@ final class FileReferenceTest extends TestCase
                         'func foo\\c::foo' => true,
                     ],
                     'property foo\\a::$fooBar' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
                         'func foo\\b::__construct' => true,
                         'func foo\\c::foo' => true,
                     ],
@@ -1541,6 +1559,10 @@ final class FileReferenceTest extends TestCase
                         'func foo\\b::__construct' => true,
                         'func foo\\c::foo' => true,
                     ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
                 ],
             ],
             'traitAbstractRefs' => [
@@ -1570,6 +1592,9 @@ final class FileReferenceTest extends TestCase
                         'class ns\\c' => true,
                     ],
                     'func ns\\a::foo' => [
+                        'func ns\\c::bar' => true,
+                    ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
                         'func ns\\c::bar' => true,
                     ],
                 ],
