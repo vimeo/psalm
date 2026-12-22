@@ -2096,6 +2096,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public static function hasStubbedUserlandConstructor(ClassLikeStorage $storage, Config $config): bool
     {
         $constructor = $storage->methods['__construct'] ?? null;

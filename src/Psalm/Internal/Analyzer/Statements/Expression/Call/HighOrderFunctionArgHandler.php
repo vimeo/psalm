@@ -299,14 +299,14 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Scalar\String_) {
-                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer, $context);
+                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
                 $constant = ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $input_arg_expr, $context);
 
                 return null !== $constant
-                    ? self::fromLiteralString($constant, $statements_analyzer, $context)
+                    ? self::fromLiteralString($constant, $statements_analyzer)
                     : null;
             }
 
@@ -321,7 +321,7 @@ final class HighOrderFunctionArgHandler
                     : null;
 
                 return null !== $constant && null !== $constant->type
-                    ? self::fromLiteralString($constant->type, $statements_analyzer, $context)
+                    ? self::fromLiteralString($constant->type, $statements_analyzer)
                     : null;
             }
 
@@ -414,7 +414,6 @@ final class HighOrderFunctionArgHandler
     private static function fromLiteralString(
         Union $constant,
         StatementsAnalyzer $statements_analyzer,
-        Context $context,
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
