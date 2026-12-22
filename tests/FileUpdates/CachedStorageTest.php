@@ -214,6 +214,61 @@ final class CachedStorageTest extends TestCase
         self::assertSame(['bar'], $declared);
     }
 
+    public function testDeletedFileOpenInTheEditorIsNotScannedAgainAfterItIsClosed(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $child = (string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php';
+
+        $this->file_provider->registerFile($base, '<?php class Base {}');
+        $this->file_provider->registerFile($child, '<?php class Child extends Base {}');
+        $codebase->addFilesToAnalyze([$base => $base, $child => $child]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->openFile($child);
+        $this->file_provider->deleteFile($child);
+        $codebase->invalidateInformationForFile($child);
+        $codebase->reloadFiles($this->project_analyzer, [$base, $child]);
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function bar(): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertFalse($codebase->classlike_storage_provider->has('child'));
+        self::assertTrue($codebase->classlike_storage_provider->has('base'));
+    }
+
+    public function testForcedReloadKeepsTheFilesInheritingFromAnother(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        // a server loads the reference cache only once
+        $codebase->file_reference_provider->loadReferenceCache();
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $child = (string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php';
+        $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'User.php';
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function foo(): void {} }');
+        $this->file_provider->registerFile($child, '<?php class Child extends Base {}');
+        $this->file_provider->registerFile($user, '<?php class User {}');
+
+        $codebase->addFilesToAnalyze([$base => $base, $child => $child, $user => $user]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $codebase->reloadFiles($this->project_analyzer, [$user], true);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function bar(): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertSame(
+            ['bar'],
+            array_keys($codebase->classlike_storage_provider->get('child')->declaring_method_ids),
+        );
+    }
+
     public function testStubbedClassIsReportedAfterItsInterfaceMethodIsRenamed(): void
     {
         $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-13779-', true);

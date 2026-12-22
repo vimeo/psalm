@@ -52,11 +52,13 @@ use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+use Psalm\Tests\TemporaryDirectory;
 use Psalm\Tests\TestConfig;
 use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
@@ -65,6 +67,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function basename;
+use function chdir;
 use function chmod;
 use function class_exists;
 use function dirname;
@@ -87,6 +90,7 @@ use function is_subclass_of;
 use function json_encode;
 use function mkdir;
 use function preg_match;
+use function preg_quote;
 use function putenv;
 use function realpath;
 use function restore_error_handler;
@@ -4198,6 +4202,138 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->assertSame('8.1', $cfg->getPhpVersion());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerConfigDirectories(): iterable
+    {
+        yield 'next to composer.json' => [''];
+        yield 'in a subdirectory' => ['/build'];
+        yield 'two levels below' => ['/ci/psalm'];
+    }
+
+    #[DataProvider('providerConfigDirectories')]
+    public function testReadsTheComposerJsonOfTheProjectWhereverTheConfigIs(string $config_dir): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+
+        try {
+            foreach (['/ci/psalm', '/build', '/lib/composer', '/packages/a/src'] as $dir) {
+                mkdir($root . $dir, 0777, true);
+            }
+            file_put_contents(
+                $root . '/composer.json',
+                '{"config": {"vendor-dir": "lib"}, "require": {"php": "^8.1", "ext-redis": "*", "doctrine/orm": "^3"}}',
+            );
+            file_put_contents(
+                $root . '/lib/composer/installed.json',
+                self::providerLibraryPlugins()['installedPackageDeclaringAPlugin'][0]['vendor/composer/installed.json'],
+            );
+            file_put_contents($root . '/packages/a/composer.json', '{"require": {"php": "^8.3", "ext-pdo": "*"}}');
+
+            $config = Config::loadFromXML($root . $config_dir, '<?xml version="1.0"?><psalm></psalm>');
+
+            $this->assertSame('8.1', $config->getPhpVersion());
+            $this->assertSame(8_01_00, $config->lowest_composer_php_version_id);
+            $this->assertSame(
+                ['Webmozart\Assert\PsalmPlugin', 'Weirdan\DoctrinePsalmPlugin\Plugin'],
+                array_map(static fn(array $plugin): string => $plugin['class'], $config->getPluginClasses()),
+            );
+            $this->assertTrue($config->php_extensions['redis']);
+            $this->assertSame(['redis' => true], $config->getDeclaredExtensionsOf($root . '/src/a.php'));
+            $this->assertSame(['pdo' => true], $config->getDeclaredExtensionsOf($root . '/packages/a/src/a.php'));
+            $this->assertSame(8_03_00, $config->getLowestComposerPhpVersionIdOf($root . '/packages/a/src/a.php'));
+        } finally {
+            Config::removeCacheDirectory($root);
+        }
+    }
+
+    public function testReadsTheComposerJsonAboveAConfigWithARelativePath(): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+        $cwd = (string) getcwd();
+
+        try {
+            mkdir($root . '/build');
+            file_put_contents($root . '/composer.json', '{"require": {"php": "^8.1"}}');
+            file_put_contents($root . '/build/psalm.xml', '<?xml version="1.0"?><psalm></psalm>');
+            chdir($root);
+
+            $config = Config::loadFromXMLFile('build/psalm.xml', __DIR__);
+
+            $this->assertSame('8.1', $config->getPhpVersion());
+        } finally {
+            chdir($cwd);
+            Config::removeCacheDirectory($root);
+        }
+    }
+
+    public function testReadsTheComposerJsonOfTheConfigDirectoryBeforeTheOneAbove(): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+
+        try {
+            mkdir($root . '/package');
+            file_put_contents($root . '/composer.json', '{"require": {"php": "^8.1"}}');
+            file_put_contents($root . '/package/composer.json', '{"require": {"php": "^8.3"}}');
+
+            $config = Config::loadFromXML($root . '/package', '<?xml version="1.0"?><psalm></psalm>');
+
+            $this->assertSame('8.3', $config->getPhpVersion());
+        } finally {
+            Config::removeCacheDirectory($root);
+        }
+    }
+
+    public function testIgnoresRequirementsThatAreNotAMap(): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+
+        try {
+            file_put_contents($root . '/composer.json', '{"require": "x", "require-dev": "y"}');
+
+            $config = Config::loadFromXML($root, '<?xml version="1.0"?><psalm></psalm>');
+
+            $this->assertSame([], $config->getPluginClasses());
+            $this->assertSame([], $config->declared_extensions);
+        } finally {
+            Config::removeCacheDirectory($root);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerInvalidComposerJson(): iterable
+    {
+        yield 'not JSON' => ['{', 'Syntax error'];
+        yield 'invalid PHP version' => [
+            '{"require": {"php": "not a version"}}',
+            'Could not parse version constraint',
+        ];
+    }
+
+    #[DataProvider('providerInvalidComposerJson')]
+    public function testNamesAnInvalidComposerJson(string $composer_json, string $cause): void
+    {
+        $root = TemporaryDirectory::create('PsalmConfigDirectory_');
+
+        try {
+            file_put_contents($root . '/composer.json', $composer_json);
+
+            $this->expectException(UnexpectedValueException::class);
+            $this->expectExceptionMessageMatches(
+                '~^Invalid composer\.json at ' . preg_quote($root, '~') . '.*: ' . $cause . '~',
+            );
+
+            Config::loadFromXML($root, '<?xml version="1.0"?><psalm></psalm>');
+        } finally {
+            Config::removeCacheDirectory($root);
+        }
+    }
+
     public function testReadsComposerJsonForPhp86Version(): void
     {
         $root = __DIR__ . '/../fixtures/ComposerPhp86Version';
@@ -4471,6 +4607,54 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             $expected_plugin_classes,
             array_map(static fn(array $plugin): string => $plugin['class'], $config->getPluginClasses()),
         );
+    }
+
+    /** Composer reads COMPOSER_VENDOR_DIR before the vendor-dir of composer.json */
+    public function testEnablesThePluginsOfLibrariesInstalledInComposerVendorDir(): void
+    {
+        $work_dir = TemporaryDirectory::create('PsalmVendorDirPlugins_');
+        mkdir($work_dir . '/deps/composer', 0777, true);
+        mkdir($work_dir . '/proj/build', 0777, true);
+        file_put_contents(
+            $work_dir . '/deps/composer/installed.json',
+            self::providerLibraryPlugins()['installedPackageDeclaringAPlugin'][0]['vendor/composer/installed.json'],
+        );
+        file_put_contents($work_dir . '/proj/composer.json', '{"config": {"vendor-dir": "lib"}}');
+        $saved = getenv('COMPOSER_VENDOR_DIR');
+
+        try {
+            $plugins = [];
+            foreach ([
+                [$work_dir . '/deps', '/proj'],
+                ['../deps', '/proj'],
+                // relative to composer.json, not to the config file
+                ['../deps', '/proj/build'],
+            ] as [$vendor_dir, $config_dir]) {
+                putenv('COMPOSER_VENDOR_DIR=' . $vendor_dir);
+                $config = Config::loadFromXML($work_dir . $config_dir, '<?xml version="1.0"?><psalm></psalm>');
+                $plugins[] = array_map(
+                    static fn(array $plugin): string => $plugin['class'],
+                    $config->getPluginClasses(),
+                );
+            }
+        } finally {
+            putenv($saved === false ? 'COMPOSER_VENDOR_DIR' : 'COMPOSER_VENDOR_DIR=' . $saved);
+            Config::removeCacheDirectory($work_dir);
+        }
+
+        $this->assertSame(array_fill(0, 3, ['Webmozart\Assert\PsalmPlugin']), $plugins);
+    }
+
+    /** On Windows, an absolute path starts with a drive */
+    public function testAutoloaderCanBeAnAbsolutePath(): void
+    {
+        $autoloader = realpath(dirname(__DIR__) . '/fixtures/stubs/custom_functions.phpstub');
+        $this->assertNotFalse($autoloader);
+
+        foreach ([$autoloader, str_replace('\\', '/', $autoloader)] as $path) {
+            $config = Config::loadFromXML(__DIR__, '<?xml version="1.0"?><psalm autoloader="' . $path . '"></psalm>');
+            $this->assertSame($autoloader, $config->autoloader);
+        }
     }
 
     /**
@@ -5013,6 +5197,37 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
 
         $this->assertContains('countable', $this->project_analyzer->getConfig()->getUniversalObjectCrates());
+    }
+
+    public function testNamesOfTheConfigMayStartWithABackslash(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <mockClasses>
+                    <class name="\App\Mock" />
+                </mockClasses>
+                <universalObjectCrates>
+                    <class name="\Countable" />
+                </universalObjectCrates>
+                <ignoreExceptions>
+                    <class name="\App\Ignored" />
+                    <classAndDescendants name="\App\Parent" />
+                </ignoreExceptions>
+                <forbiddenConstants>
+                    <constant name="\App\FORBIDDEN" />
+                </forbiddenConstants>
+            </psalm>',
+        );
+
+        $this->assertSame(['app\mock'], $config->getMockClasses());
+        $this->assertContains('countable', $config->getUniversalObjectCrates());
+        $this->assertSame(['App\Ignored' => true], $config->ignored_exceptions);
+        $this->assertSame(['App\Ignored' => true], $config->ignored_exceptions_in_global_scope);
+        $this->assertSame(['App\Parent' => true], $config->ignored_exceptions_and_descendants);
+        $this->assertSame(['App\Parent' => true], $config->ignored_exceptions_and_descendants_in_global_scope);
+        $this->assertSame(['App\FORBIDDEN' => true], $config->forbidden_constants);
     }
 
     public function testRejectsAnUnknownUniversalObjectCrate(): void

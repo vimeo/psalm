@@ -10,9 +10,11 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\PhpVisitor\SharedVariableVisitor;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -57,7 +59,6 @@ use Psalm\Type\Union;
 use function array_diff;
 use function count;
 use function in_array;
-use function is_array;
 use function is_string;
 use function preg_match;
 use function preg_match_all;
@@ -572,6 +573,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      */
     public static function widenLiterals(Union $type): Union
     {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
         $widened = [];
         $changed = false;
 
@@ -773,7 +778,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     /**
      * `use ($a)` binds `$a` in the closure, to null when it is undefined
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getBoundUseType(Union $type): Union
     {
@@ -1108,6 +1113,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $traverser->addVisitor($short_closure_visitor);
             $traverser->traverse($stmt->getStmts());
 
+            $param_var_ids = [];
+
+            foreach ($stmt->params as $param) {
+                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                    $param_var_ids['$' . $param->var->name] = true;
+                }
+            }
+
             foreach ($short_closure_visitor->getUsedVariables() as $use_var_id => $_) {
                 if ($context->hasVariable($use_var_id)) {
                     $use_context->vars_in_scope[$use_var_id] = self::getCapturedType(
@@ -1115,14 +1128,18 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     );
 
                     // what is known of a readonly property holds in the closure; a deeper path goes through a
-                    // value that may change
+                    // value that may change. The offsets of an array hold too, the closure has its own copy. A
+                    // parameter hides the variable of the same name.
                     foreach ($context->vars_in_scope as $var_id => $type) {
-                        if (str_starts_with($var_id, $use_var_id . '->')
-                            && self::isReadonlyPropertyOf(
-                                $statements_analyzer->codebase,
-                                $context->vars_in_scope[$use_var_id],
-                                substr($var_id, strlen($use_var_id) + 2),
-                            )
+                        if (!isset($param_var_ids[$use_var_id])
+                            && ((str_starts_with($var_id, $use_var_id . '->')
+                                    && self::isReadonlyPropertyOf(
+                                        $statements_analyzer->codebase,
+                                        $context->vars_in_scope[$use_var_id],
+                                        substr($var_id, strlen($use_var_id) + 2),
+                                    ))
+                                || (str_starts_with($var_id, $use_var_id . '[')
+                                    && self::isOffsetOfArray($context, $use_var_id, $var_id, $param_var_ids)))
                         ) {
                             $use_context->vars_in_scope[$var_id] = self::getCapturedType($type);
                             $use_context->vars_possibly_in_scope[$var_id] = true;
@@ -1305,123 +1322,47 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The names of the variables the closure may read: those it uses other than as the target of an assignment, in its
-     * body or the arrow functions in it, and those its nested closures capture; null when it may read any by its name
+     * Whether the path only goes through arrays the closure copies, with keys that are literals or variables no
+     * parameter hides
      *
-     * @return array<string, true>|null
+     * @param array<string, true> $param_var_ids
+     * @psalm-capabilities read-props
      */
-    private static function getReadVariableNames(PhpParser\Node\Expr\Closure $stmt): ?array
-    {
-        $read_names = [];
-        $written = [];
-
-        foreach ($stmt->stmts as $child) {
-            if (!self::collectReadVariableNames($child, $read_names, $written)) {
-                return null;
-            }
-        }
-
-        return $read_names;
-    }
-
-    /**
-     * @param array<string, true> $read_names
-     * @param array<int, true> $written the variables that are assignment targets, by object id
-     * @return bool false when the node may read any variable by its name
-     */
-    private static function collectReadVariableNames(PhpParser\Node $node, array &$read_names, array &$written): bool
-    {
-        if ($node instanceof PhpParser\Node\Expr\Closure) {
-            $nested_read_names = self::getReadVariableNames($node);
-
-            if ($nested_read_names === null) {
-                return false;
-            }
-
-            // a variable captured by value is read when the closure is created, one captured by reference only if the
-            // nested closure reads it
-            foreach ($node->uses as $use) {
-                if (is_string($use->var->name) && (!$use->byRef || isset($nested_read_names[$use->var->name]))) {
-                    $read_names[$use->var->name] = true;
-                }
-            }
-
-            return true;
-        }
-
-        if ($node instanceof PhpParser\Node\Stmt\Function_ || $node instanceof PhpParser\Node\Stmt\ClassLike) {
-            return true;
-        }
-
-        if ($node instanceof PhpParser\Node\Expr\Variable) {
-            if (!is_string($node->name)) {
-                return false;
-            }
-
-            if (!isset($written[spl_object_id($node)])) {
-                $read_names[$node->name] = true;
-            }
-
-            return true;
-        }
-
-        if ($node instanceof PhpParser\Node\Expr\Eval_ || $node instanceof PhpParser\Node\Expr\Include_) {
+    private static function isOffsetOfArray(
+        Context $context,
+        string $array_var_id,
+        string $var_id,
+        array $param_var_ids,
+    ): bool {
+        // read when the closure is called
+        if (VariableFetchAnalyzer::isSuperGlobal($array_var_id)) {
             return false;
         }
 
-        if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
-            $function_name = strtolower($node->name->getLast());
-
-            if ($function_name === 'get_defined_vars') {
+        while ($array_var_id !== $var_id) {
+            if (!isset($context->vars_in_scope[$array_var_id])
+                || !$context->vars_in_scope[$array_var_id]->isArray()
+                || !preg_match(
+                    '/^\[(\'(?:[^\'\\\\]|\\\\.)*\'|-?\d+|\$\w+)\]/s',
+                    substr($var_id, strlen($array_var_id)),
+                    $matches,
+                )
+                || isset($param_var_ids[$matches[1]])
+            ) {
                 return false;
             }
 
-            if ($function_name === 'compact') {
-                foreach ($node->getArgs() as $arg) {
-                    if (!$arg->value instanceof PhpParser\Node\Scalar\String_) {
-                        return false;
-                    }
+            $array_var_id .= $matches[0];
 
-                    $read_names[$arg->value->value] = true;
-                }
-            }
-        }
-
-        if ($node instanceof PhpParser\Node\Expr\Assign) {
-            self::markAssignmentTargets($node->var, $written);
-        }
-
-        foreach ($node->getSubNodeNames() as $sub_node_name) {
-            /** @var array<PhpParser\Node|null>|PhpParser\Node|scalar|null $sub_node */
-            $sub_node = $node->$sub_node_name;
-
-            foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {
-                if ($child instanceof PhpParser\Node
-                    && !self::collectReadVariableNames($child, $read_names, $written)
-                ) {
-                    return false;
-                }
+            // the copy of an array shares the items bound by reference
+            if (isset($context->references_in_scope[$array_var_id])
+                || ($context->referenced_counts[$array_var_id] ?? 0) !== 0
+            ) {
+                return false;
             }
         }
 
         return true;
-    }
-
-    /**
-     * @param array<int, true> $written
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function markAssignmentTargets(PhpParser\Node\Expr $target, array &$written): void
-    {
-        if ($target instanceof PhpParser\Node\Expr\Variable) {
-            $written[spl_object_id($target)] = true;
-        } elseif ($target instanceof PhpParser\Node\Expr\Array_ || $target instanceof PhpParser\Node\Expr\List_) {
-            foreach ($target->items as $item) {
-                if ($item !== null) {
-                    self::markAssignmentTargets($item->value, $written);
-                }
-            }
-        }
     }
 
     private static function analyzeClosureUses(
@@ -1439,7 +1380,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $read_variable_names = false;
+        $read_variables = null;
 
         foreach ($stmt->uses as $use) {
             if (!is_string($use->var->name)) {
@@ -1459,13 +1400,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
 
             if ($use->byRef) {
-                if ($read_variable_names === false) {
-                    $read_variable_names = self::getReadVariableNames($stmt);
-                }
+                $read_variables ??= ReadVariablesVisitor::collect($stmt->stmts);
 
                 $statements_analyzer->markCapturedByReference(
                     $use_var_id,
-                    $read_variable_names === null || isset($read_variable_names[$use->var->name]),
+                    $read_variables->mayReadAny([$use_var_id => true]),
                 );
             }
 

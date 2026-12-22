@@ -278,6 +278,25 @@ final class DeprecatedAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'deprecatedConstructor' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        /** @psalm-suppress DeprecatedMethod */
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+
+                    new B();
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    new A();',
+            ],
             'deprecatedClassUsedInsideClass' => [
                 'code' => '<?php
                     /**
@@ -589,6 +608,38 @@ final class DeprecatedAnnotationTest extends TestCase
                     $a = new Foo;
                     $aa = clone $a;',
                 'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedConstructorWithNew' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    new Foo();',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - The method Foo::__construct has been marked as deprecated',
+            ],
+            'deprecatedConstructorWithNewAttr' => [
+                'code' => '<?php
+                    class Foo {
+                        #[\Deprecated]
+                        public function __construct() {}
+                    }
+
+                    new Foo();',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedInheritedConstructorWithNew' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @deprecated */
+                        public function __construct() {}
+                    }
+
+                    class Bar extends Foo {}
+
+                    new Bar();',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - The method Foo::__construct has been marked as deprecated',
             ],
             'deprecatedClassWithStaticCall' => [
                 'code' => '<?php

@@ -1416,6 +1416,19 @@ final class AtomicPropertyFetchAnalyzer
 
                     $inheriting_node = $inherited_property_node;
                 }
+            } elseif ($statements_analyzer->taint_flow_graph
+                && $stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && ($shared_property_node = InstancePropertyAssignmentAnalyzer::getInheritedStaticPropertyNode(
+                    $statements_analyzer->codebase,
+                    $property_id,
+                )) !== null
+            ) {
+                $statements_analyzer->taint_flow_graph->addNode($shared_property_node);
+                $statements_analyzer->taint_flow_graph->addPath(
+                    $shared_property_node,
+                    $localized_property_node,
+                    'property-fetch',
+                );
             }
         }
 
