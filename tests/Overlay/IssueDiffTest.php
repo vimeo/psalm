@@ -851,20 +851,20 @@ final class IssueDiffTest extends TestCase
         ];
 
         yield 'types without quotes of an overload and its signature' => [
-            "The type 'a'|'b' of parameter \$x of an @psalm-overload of App\f is not accepted by its signature,"
+            "The type 'a'|'b' of parameter \$x of an @psalm-overload of App\K::f is not accepted by its signature,"
                 . " which declares 'json'|'xml'",
-            "The type '#' of parameter \$x of an @psalm-overload of App\f is not accepted by its signature,"
+            "The type '#' of parameter \$x of an @psalm-overload of App\K::f is not accepted by its signature,"
                 . " which declares '#'",
         ];
 
         yield 'return types without quotes of an overload and its signature' => [
-            "The return type 'a'|'b' of an @psalm-overload of App\f is not contained by the declared one, 'json'",
-            "The return type '#' of an @psalm-overload of App\f is not contained by the declared one, '#'",
+            "The return type 'a'|'b' of an @psalm-overload of App\K::f is not contained by the declared one, 'json'",
+            "The return type '#' of an @psalm-overload of App\K::f is not contained by the declared one, '#'",
         ];
 
         yield 'return type without quotes' => [
-            "Not all code paths of App\f end in a return statement, return type 'json'|'xml' expected",
-            "Not all code paths of App\f end in a return statement, return type '#' expected",
+            "Not all code paths of App\K::f end in a return statement, return type 'json'|'xml' expected",
+            "Not all code paths of App\K::f end in a return statement, return type '#' expected",
         ];
 
         yield 'types without quotes of a constant' => [
@@ -877,9 +877,24 @@ final class IssueDiffTest extends TestCase
             "\$cache of '#' '#'",
         ];
 
-        yield 'expected type without quotes after a literal' => [
-            "Argument 1 of App\f cannot be 'a', expecting 'json'|'xml'",
-            "Argument 1 of App\f cannot be '#', expecting '#'",
+        yield 'type without quotes of a static variable whose name is not ASCII' => [
+            "\$caché of type 'ok' cannot be assigned type 'a'",
+            "\$caché of '#' '#'",
+        ];
+
+        yield 'class whose name does not end in ASCII' => [
+            "\$a->p with declared type 'Café' cannot be assigned type ''/foo''",
+            "\$a->p with declared type 'Café' cannot be assigned type ''#'",
+        ];
+
+        yield 'literal that looks like the message about a constant' => [
+            "\$a->p with declared type 'array{key: 'A::B type x'}' cannot be assigned type 'int'",
+            "\$a->p with declared type 'array{key: '#'}' cannot be assigned type 'int'",
+        ];
+
+        yield 'types without quotes of an argument' => [
+            "Argument 1 of App\K::f expects 'json'|'xml', but 'a' provided",
+            "Argument 1 of App\K::f expects '#', but '#' provided",
         ];
 
         yield 'templated classname' => [

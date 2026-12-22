@@ -157,7 +157,7 @@ final class Engine
         }
 
         if ($strategy === Strategy::FRESH) {
-            Pass::rejectRemovedLoadedClass($signatures);
+            Pass::rejectRemovedLoadedClass($signatures, $this->registry_files);
         }
 
         if ($request->whole_project) {

@@ -1579,6 +1579,49 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * A fresh process finds the overlay of the file, unlike one that Composer always loads
+     */
+    public function testAFreshProcessForgetsAClassOnlyAPluginLoads(): void
+    {
+        $constant = '<?php namespace App; final class A { public const Y = 1; }';
+        $this->writeFiles([
+            'X.php' => '<?php namespace App; final class X {}',
+            'A.php' => $constant,
+            'C.php' => '<?php namespace App;
+                final class C { public function g(object $o): bool { return $o instanceof X; } }',
+        ]);
+        file_put_contents($this->project . '/LoadingPlugin.php', '<?php
+            final class LoadingPlugin implements \Psalm\Plugin\PluginEntryPointInterface
+            {
+                public function __invoke(
+                    \Psalm\Plugin\RegistrationInterface $registration,
+                    ?SimpleXMLElement $config = null,
+                ): void {
+                    class_exists(\App\X::class);
+                }
+            }');
+        file_put_contents(
+            $this->project . '/composer.json',
+            '{"autoload": {"psr-4": {"App\\\\": "src/"}, "classmap": ["LoadingPlugin.php"]}}',
+        );
+        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="LoadingPlugin"/></plugins></psalm>',
+            self::CONFIG,
+        ));
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay([
+            'src/X.php' => '<?php namespace App; final class Z {}',
+            'src/A.php' => str_replace('Y = 1', 'Y = 2', $constant),
+        ]);
+
+        $this->assertSame([['UndefinedClass', 'src/C.php', 'error']], self::summarize($envelope));
+        $this->assertSame(2, $code);
+    }
+
+    /**
      * The dependents the reference index finds, and the files a change reaches without an edge
      *
      * @param array<string, string> $files
