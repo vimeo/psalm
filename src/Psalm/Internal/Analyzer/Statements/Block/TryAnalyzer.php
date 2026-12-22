@@ -105,15 +105,7 @@ final class TryAnalyzer
 
         $context->finally_scope = $try_context->finally_scope;
 
-        // a break leaving a switch around the try runs the finally first: what the breaks in the try and its catches
-        // hold is set aside until the finally is analyzed
-        $case_scopes = [];
-
-        for ($case_scope = $stmt->finally ? $context->case_scope : null; $case_scope;) {
-            $case_scopes[] = [$case_scope, $case_scope->break_vars];
-            $case_scope->break_vars = null;
-            $case_scope = $case_scope->outer_case_scope;
-        }
+        $case_scopes = $stmt->finally ? self::setAsideBreaks($context->case_scope) : [];
 
         if ($statements_analyzer->analyze($stmt->stmts, $context) === false) {
             return false;
@@ -379,6 +371,26 @@ final class TryAnalyzer
             || $finally_has_returned;
 
         return null;
+    }
+
+    /**
+     * A break leaving a switch around the try runs the finally first: what the breaks in the try and its catches hold
+     * is set aside until the finally is analyzed
+     *
+     * @return list<array{CaseScope, ?array<string, Union>}> each case a break may leave, with what its breaks before
+     *                                                      the try hold
+     */
+    private static function setAsideBreaks(?CaseScope $case_scope): array
+    {
+        $case_scopes = [];
+
+        while ($case_scope) {
+            $case_scopes[] = [$case_scope, $case_scope->break_vars];
+            $case_scope->break_vars = null;
+            $case_scope = $case_scope->outer_case_scope;
+        }
+
+        return $case_scopes;
     }
 
     private static function createTryScope(
@@ -999,10 +1011,9 @@ final class TryAnalyzer
 
     /**
      * @param array<string, bool> $vars_possibly_in_scope the ones where the body or a catch may enter the finally
-     * @return bool whether the finally always leaves
-     *
      * @param list<array{CaseScope, ?array<string, Union>}> $case_scopes the cases a break may leave, each with what its
      *                                                                   breaks before the try hold
+     * @return bool whether the finally always leaves
      */
     private static function analyzeFinally(
         StatementsAnalyzer $statements_analyzer,
@@ -1086,7 +1097,7 @@ final class TryAnalyzer
         foreach ($case_scopes as $i => [$case_scope, $break_vars_before_try]) {
             $break_vars = $pending_breaks[$i];
 
-            if ($break_vars !== null && $finally_assigned_var_ids !== [] && !$finally_context->has_returned) {
+            if ($break_vars !== null && !$finally_context->has_returned) {
                 $break_vars = self::getVarsAfterFinallyFromBreak(
                     $statements_analyzer,
                     $finally,
