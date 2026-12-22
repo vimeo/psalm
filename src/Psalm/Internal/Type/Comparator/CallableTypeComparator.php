@@ -854,7 +854,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
 
@@ -903,7 +902,6 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
             }
@@ -1399,7 +1397,6 @@ final class CallableTypeComparator
         string $function_id,
         ?TCallable $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
-        ?Context $context,
     ): TCallable {
         $args = [];
 

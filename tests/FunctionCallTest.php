@@ -10171,13 +10171,13 @@ final class FunctionCallTest extends TestCase
             'tooManyArgumentsForANativeFunctionWithAVariadicPolyfill' => [
                 'code' => '<?php
                     if (!function_exists("ctype_alnum")) {
-                        function ctype_alnum() {
+                        function ctype_alnum(): bool {
                             return func_get_args() !== [];
                         }
                     }
 
                     echo ctype_alnum("a", "b") ? 1 : 2;',
-                'error_message' => 'TooManyArguments',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26',
             ],
             'wrongCaseOfAFunctionCall' => [
                 'code' => '<?php
