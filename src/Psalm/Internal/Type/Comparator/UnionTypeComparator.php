@@ -89,6 +89,9 @@ final class UnionTypeComparator
      */
     private static int $comparing_depth = 0;
 
+    /** How many comparisons of recursive types are made inside one another */
+    private const MAX_COMPARING_DEPTH = 20;
+
     /**
      * The comparisons that failed during the outermost one: assuming others match can't have made them fail
      *
@@ -171,6 +174,11 @@ final class UnionTypeComparator
 
         // the comparison of these types goes on around this one, and nothing found so far says they don't match
         if (isset(self::$comparing[$pair])) {
+            return true;
+        }
+
+        // nor will anything if the types never repeat: `Node<T>` with a property of type `Node<list<T>>`
+        if (self::$comparing_depth >= self::MAX_COMPARING_DEPTH) {
             return true;
         }
 

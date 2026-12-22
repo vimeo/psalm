@@ -1662,9 +1662,9 @@ final class OverlayEndToEndTest extends TestCase
             ],
             ['src/E.php' => '<?php namespace App; final class E { public $p = 1; }'],
             [
-                ['LessSpecificReturnStatement', 'src/B.php', 'error'],
                 ['MissingPropertyType', 'src/E.php', 'error'],
-                ['MoreSpecificReturnType', 'src/B.php', 'error'],
+                ['MixedReturnTypeCoercion', 'src/B.php', 'error'],
+                ['MixedReturnTypeCoercion', 'src/B.php', 'error'],
             ],
         ];
 

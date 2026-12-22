@@ -1047,6 +1047,41 @@ final class ArgTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidReturnType', 'InvalidReturnStatement'],
             ],
+            'objectWithPropertiesOfAGenericClassThatGrowsAgainstARecursiveType' => [
+                'code' => '<?php
+                    /** @psalm-type Chain = object{next: ?Chain} */
+                    final class Chains {
+                        /** @param Chain $chain */
+                        public static function takesChain(object $chain): void {}
+                    }
+
+                    /** @template T */
+                    class Node {
+                        /** @var ?SubNode<T> */
+                        public ?SubNode $next = null;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Node<list<U>>
+                     */
+                    final class SubNode extends Node {}
+
+                    /** @template T */
+                    final class Growing {
+                        /** @var ?Growing<list<T>> */
+                        public ?Growing $next = null;
+                    }
+
+                    /**
+                     * @param SubNode<int> $node
+                     * @param Growing<int> $growing
+                     */
+                    function f(SubNode $node, Growing $growing): void {
+                        Chains::takesChain($node);
+                        Chains::takesChain($growing);
+                    }',
+            ],
             'unpackArrayOrTemplateBoundToTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
@@ -3045,6 +3080,20 @@ final class ArgTest extends TestCase
 
                     takesObject(new A());',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'objectWithPropertiesOfAMixedPropertyIsAMixedCoercion' => [
+                'code' => '<?php
+                    class A {
+                        public mixed $n = 1;
+                    }
+
+                    /** @param object{n: int} $o */
+                    function takesObject(object $o): void {}
+
+                    takesObject(new A());',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectWithPropertiesReportsThePropertyThatDoesNotFitBesideACoercion' => [
                 'code' => '<?php

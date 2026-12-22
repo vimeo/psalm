@@ -365,9 +365,7 @@ final class KeyedArrayComparator
                 $all_contained = false;
 
                 // the value type of the fallback is not that of a key the container rules out
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->mismatch_reasons = $reasons;
-                }
+                $atomic_comparison_result->mismatch_reasons = $reasons;
             }
         }
 
@@ -819,7 +817,7 @@ final class KeyedArrayComparator
         bool $is_key = false,
     ): bool {
         $part_comparison = $atomic_comparison_result ? new TypeComparisonResult() : null;
-        if ($part_comparison && $named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
+        if ($part_comparison && $named_shape && $atomic_comparison_result?->mismatch_reasons !== null) {
             $part_comparison->mismatch_reasons = [];
         }
 
@@ -1013,8 +1011,6 @@ final class KeyedArrayComparator
 
     /**
      * The properties of the object shape that an object of the class has, with the types a read of them gives
-     *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function coerceToObjectWithProperties(
         Codebase $codebase,
@@ -1041,9 +1037,7 @@ final class KeyedArrayComparator
     }
 
     /**
-     * The type `$o->foo` has outside the class of the object, null if it can't be read there
-     *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * The type the class gives to `$o->foo` read outside of it, null if it can't be read there
      */
     private static function getReadPropertyType(
         Codebase $codebase,
