@@ -163,6 +163,7 @@ final class RuntimeConstants
     /**
      * @throws OverlayFailure if the scan can't tell which value the constant has: an `int-mask` of it takes the one of
      *      the process
+     * @psalm-capabilities read-props
      */
     private static function requireOneValue(FileStorage $file_storage, string $constant, Union $type): void
     {

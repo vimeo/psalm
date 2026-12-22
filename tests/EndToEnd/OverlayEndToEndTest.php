@@ -1456,7 +1456,8 @@ final class OverlayEndToEndTest extends TestCase
             [$code, $envelope] = $this->overlay(['src/a.php' => self::B]);
 
             $this->assertSame(2, $code);
-            $this->assertSame([['DuplicateClass', 'src/A.php', 'error']], self::summarize($envelope));
+            // like a normal run, which reads A.php first
+            $this->assertSame([['DuplicateClass', 'src/B.php', 'error']], self::summarize($envelope));
             $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
 
             return;
