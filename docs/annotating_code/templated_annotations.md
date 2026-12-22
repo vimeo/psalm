@@ -549,6 +549,14 @@ function f(Collection $dogs): void {
     addCat($dogs); // InvalidArgument
     countAnimals($dogs); // InvalidArgument
 }
+
+/**
+ * @template T of Animal
+ * @param Collection<T> $collection
+ */
+function g(Collection $collection): void {
+    addCat($collection); // InvalidArgument
+}
 ```
 
 `@template-covariant T` (or `@psalm-template-covariant T`) makes a `Collection<Dog>` a `Collection<Animal>`. In exchange, Psalm reports [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md) for a method parameter of type `T`, as such a method could add a wrong value. A constructor parameter is fine.

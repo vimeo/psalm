@@ -74,6 +74,15 @@ final class FileStorage
     public array $declaring_constants = [];
 
     /**
+     * The types with which a deep scan of the file makes the constants known everywhere if it is autoloaded: also those
+     * its functions and methods define, and the last type of a constant that is defined more than once
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $registered_constants = [];
+
+    /**
      * The constants declared here with @deprecated or #[\Deprecated]
      *
      * @var array<string, true>
@@ -178,16 +187,16 @@ final class FileStorage
     public bool $has_dynamic_define = false;
 
     /**
-     * The variables of the global scope the code of the file may write from elsewhere: those it declares `global`
-     * and those it reads in `$GLOBALS`
+     * The variables of the global scope the code of the file may read or write from elsewhere: those it declares
+     * `global` and those it uses in `$GLOBALS`
      *
      * @var array<string, true>
      */
     public array $global_variables = [];
 
     /**
-     * Whether the code of the file may write a variable of the global scope psalm doesn't know: `global $$name`,
-     * `$GLOBALS[$name]` or `$GLOBALS` itself
+     * Whether the code of the file may read or write a variable of the global scope psalm doesn't know:
+     * `global $$name`, `$GLOBALS[$name]` or `$GLOBALS` itself
      */
     public bool $has_dynamic_global = false;
 

@@ -120,6 +120,18 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
             ],
+            'extendsBaseClassRequiredWithADescription' => [
+                'code' => '<?php
+                    use ExtensionRequirements\Base\MyBaseClass;
+
+                    /** @psalm-require-extends MyBaseClass for its constructor */
+                    trait ImposesDescribedRequirement { }
+
+                    class Valid extends MyBaseClass {
+                        use ImposesDescribedRequirement;
+                    }
+                ',
+            ],
             'genericRequirementWithTheSameTypeArgument' => [
                 'code' => '<?php
                     use ExtensionRequirements\Generic\GenericBase;

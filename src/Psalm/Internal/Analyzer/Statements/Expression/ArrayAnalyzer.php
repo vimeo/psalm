@@ -322,7 +322,7 @@ final class ArrayAnalyzer
             }
 
             // the keys PHP makes of the invalid ones
-            if ($has_bad_types && $good_types) {
+            if ($has_bad_types) {
                 $item_key_type = TypeCombiner::combine($good_types, $codebase);
             }
         }
@@ -1170,7 +1170,7 @@ final class ArrayAnalyzer
             if (isset($array_creation_info->array_keys[$item_key_value])) {
                 IssueBuffer::maybeAdd(
                     new DuplicateArrayKey(
-                        'Key ' . TLiteralString::quote((string) $item_key_value) . ' already exists on array',
+                        'Key \'' . $item_key_value . '\' already exists on array',
                         new CodeLocation($statements_analyzer, $item),
                     ),
                     $statements_analyzer->getSuppressedIssues(),

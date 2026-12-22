@@ -554,6 +554,14 @@ final class IssetTest extends TestCase
                         return $m["id"][0] ?? "none";
                     }',
             ],
+            'coalesceOfAnOptionalOffsetWhoseValueIsNeverGivesTheDefault' => [
+                'code' => '<?php
+                    /** @param array{a?: never, b: int} $a */
+                    function f(array $a): void {
+                        $x = $a["a"] ?? 3;
+                        /** @psalm-check-type-exact $x = 3 */
+                    }',
+            ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -6058,6 +6066,17 @@ final class IssetTest extends TestCase
                         }
 
                         return "none";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'readUnderSeveralKeysOfWhichOneIsAnOptionalOffsetWhoseValueIsNever' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: never, b: int} $a
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $a, string $k): int {
+                        return $a[$k];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
