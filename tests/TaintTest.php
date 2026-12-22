@@ -23342,6 +23342,21 @@ final class TaintTest extends TestCase
                     $print((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            // guard: __callStatic() passes the arguments on to the private method the `@method` hides
+            'taintedArgumentOfAMagicStaticMethodForwardedToThePrivateMethodItHides' => [
+                'code' => '<?php
+                    /** @method static string load(string $id) */
+                    final class Repository {
+                        private static function load(string $id): string { return $id; }
+
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return self::$name(...$args);
+                        }
+                    }
+
+                    echo Repository::load((string) $_GET["id"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedPropertyOfAnObjectThatMayBeOfAClassWithoutIt' => [
                 'code' => '<?php
                     final class A {

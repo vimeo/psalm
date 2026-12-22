@@ -5132,6 +5132,33 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // guard: these run on `$this`, or name the class that implements the method
+            'FirstClassCallable:InstanceAndAbstractMethodsThroughSelfStaticAndParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function length(): int { return 1; }
+                        abstract public static function size(): int;
+                        /** @return list<Closure> */
+                        public static function sizes(): array { return [static::size(...)]; }
+                    }
+                    final class Child extends Base {
+                        public static function size(): int { return 1; }
+                        /** @return list<Closure> */
+                        public function all(): array {
+                            return [
+                                self::length(...),
+                                static::length(...),
+                                parent::length(...),
+                                Base::length(...),
+                                self::size(...),
+                            ];
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // guard: the capabilities of an inherited __callStatic are read from its declaring class
             'FirstClassCallable:InheritedPureMagicStaticMethod' => [
                 'code' => '<?php
@@ -5184,7 +5211,7 @@ final class ClosureTest extends TestCase
 
                     abstract class A
                     {
-                        public function foo(int $i): string
+                        public static function foo(int $i): string
                         {
                             return (string) $i;
                         }
@@ -8402,6 +8429,51 @@ final class ClosureTest extends TestCase
                     $length = $closure();
                 ',
                 'error_message' => 'MixedAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethodOfAClassName' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'InvalidStaticInvocation',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethodThroughSelfInAStaticMethod' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                        public static function get(): Closure { return self::length(...); }
+                    }
+                ',
+                'error_message' => 'NonStaticSelfCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:AbstractStaticMethod' => [
+                'code' => '<?php
+                    abstract class Test {
+                        abstract public static function length(): int;
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'AbstractMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:StaticMethodOfADeprecatedClass' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Test {
+                        public static function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'DeprecatedClass',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

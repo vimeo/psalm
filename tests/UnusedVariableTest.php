@@ -342,6 +342,19 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'argumentsOfAMagicStaticMethodAreNotThoseOfThePrivateMethodItHides' => [
+                'code' => '<?php
+                    /** @method static int load(string $id) */
+                    final class Repository {
+                        private static function load(int $a, int $b): int { return $a + $b; }
+
+                        public static function __callStatic(string $name, array $args): int {
+                            return self::load(1, 2);
+                        }
+                    }
+
+                    echo Repository::load("a");',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
