@@ -86,8 +86,8 @@ trait PsalmRunnerTrait
             return new Process($command, $cwd, $env, $input, self::PROCESS_TIMEOUT);
         }
 
-        // stream_select() of PHP on Windows can take a pipe for never writable: it passes the numbers of descriptors to
-        // getsockopt(), which may be the handle of that pipe. Symfony then never writes the input.
+        // stream_select() of PHP on Windows can take a pipe for never writable: it calls getsockopt() with the numbers of
+        // descriptors, and such a number can equal the handle of that pipe. Symfony then never writes the input.
         $file = (string) tempnam(sys_get_temp_dir(), 'psalm_stdin');
         file_put_contents($file, $input);
         register_shutdown_function(static fn(): bool => @unlink($file));
