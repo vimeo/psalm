@@ -12145,6 +12145,66 @@ final class TaintTest extends TestCase
 
                     echo (new LocalUploader())->handle()["path"];',
             ],
+            'methodOverridingOneWithItsOwnSourceIsNotTheSourceThatOneOverrides' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    class LocalUploader implements Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    final class ChildUploader extends LocalUploader {
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "b.txt", "path" => "/tmp/b"];
+                        }
+                    }
+
+                    echo (new ChildUploader())->handle()["path"];',
+            ],
+            'methodOverridingOneWithItsOwnSourceIsNotTheSourceUnderAKeyThatOneOverrides' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    class SqlUploader implements Uploader {
+                        /**
+                         * @psalm-taint-source sql
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    final class ChildUploader extends SqlUploader {
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "b.txt", "path" => "/tmp/b"];
+                        }
+                    }
+
+                    echo (new ChildUploader())->handle()["original"];',
+            ],
             'taintEscapeOnAnAbstractMethodImplementingASourceUnderAKey' => [
                 'code' => '<?php // --taint-analysis
                     interface Uploader {
@@ -30097,6 +30157,37 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new LocalUploader())->handle()["original"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'methodOverridingOneWithASourceUnderAKeyOfItsOwnIsASource' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source sql
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    class LocalUploader implements Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    final class ChildUploader extends LocalUploader {
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "b.txt", "path" => "/tmp/b"];
+                        }
+                    }
+
+                    echo (new ChildUploader())->handle()["original"];',
                 'error_message' => 'TaintedHtml',
             ],
             'staticMethodOverridingASourceUnderAKeyOfTheReturnIsASource' => [

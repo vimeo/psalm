@@ -725,7 +725,7 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * A method with `@psalm-taint-source none` hides the sources of the methods it overrides.
+     * A method with a `@psalm-taint-source` of its own, or `none`, hides the sources of the methods it overrides.
      *
      * @param array<string, true> $visited
      * @return list<MethodStorage>
@@ -748,7 +748,7 @@ final class MethodCallReturnTypeFetcher
         }
 
         $visited[(string) $method_id] = true;
-        $visited = self::hideOptedOutSources($codebase, $overridden_method_ids, $visited);
+        $visited = self::hideOverriddenSources($codebase, $overridden_method_ids, $visited);
         $storages = [];
 
         foreach ($overridden_method_ids as $overridden_method_id) {
@@ -769,35 +769,41 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * Marks visited the methods with `@psalm-taint-source none` and those they override, whose sources they hide. The
-     * overridden methods of an ancestor are listed with the ones of its descendants, so they are skipped before any of
-     * them is read.
+     * Marks visited the methods overridden by those that say what they return themselves, whose sources they hide, and
+     * the ones of these with `@psalm-taint-source none`. The overridden methods of an ancestor are listed with the ones
+     * of its descendants, so they are skipped before any of them is read.
      *
      * @param array<string, MethodIdentifier> $overridden_method_ids
      * @param array<string, true> $visited
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function hideOptedOutSources(
+    private static function hideOverriddenSources(
         Codebase $codebase,
         array $overridden_method_ids,
         array $visited,
     ): array {
         foreach ($overridden_method_ids as $overridden_method_id) {
-            if ($codebase->methods->hasStorage($overridden_method_id)
-                && $codebase->methods->getStorage($overridden_method_id)->no_taint_source
-            ) {
+            if (!$codebase->methods->hasStorage($overridden_method_id)) {
+                continue;
+            }
+
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->no_taint_source) {
                 $visited[(string) $overridden_method_id] = true;
+            } elseif (!self::isSource($overridden_storage)) {
+                continue;
+            }
 
-                $opted_out_class = $overridden_method_id->fq_class_name;
+            $overridden_class = $overridden_method_id->fq_class_name;
 
-                if ($codebase->classlike_storage_provider->has($opted_out_class)) {
-                    $hidden_method_ids = $codebase->classlike_storage_provider->get($opted_out_class)
-                        ->overridden_method_ids[$overridden_method_id->method_name] ?? [];
+            if ($codebase->classlike_storage_provider->has($overridden_class)) {
+                $hidden_method_ids = $codebase->classlike_storage_provider->get($overridden_class)
+                    ->overridden_method_ids[$overridden_method_id->method_name] ?? [];
 
-                    foreach ($hidden_method_ids as $hidden_method_id) {
-                        $visited[(string) $hidden_method_id] = true;
-                    }
+                foreach ($hidden_method_ids as $hidden_method_id) {
+                    $visited[(string) $hidden_method_id] = true;
                 }
             }
         }
