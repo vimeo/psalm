@@ -230,8 +230,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $codebase,
                 $method_storage->if_this_is_type,
                 $self_class,
-                null,
+                $fq_class_name,
                 $codebase->classlike_storage_provider->get($self_class)->parent_class,
+                final: true,
             );
 
             $method_template_result = new TemplateResult($method_storage->template_types ?: [], []);

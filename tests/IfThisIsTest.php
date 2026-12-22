@@ -174,6 +174,41 @@ final class IfThisIsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ifThisIsStaticIsTheClassOfTheReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class App {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @psalm-if-this-is static<int> */
+                        public function start(): void {}
+
+                        /** @psalm-if-this-is static */
+                        public function check(): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends App<T>
+                     */
+                    class SubApp extends App {}
+
+                    /**
+                     * @param App<int> $app
+                     * @param SubApp<int> $sub
+                     */
+                    function start(App $app, SubApp $sub): void {
+                        $app->start();
+                        $sub->start();
+                        $app->check();
+                        $sub->check();
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ifThisIsParent' => [
                 'code' => '<?php
                     /** @template T */
@@ -510,6 +545,20 @@ final class IfThisIsTest extends TestCase
                 $g->set("asd", 20);  // Fails
                 ',
                 'error_message' => 'IfThisIsMismatch',
+            ],
+            'failsWithWrongTemplateOfStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class App {
+                        /** @psalm-if-this-is static<int> */
+                        public function start(): void {}
+                    }
+
+                    /** @param App<string> $app */
+                    function start(App $app): void {
+                        $app->start();
+                    }',
+                'error_message' => 'Class type must be App<int> current type App<string',
             ],
             'failsWithWrongTemplateOfTheClassUsingATrait' => [
                 'code' => '<?php

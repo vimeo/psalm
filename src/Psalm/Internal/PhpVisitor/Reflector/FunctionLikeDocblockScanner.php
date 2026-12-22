@@ -1316,13 +1316,15 @@ final class FunctionLikeDocblockScanner
                 $storage->template_types ?: [],
             );
 
-            foreach ($storage->template_types ?? [] as $t => $type_map) {
-                foreach ($type_map as $obj => $type) {
-                    if ($type->isMixed() && $docblock_param['type'] === 'class-string<' . $t . '>') {
-                        $storage->template_types[$t][$obj] = Type::getObject();
+            if ($storage->template_types !== null) {
+                foreach ($storage->template_types as $t => $type_map) {
+                    foreach ($type_map as $obj => $type) {
+                        if ($type->isMixed() && $docblock_param['type'] === 'class-string<' . $t . '>') {
+                            $storage->template_types[$t][$obj] = Type::getObject();
 
-                        if (isset($template_types[$t])) {
-                            $template_types[$t][$obj] = $storage->template_types[$t][$obj];
+                            if (isset($template_types[$t])) {
+                                $template_types[$t][$obj] = $storage->template_types[$t][$obj];
+                            }
                         }
                     }
                 }
