@@ -8512,6 +8512,45 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - 123 can never contain string',
             ],
+            'negatedIsObjectOfAnIterableIntersectedWithAClassIsImpossible' => [
+                'code' => '<?php
+                    /** @param iterable<int, string>&Countable $value */
+                    function check($value): void {
+                        if (!is_object($value)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedInstanceofTraversableOfAnIterableIntersectedWithAClassIsImpossible' => [
+                'code' => '<?php
+                    /** @param iterable<int, string>&Countable $value */
+                    function check($value): void {
+                        if (!$value instanceof Traversable) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedIsArrayOfAScalarIsRedundant' => [
+                'code' => '<?php
+                    /** @param scalar $value */
+                    function check($value): void {
+                        if (!is_array($value)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'methodNameOfANativeCallableArrayIsAString' => [
+                'code' => '<?php
+                    function check(callable $value): void {
+                        if (!is_string($value) && !is_object($value) && is_string($value[1])) {
+                            echo $value[1];
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - ',
+            ],
             'negatedIsStringOfAReturnValueIsRedundant' => [
                 'code' => '<?php
                     /** @return 123 */

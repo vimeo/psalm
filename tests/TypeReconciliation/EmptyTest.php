@@ -1007,6 +1007,28 @@ final class EmptyTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'falsyArrayKey' => [
+                'code' => '<?php
+                    /** @param array-key $key */
+                    function check($key): void {
+                        if (!$key) {
+                            /** @psalm-check-type-exact $key = \'\'|\'0\'|0 */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'countBelowTheOneOfAGenericArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) < 1) {
+                            /** @psalm-check-type-exact $array = array<never, never> */;
+                        } elseif (count($array) < 2) {
+                            /** @psalm-check-type-exact $array = non-empty-array<string, int> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'reconcileEmptyTwiceWithoutReturn' => [
                 'code' => '<?php
                     function foo(array $arr): void {
@@ -2017,6 +2039,26 @@ final class EmptyTest extends TestCase
                         if (!$x) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'nonEmptyArrayNeverHasLessThanOneItem' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) < 1) {
+                            echo "empty";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'arrayOfAtLeastThreeItemsNeverHasLess' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) >= 3 && count($array) < 3) {
+                            echo "impossible";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'emptyArrayComparedToANonEmptyShapeWithAClassConstantIsImpossible' => [
                 'code' => '<?php
