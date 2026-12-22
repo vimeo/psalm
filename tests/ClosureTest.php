@@ -5979,6 +5979,14 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'superGlobalInAnArrowFunctionAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(): int => count($_GET);
+                    }',
+            ],
             'returnByReferenceVariableInClosure' => [
                 'code' => '<?php
                     function &(): int {
@@ -6157,6 +6165,28 @@ final class ClosureTest extends TestCase
                                 $this->init();
                                 echo $arrow() + $closure();
                             }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InaccessibleProperty', 'MissingConstructor', 'RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyOfAVariableNotInitializedWhereAnArrowFunctionIsMade' => [
+                'code' => '<?php
+                    final class Lazy {
+                        public readonly int $value;
+
+                        public function init(): void {
+                            $this->value = 1;
+                        }
+                    }
+
+                    function f(Lazy $lazy): void {
+                        if (!isset($lazy->value)) {
+                            $arrow = fn(): int => $lazy->value;
+
+                            $lazy->init();
+                            echo $arrow();
                         }
                     }',
                 'assertions' => [],
