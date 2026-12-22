@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
@@ -917,7 +918,7 @@ final class ExpressionScanner
      *
      * @return list<lowercase-string>
      */
-    private static function getFunctionIds(
+    public static function getFunctionIds(
         PhpParser\Node\Name $name,
         Aliases $aliases,
         bool $is_constant = false,
@@ -1072,6 +1073,13 @@ final class ExpressionScanner
                         $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
+                    $codebase->scanner->registerConstant(
+                        $file_storage,
+                        $const_name,
+                        $const_type,
+                        $stored_const_type,
+                    );
+
                     // the constants of a namespace are known in every file, like its classes
                     if (($codebase->register_stub_files
                         || $codebase->register_autoload_files
@@ -1122,13 +1130,8 @@ final class ExpressionScanner
             }
         }
 
-        if ($function_id === 'func_get_arg'
-            || $function_id === 'func_get_args'
-            || $function_id === 'func_num_args'
-        ) {
-            if ($functionlike_storage) {
-                $functionlike_storage->variadic = true;
-            }
+        if ($functionlike_storage && in_array(strtolower($function_id), FuncGetArgsVisitor::FUNCTIONS, true)) {
+            $functionlike_storage->variadic = true;
         }
 
         if ($function_id === 'is_a' || $function_id === 'is_subclass_of') {

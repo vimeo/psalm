@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -558,7 +559,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // after the arguments, which may themselves give back `$this`
-        MethodCallPurityAnalyzer::markFuncCallReturningThis(
+        ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
             $real_stmt,
             $function_call_info->function_storage,
@@ -762,11 +763,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // the variable may still hold what the parameter was given, next to the callables assigned to it
-        FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+        $param_nodes = FunctionCallReturnTypeFetcher::taintCallableParamCall(
+            $statements_analyzer,
+            $stmt,
+            $real_stmt,
+            $context,
+        );
 
         if ($function_call_info->callable_ids === []) {
             self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
+
+        FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
+            $statements_analyzer,
+            $stmt,
+            $param_nodes,
+            $function_call_info->callable_ids !== [],
+        );
 
         // also those of a union whose last callable is a named function
         if ($stmt->name instanceof PhpParser\Node\Expr) {
@@ -1058,7 +1071,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $result_node = DataFlowNode::getForAssignment(
+            DataFlowNode::CLOSURE_RESULT,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
         $graph->addNode($result_node);
         // the call already uses the variable the closure is in
         $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
