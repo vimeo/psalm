@@ -2022,6 +2022,43 @@ final class ArrayAssignmentTest extends TestCase
                     '$items===' => 'array{a: array{b: array{t?: int<0, 9>, y: 2}}}',
                 ],
             ],
+            'offsetsAssignedUnderAnOptionalOrNullItemMakeItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{a?: array{b: array{t: int}}} $x */
+                    function deeper(array $x): void {
+                        $x["a"]["b"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{b: array{t?: int, y: 2}}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function appended(array $x): void {
+                        $x["a"][] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<int<0, max>, 2>}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function underAComputedKey(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<string, 2>}} */;
+                    }
+
+                    /** @param array{a: array{t: int}|null} $x */
+                    function underAComputedKeyOfNull(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<string, 2>}} */;
+                    }
+
+                    /** @param array{a: array{t: int}} $x */
+                    function underAComputedKeyOfAnItemItHas(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t: int, ...<string, 2>}} */;
+                    }',
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -8564,6 +8601,16 @@ final class ArrayAssignmentTest extends TestCase
                         $x["a"]["y"] = 2;
 
                         return $x["a"]["t"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnItemUnderAnOptionalItemWrittenUnderAnotherOffsetIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a?: array{b: array{t: int}}} $x */
+                    function f(array $x): int {
+                        $x["a"]["b"]["y"] = 2;
+
+                        return $x["a"]["b"]["t"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
