@@ -7082,6 +7082,74 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'narrowATemplateOfAnyObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function foo(object $a): void {
+                        if (method_exists($a, "bar") && $a instanceof A) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'excludeASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithoutMethod extends A {}
+
+                    function ofObject(A $a): void {
+                        if (method_exists($a, "bar") && !$a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     */
+                    function ofTemplate(A $a): void {
+                        if (method_exists($a, "bar") && !$a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }',
+            ],
+            'compareWithASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithoutMethod extends A {}
+
+                    function foo(A $a, WithoutMethod $b): void {
+                        if (method_exists($a, "bar") && $a === $b) {
+                            $a->bar();
+                            $b->bar();
+                        }
+                    }',
+            ],
+            'narrowToAFinalClassWithMagicStaticCallsAfterCheckingCallability' => [
+                'code' => '<?php
+                    class A {}
+                    final class Magic extends A {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    function ofObject(A $a): void {
+                        if (is_callable([$a, "bar"]) && $a instanceof Magic) {
+                            $a::bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (is_callable([$a, "bar"]) && is_a($a, Magic::class, true)) {
+                            $a::bar();
+                        }
+                    }',
+            ],
             'staticCallOnAClassStringOfNestedTemplatesAfterCheckingExistence' => [
                 'code' => '<?php
                     class A {}
