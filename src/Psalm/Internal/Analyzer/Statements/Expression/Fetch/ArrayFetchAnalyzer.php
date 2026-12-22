@@ -928,18 +928,21 @@ final class ArrayFetchAnalyzer
     /**
      * The offset of a write without its null, which PHP casts to an empty string
      *
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function replaceNull(Union $offset_type, bool $with_empty_string): Union
     {
-        $offset_type = $offset_type->getBuilder();
-        $offset_type->removeType('null');
+        $empty_string = new Union([TLiteralString::make('')]);
 
-        if ($with_empty_string) {
-            $offset_type->addType(Type::getAtomicStringFromLiteral(''));
+        if ($offset_type->isNull()) {
+            return $empty_string;
         }
 
-        return $offset_type->freeze();
+        $offset_type = $offset_type->getBuilder();
+        $offset_type->removeType('null');
+        $offset_type = $offset_type->freeze();
+
+        return $with_empty_string ? Type::combineUnionTypes($offset_type, $empty_string) : $offset_type;
     }
 
     /**
@@ -1898,6 +1901,7 @@ final class ArrayFetchAnalyzer
     /**
      * `T[K]` for `$arr[$k]` with `$arr: T` and `$k: K` where `K as key-of<T>`, as for a generic array bound: an item of
      * `T` at the key `K`, which the literal keys of a shape bound can't tell. Of several such templates, `T[K|L]`.
+     * A null offset is reported on its own.
      *
      * @psalm-pure
      */
@@ -1909,7 +1913,12 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
+        $keys = [];
         foreach ($offset_type->getAtomicTypes() as $key) {
+            if ($key instanceof TNull) {
+                continue;
+            }
+
             $key_of = $key instanceof TTemplateParam && $key->as->isSingleAtomic() ? $key->as->getSingleAtomic() : null;
 
             if (!$key_of instanceof TTemplateKeyOf
@@ -1918,11 +1927,17 @@ final class ArrayFetchAnalyzer
             ) {
                 return null;
             }
+
+            $keys[] = $key;
+        }
+
+        if (!$keys) {
+            return null;
         }
 
         return new TTemplateIndexedAccess(
             $array_type->param_name,
-            new Union($offset_type->getAtomicTypes()),
+            new Union($keys),
             $array_type->defining_class,
             false,
             new Union([$array_type]),
@@ -2706,6 +2721,8 @@ final class ArrayFetchAnalyzer
             $has_several_keys = count($distinct_keys) > 1;
             // another of the keys may be the one written
             $unwritten_item_type = Type::getNever()->setPossiblyUndefined($has_several_keys);
+            $creates_missing_offset = $context->inside_by_ref_offset
+                || ($context->inside_isset && $stmt->getAttribute('coalesceAssignmentTarget') === true);
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2758,7 +2775,7 @@ final class ArrayFetchAnalyzer
                     $item_type = $properties[$key_value->value];
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $item_type->isNever() ? $item_type->setPossiblyUndefined(false) : $item_type,
+                        $item_type === $unwritten_item_type ? Type::getNever() : $item_type,
                     );
                 } elseif ($in_assignment) {
                     $properties[$key_value->value] = $unwritten_item_type;
@@ -2784,9 +2801,20 @@ final class ArrayFetchAnalyzer
                             $item_type = Type::combineUnionTypes($item_type, Type::getNull());
                         }
                     } else {
-                        $expected_offset_types[] = $type->getGenericKeyType()->getId();
-                        $has_valid_offset = $has_valid_offset
-                            || UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, $rest_key_type);
+                        $may_be_a_key = UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            $key_type,
+                            $rest_key_type,
+                        );
+
+                        if ($creates_missing_offset) {
+                            // PHP creates the missing offset, as null
+                            $item_type = Type::combineUnionTypes($may_be_a_key ? $item_type : null, Type::getNull());
+                        } else {
+                            $expected_offset_types[] = $type->getGenericKeyType()->getId();
+                        }
+
+                        $has_valid_offset = $has_valid_offset || $may_be_a_key || $creates_missing_offset;
                     }
 
                     $array_access_type = Type::combineUnionTypes($array_access_type, $item_type);
@@ -2794,9 +2822,7 @@ final class ArrayFetchAnalyzer
                     $has_valid_offset = true;
 
                     $array_access_type = Type::getMixed();
-                } elseif ($context->inside_by_ref_offset
-                    || ($context->inside_isset && $stmt->getAttribute('coalesceAssignmentTarget') === true)
-                ) {
+                } elseif ($creates_missing_offset) {
                     // PHP creates the missing offset, as null
                     $has_valid_offset = true;
 

@@ -228,6 +228,21 @@ final class KeyOfTemplateTest extends TestCase
                         return $t[$k];
                     }',
             ],
+            'itemOfATemplateAtANullableTemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|null $k
+                     * @return T[K]
+                     */
+                    function f(array $t, ?string $k) {
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayOffset'],
+            ],
             'itemOfATemplateAtATemplateKeyOfItOrAnotherKey' => [
                 'code' => '<?php
                     /**
