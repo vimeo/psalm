@@ -425,7 +425,11 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                 );
 
-                $this->type_aliases += $this->getImportedTypeAliases($docblock_info, $fq_classlike_name);
+                $this->type_aliases += $this->getImportedTypeAliases(
+                    $docblock_info,
+                    $storage,
+                    $fq_classlike_name,
+                );
             } catch (DocblockParseException $e) {
                 self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
             }
@@ -452,6 +456,7 @@ final class ClassLikeNodeScanner
                 try {
                     $this->type_aliases += $this->getImportedTypeAliases(
                         ClassLikeDocblockParser::parse($node, $comment, $this->aliases),
+                        $storage,
                         $fq_classlike_name,
                     );
                 } catch (DocblockParseException $e) {
@@ -2492,8 +2497,11 @@ final class ClassLikeNodeScanner
     /**
      * @return array<string, LinkableTypeAlias>
      */
-    private function getImportedTypeAliases(ClassLikeDocblockComment $comment, string $fq_classlike_name): array
-    {
+    private function getImportedTypeAliases(
+        ClassLikeDocblockComment $comment,
+        ClassLikeStorage $storage,
+        string $fq_classlike_name,
+    ): array {
         /** @var array<string, LinkableTypeAlias> $results */
         $results = [];
 
@@ -2518,7 +2526,7 @@ final class ClassLikeNodeScanner
                 || $imported_type_data[1] !== 'from'
                 || $imported_type_data[2] === ''
             ) {
-                $this->file_storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
+                $storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
                 continue;
             }
 
@@ -2528,7 +2536,7 @@ final class ClassLikeNodeScanner
             if (count($imported_type_data) >= 4 && $imported_type_data[3] === 'as') {
                 // long form
                 if (empty($imported_type_data[4])) {
-                    $this->file_storage->docblock_issues[] = new InvalidTypeImport(
+                    $storage->docblock_issues[] = new InvalidTypeImport(
                         'Invalid import in docblock for ' . $fq_classlike_name
                         . ', expecting "as <TypeName>", got "'
                         . $imported_type_data[3] . ' ' . ($imported_type_data[4] ?? '') . '" instead.',
@@ -2546,7 +2554,7 @@ final class ClassLikeNodeScanner
             );
 
             if (ltrim($declaring_fq_classlike_name, '\\') === '') {
-                $this->file_storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
+                $storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
                 continue;
             }
 
