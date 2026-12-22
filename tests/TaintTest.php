@@ -40728,6 +40728,20 @@ final class TaintTest extends TestCase
                     echo show((string) $_GET["a"], true);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputFromAParameterOrTheEscapingCallableAssignedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): string $escape */
+                    function render(Closure $escape, bool $html): void {
+                        if ($html) {
+                            $escape = htmlspecialchars(...);
+                        }
+                        echo $escape((string) $_GET["a"]);
+                    }
+
+                    render(fn(string $value): string => $value, false);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintedInputFromFirstClassCallableOfARawDigest' => [
                 'code' => '<?php
                     function render(bool $raw): void {
