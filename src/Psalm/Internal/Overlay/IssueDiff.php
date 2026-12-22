@@ -221,6 +221,9 @@ final class IssueDiff
     }
 
     /**
+     * The value without the positions and counters in the names Psalm generates: closures and anonymous classes of
+     * the files, the variables that hold the subject of a switch or an item of array_filter(), type variables
+     *
      * @param GeneratedNames $generated
      * @psalm-pure
      */
@@ -252,7 +255,8 @@ final class IssueDiff
             }
         }
 
-        return $value;
+        // $__tmp_switch__172, $__fake_205_array_var__, `_1
+        return preg_replace('~(\$__(?:tmp|fake)_\w*?|`_)\d+~', '$1#', $value) ?? $value;
     }
 
     /**

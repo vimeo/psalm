@@ -215,6 +215,32 @@ final class IssueDiffTest extends TestCase
             [],
             ['error UndefinedClass Class App\foo_php_1_3 does not exist @50'],
         ];
+
+        yield 'the subject of a switch the lines moved is not new' => [
+            [self::issue('DocblockTypeContradiction', "Docblock-defined type 'b' for \$__tmp_switch__172 is never 'q'", 50)],
+            [self::issue('DocblockTypeContradiction', "Docblock-defined type 'b' for \$__tmp_switch__173 is never 'q'", 51)],
+            [$old, 'y' . $old],
+            [],
+            [],
+        ];
+
+        yield 'an item of array_filter the lines moved is not new' => [
+            [self::issue('DocblockTypeContradiction', 'Docblock-defined type string for '
+                . '$__fake_205_array_var__[$__fake_205_offset_var__] is never int', 50)],
+            [self::issue('DocblockTypeContradiction', 'Docblock-defined type string for '
+                . '$__fake_208_array_var__[$__fake_208_offset_var__] is never int', 53)],
+            [$old, 'yyy' . $old],
+            [],
+            [],
+        ];
+
+        yield 'a type variable with another number is not new' => [
+            [self::issue('InvalidArgument', "Argument 1 of App\ti expects int, but App\Coll<`_1:'x'|1> provided", 50)],
+            [self::issue('InvalidArgument', "Argument 1 of App\ti expects int, but App\Coll<`_0:'x'|1> provided", 40)],
+            [$old, substr($old, 10)],
+            [],
+            [],
+        ];
     }
 
     #[DataProvider('provideMessages')]
