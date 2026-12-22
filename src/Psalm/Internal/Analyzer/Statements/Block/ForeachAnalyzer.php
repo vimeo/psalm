@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -1269,13 +1270,13 @@ final class ForeachAnalyzer
 
         // the property iterated over holds them too (see InstancePropertyAssignmentAnalyzer)
         if ($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-            && $stmt->expr->name instanceof PhpParser\Node\Identifier
+            && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt->expr)) !== null
             && ($object_type = $statements_analyzer->node_data->getType($stmt->expr->var))
             && $object_type->isSingleAtomic()
             && ($object_atomic_type = $object_type->getSingleAtomic()) instanceof TNamedObject
         ) {
             $codebase = $statements_analyzer->codebase;
-            $property_id = $object_atomic_type->value . '::$' . $stmt->expr->name->name;
+            $property_id = $object_atomic_type->value . '::$' . $prop_name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
             if ($declaring_class !== null

@@ -94,7 +94,6 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function count;
-use function explode;
 use function implode;
 use function str_ends_with;
 use function str_starts_with;
@@ -174,7 +173,7 @@ final class InstancePropertyAssignmentAnalyzer
      * Whether `$a->p .= ...` or `$a->p++` assigns the value: they are analysed as an assignment of an operation on that
      * same fetch
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isOperationOnItsTarget(PropertyFetch $stmt, ?Expr $assignment_value): bool
     {
@@ -1352,6 +1351,7 @@ final class InstancePropertyAssignmentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
+        string $prop_name,
         ClassLikeStorage $class_storage,
         Union $assignment_value_type,
         Context $context,
@@ -1388,7 +1388,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer);
 
-        if (!$var_id) {
+        if ($var_id === null) {
             return;
         }
 
@@ -1416,7 +1416,7 @@ final class InstancePropertyAssignmentAnalyzer
         $graph->addPath(
             $property_node,
             $var_node,
-            'property-assignment-' . explode('::$', $property_id, 2)[1],
+            'property-assignment-' . $prop_name,
             $added_taints,
             $removed_taints,
         );
@@ -1507,7 +1507,7 @@ final class InstancePropertyAssignmentAnalyzer
         );
 
         if ($statements_analyzer->taint_flow_graph && $stmt instanceof PropertyFetch) {
-            [$fq_class_name, $prop_name] = explode('::$', $property_id, 2);
+            [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
 
             self::taintInheritedProperty(
                 $codebase,
@@ -1546,13 +1546,12 @@ final class InstancePropertyAssignmentAnalyzer
      */
     public static function getInheritedStaticPropertyNode(Codebase $codebase, string $property_id): ?DataFlowNode
     {
-        $separator = (int) strpos($property_id, '::$');
-        $fq_class_name = substr($property_id, 0, $separator);
+        [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
         $appearing_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         return $appearing_class === null || strtolower($appearing_class) === strtolower($fq_class_name)
             ? null
-            : DataFlowNode::getForPropertyFetch($appearing_class . substr($property_id, $separator));
+            : DataFlowNode::getForPropertyFetch($appearing_class . '::$' . $prop_name);
     }
 
     /**
@@ -2174,6 +2173,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $statements_analyzer,
                     $stmt,
                     $property_id,
+                    $prop_name,
                     $class_storage,
                     $assignment_value_type,
                     $context,
@@ -2210,6 +2210,7 @@ final class InstancePropertyAssignmentAnalyzer
                         $statements_analyzer,
                         $stmt,
                         $property_id,
+                        $prop_name,
                         $class_storage,
                         $assignment_value_type,
                         $context,
@@ -2269,6 +2270,7 @@ final class InstancePropertyAssignmentAnalyzer
                         $statements_analyzer,
                         $stmt,
                         $property_id,
+                        $prop_name,
                         $class_storage,
                         $assignment_value_type,
                         $context,
@@ -2330,6 +2332,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $statements_analyzer,
                 $stmt,
                 $property_id,
+                $prop_name,
                 $class_storage,
                 $assignment_value_type,
                 $context,
@@ -2821,7 +2824,7 @@ final class InstancePropertyAssignmentAnalyzer
             )
             : $property_type;
 
-        if (!$property_class_storage->template_types) {
+        if (($property_class_storage->template_types ?? []) === []) {
             return $fleshed_out_type;
         }
 
