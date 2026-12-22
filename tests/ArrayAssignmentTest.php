@@ -6834,6 +6834,134 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackIntersectionWithATraversable' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T1
+                     * @template T2
+                     */
+                    interface Pair {}
+
+                    interface Named {}
+
+                    /**
+                     * @param Box<float>&Traversable<string, int> $box
+                     * @return array<string, int>
+                     */
+                    function box(object $box): array {
+                        return [...$box];
+                    }
+
+                    /**
+                     * @param Pair<float, bool>&Traversable<string, int> $pair
+                     * @return array<string, int>
+                     */
+                    function pair(object $pair): array {
+                        return [...$pair];
+                    }
+
+                    /**
+                     * @param Named&Traversable<string, int> $named
+                     * @return array<string, int>
+                     */
+                    function named(object $named): array {
+                        return [...$named];
+                    }
+
+                    /**
+                     * @param Named&IteratorAggregate<string, int> $aggregate
+                     * @return array<string, int>
+                     */
+                    function aggregate(object $aggregate): array {
+                        return [...$aggregate];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Named $last
+                     * @return array<string, int>
+                     */
+                    function traversableFirst(object $last): array {
+                        return [...$last];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackIntersectionOfTraversablesReadsTheOneThatTells' => [
+                'code' => '<?php
+                    /**
+                     * @param Iterator&Traversable<string, int> $iterator
+                     * @return array<string, int>
+                     */
+                    function bareFirst(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Iterator $iterator
+                     * @return array<string, int>
+                     */
+                    function bareLast(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Traversable<string, T>&Iterator $iterator
+                     * @return array<string, T>
+                     */
+                    function template(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Iterator&Traversable<string, T> $iterator
+                     * @return array<string, T>
+                     */
+                    function templateLast(object $iterator): array {
+                        return [...$iterator];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.1',
+            ],
+            'unpackGenericIteratorsThatDoNotSayWhatTheyIterateOver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([1]);
+                        }
+                    }
+
+                    /**
+                     * @template T1
+                     * @template T2
+                     */
+                    class Pair implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([1]);
+                        }
+                    }
+
+                    /**
+                     * @param Box<float> $box
+                     * @param Pair<string, float> $pair
+                     */
+                    function unpack_both(Box $box, Pair $pair): void {
+                        $_box = [...$box];
+                        /** @psalm-check-type-exact $_box = array<array-key, mixed> */
+                        $_pair = [...$pair];
+                        /** @psalm-check-type-exact $_pair = array<array-key, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'MissingTemplateParam'],
+                'php_version' => '8.1',
+            ],
             'unpackShapeOrTraversable' => [
                 'code' => '<?php
                     /**

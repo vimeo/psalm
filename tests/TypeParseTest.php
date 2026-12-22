@@ -4232,6 +4232,40 @@ final class TypeParseTest extends TestCase
         yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
     }
 
+    /**
+     * @return iterable<string, array{string, int, bool}>
+     * @psalm-pure
+     */
+    public static function nativeDeclarationProvider(): iterable
+    {
+        foreach ([
+            'iterable' => [7_00_00, 7_01_00],
+            'void' => [7_00_00, 7_01_00],
+            'object' => [7_01_00, 7_02_00],
+            'false' => [7_04_00, 8_00_00],
+            'mixed' => [7_04_00, 8_00_00],
+            'never' => [8_00_00, 8_01_00],
+            'true' => [8_01_00, 8_02_00],
+        ] as $name => [$version_before, $version]) {
+            yield "$name before it is a native type" => [$name, $version_before, true];
+            yield "native $name" => [$name, $version, false];
+        }
+
+        yield 'null' => ['null', 7_00_00, false];
+        yield 'numeric' => ['numeric', 8_05_00, true];
+        yield 'resource' => ['resource', 8_05_00, true];
+        yield 'scalar' => ['scalar', 8_05_00, true];
+    }
+
+    #[DataProvider('nativeDeclarationProvider')]
+    public function testNativeDeclaration(string $name, int $php_version_id, bool $is_class): void
+    {
+        $type = Type::parseString($name, $php_version_id)->getSingleAtomic();
+
+        self::assertSame($is_class, $type instanceof TNamedObject);
+        self::assertNotInstanceOf(TNamedObject::class, Type::parseString($name)->getSingleAtomic());
+    }
+
     public function testReplaceClassBoundingTheTemplateOfAClassString(): void
     {
         $type = Type::parseString(
