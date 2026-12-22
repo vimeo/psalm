@@ -112,6 +112,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
+require_once __DIR__ . '/OverlayProcess.php';
 require_once __DIR__ . '/OverlayServer.php';
 require_once __DIR__ . '/OverlaySnapshotProcess.php';
 require_once __DIR__ . '/../Perf/Collector.php';

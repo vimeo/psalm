@@ -38,6 +38,7 @@ use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 use const PHP_BINARY;
+use const STDERR;
 use const STDIN;
 use const STDOUT;
 
@@ -153,7 +154,7 @@ final class OverlayServer
             $write = $this->output !== '' ? [STDOUT] : [];
             $snapshot = $this->snapshot;
             if ($snapshot !== null) {
-                $read[] = $snapshot->stdout;
+                $read[] = $snapshot->answers;
                 if ($snapshot->hasInput()) {
                     $write[] = $snapshot->stdin;
                 }
@@ -183,7 +184,7 @@ final class OverlayServer
             if ($snapshot !== null && $snapshot === $this->snapshot) {
                 if (in_array($snapshot->stdin, $write, true) && !$snapshot->flush()) {
                     $this->onSnapshotStopped();
-                } elseif (in_array($snapshot->stdout, $read, true)) {
+                } elseif (in_array($snapshot->answers, $read, true)) {
                     $lines = $snapshot->receive();
                     if ($lines === null) {
                         $this->onSnapshotStopped();
@@ -355,6 +356,12 @@ final class OverlayServer
             return;
         }
 
+        if (!is_array($message) || ($message['jsonrpc'] ?? null) !== '2.0') {
+            @fwrite(STDERR, $line);
+
+            return;
+        }
+
         $this->answered = true;
         $this->failure = null;
         $this->failures = 0;
@@ -383,7 +390,7 @@ final class OverlayServer
             $prefix = '{"jsonrpc":"2.0","id":' . self::encodeValue($id) . ',';
             $line = str_starts_with($line, $prefix)
                 ? '{"jsonrpc":"2.0","id":' . self::encodeValue($public) . ',' . substr($line, strlen($prefix))
-                : self::encode([...(array) $message, 'id' => $public]);
+                : self::encode([...$message, 'id' => $public]);
         }
 
         $this->output .= $line;

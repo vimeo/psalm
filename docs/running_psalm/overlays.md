@@ -187,6 +187,8 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 → {"jsonrpc":"2.0","id":4,"method":"shutdown"}
 ```
 
+What code of the project or a plugin prints goes to standard error, never into an answer.
+
 Up to `--threads` requests run at once, as far as the memory allows, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`.
 
 `identity` is another one when the config, the version of Psalm or a recorded file is another one: until then, also after a restart of the server with the same options, the same request has the same answer.

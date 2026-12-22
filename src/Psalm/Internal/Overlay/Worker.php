@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Overlay;
 
 use Closure;
+use Psalm\Internal\Cli\OverlayProcess;
 use Throwable;
 
 use function fclose;
@@ -39,7 +40,6 @@ use function unserialize;
 
 use const SIGALRM;
 use const SIGKILL;
-use const STDERR;
 use const STREAM_IPPROTO_IP;
 use const STREAM_PF_UNIX;
 use const STREAM_SOCK_STREAM;
@@ -136,19 +136,20 @@ final class Worker
 
         $process = @proc_open(
             $command,
-            [0 => $file, 1 => ['pipe', 'w'], 2 => STDERR],
+            OverlayProcess::getDescriptors($file),
             $pipes,
             $cwd,
             $env,
             ['blocking_pipes' => true],
         );
-        if (!is_resource($process) || !isset($pipes[1])) {
+        $answers = $pipes[OverlayProcess::getAnswersDescriptor()] ?? null;
+        if (!is_resource($process) || $answers === null) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not start a Psalm process');
         }
 
-        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($answers, false);
 
-        return new self(proc_get_status($process)['pid'], $pipes[1], $process, $file);
+        return new self(proc_get_status($process)['pid'], $answers, $process, $file);
     }
 
     /**

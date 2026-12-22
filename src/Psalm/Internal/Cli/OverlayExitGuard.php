@@ -499,14 +499,14 @@ final class OverlayExitGuard
         if (getenv(self::PASS_ENV) === '1') {
             // a frame, see Worker::send()
             $frame = serialize(['error' => $message, 'kind' => $kind]);
-            @fwrite(STDOUT, pack('N', strlen($frame)) . $frame);
+            @fwrite(OverlayProcess::getAnswers(), pack('N', strlen($frame)) . $frame);
 
             return;
         }
 
         if (getenv(OverlayServer::ROLE_ENV) === OverlayServer::ROLE_SNAPSHOT) {
             // what the supervisor answers in its place
-            @fwrite(STDOUT, json_encode(
+            @fwrite(OverlayProcess::getAnswers(), json_encode(
                 ['jsonrpc' => '2.0', 'method' => OverlayServer::SNAPSHOT_FAILED, 'params' => [
                     'kind' => $kind,
                     'message' => $message,

@@ -287,6 +287,50 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * @param string $printer what prints, without a newline: a file Composer loads into every process, or a plugin in
+     *      every pass
+     */
+    #[TestWith(['autoload'])]
+    #[TestWith(['plugin'])]
+    public function testWhatTheProjectPrintsIsNoPartOfAnAnswer(string $printer): void
+    {
+        $this->skipWithoutServer();
+        $this->writeSlowProject();
+        $functions = self::slowFunctions('int');
+        $options = [];
+        if ($printer === 'autoload') {
+            $functions .= ' echo "the project prints";';
+            $this->writeFiles(['functions.php' => $functions]);
+        } else {
+            file_put_contents($this->project . '/PrintingPlugin.php', '<?php
+                use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+                final class PrintingPlugin implements \Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface {
+                    public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void {
+                        echo "the plugin prints";
+                    }
+                }');
+            $options = ['--plugin=PrintingPlugin.php'];
+        }
+        $this->recordReferences($options);
+
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server', ...$options]);
+        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $this->assertSame(1, $initialized['result']['protocol'] ?? $initialized);
+
+        $overlays = [
+            'S0' => ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)],
+            // in a process of its own, which loads the project too
+            'S3-fresh' => ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', $functions)],
+        ];
+        $id = 1;
+        foreach ($overlays as $strategy => $overlay) {
+            $answer = $this->ask($server, $input, self::analyzeMessage(++$id, $overlay));
+            $this->assertSame([$id, $strategy], [$answer['id'] ?? null, $answer['result']['strategy'] ?? $answer]);
+        }
+        $this->stopServer($server, $input);
+    }
+
+    /**
      * The next message of the server
      *
      * @return array{id?: int|string|null, result?: array<array-key, mixed>, error?: array{data: array{kind: string}}}
@@ -1234,7 +1278,6 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     #[TestWith(['fresh-fails', 'config'])]
-    #[TestWith(['fresh-prints', 'worker_failed'])]
     #[TestWith(['fresh-dies', 'worker_failed'])]
     public function testTheFreshProcessFailureKeepsItsKind(string $slow, string $kind): void
     {
@@ -1407,9 +1450,6 @@ final class OverlayEndToEndTest extends TestCase
             if ($slow === "fresh-fails" && $fresh) {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
             }
-            if ($slow === "fresh-prints" && $fresh) {
-                echo "code of the project prints when it loads";
-            }
             if ($slow === "fresh-dies" && $fresh) {
                 posix_kill(posix_getpid(), 9);
             }
@@ -1508,7 +1548,8 @@ final class OverlayEndToEndTest extends TestCase
         $server = self::newProcess(
             [...$command, '--no-progress'],
             $this->project,
-            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => $slow ?? false],
+            // the snapshot restarts, as it does for most users
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => $slow ?? false],
         );
         $server->setInput($input);
         $server->start();

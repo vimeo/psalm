@@ -18,7 +18,6 @@ use function strpos;
 use function substr;
 
 use const SIGKILL;
-use const STDERR;
 
 /**
  * A snapshot process of `psalm --overlay-server`. Its pipes never block: what it is sent waits here until it reads,
@@ -37,12 +36,12 @@ final class OverlaySnapshotProcess
     /**
      * @param resource $process
      * @param resource $stdin
-     * @param resource $stdout
+     * @param resource $answers
      */
     private function __construct(
         private readonly mixed $process,
         public readonly mixed $stdin,
-        public readonly mixed $stdout,
+        public readonly mixed $answers,
     ) {
     }
 
@@ -54,20 +53,21 @@ final class OverlaySnapshotProcess
     {
         $process = proc_open(
             $command,
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
+            OverlayProcess::getDescriptors(['pipe', 'r']),
             $pipes,
             null,
             $env,
         );
 
-        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
+        $answers = $pipes[OverlayProcess::getAnswersDescriptor()] ?? null;
+        if (!is_resource($process) || !isset($pipes[0]) || $answers === null) {
             OverlayExitGuard::fail('worker_failed', 'Could not start the snapshot process');
         }
 
         stream_set_blocking($pipes[0], false);
-        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($answers, false);
 
-        return new self($process, $pipes[0], $pipes[1]);
+        return new self($process, $pipes[0], $answers);
     }
 
     /**
@@ -108,8 +108,8 @@ final class OverlaySnapshotProcess
      */
     public function receive(): ?array
     {
-        $chunk = fread($this->stdout, 65_536);
-        if ($chunk === false || ($chunk === '' && feof($this->stdout))) {
+        $chunk = fread($this->answers, 65_536);
+        if ($chunk === false || ($chunk === '' && feof($this->answers))) {
             return null;
         }
 
@@ -138,9 +138,9 @@ final class OverlaySnapshotProcess
         }
 
         $stdin = $this->stdin;
-        $stdout = $this->stdout;
+        $answers = $this->answers;
         fclose($stdin);
-        fclose($stdout);
+        fclose($answers);
         proc_close($this->process);
     }
 }

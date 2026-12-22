@@ -168,7 +168,7 @@ final class OverlayCommand
         $issues = $engine->analyze($pass['files'] ?? $engine->getProjectFileList(), $pass['whole_project']);
 
         OverlayExitGuard::disarm();
-        Worker::send(STDOUT, ['issues' => $issues]);
+        Worker::send(OverlayProcess::getAnswers(), ['issues' => $issues]);
         OverlayExitGuard::answered(0);
 
         exit(0);

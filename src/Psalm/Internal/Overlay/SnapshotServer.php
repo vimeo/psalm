@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Overlay;
 
 use Closure;
+use Psalm\Internal\Cli\OverlayProcess;
 
 use function array_key_first;
 use function array_shift;
@@ -36,7 +37,6 @@ use function unserialize;
 use const PHP_INT_MAX;
 use const PSALM_VERSION;
 use const STDIN;
-use const STDOUT;
 
 /**
  * The snapshot process of `psalm --overlay-server`: answers the requests the supervisor forwards, up to $threads
@@ -464,7 +464,7 @@ final class SnapshotServer
     private function send(array $message): void
     {
         // nobody reads the answers any more: the supervisor stopped this snapshot
-        if (@fwrite(STDOUT, Protocol::encode($message) . "\n") === false) {
+        if (@fwrite(OverlayProcess::getAnswers(), Protocol::encode($message) . "\n") === false) {
             $this->stopAll();
 
             exit(0);
