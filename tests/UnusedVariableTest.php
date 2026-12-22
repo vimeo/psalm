@@ -3041,6 +3041,24 @@ final class UnusedVariableTest extends TestCase
                         return $lines;
                     }',
             ],
+            'varAnnotationOfATemplateBoundByAnUnboundedTemplateIsNotUnnecessary' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $t
+                     * @param U $u
+                     * @return array{T, U}
+                     */
+                    function f($t, $u): array {
+                        /** @var T $a */
+                        $a = $t;
+                        /** @var U $b */
+                        $b = $u;
+
+                        return [$a, $b];
+                    }',
+            ],
             'necessaryVarAnnotation' => [
                 'code' => '<?php
                     function foo(array $arr) : void {

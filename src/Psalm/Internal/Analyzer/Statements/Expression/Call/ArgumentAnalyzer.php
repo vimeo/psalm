@@ -4056,7 +4056,7 @@ final class ArgumentAnalyzer
         }
 
         // keep the union's own properties (from_docblock, possibly_undefined, ...)
-        return $param_type->getBuilder()->setTypes($resolved_atomic_types)->freeze();
+        return $param_type->setTypes($resolved_atomic_types);
     }
 
     /**

@@ -295,7 +295,7 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return $changed ? $type->getBuilder()->setTypes($atomic_types)->freeze() : $type;
+        return $changed ? $type->setTypes($atomic_types) : $type;
     }
 
     /**
@@ -410,7 +410,7 @@ final class TemplateInferredTypeReplacer
             $types = [...$types, ...$parts];
         }
 
-        return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
+        return $distributed ? $union->setTypes($types) : $union;
     }
 
     /**
@@ -695,12 +695,12 @@ final class TemplateInferredTypeReplacer
             throw new UnexpectedValueException('This array should be full');
         }
 
-        return $union->getBuilder()->setTypes(
+        return $union->setTypes(
             TypeCombiner::combine(
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze()->setProperties([
+        )->setProperties([
             'from_array_key' => $from_array_key || $union->from_array_key,
         ]);
     }
@@ -1272,7 +1272,7 @@ final class TemplateInferredTypeReplacer
                     }
                 }
 
-                $template_type = $template_type->getBuilder()->setTypes($resolved_template_types)->freeze();
+                $template_type = $template_type->setTypes($resolved_template_types);
 
                 $types = [];
                 foreach ($template_type->getAtomicTypes() as $atomic_template_type) {
@@ -1303,7 +1303,7 @@ final class TemplateInferredTypeReplacer
                         $types []= $atomic_template_type;
                     }
                 }
-                $template_type = $template_type->getBuilder()->setTypes($types)->freeze();
+                $template_type = $template_type->setTypes($types);
             }
         } elseif ($codebase) {
             foreach ($inferred_lower_bounds as $template_type_map) {

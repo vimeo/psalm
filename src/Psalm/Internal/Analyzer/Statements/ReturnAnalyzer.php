@@ -20,7 +20,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -617,7 +617,7 @@ final class ReturnAnalyzer
             );
         }
 
-        return MethodCallPurityAnalyzer::isReceiverThis($expr)
+        return ReturnsThisAnalyzer::isReceiverThis($expr)
             || $expr instanceof PhpParser\Node\Expr\Throw_
             || $statements_analyzer->node_data->getType($expr)?->hasObjectType() === false;
     }
@@ -985,7 +985,7 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         // the purity of the calls, telling which of them return `$this`, is only analyzed then
-        if ($context->collect_initializations || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+        if ($context->collect_initializations || ReturnsThisAnalyzer::isReceiverThis($expr)) {
             return;
         }
 
@@ -1151,7 +1151,7 @@ final class ReturnAnalyzer
             if ($atomic instanceof TConditional
                 ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
                 : $atomic instanceof TTemplateParam
-                    && $atomic->param_name === MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+                    && $atomic->param_name === ReturnsThisAnalyzer::RECEIVER_TEMPLATE
             ) {
                 return true;
             }
@@ -1176,7 +1176,7 @@ final class ReturnAnalyzer
                     ...self::getOtherThanThisBranchTypes($atomic->else_type),
                 ];
             } elseif (!$atomic instanceof TTemplateParam
-                || $atomic->param_name !== MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+                || $atomic->param_name !== ReturnsThisAnalyzer::RECEIVER_TEMPLATE
             ) {
                 $types[] = $atomic;
             }
@@ -1190,7 +1190,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Expr $expr,
         Union $other_members,
     ): bool {
-        if ($expr instanceof PhpParser\Node\Expr\Throw_ || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+        if ($expr instanceof PhpParser\Node\Expr\Throw_ || ReturnsThisAnalyzer::isReceiverThis($expr)) {
             return false;
         }
 
@@ -1206,7 +1206,7 @@ final class ReturnAnalyzer
 
         $type = $statements_analyzer->node_data->getType($expr);
         $class = $statements_analyzer->getFQCLN();
-        $returns_this_member = $expr->getAttribute(MethodCallPurityAnalyzer::RETURNS_THIS_MEMBER) === true;
+        $returns_this_member = $expr->getAttribute(ReturnsThisAnalyzer::RETURNS_THIS_MEMBER) === true;
 
         return $type !== null && array_any(
             TypeExpander::expandUnion(
