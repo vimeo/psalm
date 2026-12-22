@@ -49,6 +49,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -62,6 +63,7 @@ use Psalm\Type\Union;
 
 use function array_map;
 use function array_pop;
+use function array_values;
 use function count;
 use function explode;
 use function extension_loaded;
@@ -269,7 +271,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($args[1] ?? null);
+            $alias_name = isset($args[1]) ? AssertionFinder::getLiteralClassName($args[1]->value) : null;
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -312,7 +314,7 @@ final class NamedFunctionCallHandler
             }
 
             // literal string or (magic) const in file path
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
             $config = $codebase->config;
             $path_to_file = IncludeAnalyzer::getPathTo(
                 $first_arg->value,
@@ -457,6 +459,11 @@ final class NamedFunctionCallHandler
                 if ($arr_type) {
                     $statements_analyzer->node_data->setType($stmt, $arr_type);
                 }
+            } else {
+                $statements_analyzer->markVariablesInScopeUsed(
+                    $context,
+                    self::getCompactedVarIds($statements_analyzer, $stmt),
+                );
             }
 
             return;
@@ -496,7 +503,7 @@ final class NamedFunctionCallHandler
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'Unsafe ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -510,7 +517,7 @@ final class NamedFunctionCallHandler
                 new ForbiddenCode(
                     $codebase->config->forbidden_function_messages[$function_id]
                         ?? 'You have forbidden the use of ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -617,7 +624,7 @@ final class NamedFunctionCallHandler
                     $statements_analyzer,
                     [],
                     $context->inside_loop,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -709,6 +716,7 @@ final class NamedFunctionCallHandler
                             'Possibly undesired iteration over object properties',
                             new CodeLocation($statements_analyzer, $function_name),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
@@ -716,6 +724,7 @@ final class NamedFunctionCallHandler
                             'Possibly undesired iteration over object properties',
                             new CodeLocation($statements_analyzer, $function_name),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
@@ -741,17 +750,23 @@ final class NamedFunctionCallHandler
                     && $third_arg_type->isFalse()
                 ) {
                     if ($first_arg_type->from_docblock) {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCallGivenDocblockType(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
+                        IssueBuffer::maybeAdd(
+                            new RedundantFunctionCallGivenDocblockType(
+                                'Call to is_a always return false when first argument is string '
+                                . 'unless third argument is true',
+                                new CodeLocation($statements_analyzer, $function_name),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     } else {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCall(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
+                        IssueBuffer::maybeAdd(
+                            new RedundantFunctionCall(
+                                'Call to is_a always return false when first argument is string '
+                                . 'unless third argument is true',
+                                new CodeLocation($statements_analyzer, $function_name),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     }
                 }
             }
@@ -941,6 +956,40 @@ final class NamedFunctionCallHandler
         }
     }
 
+    /**
+     * The variables a call of `compact()` may read, by id (`$x`), null when it may read any
+     *
+     * @return array<string, true>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getCompactedVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+    ): ?array {
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $names[] = $statements_analyzer->node_data->getType($arg->value);
+        }
+
+        $var_ids = [];
+
+        // each is a name, or an array of names, that may be nested
+        while ($names) {
+            foreach (array_pop($names)?->getAtomicTypes() ?? [null] as $atomic_type) {
+                if ($atomic_type instanceof TLiteralString) {
+                    $var_ids['$' . $atomic_type->value] = true;
+                } elseif ($atomic_type instanceof TKeyedArray && $atomic_type->fallback_params === null) {
+                    $names = [...$names, ...array_values($atomic_type->properties)];
+                } else {
+                    return null;
+                }
+            }
+        }
+
+        return $var_ids;
+    }
+
     private static function handleDependentTypeFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -1075,7 +1124,7 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($args[0] ?? null);
+        $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
 
         if ($class_name === null) {
             return;
@@ -1106,30 +1155,6 @@ final class NamedFunctionCallHandler
         if (!$exists) {
             $context->addPhantomClass(strtolower($class_name));
         }
-    }
-
-    /**
-     * The class an argument names: a string literal, or `Foo::class`
-     */
-    private static function getClassNameOfArgument(?PhpParser\Node\Arg $arg): ?string
-    {
-        if ($arg === null) {
-            return null;
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Scalar\String_) {
-            return ltrim($arg->value->value, '\\');
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $arg->value->class instanceof PhpParser\Node\Name
-            && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->toLowerString() === 'class'
-        ) {
-            return (string) $arg->value->class->getAttribute('resolvedName');
-        }
-
-        return null;
     }
 
     /**
@@ -1611,7 +1636,7 @@ final class NamedFunctionCallHandler
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->classlikes->classExists($object->value)
             && !$codebase->classlikes->interfaceExists($object->value)

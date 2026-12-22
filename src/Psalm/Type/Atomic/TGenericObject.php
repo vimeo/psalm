@@ -22,8 +22,6 @@ use function count;
 use function implode;
 use function in_array;
 use function sort;
-use function str_starts_with;
-use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
@@ -69,10 +67,6 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if (str_starts_with($value, '\\')) {
-            $value = substr($value, 1);
-        }
-
         $this->type_params = $type_params;
         parent::__construct(
             $value,
@@ -239,6 +233,10 @@ final class TGenericObject extends TNamedObject
      */
     public static function getTypeParamKey(Union $type_param): string
     {
+        if ($type_param->getRecursiveParts() !== null) {
+            return $type_param->getId();
+        }
+
         $keys = [];
 
         foreach ($type_param->getAtomicTypes() as $atomic_type) {
@@ -289,8 +287,8 @@ final class TGenericObject extends TNamedObject
 
             // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
             // arguments (a bound mixin's `*` may hold a refinement of it, see StarProjection, which this ignores)
-            if (($projection !== $other_projection
-                    && ($projection?->isUnknown() || $other_projection?->isUnknown()))
+            if (($projection ?? TypeArgumentProjection::Omitted)
+                    !== ($other_projection ?? TypeArgumentProjection::Omitted)
                 || ($projection !== TypeArgumentProjection::Star
                     && !$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false))
             ) {
@@ -393,7 +391,7 @@ final class TGenericObject extends TNamedObject
         );
         $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
 
-        if (!$type_params && !$intersection && $star_bound_projections === []) {
+        if (!$type_params && $intersection === null && $star_bound_projections === []) {
             return $this;
         }
 

@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
 
 use function array_filter;
 use function array_map;
@@ -96,6 +97,24 @@ final class CapabilitiesTest extends TestCase
                         #[Override]
                         public function put(string $value): void {
                             self::$values[] = $value;
+                        }
+                    }',
+            ],
+            'unannotatedOverrideOfAContractWithoutWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        /** @var list<string> */
+                        public static array $lines = [];
+
+                        #[Override]
+                        public function write(string $line): void {
+                            self::$lines[] = $line;
+                            echo $line;
                         }
                     }',
             ],
@@ -1766,6 +1785,25 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'voidFunctionReturningAfterACallThatMayNotReturnMayBePure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return void|never
+                     */
+                    function stop(bool $b) {
+                        if ($b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function withBareReturn(bool $b): void {
+                        stop($b);
+
+                        return;
+                    }',
+            ],
             'explicitCapabilitiesOnOverriddenGetter' => [
                 'code' => '<?php
                     interface HasItems {
@@ -2610,6 +2648,19 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'aFreshStdClassMayBeWritten' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function make(): stdClass {
+                        $o = new stdClass();
+                        $o->a = 1;
+                        $alias = $o;
+                        $alias->b = 2;
+                        $o->inner = new stdClass();
+                        $o->inner->c = 3;
+                        return $o;
+                    }',
+            ],
             'freshObjectsMayBeWrittenOutsideOfClasses' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -3004,6 +3055,22 @@ final class CapabilitiesTest extends TestCase
                         return $i;
                     }',
             ],
+            'writeCachesInAClosureTypeAndBesideAnAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|write-caches */
+                    final class Repo {
+                        /** @psalm-capabilities write-caches, Storage */
+                        public function save(): void {}
+
+                        /**
+                         * @psalm-capabilities write-caches
+                         * @param Closure[write-caches](): int $f
+                         */
+                        public function call(Closure $f): int {
+                            return $f();
+                        }
+                    }',
+            ],
             'capabilitiesAlias' => [
                 'code' => '<?php
                     /** @psalm-type Storage = write-props|io */
@@ -3064,6 +3131,127 @@ final class CapabilitiesTest extends TestCase
                         $v = new Vec();
                         unset($v[0]);
                         return $v;
+                    }',
+            ],
+            'unsettingAVariableOnlyDropsItsLocalBinding' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @psalm-pure
+                     */
+                    function parameter(array &$a): int {
+                        unset($a);
+                        return 1;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function globalVariable(): int {
+                        global $config;
+                        unset($config);
+                        return 1;
+                    }',
+            ],
+            'unsettingAnElementOfALocalVariableIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @return array<string, array<string, int>>
+                     * @psalm-pure
+                     */
+                    function remove(array $a): array {
+                        unset($a["k"]["l"], $a["m"]);
+                        foreach ($a as &$item) {
+                            unset($item["n"]);
+                        }
+                        unset($item);
+
+                        return $a;
+                    }',
+            ],
+            'writingThroughAReferenceToAnItemOfALocalArrayIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array<string, int>, y: array<string, int>} $a
+                     * @psalm-pure
+                     */
+                    function write(array $a): int {
+                        foreach ($a as &$item) {
+                            $item["n"] = 1;
+                            $item = ["m" => 2];
+                            $item["n"] = 1;
+                        }
+                        unset($item);
+                        $alias = &$a["x"];
+                        $alias["n"] = 1;
+                        unset($alias["m"]);
+                        return count($a["x"]);
+                    }',
+            ],
+            'writingAStaticPropertyTwiceThroughAnAliasOnlyWritesGlobals' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            $alias = [];
+                            $alias["n"] = 1;
+                        }
+                    }',
+            ],
+            'writingAnotherItemOfALocalArrayWithAnItemBoundToAByRefParameterIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @psalm-capabilities read-props
+                     */
+                    function write(array &$a): int {
+                        $local = ["y" => ["n" => 0]];
+                        $local["x"] = &$a;
+                        $alias = &$local["y"];
+                        $alias["n"] = 1;
+                        return 1;
+                    }',
+            ],
+            'unsettingAnElementOfNullWritesNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|null $a
+                     * @psalm-pure
+                     */
+                    function remove(?array &$a): int {
+                        if ($a === null) {
+                            unset($a["k"]);
+                        }
+                        return 1;
+                    }',
+            ],
+            'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-pure */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-pure */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<string, Vec> $all
+                     * @psalm-capabilities write-props
+                     */
+                    function drop(Vec &$v, ?Vec &$nullable, array &$all): int {
+                        unset($v[0], $nullable[0]);
+                        if (isset($all["k"])) {
+                            unset($all["k"][0]);
+                        }
+                        return 1;
                     }',
             ],
             'closureCapturingByReferenceStaysLocalToItsScope' => [
@@ -5911,6 +6099,17 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
             ],
+            'mutationFreeFunctionCannotCallAWriteCachesClosure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-mutation-free
+                     * @param Closure[write-caches](): int $f
+                     */
+                    function caller(Closure $f): int {
+                        return $f();
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
@@ -5984,6 +6183,15 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'aStdClassPassedInCannotBeWrittenInAMutationFreeFunction' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function fill(stdClass $o): stdClass {
+                        $o->a = 1;
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is read-props but property assignment requires write-props',
             ],
             'functionWithoutWriteCachesCannotWriteProperties' => [
                 'code' => '<?php
@@ -8316,6 +8524,24 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
             ],
+            'namedArgumentOfAByReferenceVariadicWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-refs */
+                    function reset_all(int &...$refs): void {}
+
+                    final class Counter {
+                        private int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            reset_all(n: $this->n);
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - The context is read-props but function call on reset_all requires write-this-props',
+                'error_levels' => ['ImpurePropertyAssignment'],
+                'php_version' => '8.0',
+            ],
             'parseStrIntoAPropertyWritesIt' => [
                 'code' => '<?php
                     final class Request {
@@ -9273,6 +9499,50 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImmutableDependency',
+            ],
+            'unannotatedOverrideTakingAReferenceStillNeedsWriteRefs' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time */
+                        public function write(string &$line): void;
+                    }
+
+                    final class ClearingSink implements Sink {
+                        #[Override]
+                        public function write(string &$line): void {
+                            $line = "";
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|write-this-props|write-props|read-globals|write-globals|io|time, but ClearingSink::write additionally requires write-refs',
+            ],
+            'annotatedOverrideMayNotAddWriteRefs' => [
+                'code' => '<?php
+                    interface Outlet {
+                        /** @psalm-capabilities read-props */
+                        public function put(string $line): void;
+                    }
+
+                    final class RefOutlet implements Outlet {
+                        /** @psalm-capabilities read-props|write-refs */
+                        #[Override]
+                        public function put(string $line): void {}
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Outlet::put is read-props, but RefOutlet::put additionally requires write-refs',
+            ],
+            'unannotatedOverrideOfAContractLackingMoreThanWriteRefsIsReported' => [
+                'code' => '<?php
+                    interface Sink {
+                        /** @psalm-capabilities read-props|io */
+                        public function write(string $line): void;
+                    }
+
+                    final class FileSink implements Sink {
+                        #[Override]
+                        public function write(string $line): void {
+                            echo $line;
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Sink::write is read-props|io, but FileSink::write additionally requires write-this-props|write-props|read-globals|write-globals|write-refs|time',
             ],
             'cloneWhoseCloneMethodStoresTheCopyIsNotFresh' => [
                 'code' => '<?php
@@ -10916,6 +11186,166 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'unsettingAnElementOfAGlobalVariableWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        global $config;
+                        unset($config["debug"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'unsettingANestedElementOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        unset($a["k"]["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unsettingAnElementOfAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        foreach ($a as &$item) {
+                            unset($item["l"]);
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
+            ],
+            'unsettingAnElementThroughAnAliasOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $alias = &$a["k"];
+                        unset($alias["l"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
+            ],
+            'writingAReferenceALoopBindsToAnItemOfAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @param list<int> $path
+                     * @psalm-pure
+                     */
+                    function f(array &$a, array $path): int {
+                        $local = ["k" => ["n" => 0]];
+                        $r = &$local["k"];
+                        foreach ($path as $_) {
+                            $r = &$a["k"];
+                        }
+                        $r["n"] = 1;
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
+            ],
+            'writingAnItemOfALocalArrayBoundToAByRefParameterWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        $local = [];
+                        $local["x"] = &$a["x"];
+                        foreach ($local as &$item) {
+                            $item["n"] = 1;
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29',
+            ],
+            'writingAnItemThroughAnAliasOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array<string, int>> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function f(): void {
+                            $alias = &self::$items;
+                            foreach ($alias as &$item) {
+                                $item["n"] = 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'somefile.php:10:33',
+            ],
+            'unsettingAnElementOfAByRefParameterOfAnotherDocblockTypeWritesIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array<string, int>> $a
+                     * @psalm-pure
+                     */
+                    function f(array &$a): int {
+                        /** @var array{k: int} $a */
+                        unset($a["k"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31',
+            ],
+            'unsettingAnElementOfASuperglobalWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        unset($_SESSION["user"]);
+                        return 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31',
+            ],
+            'unsettingAnElementOfAVariableCapturedByReferenceMakesTheClosureImpure' => [
+                'code' => '<?php
+                    /** @param Closure[read-props](): void $f */
+                    function run(Closure $f): void { $f(); }
+
+                    function f(): void {
+                        $a = ["k" => 1];
+                        run(function () use (&$a): void {
+                            unset($a["k"]);
+                        });
+                        echo count($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'unsetAfterIssetOnArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        /** @psalm-mutation-free */
+                        public function offsetGet($o): int { return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'issetOnArrayAccessCallsOffsetExists' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, int> */
@@ -11078,6 +11508,104 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-mutation-free */
                     function first(Vec $v): int {
                         return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'coalesceOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        return $v[0] ?? 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        /** @psalm-external-mutation-free */
+                        public function offsetUnset($o): void {}
+                    }
+
+                    /**
+                     * @param array<int, int>|Vec $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'readAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-mutation-free
+                     */
+                    function first($v): int {
+                        if (isset($v[0])) {
+                            return (int) $v[0];
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:42 - The context is read-props but method Vec::offsetGet',
+            ],
+            'unsetAfterIssetOnATemplateBoundByArrayOrArrayAccessCallsOffsetUnset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, int> */
+                    final class Vec implements ArrayAccess {
+                        /** @psalm-mutation-free */
+                        public function offsetExists($o): bool { return true; }
+                        public function offsetGet($o): int { echo "get"; return 1; }
+                        /** @psalm-external-mutation-free */
+                        public function offsetSet($o, $v): void {}
+                        public function offsetUnset($o): void { echo "unset"; }
+                    }
+
+                    /**
+                     * @template T of array<int, int>|Vec
+                     * @param T $v
+                     * @psalm-external-mutation-free
+                     */
+                    function drop($v): void {
+                        if (isset($v[0])) {
+                            unset($v[0]);
+                        }
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -14631,6 +15159,16 @@ final class CapabilitiesTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEveryCapabilityNameIsAType(): void
+    {
+        foreach (Capabilities::NAMES as $name => $capabilities) {
+            $type = Type::parseString($name);
+
+            $this->assertTrue(Capabilities::isPurityType($type), $name);
+            $this->assertSame($capabilities, Capabilities::fromType($type), $name);
+        }
     }
 
     public function testCapabilityNamesDenoteOneCapabilityEach(): void

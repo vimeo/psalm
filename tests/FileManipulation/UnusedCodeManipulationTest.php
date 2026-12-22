@@ -691,6 +691,27 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
+            'dontRemovePrivatePropertyReadByVariableName' => [
+                'input' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'output' => '<?php
+                    final class A {
+                        private int $foo = 1;
+
+                        public function get(string $name): int { return $this->$name; }
+                    }
+
+                    echo (new A)->get("foo");',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedProperty'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedPropertyOfAMultiPropertyDeclaration' => [
                 'input' => '<?php
                     class A {
@@ -1152,6 +1173,92 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyWithConstructorAssignment' => [
+                'input' => '<?php
+                    final readonly class A {
+                        public int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'output' => '<?php
+                    final readonly class A {
+                        public int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyWithArrayAppend' => [
+                'input' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        public array $x = [];
+                    }
+
+                    $a = new A();
+                    $a->x[] = "bar";
+                    echo $a::class;',
+                'output' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        public array $x = [];
+                    }
+
+                    $a = new A();
+                    $a->x[] = "bar";
+                    echo $a::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertySharingAStatementWithAWrittenProperty' => [
+                'input' => '<?php
+                    final class A {
+                        public int $x = 0, $y = 0;
+
+                        public function __construct() { $this->y = 1; }
+                    }
+
+                    echo (new A())::class;',
+                'output' => '<?php
+                    final class A {
+                        public int $x = 0, $y = 0;
+
+                        public function __construct() { $this->y = 1; }
+                    }
+
+                    echo (new A())::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemoveUnusedPropertyWithConstructorAssignment' => [
+                'input' => '<?php
+                    final class A {
+                        private int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'output' => '<?php
+                    final class A {
+                        private int $x;
+
+                        public function __construct(int $x) { $this->x = $x; }
+                    }
+
+                    echo (new A(1))::class;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
             'removeUnusedPropertyWithDocblock' => [

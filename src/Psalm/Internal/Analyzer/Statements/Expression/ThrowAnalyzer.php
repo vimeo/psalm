@@ -35,25 +35,29 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-            $context->has_returned = true;
-            return false;
+        // another part of the expression the throw is in may have stopped it
+        $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+        $outer_stopping_exprs = $statements_analyzer->stopping_exprs;
+        $statements_analyzer->analysis_stopped = false;
+        $statements_analyzer->stopping_exprs = [];
+
+        if (!ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context)) {
+            $statements_analyzer->addUnanalyzedExit($stmt->expr, $context);
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
+        $statements_analyzer->stopping_exprs = $outer_stopping_exprs;
         $context->inside_throw = false;
         $context->has_returned = true;
 
         $thrown_type = $statements_analyzer->node_data->getType($stmt->expr);
 
         // an exception a catch of a closure may not take ends the call like a return (see ReturnAnalyzer)
-        if (!self::addThrowToTries($statements_analyzer->getCodebase(), $context, $thrown_type)) {
+        if (!self::addThrowToTries($statements_analyzer->codebase, $context, $thrown_type)) {
             ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
-        if ($context->finally_scope) {
-            foreach ($context->vars_in_scope as $var_id => $type) {
-                $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
-            }
-        }
+        $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
         if ($context->check_classes
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))
@@ -62,7 +66,7 @@ final class ThrowAnalyzer
             $exception_type = new Union([new TNamedObject('Exception'), new TNamedObject('Throwable')]);
 
             $file_analyzer = $statements_analyzer->getFileAnalyzer();
-            $codebase = $statements_analyzer->getCodebase();
+            $codebase = $statements_analyzer->codebase;
 
             foreach ($throw_type->getAtomicTypes() as $throw_type_part) {
                 // a class that does not exist is reported where it is named, and may well be a Throwable
@@ -75,7 +79,7 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
-                    if (IssueBuffer::accepts(
+                    IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
@@ -83,17 +87,11 @@ final class ThrowAnalyzer
                             (string) $throw_type_part,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
-                    )) {
-                        return false;
-                    }
+                    );
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
-                    $throw_atomic_types = [];
-
-                    foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        $throw_atomic_types[] = [$throw_atomic_type, []];
-                    }
+                    $throw_atomic_types = [[$throw_type_part, []]];
 
                     // a value of a template type is thrown as what its bound is
                     while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {

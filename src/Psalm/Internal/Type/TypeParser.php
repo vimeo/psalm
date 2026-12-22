@@ -155,6 +155,13 @@ use const T_LNUMBER;
 final class TypeParser
 {
     /**
+     * The recursive types being intersected (null), or intersected during the outermost intersection
+     *
+     * @var array<string, ?Union>
+     */
+    private static array $intersecting = [];
+
+    /**
      * A class name, or `$this`: the namespace separators of a name are single, and none ends it
      */
     private const NAME_PATTERN = '@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\-0-9a-zA-Z_\x7f-\xff]*'
@@ -986,9 +993,7 @@ final class TypeParser
             );
         }
 
-        if (in_array($generic_type, ['Closure', '\\Closure', 'pure-Closure', 'impure-Closure'], true)
-            || in_array($generic_type, ['callable', 'pure-callable', 'impure-callable', 'callable-object'], true)
-        ) {
+        if (isset(ParseTreeCreator::CALLABLE_KEYWORDS[$generic_type])) {
             // `Closure[purity]` / `callable[purity]` without a parameter list
             if ($parse_tree->children !== [] || count($purity_trees) !== 1) {
                 throw new TypeParseTreeException(
@@ -1825,7 +1830,7 @@ final class TypeParser
             }
 
             // the key type may be left out, and both
-            $value_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
+            $value_type = array_pop($generic_params) ?? new Union([TMixed::omitted($from_docblock)]);
             $key_type = array_pop($generic_params) ?? new Union([new TMixed(false, $from_docblock)]);
 
             return new TIterable([$key_type, $value_type], [], $from_docblock, $purity_params[0]);
@@ -1836,6 +1841,10 @@ final class TypeParser
         if (in_array($generic_type_value_lc, ['traversable', 'iterator', 'iteratoraggregate'], true)
             || ($generic_type_value_lc === 'generator' && count($generic_params) < 2)
         ) {
+            if ($generic_params === []) {
+                $generic_params[] = new Union([TMixed::omitted($from_docblock)]);
+            }
+
             while (count($generic_params) < 2) {
                 array_unshift($generic_params, new Union([new TMixed(false, $from_docblock)]));
             }
@@ -2075,10 +2084,7 @@ final class TypeParser
             return false;
         }
 
-        $visitor = new ContainsUnresolvedReferenceVisitor();
-        $visitor->traverseArray([$array, $shape]);
-
-        return !$visitor->matches();
+        return !(new ContainsUnresolvedReferenceVisitor())->isInAny([$array, $shape]);
     }
 
     /**
@@ -2206,7 +2212,7 @@ final class TypeParser
         if ($intersect_static
             && $first_type instanceof TNamedObject
         ) {
-            $first_type->is_static = true;
+            $first_type = $first_type->setIsStatic(true);
         }
 
         if ($keyed_intersection_types) {
@@ -2721,6 +2727,42 @@ final class TypeParser
      * @throws TypeParseTreeException if Psalm has no type for the intersection
      */
     private static function intersectUnions(
+        Union $type_1,
+        Union $type_2,
+        Codebase $codebase,
+        bool $from_docblock,
+    ): Union {
+        if ($type_1->getRecursiveParts() === null && $type_2->getRecursiveParts() === null) {
+            return self::intersectUnfoldedUnions($type_1, $type_2, $codebase, $from_docblock);
+        }
+
+        $pair = $type_1->getId() . '&' . $type_2->getId();
+
+        // the same types around these ones, as unfolding a recursive type goes on at every level: the values are at
+        // least of the first one
+        if (array_key_exists($pair, self::$intersecting)) {
+            return self::$intersecting[$pair] ?? $type_1;
+        }
+
+        $is_outermost = self::$intersecting === [];
+        self::$intersecting[$pair] = null;
+        $intersection = null;
+
+        try {
+            return $intersection = self::intersectUnfoldedUnions($type_1, $type_2, $codebase, $from_docblock);
+        } finally {
+            if ($is_outermost) {
+                self::$intersecting = [];
+            } else {
+                self::$intersecting[$pair] = $intersection;
+            }
+        }
+    }
+
+    /**
+     * @throws TypeParseTreeException if Psalm has no type for the intersection
+     */
+    private static function intersectUnfoldedUnions(
         Union $type_1,
         Union $type_2,
         Codebase $codebase,

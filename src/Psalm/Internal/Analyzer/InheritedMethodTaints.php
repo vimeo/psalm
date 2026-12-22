@@ -47,7 +47,7 @@ final class InheritedMethodTaints
         string $class,
         MethodIdentifier $declaring_method_id,
     ): ?string {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($codebase->taint_flow_graph === null
             // a call in a file the taint analysis ignores adds nothing to its graph (see StatementsAnalyzer)
@@ -146,10 +146,11 @@ final class InheritedMethodTaints
         $context->vars_in_scope['$__inherited_body_for'] = new Union([new TNamedObject($class)]);
 
         $old_body_suffix = DataFlowNode::$body_suffix;
+        $old_location_suffix = DataFlowNode::$location_suffix;
         $method_id_lc = strtolower((string) $declaring_method_id);
         $old_method_suffix = DataFlowNode::$method_suffixes[$method_id_lc] ?? null;
 
-        DataFlowNode::$body_suffix = $suffix;
+        DataFlowNode::$body_suffix = DataFlowNode::$location_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
         $edits_before = IssueBuffer::startDiscardedRecording();
 
@@ -158,12 +159,34 @@ final class InheritedMethodTaints
         } finally {
             IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
+            DataFlowNode::$location_suffix = $old_location_suffix;
 
             if ($old_method_suffix === null) {
                 unset(DataFlowNode::$method_suffixes[$method_id_lc]);
             } else {
                 DataFlowNode::$method_suffixes[$method_id_lc] = $old_method_suffix;
             }
+        }
+    }
+
+    /**
+     * Runs the analysis of a body of a trait for $class, which uses it: its nodes are those of that class, as the
+     * other classes using the trait may give its code other types
+     *
+     * @template T
+     * @param callable(): T $analyze
+     * @return T
+     */
+    public static function analyzeTraitBody(string $class, callable $analyze): mixed
+    {
+        $old_location_suffix = DataFlowNode::$location_suffix;
+        // an anonymous class in the body of a trait or of an inherited method may use a trait
+        DataFlowNode::$location_suffix .= DataFlowNode::getTraitUserSuffix($class);
+
+        try {
+            return $analyze();
+        } finally {
+            DataFlowNode::$location_suffix = $old_location_suffix;
         }
     }
 
@@ -238,6 +261,7 @@ final class InheritedMethodTaints
 
     /**
      * Creates nodes that don't belong to the body being analyzed, which may be one analyzed for a class inheriting it
+     * or using its trait
      *
      * @template T
      * @param callable(): T $create
@@ -246,14 +270,17 @@ final class InheritedMethodTaints
     public static function outsideOfBodies(callable $create): mixed
     {
         $old_body_suffix = DataFlowNode::$body_suffix;
+        $old_location_suffix = DataFlowNode::$location_suffix;
         $old_method_suffixes = DataFlowNode::$method_suffixes;
         DataFlowNode::$body_suffix = null;
+        DataFlowNode::$location_suffix = '';
         DataFlowNode::$method_suffixes = [];
 
         try {
             return $create();
         } finally {
             DataFlowNode::$body_suffix = $old_body_suffix;
+            DataFlowNode::$location_suffix = $old_location_suffix;
             DataFlowNode::$method_suffixes = $old_method_suffixes;
         }
     }

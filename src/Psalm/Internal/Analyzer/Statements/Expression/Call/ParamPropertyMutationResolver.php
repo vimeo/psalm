@@ -67,7 +67,7 @@ final class ParamPropertyMutationResolver
         FunctionLikeStorage $storage,
     ): array {
         if (!$storage->param_calls) {
-            return self::getOwnParamPropertyMutations($statements_analyzer->getCodebase(), $storage);
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
         $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
@@ -143,7 +143,7 @@ final class ParamPropertyMutationResolver
             $storage->captured_vars,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($storage->param_calls as [$var_name, $callee_id, $arg, $property]) {
             if (!isset($storage->captured_vars[$var_name]) || !str_starts_with($callee_id, '$')) {
@@ -193,7 +193,7 @@ final class ParamPropertyMutationResolver
         StatementsAnalyzer $statements_analyzer,
         MethodStorage $storage,
     ): array {
-        return self::writesUnknownProperty($statements_analyzer->getCodebase(), $storage)
+        return self::writesUnknownProperty($statements_analyzer->codebase, $storage)
             ? [self::UNKNOWN_PROPERTY => true]
             : self::getThisPropertyMutations($statements_analyzer, $storage) ?? [];
     }
@@ -278,7 +278,7 @@ final class ParamPropertyMutationResolver
         }
 
         if (!$storage->param_calls) {
-            return self::getOwnParamPropertyMutations($statements_analyzer->getCodebase(), $storage);
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
         /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
@@ -321,11 +321,11 @@ final class ParamPropertyMutationResolver
         }
 
         if (!$storage->param_calls) {
-            return self::getOwnParamPropertyMutations($statements_analyzer->getCodebase(), $storage);
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
         $found_before = $found[$storage]
-            ?? self::getOwnParamPropertyMutations($statements_analyzer->getCodebase(), $storage);
+            ?? self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
 
         if (isset($visited[$storage])) {
             return $found_before;
@@ -347,7 +347,7 @@ final class ParamPropertyMutationResolver
                     $property !== null => self::getPassedPropertyMutations($callee_storage, $arg, $property),
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
-                            self::writesUnknownProperty($statements_analyzer->getCodebase(), $callee_storage)
+                            self::writesUnknownProperty($statements_analyzer->codebase, $callee_storage)
                                 ? [self::UNKNOWN_PROPERTY => true]
                                 : $callee_storage->this_property_mutations ?? [],
                             self::resolveOnce(
@@ -395,7 +395,7 @@ final class ParamPropertyMutationResolver
     public static function writesArgumentByReference(array $params, int|string $arg): ?bool
     {
         foreach ($params as $offset => $param) {
-            if ($arg === $offset || $arg === $param->name || ($param->is_variadic && is_int($arg))) {
+            if ($arg === $offset || $arg === $param->name || $param->is_variadic) {
                 return $param->by_ref
                     ? !$param->type?->isArray() || ($param->out_type !== null && !$param->out_type->isArray())
                     : null;
@@ -466,7 +466,7 @@ final class ParamPropertyMutationResolver
         FunctionLikeStorage $storage,
         string $callee_id,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!str_starts_with($callee_id, '$')) {
             $callee_storage = GlobalAnalyzer::getCalleeStorage($codebase, $statements_analyzer, $callee_id);
@@ -474,7 +474,7 @@ final class ParamPropertyMutationResolver
             return $callee_storage === null ? [] : [$callee_storage];
         }
 
-        // a method of a parameter: the method of each class the parameter may hold
+        // a method of a parameter or of a property of `$this`: the method of each class it may hold
         $parts = explode('::', substr($callee_id, 1), 2);
 
         if (!isset($parts[1])) {
@@ -484,6 +484,16 @@ final class ParamPropertyMutationResolver
         [$param_name, $method_name] = $parts;
         $param_type = null;
 
+        if (str_starts_with($param_name, 'this->')) {
+            return self::getMethodStorages(
+                $codebase,
+                $storage instanceof MethodStorage
+                    ? self::getPropertyType($codebase, $storage, substr($param_name, 6))
+                    : null,
+                $method_name,
+            );
+        }
+
         foreach ($storage->params as $param) {
             if (strtolower($param->name) === $param_name) {
                 $param_type = $param->type;
@@ -492,6 +502,32 @@ final class ParamPropertyMutationResolver
         }
 
         return self::getMethodStorages($codebase, $param_type, $method_name);
+    }
+
+    /**
+     * The declared type of a property of the class of a method, by its name in any case
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyType(Codebase $codebase, MethodStorage $storage, string $property_name): ?Union
+    {
+        if ($storage->defining_fqcln === null
+            || !$codebase->classlike_storage_provider->has($storage->defining_fqcln)
+        ) {
+            return null;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        foreach ($class_storage->declaring_property_ids as $name => $declaring_class) {
+            if (strtolower($name) !== $property_name || !$codebase->classlike_storage_provider->has($declaring_class)) {
+                continue;
+            }
+
+            return $codebase->classlike_storage_provider->get($declaring_class)->properties[$name]->type ?? null;
+        }
+
+        return null;
     }
 
     /**
