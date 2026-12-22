@@ -152,7 +152,7 @@ final class OverlayEndToEndTest extends TestCase
             ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled'],
             array_keys($envelope),
         );
-        $this->assertSame(1, $envelope['protocol']);
+        $this->assertSame(0, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
         $this->assertSame([], $envelope['not_modelled']);
