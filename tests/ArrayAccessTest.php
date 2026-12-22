@@ -1447,28 +1447,28 @@ final class ArrayAccessTest extends TestCase
         $this->assertSame(
             [
                 '3 InvalidArrayOffset: Cannot access value on variable $a using a false offset, expecting array-key',
-                '6 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a false|string offset, '
+                '6 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a false|string offset $k, '
                     . 'expecting \'a\'|\'b\'',
-                '9 InvalidArrayOffset: Cannot access value on variable $a using a false|float offset, '
+                '9 InvalidArrayOffset: Cannot access value on variable $a using a false|float offset $k, '
                     . 'expecting array-key',
                 '12 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
                 '15 PossiblyInvalidArrayOffset: Cannot access value on variable $l using possibly false offset '
-                    . 'false|int<0, max>, which is 0',
+                    . 'array_search(\'a\', $l, false) of type false|int<0, max>, which is 0',
                 '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
                 '33 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
                 '36 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
-                '39 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a false|string offset, '
+                    . '$k of type false|int, which is 0',
+                '39 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a false|string offset $k, '
                     . 'expecting string',
                 '44 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
                 '51 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
                 '58 PossiblyInvalidArrayOffset: Cannot access value on variable $a using possibly false offset '
-                    . 'false|int, which is 0',
+                    . '$k of type false|int, which is 0',
             ],
             $messages,
         );
@@ -1523,17 +1523,17 @@ final class ArrayAccessTest extends TestCase
 
         $this->assertSame(
             [
-                '3 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '6 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '11 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '14 InvalidArrayOffset: Cannot access value on variable $a using a stdClass offset, '
+                '3 MixedArrayOffset: Cannot access value on variable $a using mixed offset $k',
+                '6 MixedArrayOffset: Cannot access value on variable $a using mixed offset $k',
+                '11 MixedArrayOffset: Cannot access value on variable $a using mixed offset $k',
+                '14 InvalidArrayOffset: Cannot access value on variable $a using a stdClass offset $k, '
                     . 'expecting array-key',
-                '17 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset, '
+                '17 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset $k, '
                     . 'expecting string',
-                '20 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '20 MixedArrayOffset: Cannot access value on variable $a[$k] using mixed offset',
-                '25 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
-                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset, '
+                '20 MixedArrayOffset: Cannot access value on variable $a using mixed offset $k',
+                '20 MixedArrayOffset: Cannot access value on variable $a[$k] using mixed offset $j',
+                '25 MixedArrayOffset: Cannot access value on variable $a using mixed offset $k',
+                '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a using a stdClass|string offset $k, '
                     . 'expecting array-key',
             ],
             $messages,
@@ -1614,16 +1614,16 @@ final class ArrayAccessTest extends TestCase
 
         $this->assertSame(
             [
-                '3 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset, expecting non-empty-string',
-                '9 PossiblyInvalidArrayOffset: ' . $cannot_access . 'false|string offset, expecting non-empty-string',
-                '12 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset, expecting lowercase-string',
-                '18 PossiblyInvalidArrayOffset: ' . $cannot_access . 'int|string offset, expecting \'a\'|\'b\'',
-                '24 PossiblyInvalidArrayOffset: ' . $cannot_access . 'float|int offset, expecting int<0, 1>',
+                '3 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset $k, expecting non-empty-string',
+                '9 PossiblyInvalidArrayOffset: ' . $cannot_access . 'false|string offset $k, expecting non-empty-string',
+                '12 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset $k, expecting lowercase-string',
+                '18 PossiblyInvalidArrayOffset: ' . $cannot_access . 'int|string offset $k, expecting \'a\'|\'b\'',
+                '24 PossiblyInvalidArrayOffset: ' . $cannot_access . 'float|int offset $k, expecting int<0, 1>',
                 '31 PossiblyInvalidArrayOffset: ' . $cannot_access
-                    . 'T:fn-template as string offset, expecting non-empty-string',
-                '34 InvalidArrayOffset: ' . $cannot_access . 'int offset, expecting non-empty-string',
+                    . 'T:fn-template as string offset $k, expecting non-empty-string',
+                '34 InvalidArrayOffset: ' . $cannot_access . 'int offset $k, expecting non-empty-string',
                 '34 MixedArgument: Argument 1 of echo cannot be mixed, expecting string',
-                '37 InvalidArrayOffset: ' . $cannot_access . 'int offset, expecting \'a\'|\'b\'',
+                '37 InvalidArrayOffset: ' . $cannot_access . 'int offset $k, expecting \'a\'|\'b\'',
                 '37 MixedArgument: Argument 1 of echo cannot be mixed, expecting string',
             ],
             $messages,
@@ -1702,7 +1702,7 @@ final class ArrayAccessTest extends TestCase
         }
 
         $cannot_access = 'Cannot access value on variable $s using ';
-        $expecting = ' offset, expecting -2|-1|0|1';
+        $expecting = ' offset $i, expecting -2|-1|0|1';
         $mixed_argument = 'MixedArgument: Argument 1 of echo cannot be mixed, expecting string';
 
         $this->assertSame(
@@ -1710,29 +1710,29 @@ final class ArrayAccessTest extends TestCase
                 '2 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int' . $expecting,
                 '5 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int<1, max>' . $expecting,
                 '8 PossiblyInvalidArrayOffset: ' . $cannot_access
-                    . "offset value of '0|5', expecting -2|-1|0|1",
+                    . "offset \$i of value '0|5', expecting -2|-1|0|1",
                 '11 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a false|int' . $expecting,
                 '17 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a T:fn-template as int' . $expecting,
-                '19 PossiblyInvalidArrayOffset: Cannot access value on variable $s[0] using a int offset, '
+                '19 PossiblyInvalidArrayOffset: Cannot access value on variable $s[0] using a int offset $i, '
                     . 'expecting 0',
-                '22 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a int<-3, max> offset, '
+                '22 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a int<-3, max> offset $i, '
                     . 'expecting int<-2, max>',
                 '25 InvalidArrayOffset: ' . $cannot_access . 'a int<2, max>' . $expecting,
                 '25 ' . $mixed_argument,
                 '28 InvalidArrayOffset: ' . $cannot_access . 'a int<min, -3>' . $expecting,
                 '28 ' . $mixed_argument,
-                '31 InvalidArrayOffset: ' . $cannot_access . "offset value of '2|5', expecting -2|-1|0|1",
+                '31 InvalidArrayOffset: ' . $cannot_access . "offset \$i of value '2|5', expecting -2|-1|0|1",
                 '31 ' . $mixed_argument,
-                '33 InvalidArrayOffset: ' . $cannot_access . 'a int offset, expecting never',
+                '33 InvalidArrayOffset: ' . $cannot_access . 'a int offset $i, expecting never',
                 '33 ' . $mixed_argument,
                 '35 InvalidArrayOffset: ' . $cannot_access . 'a float' . $expecting,
                 '35 ' . $mixed_argument,
-                '37 MixedArrayOffset: ' . $cannot_access . 'mixed offset',
+                '37 MixedArrayOffset: ' . $cannot_access . 'mixed offset $i',
                 '46 PossiblyInvalidArrayOffset: ' . $cannot_access . "offset value of '3', expecting -2|-1|0|1",
                 '48 PossiblyInvalidArrayOffset: ' . $cannot_access . "offset value of '3', expecting -2|-1|0|1",
-                '50 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int offset, expecting never',
-                '53 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a array-key offset, expecting int',
-                '55 MixedArrayOffset: ' . $cannot_access . 'mixed offset',
+                '50 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int offset $i, expecting never',
+                '53 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a array-key offset $i, expecting int',
+                '55 MixedArrayOffset: ' . $cannot_access . 'mixed offset $i',
             ],
             $messages,
         );
@@ -7093,7 +7093,7 @@ final class ArrayAccessTest extends TestCase
                         return $result;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
-                    . ' - Cannot access value on variable $result using an offset of type Tk:fn-my_to_array as'
+                    . ' - Cannot access value on variable $result using an offset $k of type Tk:fn-my_to_array as'
                     . ' mixed, which may be anything',
             ],
             'keyOfAnotherArrayKeyedByATemplateAsAnArrayOffset' => [
@@ -7113,7 +7113,7 @@ final class ArrayAccessTest extends TestCase
                         return $r;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29'
-                    . ' - Cannot access value on variable $r using an offset of type K:fn-f as mixed,'
+                    . ' - Cannot access value on variable $r using an offset $first of type K:fn-f as mixed,'
                     . ' which may be anything',
                 'error_levels' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
@@ -7136,7 +7136,7 @@ final class ArrayAccessTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
-                    . ' - Cannot access value on variable $a using an offset of type L:fn-f as mixed,'
+                    . ' - Cannot access value on variable $a using an offset $k of type L:fn-f as mixed,'
                     . ' which may be anything',
                 'error_levels' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
@@ -7161,7 +7161,7 @@ final class ArrayAccessTest extends TestCase
                         return $result;
                     }',
                 'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33'
-                    . ' - Cannot access value on variable $result using an offset of type Tk:fn-merge as'
+                    . ' - Cannot access value on variable $result using an offset $k of type Tk:fn-merge as'
                     . ' mixed, which may be anything',
                 'error_levels' => [],
                 'php_version' => '8.0',
@@ -7498,6 +7498,28 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArrayAccess',
             ],
+            'mixedOffsetOfAReadIsNamed' => [
+                'code' => '<?php
+                    /** @param mixed $index */
+                    function f(array $data, $index): void {
+                        echo $data[$index];
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30'
+                    . ' - Cannot access value on variable $data using mixed offset $index',
+            ],
+            'arrayUnderAComputedOffsetOfANestedReadIsNamedByItsOffsets' => [
+                'code' => '<?php
+                    final class S {
+                        /** @var array<int, array<string, int>> */
+                        public array $slots = [];
+                        public function current(): int { return 1; }
+                        /** @param mixed $name */
+                        public function get($name): int {
+                            return $this->slots[$this->current()][$name];
+                        }
+                    }',
+                'error_message' => 'Cannot access value on variable $this->slots[int] using mixed offset $name',
+            ],
             'possiblyFalseOffsetOfAnArrayVariableNamesTheVariable' => [
                 'code' => '<?php
                     function read(array $items): void {
@@ -7505,7 +7527,7 @@ final class ArrayAccessTest extends TestCase
 
                         echo $items[$key];
                     }',
-                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access value on variable $items using possibly false offset array-key|false, which is 0',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access value on variable $items using possibly false offset $key of type array-key|false, which is 0',
             ],
             'offsetOfAnArrayUnionCombinedWithAShapeLackingItIsOptional' => [
                 'code' => '<?php

@@ -1064,7 +1064,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset $k, expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1086,7 +1086,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset $k of value \'5\', expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1108,7 +1108,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset $k, expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1130,7 +1130,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset $k of value \'5\', expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
