@@ -36,7 +36,10 @@ final class FileReferenceCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
-        $this->cache = new Cache($config, 'file_reference', [$composerLock], $mode);
+        $this->cache = new Cache($config, 'file_reference', [
+            $composerLock,
+            FileStorageCacheProvider::hashNativeSymbols(),
+        ], $mode);
     }
 
     public function consolidate(): void
