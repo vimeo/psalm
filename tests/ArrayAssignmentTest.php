@@ -1828,6 +1828,16 @@ final class ArrayAssignmentTest extends TestCase
                     '$stack===' => "list{'x', 'y'}",
                 ],
             ],
+            'appendAfterUnsetOfAllTheItemsOfAListAndArraySplice' => [
+                'code' => '<?php
+                    function f(int $length): void {
+                        $a = ["a"];
+                        unset($a[0]);
+                        array_splice($a, 0, $length);
+                        $a[] = "b";
+                        /** @psalm-check-type-exact $a = list{"b"} */
+                    }',
+            ],
             'appendAfterUnsetInAnItemThatMayBeMissing' => [
                 'code' => '<?php
                     $x = [];

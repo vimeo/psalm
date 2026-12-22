@@ -2470,14 +2470,12 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         if (!$class_property_type->isMixed()) {
-            $class_property_type = TypeExpander::expandUnion(
+            $class_property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $class_property_type,
-                $fq_class_name,
+                $declaring_class_storage,
+                $property_id,
                 $lhs_type_part,
-                $declaring_class_storage->parent_class,
-                true,
-                false,
                 $class_storage->final,
             );
 
@@ -2546,12 +2544,13 @@ final class InstancePropertyAssignmentAnalyzer
         ) {
             $read_type = $codebase->properties->getPropertyType($property_id, false, $statements_analyzer, $context)
                 ?? Type::getMixed();
-            $read_type = TypeExpander::expandUnion(
+            $read_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $read_type,
-                $fq_class_name,
+                $declaring_class_storage,
+                $property_id,
                 $lhs_type_part,
-                $declaring_class_storage->parent_class,
+                $class_storage->final,
             );
             $read_type = Methods::localizeType($codebase, $read_type, $fq_class_name, $declaring_property_class);
             if ($lhs_type_part instanceof TGenericObject) {
@@ -2810,14 +2809,12 @@ final class InstancePropertyAssignmentAnalyzer
         $property_type = $property_storage->type;
 
         $fleshed_out_type = !$property_type->isMixed()
-            ? TypeExpander::expandUnion(
+            ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $property_type,
+                $property_class_storage,
+                $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $fq_class_name,
-                $storage->parent_class,
-                true,
-                false,
                 $storage->final,
             )
             : $property_type;

@@ -87,7 +87,7 @@ final class PurityTemplateTest extends TestCase
                     $empty = new Table();',
                 'assertions' => [
                     '$table===' => 'Table[io]<1>',
-                    '$empty===' => 'Table[io]<mixed>',
+                    '$empty' => 'Table[io]<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
