@@ -270,11 +270,13 @@ final class TypeExpander
         $position = count(self::$unfolding);
         $outer_read_again = self::$read_again;
         $expanding_aliases = self::$expanding_aliases;
+        $expanding_properties = self::$expanding_properties;
         // what the comparison reading the union assumes isn't true of the types kept here
         $comparisons = UnionTypeComparator::setComparisons([[], [], 0]);
         self::$unfolding[$id] = $position;
         self::$read_again = PHP_INT_MAX;
         self::$expanding_aliases = [];
+        self::$expanding_properties = [];
         $types = [];
 
         try {
@@ -298,6 +300,7 @@ final class TypeExpander
                 ? min($outer_read_again, self::$read_again)
                 : $outer_read_again;
             self::$expanding_aliases = $expanding_aliases;
+            self::$expanding_properties = $expanding_properties;
             UnionTypeComparator::setComparisons($comparisons);
             unset(self::$unfolding[$id]);
         }
@@ -551,7 +554,7 @@ final class TypeExpander
         }
 
         $fleshed_out_type = null;
-        $is_kept = false;
+        $combined = null;
 
         // combining can still simplify the parts, e.g. drop a subclass of another class of the union
         if (!$changed && count($new_return_type_parts) > 1) {
@@ -566,8 +569,6 @@ final class TypeExpander
             if ($kept !== true) {
                 $fleshed_out_type = TypeCombiner::combineDeclared($new_return_type_parts, $this->codebase);
                 $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
-                // a recursive union being unfolded doesn't combine as it will once it is
-                $is_kept = $changed && self::$unfolding === [];
 
                 if (!$changed) {
                     $combined[$return_type] = true;
@@ -635,8 +636,9 @@ final class TypeExpander
             ? $int_mask_bits
             : null;
 
-        if ($is_kept) {
-            self::$combined[$return_type] = $fleshed_out_type;
+        // a recursive union being unfolded doesn't combine as it will once it is
+        if ($combined !== null && self::$unfolding === []) {
+            $combined[$return_type] = $fleshed_out_type;
         }
 
         return $fleshed_out_type;
@@ -954,8 +956,7 @@ final class TypeExpander
         if (($return_type instanceof TNamedObject
                 || $return_type instanceof TTemplateParam
                 || $return_type instanceof TIterable
-                || $return_type instanceof TObjectWithProperties
-                || $return_type instanceof TCallableObject)
+                || $return_type instanceof TObjectWithProperties)
             && $return_type->extra_types
         ) {
             $new_intersection_types = [];
@@ -2437,11 +2438,13 @@ final class TypeExpander
             $expander = new self(
                 $this->codebase,
                 $storage->name,
-                $storage->name,
+                $return_type->classlike_type instanceof TGenericObject
+                    ? $return_type->classlike_type
+                    : $class_storage->name,
                 $storage->parent_class,
                 $this->evaluate_class_constants,
                 $this->evaluate_conditional_types,
-                false,
+                $class_storage->final,
                 $this->expand_generic,
                 $this->expand_templates,
             );
@@ -2465,7 +2468,7 @@ final class TypeExpander
                         $this->codebase,
                         $property_type,
                         $return_type->classlike_type,
-                        $storage,
+                        $class_storage,
                         $storage,
                         false,
                     )

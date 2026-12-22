@@ -605,6 +605,91 @@ final class PropertiesOfTest extends TestCase
                     '$b===' => 'array{a: int, b: string}',
                 ],
             ],
+            'staticInThePropertiesOfAGenericClassHasItsTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var T */
+                        public $v;
+                        /** @var ?static */
+                        public $next = null;
+
+                        /** @param T $v */
+                        public function __construct($v) {
+                            $this->v = $v;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {}
+
+                    /** @param properties-of<ListBox<int>> $props */
+                    function get(array $props): void {
+                        /** @psalm-check-type-exact $props = array{v: list<int>, next: ListBox<int>|null} */;
+                    }',
+            ],
+            'staticInThePropertiesOfAClassIsThatClass' => [
+                'code' => '<?php
+                    class A {
+                        const array K = ["a" => 1];
+                        /** @var ?static */
+                        public $next = null;
+                        /** @var key-of<static::K> */
+                        public $k = "a";
+                    }
+
+                    final class B extends A {
+                        const array K = ["b" => 1];
+
+                        public function hi(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param properties-of<B> $p */
+                    function hi(array $p): int {
+                        return $p["next"]?->hi() ?? 0;
+                    }
+
+                    /** @return properties-of<B> */
+                    function get(B $b): array {
+                        return ["next" => $b->next, "k" => $b->k];
+                    }
+
+                    $k = get(new B())["k"];
+                    hi(["next" => new B(), "k" => "b"]);',
+                'assertions' => [
+                    '$k===' => "'b'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertiesOfAClassInARecursiveAliasOfOneOfThem' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{props?: properties-of<A>, kids?: list<Tree>} */
+                    final class A {
+                        public int $n = 1;
+                        /** @var Tree */
+                        public array $tree = [];
+                    }
+
+                    /** @param properties-of<A> $p */
+                    function first(array $p): void {
+                        echo count($p["tree"]);
+                    }
+
+                    /** @psalm-import-type Tree from A */
+                    final class U {
+                        /** @param Tree $t */
+                        public function f(array $t): int {
+                            $x = $t["props"] ?? null;
+                            return $x === null ? 0 : $x["n"];
+                        }
+                    }',
+            ],
             'propertiesOfParentInATrait' => [
                 'code' => '<?php
                     trait T {

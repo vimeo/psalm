@@ -3588,7 +3588,6 @@ final class TypeParser
     }
 
     /**
-     * @param TNamedObject|TObjectWithProperties|TCallableObject|TIterable|TTemplateParam $intersection_type
      * @psalm-mutation-free
      */
     public static function extractIntersectionKey(Atomic $intersection_type): string
