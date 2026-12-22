@@ -22,7 +22,9 @@ use function array_values;
 use function assert;
 use function basename;
 use function dirname;
+use function explode;
 use function fclose;
+use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function getenv;
@@ -37,6 +39,8 @@ use function json_encode;
 use function ksort;
 use function microtime;
 use function mkdir;
+use function posix_kill;
+use function preg_match;
 use function preg_replace;
 use function proc_close;
 use function proc_open;
@@ -52,6 +56,7 @@ use function tempnam;
 use function time;
 use function touch;
 use function unlink;
+use function usleep;
 use function var_export;
 
 use const DIRECTORY_SEPARATOR;
@@ -130,10 +135,14 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('public function', 'private function', self::A)]);
 
         $this->assertSame(2, $code);
-        $this->assertSame(['protocol', 'new_issues', 'analyzed_files', 'not_checked'], array_keys($envelope));
+        $this->assertSame(
+            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled'],
+            array_keys($envelope),
+        );
         $this->assertSame(1, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
+        $this->assertSame([], $envelope['not_modelled']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
@@ -158,6 +167,18 @@ final class OverlayEndToEndTest extends TestCase
         [$code, $envelope] = $this->overlay([
             'src/A.php' => str_replace('return "1";', "\n        return  \"1\";", $with_error),
         ]);
+
+        $this->assertSame(0, $code);
+        $this->assertSame([], $envelope['new_issues']);
+    }
+
+    public function testAnotherLiteralInAPreExistingErrorIsNotNew(): void
+    {
+        $with_error = str_replace('return 1;', 'return "1";', self::A);
+        $this->writeFiles(['A.php' => $with_error, 'B.php' => self::B]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('return "1";', 'return "2";', $with_error)]);
 
         $this->assertSame(0, $code);
         $this->assertSame([], $envelope['new_issues']);
@@ -456,6 +477,49 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([], $envelope['not_checked']);
     }
 
+    public function testNotModelledListsThePlugins(): void
+    {
+        $this->writeSlowProject();
+        // Psalm enables the plugin of a library the project requires
+        file_put_contents($this->project . '/composer.json', str_replace(
+            '{"autoload"',
+            '{"require-dev": {"phpunit/phpunit": "*"}, "autoload"',
+            (string) file_get_contents($this->project . '/composer.json'),
+        ));
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="ConfigPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        foreach (['ConfigPlugin', 'OptionPlugin'] as $class) {
+            file_put_contents(
+                $this->project . '/' . $class . '.php',
+                '<?php final class ' . $class . ' implements \Psalm\Plugin\EventHandler\AfterFileAnalysisInterface {
+                    public static function afterAnalyzeFile(
+                        \Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent $event,
+                    ): void {}
+                }',
+            );
+        }
+        $options = ['--plugin=OptionPlugin.php'];
+        $this->recordReferences($options);
+        $debug = ['PSALM_OVERLAY_DEBUG' => '1'];
+        $plugins = ['ConfigPlugin.php', 'OptionPlugin.php', 'psalm/phpunit'];
+
+        $body = ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)];
+        [$code, $envelope] = $this->overlay($body, $debug, false, $options);
+        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+
+        [$code, $envelope] = $this->overlay($body, $debug, true, $options);
+        $this->assertSame([0, [], $plugins], [$code, $envelope['not_checked'], $envelope['not_modelled'] ?? null]);
+
+        // a new signature of an autoloaded function takes a new process
+        $signature = ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', self::slowFunctions('int'))];
+        [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
+        $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
+        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+    }
+
     public function testAnAnswerThatCannotBeWrittenExits255(): void
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
@@ -541,6 +605,89 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
+    #[DataProvider('provideSignals')]
+    public function testASignalThatStopsTheRestartedProcessIsNoAnswer(int $signal): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('Needs posix to find and signal the restarted process');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--output-format=json',
+                '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'all'],
+            json_encode(['overlays' => [['path' => 'src/UseFn.php', 'contents' => self::USE_FN]]], JSON_THROW_ON_ERROR),
+        );
+        $process->start();
+
+        $restarted = null;
+        $give_up = microtime(true) + 10.0;
+        while ($restarted === null && $process->isRunning() && microtime(true) < $give_up) {
+            $ps = self::newProcess(['ps', '-axww', '-o', 'pid=,ppid=,command='], $this->project);
+            $ps->mustRun();
+            foreach (explode("\n", $ps->getOutput()) as $line) {
+                if (preg_match('/^\s*(\d+)\s+(\d+)\s+(.*)$/', $line, $columns)
+                    && (int) $columns[2] === $process->getPid()
+                    && str_contains($columns[3], ' -dopcache.')
+                ) {
+                    $restarted = (int) $columns[1];
+                }
+            }
+
+            usleep(50_000);
+        }
+
+        if ($restarted === null) {
+            $process->stop();
+            $this->markTestSkipped('Psalm did not restart');
+        }
+
+        // while it loads the project
+        posix_kill($restarted, $signal);
+        $process->wait();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     * @psalm-pure
+     */
+    public static function provideSignals(): iterable
+    {
+        // the numbers, as Windows has no constants for them
+        yield 'Ctrl-C' => [2];
+        yield 'the OOM killer' => [9];
+    }
+
+    /**
+     * The exit code of a process that something stopped on Windows, which has no signals, is any number
+     */
+    public function testARestartedProcessThatEndsWithAnotherExitCodeIsNoAnswer(): void
+    {
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlays-from=-', '--no-progress',
+                '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => 'restarted-exits'],
+            json_encode(['overlays' => [['path' => 'src/UseFn.php', 'contents' => self::USE_FN]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('(worker_failed)', $process->getErrorOutput());
+    }
+
     /**
      * Composer loads functions.php into every Psalm process: it sleeps in those that PSALM_TEST_SLOW names
      */
@@ -564,6 +711,9 @@ final class OverlayEndToEndTest extends TestCase
             if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
             }
+            if ($slow === "restarted-exits" && str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|")) {
+                register_shutdown_function(static function (): never { exit(1); });
+            }
             if ($slow === "all" || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")) {
                 usleep(2_000_000);
             }
@@ -586,6 +736,21 @@ final class OverlayEndToEndTest extends TestCase
                 . '`psalm --record-references` with them first'],
             $this->failure(['--overlay=src/A.php=src/A.php']),
         );
+    }
+
+    public function testTheCacheOptionsOfTheRecordingRunAreAccepted(): void
+    {
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        $options = ['--no-file-cache', '--no-reflection-cache'];
+        $this->recordReferences($options);
+
+        $overlays = ['src/A.php' => str_replace('public function', 'private function', self::A)];
+        // GitHub Actions asks for --debug
+        $env = ['GITHUB_ACTIONS' => 'true', 'RUNNER_DEBUG' => '1'];
+        [$code, $envelope] = $this->overlay($overlays, $env, false, $options);
+
+        $this->assertSame(2, $code);
+        $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
     public function testAMissingBaselineIsAConfigFailure(): void
@@ -674,6 +839,11 @@ final class OverlayEndToEndTest extends TestCase
         yield 'deadline' => ['timeout', true, ['--overlay=src/A.php=src/B.php', '--overlay-timeout=0.001']];
         yield 'global cache removal' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--clear-global-cache']];
         yield 'cache consolidation' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--consolidate-cache']];
+        yield 'report file' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--report=report.json']];
+        yield 'performance profile' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--profile']];
+        yield 'version' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--version']];
+        yield 'file option' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '-f', 'missing.php']];
+        yield 'reference cache off' => ['invalid_request', true, ['--overlay=src/A.php=src/A.php', '--no-reference-cache']];
     }
 
     /**
@@ -1295,10 +1465,11 @@ final class OverlayEndToEndTest extends TestCase
         }
     }
 
-    private function recordReferences(): void
+    /** @param list<string> $options */
+    private function recordReferences(array $options = []): void
     {
         $process = self::newProcess(
-            [PHP_BINARY, $this->psalm, '--record-references', '--no-progress', '--threads=1'],
+            [PHP_BINARY, $this->psalm, '--record-references', '--no-progress', '--threads=1', ...$options],
             $this->project,
             self::agentEnvVarsToUnset(),
         );
@@ -1309,10 +1480,15 @@ final class OverlayEndToEndTest extends TestCase
     /**
      * @param array<string, string> $overlays original path => new contents
      * @param array<string, string|false> $env
+     * @param list<string> $options
      * @return array{int|null, array<string, mixed>, string} exit code, envelope, STDERR
      */
-    private function overlay(array $overlays, array $env = [], bool $whole_project = false): array
-    {
+    private function overlay(
+        array $overlays,
+        array $env = [],
+        bool $whole_project = false,
+        array $options = [],
+    ): array {
         $manifest = [];
         foreach ($overlays as $path => $contents) {
             $manifest[] = ['path' => $path, 'contents' => $contents];
@@ -1321,7 +1497,7 @@ final class OverlayEndToEndTest extends TestCase
         $process = self::newProcess(
             // with assertions, as CI runs Psalm
             [PHP_BINARY, '-d', 'zend.assertions=1', $this->psalm, '--overlays-from=-', '--output-format=json',
-                '--no-progress', '--threads=1'],
+                '--no-progress', '--threads=1', ...$options],
             $this->project,
             [...self::agentEnvVarsToUnset(), ...$env],
             json_encode(['overlays' => $manifest, 'whole_project' => $whole_project], JSON_THROW_ON_ERROR),

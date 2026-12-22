@@ -36,7 +36,7 @@ use const SIGKILL;
 final class Job
 {
     /** @var array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>}|null */
+     *     not_checked: list<string>, not_modelled: list<string>}|null */
     public ?array $envelope = null;
 
     public ?OverlayFailure $failure = null;
@@ -319,14 +319,19 @@ final class Job
             return;
         }
 
-        if (!is_array($answer) || !isset($answer['new_issues'], $answer['analyzed_files'], $answer['not_checked'])) {
+        if (!is_array($answer) || !isset(
+            $answer['new_issues'],
+            $answer['analyzed_files'],
+            $answer['not_checked'],
+            $answer['not_modelled'],
+        )) {
             $this->fail(new OverlayFailure(OverlayFailure::WORKER_FAILED, 'The fresh run gave no answer'));
 
             return;
         }
 
         /** @var array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-         *     not_checked: list<string>} $answer */
+         *     not_checked: list<string>, not_modelled: list<string>} $answer */
         $this->envelope = $answer;
         $this->stop();
     }
