@@ -183,16 +183,6 @@
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/CommentAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$original_type]]></code>
-      <code><![CDATA[!$var_comment->description]]></code>
-      <code><![CDATA[!$var_comment->var_id]]></code>
-      <code><![CDATA[!$var_type_tokens]]></code>
-      <code><![CDATA[$template_type_map]]></code>
-      <code><![CDATA[$type_aliases]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/FileAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$this->root_file_name]]></code>
@@ -645,10 +635,6 @@
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
-      <code><![CDATA[$result->non_existent_class_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_class_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_interface_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_interface_method_ids[0]]]></code>
       <code><![CDATA[$result->non_existent_magic_method_ids[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
@@ -944,7 +930,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$checked_file_path]]></code>
       <code><![CDATA[!$root_file_path]]></code>
-      <code><![CDATA[$args]]></code>
       <code><![CDATA[$function->cased_name]]></code>
       <code><![CDATA[$namespace]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1692,7 +1677,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$parent_fqcln]]></code>
       <code><![CDATA[$self_fqcln]]></code>
-      <code><![CDATA[strpos($string_type_token[0], '$')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/TypeVisitor/TypeChecker.php">

@@ -425,6 +425,31 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => [],
                 'safe_types' => true,
             ],
+            'useUnqualifierPluginInDocblockKeepsSpaces' => [
+                'input' => '<?php
+                    namespace A\B\C {
+                        class D {}
+                    }
+                    namespace Foo\Bar {
+                        use A\B\C\D;
+
+                        /** @param array<int, \A\B\C\D> $ds */
+                        function f(array $ds): void {}
+                    }',
+                'output' => '<?php
+                    namespace A\B\C {
+                        class D {}
+                    }
+                    namespace Foo\Bar {
+                        use A\B\C\D;
+
+                        /** @param array<int, D> $ds */
+                        function f(array $ds): void {}
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => [],
+                'safe_types' => true,
+            ],
         ];
     }
 }

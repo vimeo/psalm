@@ -14,8 +14,6 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
-use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -71,7 +69,6 @@ use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidScope;
 use Psalm\Issue\LoopInvalidation;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
@@ -1487,7 +1484,7 @@ final class AssignmentAnalyzer
         $removed_taints = 0;
 
         $var_comments = $destructuring_var_comments
-            ?? ($doc_comment ? self::getVarComments($statements_analyzer, $doc_comment, $assign_var) : []);
+            ?? ($doc_comment ? CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $assign_var) : []);
 
         foreach ($var_comments as $var_comment) {
             if ($var_comment->removed_taints) {
@@ -1515,45 +1512,6 @@ final class AssignmentAnalyzer
         }
 
         return [$var_comments, $comment_type, $comment_type_location, $removed_taints];
-    }
-
-    /**
-     * @param PhpParser\Node $issue_node where a docblock that cannot be parsed is reported
-     * @return list<VarDocblockComment>
-     */
-    public static function getVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        Doc $doc_comment,
-        PhpParser\Node $issue_node,
-    ): array {
-        $codebase = $statements_analyzer->codebase;
-
-        if ($codebase->config->disable_var_parsing) {
-            return [];
-        }
-
-        try {
-            return CommentAnalyzer::getTypeFromComment(
-                $codebase,
-                $doc_comment,
-                $statements_analyzer->getSource(),
-                $statements_analyzer->getAliases(),
-                $statements_analyzer->getTemplateTypeMap(),
-                // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
-                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
-            );
-        } catch (DocblockParseException $e) {
-            $location = new CodeLocation($statements_analyzer, $issue_node);
-
-            IssueBuffer::maybeAdd(
-                $e instanceof IncorrectDocblockException
-                    ? new MissingDocblockType($e->getMessage(), $location)
-                    : new InvalidDocblock($e->getMessage(), $location),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return [];
-        }
     }
 
     /**
@@ -1791,6 +1749,58 @@ final class AssignmentAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * Applies the @var of a statement that declares variables, and returns the types they give these variables. One
+     * without a name is the type of each of them.
+     *
+     * @return array<string, Union>
+     */
+    public static function getDeclaredVarTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Global_|PhpParser\Node\Stmt\Static_ $stmt,
+        Context $context,
+    ): array {
+        $doc_comment = $stmt->getDocComment();
+
+        if ($doc_comment === null) {
+            return [];
+        }
+
+        $var_ids = [];
+
+        foreach ($stmt->vars as $var) {
+            $var = $var instanceof PhpParser\Node\StaticVar ? $var->var : $var;
+
+            if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
+                $var_ids['$' . $var->name] = true;
+            }
+        }
+
+        $types = [];
+
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+            $var_id = $var_comment->var_id;
+            $type = null;
+
+            self::assignTypeFromVarDocblock(
+                $statements_analyzer,
+                $stmt,
+                $var_comment,
+                $context,
+                $var_id !== null && isset($var_ids[$var_id]) ? $var_id : null,
+                $type,
+            );
+
+            if ($type !== null) {
+                foreach ($var_id === null ? $var_ids : [$var_id => true] as $declared_var_id => $_) {
+                    $types[$declared_var_id] = $type;
+                }
+            }
+        }
+
+        return $types;
     }
 
     private static function taintAssignment(
@@ -2174,7 +2184,7 @@ final class AssignmentAnalyzer
 
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
-            $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
 
             if ($var_comments !== [] && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(
