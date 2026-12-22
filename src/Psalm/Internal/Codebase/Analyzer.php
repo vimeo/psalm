@@ -1311,8 +1311,6 @@ final class Analyzer
      */
     public function setMixedCountsForFile(string $file_path, array $mixed_counts): void
     {
-        \Psalm\Internal\UnitLog::$unit === null
-            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         $this->mixed_counts[$file_path] = $mixed_counts;
     }
 
@@ -1321,8 +1319,6 @@ final class Analyzer
      */
     public function incrementMixedCount(string $file_path): void
     {
-        \Psalm\Internal\UnitLog::$unit === null
-            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -1335,8 +1331,6 @@ final class Analyzer
      */
     public function decrementMixedCount(string $file_path): void
     {
-        \Psalm\Internal\UnitLog::$unit === null
-            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             return;
         }
@@ -1353,8 +1347,6 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
-        \Psalm\Internal\UnitLog::$unit === null
-            || \Psalm\Internal\UnitLog::add('coverage', __FUNCTION__, \func_get_args());
         if (!isset($this->mixed_counts[$file_path])) {
             $this->mixed_counts[$file_path] = [0, 0];
         }
@@ -2028,6 +2020,7 @@ final class Analyzer
         $codebase->analyzer->constructors_of_unit = [];
         NamespaceAnalyzer::clearCache();
         $codebase->classlikes->forgetTraitNodes();
+        $codebase->classlikes->forgetResolvedConstants();
         ProjectAnalyzer::getInstance()->clearStatementsForMutations();
 
         \Psalm\Internal\UnitLog::begin($file_path);

@@ -90,6 +90,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function rtrim;
+use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -218,6 +219,13 @@ final class ClassLikes
      * @var array<string, PhpParser\Node\Stmt\Trait_>
      */
     private array $trait_nodes = [];
+
+    /**
+     * The class constants whose types the analysis of the current file resolved, with those they had before
+     *
+     * @var array<int, array{ClassConstantStorage, ?Union, ?Union}>
+     */
+    private array $resolved_constants = [];
 
     private ?UnshippedCode $unshipped_code = null;
 
@@ -699,6 +707,22 @@ final class ClassLikes
 
         return isset($this->existing_classlike_aliases[$name])
             || (($this->classlike_kinds[$name] ?? 0) & $kind) !== 0;
+    }
+
+    /**
+     * Gives the class constants resolved since the last call the types they had before: some code reads those without
+     * resolving them, and must not find those another file resolved
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetResolvedConstants(): void
+    {
+        foreach ($this->resolved_constants as [$constant_storage, $type, $inferred_type]) {
+            $constant_storage->type = $type;
+            $constant_storage->inferred_type = $inferred_type;
+        }
+
+        $this->resolved_constants = [];
     }
 
     /**
@@ -3378,6 +3402,12 @@ final class ClassLikes
                         $constant_storage->signature_type,
                     );
                 }
+
+                $this->resolved_constants[spl_object_id($constant_storage)] ??= [
+                    $constant_storage,
+                    $constant_storage->type,
+                    $constant_storage->inferred_type,
+                ];
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
