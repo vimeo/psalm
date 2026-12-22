@@ -394,6 +394,36 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 16', 'UnanalyzedCode 17'],
             ],
+            'propertyWrittenThroughThisAfterAStopInALoop' => [
+                '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class A implements ArrayAccess {
+                        public ?int $p = null;
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 1; }
+                        public function offsetSet(mixed $offset, mixed $value): void { $this->p = 1; }
+                        public function offsetUnset(mixed $offset): void {}
+                        /** @param list<int> $l */
+                        public function f(array $l): void {
+                            $this->p = null;
+                            foreach ($l as $_) {
+                                if ($this->p !== null) { echo 1; }
+                                echo Missing::$s;
+                                $this[""] = 1;
+                            }
+                        }
+                        /** @param list<int> $l */
+                        public function g(array $l): void {
+                            $this->p = null;
+                            foreach ($l as $_) {
+                                if ($this->p !== null) { echo 1; }
+                                echo Missing::$s;
+                                foreach ($this as &$v) { $v = 1; }
+                            }
+                        }
+                    }',
+                ['UndefinedClass 14', 'UnanalyzedCode 15', 'UndefinedClass 23', 'UnanalyzedCode 24'],
+            ],
             'variableFirstAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */
@@ -1306,6 +1336,42 @@ final class AnalysisStopTest extends TestCase
                         return [];
                     }',
                 ['UndefinedClass 6', 'UnanalyzedCode 6'],
+            ],
+            'variablesThatAReturnOfAMissingClassMayReadByTheirNameAreNotUnused' => [
+                '<?php
+                    /** @return mixed */
+                    function anyName(string $name) {
+                        $a = 2;
+                        return Missing::run(compact($name));
+                    }
+
+                    /** @return mixed */
+                    function partOfTheName(string $end) {
+                        $b1 = 2;
+                        return Missing::run(compact("b" . $end));
+                    }',
+                ['UndefinedClass 5', 'UndefinedClass 11'],
+            ],
+            'variablesThatAClosureNotAnalysedOnlyWritesByReferenceAreNotUnused' => [
+                '<?php
+                    /** @return mixed */
+                    function increments() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { $n++; });
+                    }
+
+                    /** @return mixed */
+                    function assigns() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { $n = 1; });
+                    }
+
+                    /** @return mixed */
+                    function iterates() {
+                        $n = 0;
+                        return Missing::make()->each(function () use (&$n): void { foreach ([1] as $n) {} });
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 5', 'UndefinedClass 11', 'UnanalyzedCode 11', 'UndefinedClass 17', 'UnanalyzedCode 17'],
             ],
             'whatAThrowOfAMissingClassReadsIsNotUnused' => [
                 '<?php

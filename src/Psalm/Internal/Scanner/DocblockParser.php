@@ -16,7 +16,6 @@ use function count;
 use function explode;
 use function implode;
 use function ltrim;
-use function min;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
@@ -27,7 +26,6 @@ use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpos;
-use function strspn;
 use function substr;
 use function substr_count;
 use function trim;
@@ -52,7 +50,7 @@ final class DocblockParser
             'phpstan-template-contravariant',
             'psalm-template-contravariant',
         ],
-        'extends' => ['template-extends', 'inherits', 'extends', 'psalm-extends', 'phpstan-extends'],
+        'extends' => ['template-extends', 'inherits', 'extends', 'phpstan-extends', 'psalm-extends'],
         'implements' => ['template-implements', 'implements', 'phpstan-implements', 'psalm-implements'],
         'use' => ['template-use', 'use', 'phpstan-use', 'psalm-use'],
         'method' => ['method', 'psalm-method'],
@@ -93,7 +91,7 @@ final class DocblockParser
 
         // Normalize multi-line @specials.
         $lines = explode("\n", str_replace("\t", ' ', $docblock));
-        $has_r = !str_contains($docblock, "\r") ? false : true;
+        $has_r = str_contains($docblock, "\r");
 
         $special = [];
 
@@ -106,8 +104,7 @@ final class DocblockParser
             } elseif (trim($line) === '') {
                 $last = false;
             } elseif ($last !== false) {
-                $old_last_line = $lines[$last];
-                $lines[$last] = $old_last_line . "\n" . $line;
+                $lines[$last] .= "\n" . $line;
 
                 unset($lines[$k]);
             }
@@ -117,7 +114,7 @@ final class DocblockParser
 
         foreach ($lines as $k => $line) {
             $original_line_length = strlen($line);
-            if ($has_r === true) {
+            if ($has_r) {
                 $line = str_replace("\r", '', $line);
             }
 
@@ -131,7 +128,9 @@ final class DocblockParser
                 }
             }
 
-            if (preg_match('/^ *\*?\s*@([\w\-\\\:]+) *(.*)$/sm', $line, $matches, PREG_OFFSET_CAPTURE)) {
+            if (str_contains($line, '@')
+                && preg_match('/^ *\*?\s*@([\w\-\\\:]+) *(.*)$/sm', $line, $matches, PREG_OFFSET_CAPTURE)
+            ) {
                 /** @var array<int, array{string, int}> $matches */
                 [, $type_info, $data_info] = $matches;
 
@@ -144,10 +143,6 @@ final class DocblockParser
 
                 // the space before the closing `*/` of a single-line docblock is not part of the tag
                 $data = rtrim($data, " \t");
-
-                if (empty($special[$type])) {
-                    $special[$type] = [];
-                }
 
                 $data_offset += $line_offset;
 
@@ -164,38 +159,14 @@ final class DocblockParser
             $line_offset += $original_line_length + 1;
         }
 
-        // Smush the whole docblock to the left edge.
-        $min_indent = 80;
-        $reached_first_non_empty_line = false;
-        foreach ($lines as $k => $line) {
-            $indent = strspn($line, ' ');
-            if ($indent === strlen($line)) {
-                // This line consists of only spaces. Trim it completely.
-                if ($reached_first_non_empty_line === false) {
-                    // remove any leading empty lines here, to avoid a preg_replace later
-                    unset($lines[$k]);
-                    continue;
-                }
-                $lines[$k] = '';
-                continue;
-            }
-            $reached_first_non_empty_line = true;
-            $min_indent = min($indent, $min_indent);
-        }
-        if ($min_indent > 0) {
-            foreach ($lines as $k => $line) {
-                if (strlen($line) < $min_indent) {
-                    continue;
-                }
-                $lines[$k] = substr($line, $min_indent);
-            }
-        }
-        $docblock = implode("\n", $lines);
-        $docblock = rtrim($docblock);
+        // the lines have no indentation left, only the empty ones around the description are to remove
+        $docblock = rtrim(ltrim(implode("\n", $lines), "\n"));
 
         $parsed = new ParsedDocblock($docblock, $special, $first_line_padding ?: '');
 
-        self::resolveTags($parsed);
+        if ($special !== []) {
+            self::resolveTags($parsed);
+        }
 
         return $parsed;
     }
@@ -225,14 +196,10 @@ final class DocblockParser
             }
         }
 
-        if (isset($docblock->tags['psalm-inheritors'])
-            || isset($docblock->tags['phpstan-sealed'])
-        ) {
-            if (isset($docblock->tags['psalm-inheritors'])) {
-                $docblock->combined_tags['psalm-inheritors'] = $docblock->tags['psalm-inheritors'];
-            } else {
-                $docblock->combined_tags['psalm-inheritors'] = $docblock->tags['phpstan-sealed'];
-            }
+        $inheritors = $docblock->tags['psalm-inheritors'] ?? $docblock->tags['phpstan-sealed'] ?? null;
+
+        if ($inheritors !== null) {
+            $docblock->combined_tags['psalm-inheritors'] = $inheritors;
         }
     }
 

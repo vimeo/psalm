@@ -108,11 +108,7 @@ final class ClassConstantStorage implements HasAttributesInterface
      */
     public function getHoverMarkdown(string $const): string
     {
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
+        $visibility_text = PropertyStorage::getVisibilityText($this->visibility);
 
         $value = '';
         if ($this->type) {
