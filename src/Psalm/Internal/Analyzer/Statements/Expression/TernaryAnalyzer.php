@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
@@ -33,6 +34,7 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function count;
 use function spl_object_id;
 use function str_contains;
 
@@ -78,10 +80,9 @@ final class TernaryAnalyzer
 
         try {
             // the else of an `||` is analysed again from where the condition started, not from where it ended
-            $pre_condition_context = $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $stmt->cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                    ? clone $context
-                    : null;
+            $pre_condition_context = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
+                ? clone $context
+                : null;
 
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
                 $statements_analyzer,
@@ -171,6 +172,7 @@ final class TernaryAnalyzer
                 $pre_condition_context,
                 $t_else_context,
                 $else_rederived_var_ids,
+                !OrAnalyzer::isOr($stmt->cond),
             );
         }
 

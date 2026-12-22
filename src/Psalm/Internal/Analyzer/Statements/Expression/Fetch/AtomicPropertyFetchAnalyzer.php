@@ -2077,7 +2077,7 @@ final class AtomicPropertyFetchAnalyzer
      * @param array<Atomic> $types
      * @psalm-pure
      */
-    private static function findShapeWithProperty(array $types, string $prop_name): ?TObjectWithProperties
+    public static function findShapeWithProperty(array $types, string $prop_name): ?TObjectWithProperties
     {
         foreach ($types as $type) {
             if ($type instanceof TObjectWithProperties && isset($type->properties[$prop_name])) {

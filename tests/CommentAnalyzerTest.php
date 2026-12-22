@@ -73,6 +73,16 @@ final class CommentAnalyzerTest extends BaseTestCase
         $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
     }
 
+    public function testDocblockVarDescriptionMultilineInAClass(): void
+    {
+        $doc = '/**
+     * @var string Some Description
+     *             with a long description.
+     */';
+        $comment_docblock = CommentAnalyzer::getTypeFromComment($this->codebase, new Doc($doc), new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
+        $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
+    }
+
     public function testDocblockDescription(): void
     {
         $doc = '/**
