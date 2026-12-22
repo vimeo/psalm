@@ -424,6 +424,43 @@ final class ToStringTest extends TestCase
                 'ignored_issues' => ['ImplicitToStringCast'],
                 'php_version' => '8.1',
             ],
+            'intersectionWithATemplateHasEveryToStringOfItsBound' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Tag {
+                        /** @return non-empty-string */
+                        public function __toString(): string { return "tag"; }
+                    }
+
+                    class Label {
+                        /** @return non-empty-string */
+                        public function __toString(): string { return "label"; }
+                    }
+
+                    /** @param non-empty-string $s */
+                    function show(string $s): void {}
+
+                    /**
+                     * @template TFirst of Tag&Stringable
+                     * @template TLast of Stringable&Tag
+                     * @template TNested of TLast
+                     * @template TUnion of (Stringable&Tag)|(Stringable&Label)
+                     * @param HasName&TFirst $first
+                     * @param HasName&TLast $last
+                     * @param HasName&TNested $nested
+                     * @param HasName&TUnion $union
+                     */
+                    function f(object $first, object $last, object $nested, object $union): void {
+                        show($first);
+                        show($last);
+                        show($nested);
+                        show($union);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.1',
+            ],
             'inheritedToStringOfAGenericClassReturnsTheTypeTheChildGivesIt' => [
                 'code' => '<?php
                     /** @template T of string */
