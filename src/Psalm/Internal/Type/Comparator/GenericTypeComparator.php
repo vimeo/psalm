@@ -146,8 +146,6 @@ final class GenericTypeComparator
 
             $contravariant = false;
 
-            // a param of an input without type arguments (`Sink` or `Impl` for `Sink<T>`) is unknown, a coercion from
-            // mixed as for the other variances, not the bound it stands for, which a contravariant param would fit
             if (isset($input_unbound_offsets[$i])) {
                 $fits_unbound_templates = self::fitsUnboundTemplates(
                     $codebase,
@@ -445,6 +443,8 @@ final class GenericTypeComparator
             return null;
         }
 
+        // a param that is one of the templates (`Sink` or `Impl` for `Sink<T>`) is unknown, a coercion from mixed as
+        // for the other variances, not the bound it stands for, which a contravariant param would fit
         if (self::fitsForEveryUnboundTemplate(
             $codebase,
             $input_type_part,
