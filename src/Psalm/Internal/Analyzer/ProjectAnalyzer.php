@@ -414,6 +414,8 @@ final class ProjectAnalyzer
      */
     private function loadSetup(bool $populate = true): void
     {
+        Perf\Collector::step('preload');
+        Preloader::preloadParser();
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
