@@ -937,6 +937,15 @@ final class FileReferenceProvider
     }
 
     /**
+     * @param array<string, array<int, IssueData>> $issues
+     * @psalm-capabilities write-globals
+     */
+    public function setExistingIssues(array $issues): void
+    {
+        self::$issues = $issues;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function clearExistingIssuesForFile(string $file_path): void

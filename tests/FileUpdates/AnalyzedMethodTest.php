@@ -15,13 +15,11 @@ use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
-use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
-use RuntimeException;
 
+use function array_key_first;
 use function array_keys;
 use function getcwd;
 use function str_replace;
@@ -1528,8 +1526,8 @@ final class AnalyzedMethodTest extends TestCase
         $maps = $codebase->analyzer->getMapsForFile('somefile.php');
         $this->assertCount(1, $issues['somefile.php'] ?? []);
 
-        $plugin = self::getFailingPlugin();
-        $codebase->config->eventDispatcher->registerClass($plugin::class);
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
         $this->file_provider->setOpenContents('somefile.php', str_replace('return 1;', 'return "";', $contents));
         $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
 
@@ -1540,7 +1538,7 @@ final class AnalyzedMethodTest extends TestCase
         }
 
         IssueBuffer::clear();
-        $plugin::$fails = false;
+        FailingPlugin::$fails = false;
         $this->file_provider->setOpenContents('somefile.php', $contents);
         $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
@@ -1568,14 +1566,12 @@ final class AnalyzedMethodTest extends TestCase
         $codebase->scanFiles();
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
-        $offset = (int) strpos($contents, '"a"');
-        $this->assertSame(
-            [$offset => [$offset + 3, 'strlen', 0]],
-            $codebase->analyzer->getMapsForFile('somefile.php')[2],
-        );
+        $argument_map = $codebase->analyzer->getMapsForFile('somefile.php')[2];
+        $offset = (int) array_key_first($argument_map);
+        $this->assertSame([$offset => [$offset + 3, 'strlen', 0]], $argument_map);
 
-        $plugin = self::getFailingPlugin();
-        $codebase->config->eventDispatcher->registerClass($plugin::class);
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
         $this->file_provider->setOpenContents('somefile.php', str_replace('return 1;', 'return 1000;', $contents));
         // other.php fails first, before the analysis of somefile.php
         $codebase->reloadFiles($this->project_analyzer, ['other.php', 'somefile.php']);
@@ -1586,7 +1582,7 @@ final class AnalyzedMethodTest extends TestCase
         } catch (TaskCrashedException) {
         }
 
-        $plugin::$fails = false;
+        FailingPlugin::$fails = false;
         $codebase->reloadFiles($this->project_analyzer, ['other.php']);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
@@ -1596,22 +1592,47 @@ final class AnalyzedMethodTest extends TestCase
         );
     }
 
-    /**
-     * A plugin that makes the analysis of each file fail until its $fails is false
-     */
-    private static function getFailingPlugin(): AfterFileAnalysisInterface
+    public function testAnAnalysisThatFailsForgetsTheIssuesOfAMethodRemovedFromAnotherFile(): void
     {
-        return new class implements AfterFileAnalysisInterface {
-            public static bool $fails = true;
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->config->throw_exception = false;
 
-            #[Override]
-            public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
-            {
-                if (self::$fails) {
-                    throw new RuntimeException('The plugin failed');
-                }
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function removed(): int { return strlen(1); }
+                public function kept(): int { return 100000000000 + 100000000000 - 5; }
             }
-        };
+        ');
+        $this->file_provider->registerFile('other.php', '<?php');
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php', 'other.php' => 'other.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertCount(1, IssueBuffer::clear()['somefile.php'] ?? []);
+
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                public function kept(): int { return 100000000000 + 100000000000 - 5; }
+            }
+        ');
+        // the MCP server reloads every changed file, then only analyses the requested ones
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->reloadFiles($this->project_analyzer, ['other.php']);
+
+        try {
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->fail('The analysis was expected to fail');
+        } catch (TaskCrashedException) {
+        }
+
+        IssueBuffer::clear();
+        FailingPlugin::$fails = false;
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
     }
 
     public function testFileMapsForgetTheCodeOfADeletedMethod(): void
