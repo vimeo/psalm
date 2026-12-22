@@ -25272,6 +25272,23 @@ final class TaintTest extends TestCase
                     fetch(substr("https://example.com/" . escapeOthers((string) $_GET["value"]), 20));',
                 'error_message' => 'TaintedSSRF',
             ],
+            'taintSpecializedPropertyReadInAClosure' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Greeting {
+                        public function __construct(private string $name) {}
+
+                        public function show(): void {
+                            $read = function (): string {
+                                return $this->name;
+                            };
+                            echo $read();
+                        }
+                    }
+
+                    (new Greeting((string) $_GET["name"]))->show();',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSpecializedPropertyOnFactoryResult' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */

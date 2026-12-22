@@ -5954,7 +5954,7 @@ final class ClosureTest extends TestCase
             ],
             'functionExistsInOuterScopeOfClosures' => [
                 'code' => '<?php
-                    function f(string $name): void {
+                    function f(): void {
                         if (function_exists("guarded_function")) {
                             $arrow = fn(): mixed => guarded_function();
                             $closure = function (): mixed {
@@ -5963,40 +5963,9 @@ final class ClosureTest extends TestCase
                             $arrow();
                             $closure();
                         }
-
-                        if (function_exists($name)) {
-                            $unknown = fn(): mixed => unknown_function();
-                            $unknown();
-                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'constantCheckInOuterScopeOfAClosure' => [
-                'code' => '<?php
-                    function f(string $name): void {
-                        if (defined($name)) {
-                            $constant = fn(): mixed => UNKNOWN_CONSTANT;
-                            $constant();
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'methodCheckInOuterScopeOfAClosure' => [
-                'code' => '<?php
-                    function f(string $name, ArrayObject $object): void {
-                        if (method_exists($object, $name)) {
-                            $method = function () use ($object): mixed {
-                                return $object->unknownMethod();
-                            };
-                            $method();
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedInferredReturnType', 'MixedReturnStatement'],
                 'php_version' => '8.0',
             ],
             'variableOfExtractInAnArrowFunction' => [
@@ -6167,6 +6136,31 @@ final class ClosureTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyNotInitializedWhereAClosureIsMade' => [
+                'code' => '<?php
+                    final class Lazy {
+                        private readonly int $value;
+
+                        private function init(): void {
+                            $this->value = 1;
+                        }
+
+                        public function f(): void {
+                            if (!isset($this->value)) {
+                                $arrow = fn(): int => $this->value;
+                                $closure = function (): int {
+                                    return $this->value;
+                                };
+
+                                $this->init();
+                                echo $arrow() + $closure();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InaccessibleProperty', 'MissingConstructor', 'RedundantPropertyInitializationCheck'],
                 'php_version' => '8.1',
             ],
             'narrowedThisHoldsInClosures' => [
@@ -8646,6 +8640,17 @@ final class ClosureTest extends TestCase
                         }
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'callableCheckInTheOuterScopeOfAClosureDoesNotCoverItsCalls' => [
+                'code' => '<?php
+                    function f(mixed $callback, ArrayObject $object): mixed {
+                        return is_callable($callback) ? $callback : function () use ($object): void {
+                            $object->unknownMethod();
+                        };
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'functionCheckOfTheOuterScopeOnlyCoversItsFunction' => [
                 'code' => '<?php

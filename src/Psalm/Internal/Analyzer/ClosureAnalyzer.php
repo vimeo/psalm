@@ -964,9 +964,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_this?->value);
 
-        // Apart from what it captures, a closure sees the properties as they are declared, not as the constructor
-        // leaves them: the pass that collects initialisations would analyse it as the regular analysis of the method
-        // did. The type of an argument depends on the call, which gives its parameters their types.
+        // Apart from what it captures, a closure sees the properties as they are declared, or what a readonly one
+        // holds where the closure is made: the pass that collects initialisations would analyse it as the regular
+        // analysis of the method did. The type of an argument depends on the call, which gives its parameters their
+        // types.
         $analysed_closures = $stmt instanceof PhpParser\Node\Expr\Closure
             && $stmt->uses === []
             && !$context->inside_call
@@ -994,9 +995,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         if ($stmt instanceof PhpParser\Node\Expr\Closure) {
             $closure_analyzer->captureUses($statements_analyzer, $stmt, $context, $use_context);
-        } elseif ($stmt instanceof PhpParser\Node\Expr\ArrowFunction) {
+        } else {
             self::captureReadVariables($statements_analyzer, $stmt, $context, $use_context);
-            $use_context->check_variables = $context->check_variables;
         }
 
         self::inheritEnvironment($context, $use_context);
@@ -1074,7 +1074,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $codebase = $statements_analyzer->codebase;
         $enclosing_this_type = $context->vars_in_scope['$this'] ?? null;
 
-        if (!$statements_analyzer->isStatic() && !$this->isStatic()) {
+        if (!$statements_analyzer->isStatic() && !$this->function->static) {
             if ($enclosing_this_type !== null) {
                 $use_context->vars_in_scope['$this'] = self::getCapturedType($enclosing_this_type);
             } elseif ($context->self) {
@@ -1119,9 +1119,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
-        // a readonly property holds what it held where the closure is made, the others what they are declared as
+        // a readonly property holds what it held where the closure is made, the others what they are declared as. One
+        // that is not initialized there (`!isset($this->a)`) may be when the closure is called.
         foreach ($this_property_types as $var_id => $type) {
-            if (self::isReadonlyPropertyOf($codebase, $enclosing_this_type, substr($var_id, strlen('$this->')))) {
+            if (!$type->isNever()
+                && self::isReadonlyPropertyOf($codebase, $enclosing_this_type, substr($var_id, strlen('$this->')))
+            ) {
                 $use_context->vars_in_scope[$var_id] = self::getCapturedType($type);
             }
         }
@@ -1204,6 +1207,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * about the value the closure sees
      *
      * @param Union $type $captured_type, joined with what else the variable is known to be given
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function widenCapturedByRef(string $var_id, Union $captured_type, Union $type): Union
     {
@@ -1232,6 +1236,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $use_context->vars_possibly_in_scope[$use_var_id] = true;
 
             if (!$context->hasVariable($use_var_id)) {
+                // `extract()` may have defined it
+                if (!$context->check_variables) {
+                    $use_context->vars_in_scope[$use_var_id] = Type::getMixed();
+                }
+
                 continue;
             }
 
@@ -1263,13 +1272,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * @return array<string, true>
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      */
-    private static function getParamVarIds(PhpParser\Node\FunctionLike $stmt): array
+    private static function getParamVarIds(PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt): array
     {
         $param_var_ids = [];
 
-        foreach ($stmt->getParams() as $param) {
+        foreach ($stmt->params as $param) {
             if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
                 $param_var_ids['$' . $param->var->name] = true;
             }
@@ -1297,8 +1306,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * A closure runs on the PHP version and in the SAPI of the code creating it, with the extensions, the classes,
-     * the functions and the constants that code checked
+     * A closure runs on the PHP version and in the SAPI of the code creating it, with the extensions, the classes and
+     * the functions that code checked by name
      */
     private static function inheritEnvironment(Context $context, Context $use_context): void
     {
@@ -1322,10 +1331,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $use_context->phantom_classes = $context->phantom_classes;
         $use_context->phantom_functions = $context->phantom_functions;
-        $use_context->check_classes = $context->check_classes;
-        $use_context->check_methods = $context->check_methods;
-        $use_context->check_functions = $context->check_functions;
-        $use_context->check_consts = $context->check_consts;
     }
 
     /**
