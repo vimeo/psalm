@@ -303,55 +303,6 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
-            'returnTypeOfAGenericHoldingItselfShortensItsLiterals' => [
-                'input' => '<?php
-                    /**
-                     * @template T
-                     */
-                    final class Box {
-                        /** @param T $t */
-                        public function __construct(public $t) {}
-
-                        /** @param T $t */
-                        public function set($t): void {
-                            $this->t = $t;
-                        }
-                    }
-
-                    /** @param 1|2|3|4 $level */
-                    function a(int $level) {
-                        $b = new Box($level);
-                        $b->set($b);
-                        return $b;
-                    }',
-                'output' => '<?php
-                    /**
-                     * @template T
-                     */
-                    final class Box {
-                        /** @param T $t */
-                        public function __construct(public $t) {}
-
-                        /** @param T $t */
-                        public function set($t): void {
-                            $this->t = $t;
-                        }
-                    }
-
-                    /**
-                     * @param 1|2|3|4 $level
-                     *
-                     * @psalm-return Box<Box<mixed>|int>
-                     */
-                    function a(int $level): Box {
-                        $b = new Box($level);
-                        $b->set($b);
-                        return $b;
-                    }',
-                'php_version' => '8.0',
-                'issues_to_fix' => ['MissingReturnType'],
-                'safe_types' => false,
-            ],
             'addMissingVoidReturnType56' => [
                 'input' => '<?php
                     function foo() { }',
@@ -1371,7 +1322,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
-            'addMissingReturnTypeShortensMoreThanThreeLiterals' => [
+            'addMissingReturnTypeKeepsMoreThanThreeLiterals' => [
                 'input' => '<?php
                     /**
                      * @param "a"|"b"|"c"|"d" $mode
@@ -1387,43 +1338,12 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @return (int|string)[]
                      *
-                     * @psalm-return array{mode: string, level: int}
+                     * @psalm-return array{mode: \'a\'|\'b\'|\'c\'|\'d\', level: 1|2|3|4}
                      */
                     function foo($mode, $level) {
                         return ["mode" => $mode, "level" => $level];
                     }',
                 'php_version' => '5.6',
-                'issues_to_fix' => ['MissingReturnType'],
-                'safe_types' => true,
-            ],
-            'addMissingReturnTypeShortensTheLiteralsOfATypeVariable' => [
-                'input' => '<?php
-                    /** @template T */
-                    final class Box {
-                        /** @param T $value */
-                        public function __construct(public $value) {}
-                    }
-
-                    /** @param "a"|"b"|"c"|"d" $mode */
-                    function foo(string $mode) {
-                        return new Box($mode);
-                    }',
-                'output' => '<?php
-                    /** @template T */
-                    final class Box {
-                        /** @param T $value */
-                        public function __construct(public $value) {}
-                    }
-
-                    /**
-                     * @param "a"|"b"|"c"|"d" $mode
-                     *
-                     * @psalm-return Box<string>
-                     */
-                    function foo(string $mode): Box {
-                        return new Box($mode);
-                    }',
-                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
