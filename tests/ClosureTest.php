@@ -1572,6 +1572,35 @@ final class ClosureTest extends TestCase
                         return $class::create();
                     }',
             ],
+            'classStringOfATemplateBoundedByAUnionNarrowedToOneOfTheBoundsCanBeAnUnnarrowedOne' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T of A|B
+                     * @template U of A|B
+                     * @param class-string<T> $c
+                     * @param class-string<T> $d
+                     * @param class-string<U> $e
+                     */
+                    function f(string $c, string $d, string $e): int {
+                        if (is_a($c, B::class, true)) {
+                            if ($c === $d) {
+                                return 1;
+                            }
+
+                            if ($c === $e) {
+                                return 2;
+                            }
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticMethodOfAClassStringOfATemplateBoundedByAUnionNarrowedToAChildClass' => [
                 'code' => '<?php
                     class A {
@@ -7582,6 +7611,40 @@ final class ClosureTest extends TestCase
                         $c::first();
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:25 - Method Second::first does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfAClassStringOfATemplateNarrowedInThreeBranchesIsLookedUpOnEach' => [
+                'code' => '<?php
+                    abstract class Base {}
+                    final class First extends Base {}
+                    final class Second extends Base {}
+                    final class Third extends Base {
+                        public static function third(): void {}
+                    }
+
+                    /**
+                     * @template T of Base
+                     * @param class-string<T> $c
+                     */
+                    function g(string $c, int $n): void {
+                        if ($n === 1) {
+                            if (!is_a($c, First::class, true)) {
+                                return;
+                            }
+                        } elseif ($n === 2) {
+                            if (!is_a($c, Second::class, true)) {
+                                return;
+                            }
+                        } else {
+                            if (!is_a($c, Third::class, true)) {
+                                return;
+                            }
+                        }
+
+                        $c::third();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:25 - Method Second::third does not exist',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

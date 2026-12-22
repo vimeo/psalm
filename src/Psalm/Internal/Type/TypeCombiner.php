@@ -2215,7 +2215,7 @@ final class TypeCombiner
             return $type_2;
         }
 
-        // a class-string of a template bounded by several classes that is not narrowed names any of them
+        // a class-string of a template that is not narrowed names any class of its bound
         if ($type_1->narrowed_bounds === null && $type_2->narrowed_bounds !== null) {
             return $type_1;
         }
@@ -2263,7 +2263,7 @@ final class TypeCombiner
             $type_1->from_docblock && $type_2->from_docblock,
             $type_1->is_interface && $type_2->is_interface,
             $type_1->is_enum && $type_2->is_enum,
-            narrowed_bounds: $type_2->narrowed_bounds === null && count($bounds) === 1 ? null : $bounds,
+            narrowed_bounds: $bounds,
         );
     }
 

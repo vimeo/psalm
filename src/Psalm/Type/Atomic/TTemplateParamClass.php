@@ -23,8 +23,8 @@ final class TTemplateParamClass extends TClassString
     /**
      * @param ?TTemplateParam $template_bound the template the template is bounded by (`@template C of U`), whose
      *     bound gives $as and $as_type
-     * @param ?non-empty-list<TNamedObject> $narrowed_bounds the classes of a template bounded by several (`T of A|B`)
-     *     an assertion narrowed the class-string to, null until one does
+     * @param ?non-empty-list<TNamedObject> $narrowed_bounds the classes an assertion narrowed the class-string to, of
+     *     the bound of its template (`T of A|B`) or within it, null until one does
      */
     public function __construct(
         public string $param_name,
@@ -142,6 +142,36 @@ final class TTemplateParamClass extends TClassString
     }
 
     /**
+     * The class-string as one that may name any class of the bound its template is declared with, which $as_type
+     * gives only the first of when there are several (`T of A|B`)
+     *
+     * @param ?Union $declared_bound the bound the template is declared with
+     */
+    public function withEveryBoundClass(?Union $declared_bound): self
+    {
+        if ($this->narrowed_bounds !== null || $this->template_bound !== null) {
+            return $this;
+        }
+
+        $bound_classes = $this->getBoundClasses($declared_bound);
+
+        if ($bound_classes === null) {
+            return $this;
+        }
+
+        return new self(
+            $this->param_name,
+            $this->as,
+            $this->as_type,
+            $this->defining_class,
+            $this->from_docblock,
+            $this->is_interface,
+            $this->is_enum,
+            narrowed_bounds: $bound_classes,
+        );
+    }
+
+    /**
      * The class-string of the template with the template it is bounded by replaced by $bound
      */
     public function replaceTemplateBound(Union $bound): self
@@ -185,6 +215,7 @@ final class TTemplateParamClass extends TClassString
             $this->param_name,
             match (true) {
                 $this->template_bound !== null => new Union([$this->template_bound]),
+                $this->narrowed_bounds !== null => new Union($this->narrowed_bounds),
                 $this->as_type !== null => new Union([$this->as_type]),
                 default => Type::getObject(),
             },
