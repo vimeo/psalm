@@ -375,7 +375,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        $this->recordPropertiesWrittenByReference($node);
+        $this->recordWritesByReference($node);
         $this->recordExternalEffects($node);
         $this->recordCallbacks($node);
 
@@ -1152,7 +1152,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * writes them. Those passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are
      * not known yet.
      */
-    private function recordPropertiesWrittenByReference(PhpParser\Node $node): void
+    private function recordWritesByReference(PhpParser\Node $node): void
     {
         $targets = [];
 

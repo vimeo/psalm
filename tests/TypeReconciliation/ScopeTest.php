@@ -459,19 +459,25 @@ final class ScopeTest extends TestCase
             'globalWrittenByAClosureACalledFunctionRunsIsForgotten' => [
                 'code' => '<?php
                     function write_global(): void { global $by_function; $by_function = 2; }
+                    final class Writer {
+                        public static function write(): void { global $by_method; $by_method = 2; }
+                    }
                     function run(): void {
                         array_map(function (int $_i): void { global $by_closure; $by_closure = 2; }, [1]);
                         array_map(function (int $_i): void { write_global(); }, [1]);
+                        array_map(function (int $_i): void { Writer::write(); }, [1]);
                         $assigned = function (): void { $GLOBALS["by_assigned_closure"] = 2; };
                         $assigned();
                     }
                     $by_closure = 1;
                     $by_function = 1;
+                    $by_method = 1;
                     $by_assigned_closure = 1;
                     run();',
                 'assertions' => [
                     '$by_closure===' => 'mixed',
                     '$by_function===' => 'mixed',
+                    '$by_method===' => 'mixed',
                     '$by_assigned_closure===' => 'mixed',
                 ],
             ],
