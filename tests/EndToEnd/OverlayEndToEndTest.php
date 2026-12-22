@@ -386,6 +386,42 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * The code of the project that runs then has a shutdown function of its own, see ErrorHandler
+     */
+    #[DataProvider('provideSlowProcesses')]
+    public function testATimeoutWhileTheProjectLoadsIsTheOnlyAnswer(string $slow): void
+    {
+        if (!self::hasWatchdog()) {
+            $this->markTestSkipped('The time limit of PHP does not count the time a process sleeps');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            // without opcache for the command line, Psalm restarts with it
+            [PHP_BINARY, '-d', 'opcache.enable_cli=0', $this->psalm, '--overlay=src/UseFn.php=src/UseFn.php',
+                '--overlay-timeout=1.5', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_ALLOW_XDEBUG' => false, 'PSALM_TEST_SLOW' => $slow],
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('timeout', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideSlowProcesses(): iterable
+    {
+        yield 'first process' => ['all'];
+        yield 'restarted process' => ['restarted'];
+    }
+
+    /**
      * Whether the deadline interrupts a run within milliseconds, see OverlayExitGuard
      *
      * @psalm-pure
@@ -644,10 +680,14 @@ final class OverlayEndToEndTest extends TestCase
             if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
             }
-            if ($slow === "restarted-exits" && str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|")) {
+            $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
+            if ($slow === "restarted-exits" && $restarted) {
                 register_shutdown_function(static function (): never { exit(1); });
             }
-            if ($slow === "all" || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")) {
+            if ($slow === "all"
+                || ($slow === "restarted" && $restarted)
+                || ($slow === "fresh" && getenv("PSALM_OVERLAY_FRESH") === "1")
+            ) {
                 usleep(2_000_000);
             }
             function helper(int $i): ' . $return_type . ' { return ' . ($return_type === 'int' ? '$i' : '(string) $i')
