@@ -613,7 +613,7 @@ final class ArrayFetchAnalyzer
     /**
      * The key of the path of a fetch whose key is one of a few literals (two to eight, as for assignments, see
      * ArrayAssignmentAnalyzer::MAX_KEY_VALUES): each quoted, separated by '|' (see
-     * TaintFlowResolution::getFetchedKeys()). What it fetches is what is under one of them. Null if the key isn't
+     * DataFlowGraph::fetchMayTake()). What it fetches is what is under one of them. Null if the key isn't
      * one of a few literals, or if one of them has a quote or a '|', which would split it.
      *
      * @psalm-pure
@@ -1214,6 +1214,17 @@ final class ArrayFetchAnalyzer
 
                 if ($in_assignment) {
                     if ($replacement_type) {
+                        // the write makes an array of the null, which has the keys of an array
+                        $invalid_offset_types = self::getUncastableOffsetTypes($offset_type->freeze());
+
+                        if ($invalid_offset_types) {
+                            $expected_offset_types[] = 'array-key';
+
+                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
+                                $has_valid_expected_offset = true;
+                            }
+                        }
+
                         $array_access_type = Type::combineUnionTypes($array_access_type, $replacement_type);
                     } else {
                         IssueBuffer::maybeAdd(
@@ -3222,7 +3233,7 @@ final class ArrayFetchAnalyzer
 
     /**
      * The type to call the offset methods on: without the parts that can't be indexed (the non-indexable objects
-     * and false, and null for a read), which are reported as non-array types instead. Null when there are none.
+     * and false, and null), which are reported as non-array types instead. Null when there are none.
      */
     private static function getOffsetCallReceiverType(Codebase $codebase, Union $array_type, bool $is_read): ?Union
     {
@@ -3234,7 +3245,7 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TFalse
-                || ($type instanceof TNull && $is_read)
+                || $type instanceof TNull
                 || ($type instanceof TNamedObject && !self::isIndexableObject($codebase, $type, $is_read))
             ) {
                 unset($receiver_types[$key]);
@@ -3936,14 +3947,17 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_offset_type instanceof TTemplateKeyOf
                 || $atomic_offset_type instanceof TTemplateValueOf
             ) {
-                $has_valid_absolute_offset = self::checkArrayOffsetType(
-                    $offset_type,
-                    TypeExpander::expandTemplateKeyOfAndValueOf(
+                $atomic_offset_union = new Union([$atomic_offset_type]);
+                $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $atomic_offset_union);
+
+                // a key of a bound that can't be resolved is still an array key
+                $has_valid_absolute_offset = $expanded_offset_type === $atomic_offset_union
+                    ? $atomic_offset_type instanceof TTemplateKeyOf
+                    : self::checkArrayOffsetType(
+                        $offset_type,
+                        $expanded_offset_type->getAtomicTypes(),
                         $codebase,
-                        new Union([$atomic_offset_type]),
-                    )->getAtomicTypes(),
-                    $codebase,
-                );
+                    );
 
                 if ($has_valid_absolute_offset) {
                     break;
