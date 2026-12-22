@@ -34,6 +34,7 @@ use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Tests\fixtures\Algebra\CountingAssertion;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
@@ -449,6 +450,30 @@ final class AlgebraTest extends TestCase
             'simplifyCNF() took seconds on the formula of 65,536 clauses of https://psalm.dev/r/216f362ea6, and many'
                 . ' minutes with one more clause',
         );
+    }
+
+    public function testSimplifyCNFOnlyComparesTheDistinctPossibilitiesOfAVariable(): void
+    {
+        // `($a0 && $b0) || ($a1 && $b1) || …`: a clause for each choice of one side of every `&&`
+        $clauses = [];
+
+        for ($i = 0; $i < 128; $i++) {
+            $possibilities = [];
+
+            for ($pair = 0; $pair < 7; $pair++) {
+                $assertion = new CountingAssertion('set');
+                $var_id = (($i >> $pair) & 1) === 1 ? '$a' . $pair : '$b' . $pair;
+                $possibilities[$var_id] = [(string) $assertion => $assertion];
+            }
+
+            $clauses[] = new Clause($possibilities, 1, 1);
+        }
+
+        CountingAssertion::$comparisons = 0;
+
+        $this->assertCount(128, Algebra::simplifyCNF($clauses));
+        // the possibility of each of the 14 variables, once for each pass that looks for opposite ones
+        $this->assertSame(28, CountingAssertion::$comparisons);
     }
 
     public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
