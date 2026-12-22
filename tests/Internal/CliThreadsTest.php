@@ -110,13 +110,28 @@ final class CliThreadsTest extends TestCase
         $limited = ': limited by a CPU limit (14 CPUs detected)';
 
         yield 'auto' => [4, [], null, ['Using 4 threads' . $limited]];
-        yield 'fewer than auto' => [3, ['threads' => '-1'], null, ['Using 3 threads for -1' . $limited]];
         yield 'a percentage of auto, rounded down' => [2, ['threads' => '60%'], null, ['Using 2 threads for 60%' . $limited]];
         yield 'a number is taken as is' => [8, ['threads' => '8'], '-1', []];
         yield 'config' => [2, [], '50%', ['Using 2 threads for 50%' . $limited]];
         yield '--threads beats config' => [3, ['threads' => '-1'], '50%', ['Using 3 threads for -1' . $limited]];
         yield 'at least one when fewer than auto' => [1, ['threads' => '-4'], null, ['Using 1 thread for -4: only 4 CPUs are available']];
         yield 'at least one of a percentage' => [1, ['threads' => '10%'], null, ['Using 1 thread for 10%: 10% of 4 CPUs is less than one']];
+    }
+
+    public function testTheScanAndTheAnalysisReadTheirOwnRelativeConfigSetting(): void
+    {
+        if (!extension_loaded('pcntl') || !extension_loaded('posix') || !function_exists('pcntl_fork')) {
+            $this->markTestSkipped('Psalm runs single-threaded without forking support');
+        }
+
+        $config = new TestConfig();
+        $config->relative_threads = '50%';
+        $config->relative_scan_threads = '-1';
+        $config->config_warnings = [];
+        $counter = new CpuCoreCounter([new DummyCpuCoreFinder(14)], new DummyCpuCoreFinder(4));
+
+        $this->assertSame(2, Psalm::getThreads([], $config, false, $counter));
+        $this->assertSame(3, Psalm::getThreads([], $config, true, $counter));
     }
 
     public function testAutoDetectsTheThreadsWithoutAConfigSetting(): void
