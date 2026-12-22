@@ -98,82 +98,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         ?string $file_path = null,
     ): ?Union {
         if ($assertion instanceof IsNotIsset) {
-            if ($existing_var_type->possibly_undefined) {
-                // a variable that is not set reads as null (and may still be undefined), an offset or a property
-                // that is not set has no value unless it can hold an explicit null
-                return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)
-                    || self::mayHoldNull($existing_var_type)
-                    ? Type::getNull()->setPossiblyUndefined(true)
-                    : Type::getNever();
-            }
-
-            if (!$existing_var_type->isNullable()
-                && $existing_var_type->initialized
-                && !$existing_var_type->ignore_isset
-                && $key
-                && !str_contains($key, '[')
-                && (!$existing_var_type->hasMixed() || $existing_var_type->isAlwaysTruthy())
-            ) {
-                if ($code_location) {
-                    if ($existing_var_type->from_static_property) {
-                        IssueBuffer::maybeAdd(
-                            new RedundantPropertyInitializationCheck(
-                                'Static property ' . $key . ' with type '
-                                    . $existing_var_type
-                                    . ' has unexpected isset check — should it be nullable?',
-                                $code_location,
-                            ),
-                            $suppressed_issues,
-                        );
-                    } elseif ($existing_var_type->from_property) {
-                        IssueBuffer::maybeAdd(
-                            new RedundantPropertyInitializationCheck(
-                                'Property ' . $key . ' with type '
-                                    . $existing_var_type . ' should already be set in the constructor',
-                                $code_location,
-                            ),
-                            $suppressed_issues,
-                        );
-                    } elseif ($existing_var_type->from_docblock) {
-                        IssueBuffer::maybeAdd(
-                            new DocblockTypeContradiction(
-                                'Cannot resolve types for '
-                                    . CoalesceAnalyzer::getDisplayName($key, $code_location)
-                                    . ' with docblock-defined type '
-                                    . $existing_var_type . ' and !isset assertion',
-                                $code_location,
-                                'cannot resolve !isset '.$existing_var_type. ' ' . $key,
-                            ),
-                            $suppressed_issues,
-                        );
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            new TypeDoesNotContainType(
-                                'Cannot resolve types for '
-                                    . CoalesceAnalyzer::getDisplayName($key, $code_location) . ' with type '
-                                    . $existing_var_type . ' and !isset assertion',
-                                $code_location,
-                                'cannot resolve !isset '.$existing_var_type. ' ' . $key,
-                            ),
-                            $suppressed_issues,
-                        );
-                    }
-                }
-
-                return Type::getNever();
-            }
-
-            // a typed property that nothing initializes (see InstancePropertyFetchAnalyzer) has no value when it is
-            // not set: reading it throws
-            if ($existing_var_type->ignore_isset
-                && !$existing_var_type->initialized
-                && !$existing_var_type->isNullable()
-            ) {
-                return Type::getNever();
-            }
-
-            // a property that is not set stays uninitialized
-            return Type::getNull()->setProperties(['initialized' => $existing_var_type->initialized]);
+            return self::reconcileNotIsset($existing_var_type, $key, $code_location, $suppressed_issues);
         }
 
         if ($assertion instanceof ArrayKeyDoesNotExist) {
@@ -352,6 +277,93 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         return null;
     }
 
+    /**
+     * @param string[] $suppressed_issues
+     */
+    private static function reconcileNotIsset(
+        Union $existing_var_type,
+        ?string $key,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+    ): Union {
+        if ($existing_var_type->possibly_undefined) {
+            // a variable that is not set reads as null (and may still be undefined), an offset or a property
+            // that is not set has no value unless it can hold an explicit null
+            return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)
+                || self::mayHoldNull($existing_var_type)
+                ? Type::getNull()->setPossiblyUndefined(true)
+                : Type::getNever();
+        }
+
+        if (!$existing_var_type->isNullable()
+            && $existing_var_type->initialized
+            && !$existing_var_type->ignore_isset
+            && $key
+            && !str_contains($key, '[')
+            && (!$existing_var_type->hasMixed() || $existing_var_type->isAlwaysTruthy())
+        ) {
+            if ($code_location) {
+                if ($existing_var_type->from_static_property) {
+                    IssueBuffer::maybeAdd(
+                        new RedundantPropertyInitializationCheck(
+                            'Static property ' . $key . ' with type '
+                                . $existing_var_type
+                                . ' has unexpected isset check — should it be nullable?',
+                            $code_location,
+                        ),
+                        $suppressed_issues,
+                    );
+                } elseif ($existing_var_type->from_property) {
+                    IssueBuffer::maybeAdd(
+                        new RedundantPropertyInitializationCheck(
+                            'Property ' . $key . ' with type '
+                                . $existing_var_type . ' should already be set in the constructor',
+                            $code_location,
+                        ),
+                        $suppressed_issues,
+                    );
+                } elseif ($existing_var_type->from_docblock) {
+                    IssueBuffer::maybeAdd(
+                        new DocblockTypeContradiction(
+                            'Cannot resolve types for '
+                                . CoalesceAnalyzer::getDisplayName($key, $code_location)
+                                . ' with docblock-defined type '
+                                . $existing_var_type . ' and !isset assertion',
+                            $code_location,
+                            'cannot resolve !isset '.$existing_var_type. ' ' . $key,
+                        ),
+                        $suppressed_issues,
+                    );
+                } else {
+                    IssueBuffer::maybeAdd(
+                        new TypeDoesNotContainType(
+                            'Cannot resolve types for '
+                                . CoalesceAnalyzer::getDisplayName($key, $code_location) . ' with type '
+                                . $existing_var_type . ' and !isset assertion',
+                            $code_location,
+                            'cannot resolve !isset '.$existing_var_type. ' ' . $key,
+                        ),
+                        $suppressed_issues,
+                    );
+                }
+            }
+
+            return Type::getNever();
+        }
+
+        // a typed property that nothing initializes (see InstancePropertyFetchAnalyzer) has no value when it is
+        // not set: reading it throws
+        if ($existing_var_type->ignore_isset
+            && !$existing_var_type->initialized
+            && !$existing_var_type->isNullable()
+        ) {
+            return Type::getNever();
+        }
+
+        // a property that is not set stays uninitialized
+        return Type::getNull()->setProperties(['initialized' => $existing_var_type->initialized]);
+    }
+
     private static function reconcileCallable(
         Union $existing_var_type,
         Codebase $codebase,
@@ -401,7 +413,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
     /**
      * Whether the assertion is on one of the kinds of values that the `is_*()` functions check
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isKind(Atomic $assertion_type): bool
     {
@@ -423,7 +435,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
     /**
      * Whether all the values of a type are of the kind (see isKind())
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isOfKind(Atomic $type, Atomic $kind): bool
     {
@@ -512,6 +524,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($type instanceof TTemplateParam) {
                 $type = self::reconcileTemplateBound(
                     $type,
+                    $kind,
                     $assertion,
                     $codebase,
                     $suppressed_issues,
@@ -529,7 +542,13 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if (self::isOfKind($type, $kind)) {
                 $redundant = false;
 
-                if ($is_equality) {
+                // a value that is not equal to any of the kind is not of it where the type has only one value
+                if ($compared_with_one_value
+                    || ($is_equality
+                        && !$type instanceof TTrue
+                        && !$type instanceof TFalse
+                        && !$type instanceof TResource)
+                ) {
                     $remaining_types[] = $type;
                 } elseif ($may_have_overflowed && $kind instanceof TInt) {
                     $remaining_types[] = new TFloat();
@@ -561,7 +580,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $redundant = false;
             }
 
-            // an iterable intersected with another type is only a Traversable
+            // an iterable intersected with a class is only a Traversable
             $remaining_types[] = count($parts) === 1 ? $parts[0] : $type;
         }
 
@@ -621,9 +640,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         } elseif ($max_count !== null && $max_count < $count) {
             // a Countable object next to the array may hold the items the array lacks
             $redundant = count($types) === 1;
-        } elseif ($count === 1) {
-            $narrowed_type->removeType('array');
-            $narrowed_type->addType(Type::getEmptyArrayAtomic());
         } elseif ($array_type instanceof TKeyedArray
             && $array_type->is_list
             // past the shape size limit, the list keeps its fallback instead of an optional key per item
@@ -637,9 +653,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 }
             }
 
-            $list = TKeyedArray::make($properties, null, null, true, $array_type->from_docblock);
+            $list = $properties
+                ? TKeyedArray::make($properties, null, null, true, $array_type->from_docblock)
+                : Type::getEmptyArrayAtomic();
             $narrowed_type->removeType('array');
             $narrowed_type->addType($list instanceof TKeyedArray ? $list->keepFlagsOf($array_type) : $list);
+        } elseif ($count === 1) {
+            $narrowed_type->removeType('array');
+            $narrowed_type->addType(Type::getEmptyArrayAtomic());
         }
 
         if (($redundant || $narrowed_type->isUnionEmpty()) && $key && $code_location) {
@@ -778,6 +799,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($type instanceof TTemplateParam) {
                 $type = self::reconcileTemplateBound(
                     $type,
+                    $value ? new TTrue() : new TFalse(),
                     $assertion,
                     $codebase,
                     $suppressed_issues,
@@ -965,6 +987,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      */
     private static function reconcileTemplateBound(
         TTemplateParam $type,
+        Atomic $assertion_type,
         Assertion $assertion,
         Codebase $codebase,
         array $suppressed_issues,
@@ -979,16 +1002,31 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
 
-        $as = self::reconcile(
-            $codebase,
-            $assertion,
-            $type->as,
-            null,
-            false,
-            null,
-            $suppressed_issues,
-            $bound_failed_reconciliation,
-        ) ?? $type->as;
+        $as = $assertion_type instanceof TTrue || $assertion_type instanceof TFalse
+            ? self::reconcileBoolLiteral(
+                $assertion_type instanceof TTrue,
+                $assertion,
+                $codebase,
+                $type->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $bound_failed_reconciliation,
+                false,
+            )
+            : self::reconcileKind(
+                $assertion_type,
+                $assertion,
+                $codebase,
+                $type->as,
+                null,
+                false,
+                null,
+                $suppressed_issues,
+                $bound_failed_reconciliation,
+                false,
+            );
 
         $redundant = $redundant && $bound_failed_reconciliation === Reconciler::RECONCILIATION_REDUNDANT;
 
