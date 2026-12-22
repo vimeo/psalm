@@ -21503,6 +21503,18 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'magicGetterOfAnAnnotatedPropertyCalledDirectlyReturnsItsTaint' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Request {
+                        public function __get(string $key): string {
+                            return (string) $_GET["name"];
+                        }
+                    }
+
+                    echo (new Request())->__get("name");',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnMagicGetterReadBehindIsset' => [
                 'code' => '<?php
                     /**
@@ -25674,6 +25686,21 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Cfg((string) $_GET["x"]))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedObjectKeepsItsTaintAfterACallWithASelfOut' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public function __construct(public string $name) {}
+
+                        /** @psalm-self-out self */
+                        public function touch(): void {}
+                    }
+
+                    $a = new A((string) $_GET["name"]);
+                    $a->touch();
+                    echo $a->name;',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAnImmutableObjectBuiltFromInputGivenToAParameterTakingStrings' => [

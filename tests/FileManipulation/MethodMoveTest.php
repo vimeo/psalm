@@ -1188,6 +1188,37 @@ public static function bar() : int { return 1; }
                     'A::foo' => 'A::renamed',
                 ],
             ],
+            'renameInstanceMethodUsedAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(): string { return "a"; }
+
+                        public function own(): Closure { return $this->foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->foo() . ($a->foo(...))() . ($b->foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function renamed(): string { return "a"; }
+
+                        public function own(): Closure { return $this->renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->renamed() . ($a->renamed(...))() . ($b->renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
+                ],
+            ],
             'renameMethodThatAnInheritedMethodImplements' => [
                 'input' => '<?php
                     namespace Ns;
