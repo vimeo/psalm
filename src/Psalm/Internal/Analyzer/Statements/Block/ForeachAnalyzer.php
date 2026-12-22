@@ -310,21 +310,7 @@ final class ForeachAnalyzer
 
         $foreach_context = clone $context;
 
-        if ($var_id !== null
-            && !$stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-            && $foreach_context->hasVariable($var_id)
-        ) {
-            // refine the type of the array variable we iterate over
-            // if we entered loop body, the array cannot be empty
-            $foreach_context->vars_in_scope[$var_id] = AssertionReconciler::reconcile(
-                new Assertion\NonEmpty(),
-                $foreach_context->vars_in_scope[$var_id],
-                null,
-                $statements_analyzer,
-                true, // inside loop ?
-                $statements_analyzer->getTemplateTypeMap() ?? [],
-            );
-        }
+        self::narrowIteratedVariable($statements_analyzer, $stmt->expr, $foreach_context);
 
         $foreach_context->inside_loop = true;
         $foreach_context->break_types[] = 'loop';
@@ -351,19 +337,14 @@ final class ForeachAnalyzer
         // TODO support references with destructuring
         $by_ref_var_id = $stmt->byRef ? $value_var_id : null;
 
-        if ($by_ref_var_id !== null && $stmt->valueVar instanceof PhpParser\Node\Expr\Variable) {
-            AssignmentAnalyzer::releaseBinding(
+        if ($by_ref_var_id !== null) {
+            self::releaseValueVariable(
                 $statements_analyzer,
-                $foreach_context,
-                $stmt->valueVar,
+                $stmt,
                 $by_ref_var_id,
                 $value_type,
-            );
-            // before the loop is merged into it, which writes to what its references are bound to
-            $context->detachReferencesReboundWhere(
-                [$by_ref_var_id => 'an item'] + $foreach_context->references_in_scope,
-                $statements_analyzer,
-                [$stmt],
+                $context,
+                $foreach_context,
             );
         }
 
@@ -586,6 +567,60 @@ final class ForeachAnalyzer
                 AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
             }
         }
+    }
+
+    /**
+     * If the body of the loop runs, the iterated variable or property is not empty
+     */
+    private static function narrowIteratedVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $foreach_context,
+    ): void {
+        $var_id = ExpressionIdentifier::getVarId($expr, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($var_id === null || !$foreach_context->hasVariable($var_id)) {
+            return;
+        }
+
+        $foreach_context->vars_in_scope[$var_id] = AssertionReconciler::reconcile(
+            new Assertion\NonEmpty(),
+            $foreach_context->vars_in_scope[$var_id],
+            null,
+            $statements_analyzer,
+            true, // inside loop ?
+            $statements_analyzer->getTemplateTypeMap() ?? [],
+        );
+    }
+
+    /**
+     * The value variable of a foreach by reference is no longer bound to what it references, nor what references it
+     */
+    private static function releaseValueVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        string $value_var_id,
+        Union $value_type,
+        Context $context,
+        Context $foreach_context,
+    ): void {
+        if (!$stmt->valueVar instanceof PhpParser\Node\Expr\Variable) {
+            return;
+        }
+
+        AssignmentAnalyzer::releaseBinding(
+            $statements_analyzer,
+            $foreach_context,
+            $stmt->valueVar,
+            $value_var_id,
+            $value_type,
+        );
+        // before the loop is merged into it, which writes to what its references are bound to
+        $context->detachReferencesReboundWhere(
+            [$value_var_id => 'an item'] + $foreach_context->references_in_scope,
+            $statements_analyzer,
+            [$stmt],
+        );
     }
 
     /**
@@ -1931,105 +1966,19 @@ final class ForeachAnalyzer
                 if (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'IteratorAggregate')) {
                     $has_valid_iterator = true;
 
-                    $iterator_class_type = self::getFakeMethodCallType(
+                    self::handleIteratorAggregate(
                         $statements_analyzer,
+                        $iterator_atomic_type,
                         $foreach_expr,
+                        $codebase,
                         $context,
-                        'getIterator',
+                        $key_type,
+                        $value_type,
+                        $has_valid_iterator,
+                        $invalid_iterator_messages,
+                        $forwards_send,
+                        $depth,
                     );
-
-                    if ($iterator_class_type) {
-                        $star_iterable = self::getStarIterable($codebase, $iterator_atomic_type);
-
-                        foreach ($iterator_class_type->getAtomicTypes() as $array_atomic_type) {
-                            if ($array_atomic_type instanceof TArray
-                                || $array_atomic_type instanceof TKeyedArray
-                            ) {
-                                if ($array_atomic_type instanceof TKeyedArray) {
-                                    $array_atomic_type = $array_atomic_type->getGenericArrayType();
-                                }
-
-                                [$key_type_part, $value_type_part] = $array_atomic_type->type_params;
-                            } else {
-                                // a getIterator() may return its own class
-                                if ($depth < 3
-                                    && $array_atomic_type instanceof TNamedObject
-                                    && strtolower($array_atomic_type->value) !== 'traversable'
-                                    && self::classLikeIs(
-                                        $codebase,
-                                        $context,
-                                        $array_atomic_type->value,
-                                        'Traversable',
-                                    )
-                                ) {
-                                    $generic_storage = $codebase->classlike_storage_provider->get(
-                                        $array_atomic_type->value,
-                                    );
-
-                                    // The collection might be an iterator, in which case
-                                    // we want to call the iterator function
-                                    /** @psalm-suppress PossiblyUndefinedStringArrayOffset */
-                                    if (!isset($generic_storage->template_extended_params['Traversable'])
-                                        || ($generic_storage
-                                                ->template_extended_params['Traversable']['TKey']->isMixed()
-                                            && $generic_storage
-                                                ->template_extended_params['Traversable']['TValue']->isMixed())
-                                    ) {
-                                        $get_iterator_call = new VirtualMethodCall(
-                                            $foreach_expr,
-                                            new VirtualIdentifier('getIterator', $foreach_expr->getAttributes()),
-                                        );
-
-                                        $statements_analyzer->node_data->setType(
-                                            $get_iterator_call,
-                                            new Union([$array_atomic_type]),
-                                        );
-
-                                        $key_type_part = null;
-                                        $value_type_part = null;
-
-                                        self::handleIterable(
-                                            $statements_analyzer,
-                                            $array_atomic_type,
-                                            $get_iterator_call,
-                                            $codebase,
-                                            $context,
-                                            $key_type_part,
-                                            $value_type_part,
-                                            $has_valid_iterator,
-                                            $invalid_iterator_messages,
-                                            $forwards_send,
-                                            $depth + 1,
-                                        );
-
-                                        if ($key_type_part) {
-                                            $key_type = Type::combineUnionTypes($key_type, $key_type_part);
-                                        }
-
-                                        if ($value_type_part) {
-                                            $value_type = Type::combineUnionTypes($value_type, $value_type_part);
-                                        }
-
-                                        continue;
-                                    }
-                                }
-
-                                [$key_type_part, $value_type_part] = self::getKeyValueParamsForTraversableObject(
-                                    $array_atomic_type,
-                                    $codebase,
-                                );
-                            }
-
-                            if (!$key_type_part || !$value_type_part) {
-                                continue;
-                            }
-
-                            self::readStarIterable($codebase, $star_iterable, $key_type_part, $value_type_part);
-
-                            $key_type = Type::combineUnionTypes($key_type, $key_type_part);
-                            $value_type = Type::combineUnionTypes($value_type, $value_type_part);
-                        }
-                    }
                 } elseif ($iterator_atomic_type instanceof TGenericObject
                     && strtolower($iterator_atomic_type->value) === 'generator'
                 ) {
@@ -2150,6 +2099,124 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The types of the iterator or the array getIterator() returns
+     *
+     * @param list<string> $invalid_iterator_messages
+     */
+    private static function handleIteratorAggregate(
+        StatementsAnalyzer $statements_analyzer,
+        TNamedObject $aggregate,
+        PhpParser\Node\Expr $foreach_expr,
+        Codebase $codebase,
+        Context $context,
+        ?Union &$key_type,
+        ?Union &$value_type,
+        bool &$has_valid_iterator,
+        array &$invalid_iterator_messages,
+        bool $forwards_send,
+        int $depth,
+    ): void {
+        $iterator_class_type = self::getFakeMethodCallType(
+            $statements_analyzer,
+            $foreach_expr,
+            $context,
+            'getIterator',
+        );
+
+        if (!$iterator_class_type) {
+            return;
+        }
+
+        $star_iterable = self::getStarIterable($codebase, $aggregate);
+
+        foreach ($iterator_class_type->getAtomicTypes() as $array_atomic_type) {
+            if ($array_atomic_type instanceof TArray
+                || $array_atomic_type instanceof TKeyedArray
+            ) {
+                if ($array_atomic_type instanceof TKeyedArray) {
+                    $array_atomic_type = $array_atomic_type->getGenericArrayType();
+                }
+
+                [$key_type_part, $value_type_part] = $array_atomic_type->type_params;
+            } else {
+                // a getIterator() may return its own class
+                if ($depth < 3
+                    && $array_atomic_type instanceof TNamedObject
+                    && strtolower($array_atomic_type->value) !== 'traversable'
+                    && self::classLikeIs(
+                        $codebase,
+                        $context,
+                        $array_atomic_type->value,
+                        'Traversable',
+                    )
+                ) {
+                    $generic_storage = $codebase->classlike_storage_provider->get(
+                        $array_atomic_type->value,
+                    );
+
+                    // The collection might be an iterator, in which case
+                    // we want to call the iterator function
+                    /** @psalm-suppress PossiblyUndefinedStringArrayOffset */
+                    if (!isset($generic_storage->template_extended_params['Traversable'])
+                        || ($generic_storage
+                                ->template_extended_params['Traversable']['TKey']->isMixed()
+                            && $generic_storage
+                                ->template_extended_params['Traversable']['TValue']->isMixed())
+                    ) {
+                        $get_iterator_call = new VirtualMethodCall(
+                            $foreach_expr,
+                            new VirtualIdentifier('getIterator', $foreach_expr->getAttributes()),
+                        );
+
+                        $statements_analyzer->node_data->setType(
+                            $get_iterator_call,
+                            new Union([$array_atomic_type]),
+                        );
+
+                        $key_type_part = null;
+                        $value_type_part = null;
+
+                        self::handleIterable(
+                            $statements_analyzer,
+                            $array_atomic_type,
+                            $get_iterator_call,
+                            $codebase,
+                            $context,
+                            $key_type_part,
+                            $value_type_part,
+                            $has_valid_iterator,
+                            $invalid_iterator_messages,
+                            $forwards_send,
+                            $depth + 1,
+                        );
+
+                        if ($key_type_part || $value_type_part) {
+                            $key_type = Type::combineUnionTypes($key_type, $key_type_part ?? Type::getMixed());
+                            $value_type = Type::combineUnionTypes($value_type, $value_type_part ?? Type::getMixed());
+                        }
+
+                        continue;
+                    }
+                }
+
+                [$key_type_part, $value_type_part] = self::getKeyValueParamsForTraversableObject(
+                    $array_atomic_type,
+                    $codebase,
+                );
+            }
+
+            if (!$key_type_part || !$value_type_part) {
+                continue;
+            }
+
+            self::readStarIterable($codebase, $star_iterable, $key_type_part, $value_type_part);
+
+            $key_type = Type::combineUnionTypes($key_type, $key_type_part);
+            $value_type = Type::combineUnionTypes($value_type, $value_type_part);
+        }
+    }
+
+    /**
      * What an object intersected with templates may be: it is one of the types of the bound of each of them
      *
      * @return non-empty-list<TNamedObject>
@@ -2172,12 +2239,11 @@ final class ForeachAnalyzer
                     || $bound_atomic instanceof TTemplateParam
                     || $bound_atomic instanceof TIterable
                 ) {
-                    $bound_extra_types = $bound_atomic->extra_types;
-                    $object = $type->setIntersectionTypes([
-                        ...array_values($other_types),
-                        $bound_atomic->setIntersectionTypes([]),
-                        ...array_values($bound_extra_types),
-                    ]);
+                    $object = $type_without_template->addIntersectionType($bound_atomic->setIntersectionTypes([]));
+
+                    foreach ($bound_atomic->extra_types as $bound_extra_type) {
+                        $object = $object->addIntersectionType($bound_extra_type);
+                    }
                 } elseif ($bound_atomic instanceof TObject || $bound_atomic instanceof TMixed) {
                     $object = $type_without_template;
                 } else {
