@@ -84,6 +84,7 @@ use const SORT_STRING;
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
  *     issue_handlers: array{type: string, index: int, count: int}[],
+ *     accepted_issue_files: array<string, true>,
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -691,6 +692,7 @@ final class Scanner
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
         IssueBuffer::addIssues($pool_data['issues']);
+        IssueBuffer::addAcceptedIssueFiles($pool_data['accepted_issue_files']);
 
         if ($this->config->find_unused_issue_handler_suppression) {
             $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
