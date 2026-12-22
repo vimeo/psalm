@@ -1054,6 +1054,15 @@ final class ExistingAtomicStaticCallAnalyzer
             $static_type = $fq_class_name;
         }
 
+        if ($static_type instanceof TNamedObject
+            && self::getMethodStorage(
+                $codebase,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+            )?->is_static
+        ) {
+            $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
+        }
+
         return [
             $static_type,
             $static_type instanceof TNamedObject
