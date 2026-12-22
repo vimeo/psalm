@@ -8587,6 +8587,23 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'copyingAPropertyToAnotherObjectKeepsTheClausesAboutIt' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $p = null;
+                    }
+
+                    function f(A $a, A $other, bool $b): void {
+                        if ($b && $other->p === null) {
+                            return;
+                        }
+                        $a->p = $other->p;
+                        if ($b && $other->p === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
             'aWriteUnderAVariableKeyKeepsTheClausesAboutTheItemsItCannotWrite' => [
                 'code' => '<?php
                     /**
