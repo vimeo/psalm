@@ -3171,6 +3171,47 @@ final class ClassTemplateTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
+            'templateOfANewObjectIntersectedFirstOrSecond' => [
+                'code' => '<?php
+                    class Foo {
+                        public function hi(): void {}
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
+
+                        /** @return T&Countable */
+                        public function first(): object {
+                            throw new Exception();
+                        }
+
+                        /** @return Countable&T */
+                        public function second(): object {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): void {
+                        $first = (new Box(new Foo()))->first();
+                        /** @psalm-check-type-exact $first = Foo&Countable */
+                        $second = (new Box(new Foo()))->second();
+                        /** @psalm-check-type-exact $second = Countable&Foo */
+
+                        $first->hi();
+                        $second->hi();
+                    }
+
+                    /** @param Foo|ArrayObject<int, int> $value */
+                    function g(object $value): void {
+                        $second = (new Box($value))->second();
+                        /** @psalm-check-type-exact $second = (Countable&Foo)|(ArrayObject<int, int>&Countable) */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php
                     /** @psalm-template Tp */

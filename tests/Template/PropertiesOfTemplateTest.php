@@ -260,6 +260,62 @@ final class PropertiesOfTemplateTest extends TestCase
                     }
                 ',
             ],
+            'propertiesOfATemplateGivenATemplate' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function propertiesOf(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $object */
+                        public function __construct(public object $object) {}
+
+                        /** @return properties-of<T> */
+                        public function properties(): array {
+                            return propertiesOf($this->object);
+                        }
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param U $a
+                     * @return properties-of<U>
+                     */
+                    function propertiesOfA(A $a): array {
+                        return propertiesOf($a);
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param Box<U> $box
+                     * @return properties-of<U>
+                     */
+                    function propertiesOfBox(Box $box): array {
+                        return $box->properties();
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function objects(object $object, object $shape): void {
+                        $_object = propertiesOf($object);
+                        /** @psalm-check-type-exact $_object = array<string, mixed> */
+                        $_shape = propertiesOf($shape);
+                        /** @psalm-check-type-exact $_shape = array<string, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfATemplateOfAFinalClassAreWithinAShapeOfItsProperties' => [
                 'code' => '<?php
                     final class A {

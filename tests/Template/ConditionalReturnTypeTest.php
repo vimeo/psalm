@@ -706,6 +706,27 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$a===' => 'non-empty-lowercase-string',
                 ],
             ],
+            'conditionalReturnTypeOfAnArrayKeyMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<K, mixed> $values
+                     * @return ($values is non-empty-array ? K : null)
+                     */
+                    function firstKey(array $values): int|string|null {
+                        return array_key_first($values);
+                    }
+
+                    /** @param non-empty-array<string, int> $values */
+                    function f(array $values): void {
+                        if (is_int(firstKey($values))) {
+                            echo "a decimal string is an int key";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
