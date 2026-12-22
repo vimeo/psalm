@@ -4023,6 +4023,112 @@ final class WhileTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableOfAnIfThatReturnsOrBreaksIsUndefinedAfterTheIf' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                if (rand(0, 1)) {
+                                    return;
+                                } else {
+                                    break;
+                                }
+                            }
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'Cannot find referenced variable $x',
+            ],
+            'variableOfAnElseifThatReturnsOrBreaksIsUndefinedAfterTheIf' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                echo 1;
+                            } elseif (rand(0, 1)) {
+                                $x = 1;
+                                if (rand(0, 1)) {
+                                    return;
+                                } else {
+                                    break;
+                                }
+                            }
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'Cannot find referenced variable $x',
+            ],
+            'variableOfAnElseThatReturnsOrBreaksIsUndefinedAfterTheIf' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                echo 1;
+                            } else {
+                                $x = 1;
+                                if (rand(0, 1)) {
+                                    return;
+                                } else {
+                                    break;
+                                }
+                            }
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'Cannot find referenced variable $x',
+            ],
+            'variableOfAnIfInABlockThatReturnsIsUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                if (rand(0, 1)) {
+                                    $x = 1;
+                                }
+                                return;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'Cannot find referenced variable $x',
+            ],
+            'variableOfAnIfBeforeABreakIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                $x = 1;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            return;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableOfAnIfThatReturnsOrBreaksIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $x = 1;
+                                if (rand(0, 1)) {
+                                    return;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'whileTrueKeepsAPropertyNarrowedAtOnlyOneBreakNullable' => [
                 'code' => '<?php
                     final class Service {

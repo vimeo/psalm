@@ -1221,7 +1221,7 @@ final class SwitchCaseAnalyzer
         );
 
         foreach ($original_context->vars_in_scope as $var_id => $_) {
-            if (!isset($case_scope->break_vars[$var_id]) && preg_match('/^\$\w+$/', $var_id) === 1) {
+            if (!isset($case_scope->break_vars[$var_id]) && ExpressionIdentifier::isPlainVarId($var_id)) {
                 self::addPossiblyRedefinedVars($switch_scope, [$var_id => self::getUnsetType()]);
             }
         }
@@ -1439,7 +1439,7 @@ final class SwitchCaseAnalyzer
 
             // a variable the case unset is possibly undefined afterwards
             foreach ($case_context->possibly_assigned_var_ids as $var_id => $_) {
-                if (preg_match('/^\$\w+$/', $var_id) === 1
+                if (ExpressionIdentifier::isPlainVarId($var_id)
                     && isset($original_context->vars_in_scope[$var_id])
                     && !isset($case_context->vars_in_scope[$var_id])
                 ) {
