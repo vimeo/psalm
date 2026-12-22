@@ -85,8 +85,9 @@ final class FileStatementsDiffer extends AstDiffer
                     return false;
                 }
 
-                if (isset($a_declarations[spl_object_id($a)])
-                    && isset($b_declarations[spl_object_id($b)])
+                if ($a instanceof PhpParser\Node\Stmt\Use_
+                    || $a instanceof PhpParser\Node\Stmt\GroupUse
+                    || (isset($a_declarations[spl_object_id($a)]) && isset($b_declarations[spl_object_id($b)]))
                 ) {
                     return self::getStatementCode($a, $a_code) === self::getStatementCode($b, $b_code);
                 }
@@ -101,25 +102,6 @@ final class FileStatementsDiffer extends AstDiffer
                     || ($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
                 ) {
                     return (string)$a->name === (string)$b->name;
-                }
-
-                if (($a instanceof PhpParser\Node\Stmt\Use_
-                        && $b instanceof PhpParser\Node\Stmt\Use_)
-                    || ($a instanceof PhpParser\Node\Stmt\GroupUse
-                        && $b instanceof PhpParser\Node\Stmt\GroupUse)
-                ) {
-                    $a_start = (int)$a->getAttribute('startFilePos');
-                    $a_end = (int)$a->getAttribute('endFilePos');
-
-                    $b_start = (int)$b->getAttribute('startFilePos');
-                    $b_end = (int)$b->getAttribute('endFilePos');
-
-                    $a_size = $a_end - $a_start;
-                    $b_size = $b_end - $b_start;
-
-                    if (substr($a_code, $a_start, $a_size) === substr($b_code, $b_start, $b_size)) {
-                        return true;
-                    }
                 }
 
                 return false;
@@ -244,14 +226,9 @@ final class FileStatementsDiffer extends AstDiffer
         /** @var PhpParser\Node\Stmt */
         $stmt = $a ?? $b;
 
+        // the code using the import is found with $changed_imports_regex
         if ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-            $use_ids = [];
-
-            foreach ($stmt->uses as $use) {
-                $use_ids[] = 'use:' . $use->getAlias()->name;
-            }
-
-            return [[], [], $use_ids, [], []];
+            return [[], [], [], [], []];
         }
 
         $is_removed = $diff_elem->type === DiffElem::TYPE_REMOVE && !$stmt instanceof PhpParser\Node\Stmt\Namespace_;
@@ -323,7 +300,7 @@ final class FileStatementsDiffer extends AstDiffer
             $aliases[] = preg_quote(explode(' ', $key, 2)[1] ?? '', '/');
         }
 
-        // not a variable, a member or a part of a qualified name
+        // not a variable or a part of a longer name
         return $aliases === []
             ? null
             : '/(?<![\\\\$\w\x80-\xff])(?:' . implode('|', $aliases) . ')(?![\w\x80-\xff])/i';
@@ -544,6 +521,7 @@ final class FileStatementsDiffer extends AstDiffer
     {
         if (!$call->name instanceof PhpParser\Node\Name
             || $call->name->toLowerString() !== 'define'
+            || $call->isFirstClassCallable()
         ) {
             return null;
         }
@@ -567,13 +545,6 @@ final class FileStatementsDiffer extends AstDiffer
         $const_name = $name_value->value;
 
         return ConstFetchAnalyzer::isTrackedConstName($const_name) ? $const_name : null;
-    }
-
-    private static function getStatementCode(PhpParser\Node $node, string $code): string
-    {
-        [$start, $end] = self::getRange($node);
-
-        return substr($code, $start, $end - $start + 1);
     }
 
     /**
