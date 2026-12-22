@@ -501,8 +501,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * own, by the id of the node the calls dispatch to the other overrides through (see
      * MethodCallReturnTypeFetcher::getReturnDispatchNode()): the ids of the body of each (see
      * FunctionLikeAnalyzer::getBodyMethodId()), its storage, and for an argument the offsets of the parameters taking
-     * it, with the offset of the variadic parameter of the override taking the arguments after its first. Found once,
-     * only used while analysing, so never serialized nor merged by addGraph().
+     * it, with the offset of the variadic parameter of the override taking the arguments after its first. For what
+     * the calls return, also the overrides removing taints depending on their arguments. Found once, only used while
+     * analysing, so never serialized nor merged by addGraph().
      *
      * @var array<string, list<CallSpecializedOverride>>
      */

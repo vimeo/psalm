@@ -11828,6 +11828,49 @@ final class TaintTest extends TestCase
                     echo $u->foo($_GET["foo"], true);
                     echo $u->foo($_GET["foo"]);',
             ],
+            'conditionallyEscapedTaintPassedTrueThroughAVirtualCall' => [
+                'code' => '<?php
+                    class Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        public function show(string $s, bool $escape): string {
+                            return $escape ? htmlspecialchars($s) : $s;
+                        }
+                    }
+
+                    class LinePrinter extends Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        #[Override]
+                        public function show(string $s, bool $escape): string {
+                            return ($escape ? htmlspecialchars($s) : $s) . "\n";
+                        }
+                    }
+
+                    function show(Printer $printer): void {
+                        echo $printer->show((string) $_GET["a"], true);
+                        echo $printer->show(escape: true, s: (string) $_GET["b"]);
+                    }',
+            ],
+            'conditionallyEscapedTaintPassedTrueThroughAVirtualCallOfAnOverrideSpecializedByCall' => [
+                'code' => '<?php
+                    abstract class Printer {
+                        abstract public function show(string $s, bool $escape): string;
+                    }
+
+                    class LinePrinter extends Printer {
+                        /**
+                         * @psalm-taint-specialize
+                         * @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null)
+                         */
+                        #[Override]
+                        public function show(string $s, bool $escape): string {
+                            return ($escape ? htmlspecialchars($s) : $s) . "\n";
+                        }
+                    }
+
+                    function show(Printer $printer): void {
+                        echo $printer->show((string) $_GET["a"], true);
+                    }',
+            ],
             'dontTaintTheOffsetSetOfAnItemPassedByReference' => [
                 'code' => '<?php // --taint-analysis
                     /** @implements ArrayAccess<string, list<int>> */
@@ -12034,6 +12077,97 @@ final class TaintTest extends TestCase
                     echo (new Uploader())->handle()["path"];
                     echo (string) (new Uploader())->handle()["file"]["size"];
                     echo Uploader::pair()[1];',
+            ],
+            'methodOverridingASourceUnderAKeyIsNoSourceUnderTheOtherKeys' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    final class LocalUploader implements Uploader {
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    final class SafeUploader implements Uploader {
+                        /**
+                         * @psalm-taint-source none
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    final class EscapingUploader implements Uploader {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    echo (new LocalUploader())->handle()["path"];
+                    echo (new SafeUploader())->handle()["original"];
+                    echo (new EscapingUploader())->handle()["original"];',
+            ],
+            'methodWithASourceUnderAKeyIsNotTheSourceItOverrides' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    final class LocalUploader implements Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    echo (new LocalUploader())->handle()["path"];',
+            ],
+            'taintEscapeOnAnAbstractMethodImplementingASourceUnderAKey' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    abstract class EscapingUploader implements Uploader {
+                        /**
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         * @return array{original: string, path: string}
+                         */
+                        #[Override]
+                        abstract public function handle(): array;
+                    }
+
+                    function show(EscapingUploader $uploader): void {
+                        echo $uploader->handle()["original"];
+                    }',
             ],
             'specializeTheCallsOfAFunctionThatOnlyReadsSharedState' => [
                 'code' => '<?php // --taint-analysis
@@ -17624,6 +17758,27 @@ final class TaintTest extends TestCase
 
                     echo U::foo($_GET["foo"], true);
                     echo U::foo($_GET["foo"]);',
+            ],
+            'conditionallyEscapedTaintPassedTrueThroughAStaticVirtualCall' => [
+                'code' => '<?php
+                    class Printer {
+                        public static function run(): void {
+                            echo static::show((string) $_GET["a"], true);
+                        }
+
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        public static function show(string $s, bool $escape): string {
+                            return $escape ? htmlspecialchars($s) : $s;
+                        }
+                    }
+
+                    class LinePrinter extends Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        #[Override]
+                        public static function show(string $s, bool $escape): string {
+                            return ($escape ? htmlspecialchars($s) : $s) . "\n";
+                        }
+                    }',
             ],
             'valuesOfAnArrayWhoseKeysAreTaintedAreNotTainted' => [
                 // The taint is in a key: a fetch of a value doesn't take it.
@@ -29267,6 +29422,55 @@ final class TaintTest extends TestCase
                     echo (new U())->foo($_GET["foo"], false);',
                 'error_message' => 'TaintedHtml',
             ],
+            'conditionallyEscapedTaintPassedFalseThroughAVirtualCallAfterOnePassedTrue' => [
+                'code' => '<?php
+                    abstract class Printer {
+                        abstract public function show(string $s, bool $escape): string;
+                    }
+
+                    class LinePrinter extends Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        #[Override]
+                        public function show(string $s, bool $escape): string {
+                            return ($escape ? htmlspecialchars($s) : $s) . "\n";
+                        }
+                    }
+
+                    function show(Printer $printer): void {
+                        echo $printer->show((string) $_GET["a"], false);
+                        echo $printer->show((string) $_GET["b"], true);
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:15',
+            ],
+            'virtualCallOfAConditionalEscapeAnotherOverrideDoesNotHave' => [
+                'code' => '<?php
+                    class Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        public function show(string $s, bool $escape): string {
+                            return $escape ? htmlspecialchars($s) : $s;
+                        }
+                    }
+
+                    class LinePrinter extends Printer {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        #[Override]
+                        public function show(string $s, bool $escape): string {
+                            return ($escape ? htmlspecialchars($s) : $s) . "\n";
+                        }
+                    }
+
+                    class RawPrinter extends Printer {
+                        #[Override]
+                        public function show(string $s, bool $escape): string {
+                            return $s . ".";
+                        }
+                    }
+
+                    function show(Printer $printer): void {
+                        echo $printer->show((string) $_GET["a"], true);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'conditionallyEscapedTaintPassedTrueToAnInstanceMethodKeepsTheOtherTaints' => [
                 'code' => '<?php
                     class U {
@@ -29873,6 +30077,48 @@ final class TaintTest extends TestCase
                     }
 
                     echo Uploader::pair()[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'methodImplementingASourceUnderAKeyOfTheReturnIsASource' => [
+                'code' => '<?php // --taint-analysis
+                    interface Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        public function handle(): array;
+                    }
+
+                    final class LocalUploader implements Uploader {
+                        #[Override]
+                        public function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    echo (new LocalUploader())->handle()["original"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'staticMethodOverridingASourceUnderAKeyOfTheReturnIsASource' => [
+                'code' => '<?php // --taint-analysis
+                    class Uploader {
+                        /**
+                         * @psalm-taint-source input return["original"]
+                         * @return array{original: string, path: string}
+                         */
+                        public static function handle(): array {
+                            return ["original" => "", "path" => ""];
+                        }
+                    }
+
+                    final class LocalUploader extends Uploader {
+                        #[Override]
+                        public static function handle(): array {
+                            return ["original" => "a.txt", "path" => "/tmp/a"];
+                        }
+                    }
+
+                    echo LocalUploader::handle()["original"];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintSourceUnderAKeyOfTheReturnTaintsTheWholeArrayItIsIn' => [
