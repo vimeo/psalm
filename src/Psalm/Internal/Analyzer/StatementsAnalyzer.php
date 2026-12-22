@@ -417,7 +417,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      *
      * @return array{int, int} added, removed
      */
-    public function getHandlerTaints(PhpParser\Node\Expr $expr, Context $context): array
+    public function getHandlerTaints(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr, Context $context): array
     {
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 

@@ -3882,6 +3882,20 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureReturningStaticInAFinalClass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return Closure(): static */
+                        public function make(): Closure {
+                            return function (): static {
+                                return new static();
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureWithParentReturnInATrait' => [
                 'code' => '<?php
                     trait Upcasts {
@@ -4209,6 +4223,25 @@ final class ClosureTest extends TestCase
                         },
                         [1, 2, 3]
                     );',
+            ],
+            'variadicClosureArgTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @param Closure(int, string): bool $c */
+                    function takesTwo(Closure $c): void {
+                        $c(1, "a");
+                    }
+
+                    /** @param Closure(int...): bool $c */
+                    function takesAny(Closure $c): void {
+                        $c(1, 2);
+                    }
+
+                    takesTwo(function (...$a): bool {
+                        return $a !== [];
+                    });
+                    takesAny(function ($a, $b): bool {
+                        return $a > $b;
+                    });',
             ],
             'returnsTypedClosure' => [
                 'code' => '<?php
@@ -5053,6 +5086,71 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:InvokeOfACallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object(int):string $object
+                     * @param callable-object $unknown
+                     * @param Closure(int):string $closure
+                     * @return array{Closure, Closure, Closure}
+                     */
+                    function f(object $object, object $unknown, Closure $closure): array {
+                        $of_object = $object->__invoke(...);
+                        /** @psalm-check-type-exact $of_object = Closure(int):string */;
+                        $of_unknown = $unknown->__invoke(...);
+                        /** @psalm-check-type-exact $of_unknown = Closure */;
+                        $of_closure = $closure->__invoke(...);
+                        /** @psalm-check-type-exact $of_closure = Closure(int):string */;
+
+                        return [$of_object, $of_unknown, $of_closure];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfALaterMemberOfAnIntersection' => [
+                'code' => '<?php
+                    interface I {}
+
+                    interface A {
+                        public function run(int $i): string;
+                    }
+
+                    /** @param I&A $a */
+                    function f(object $a): Closure {
+                        $run = $a->run(...);
+                        /** @psalm-check-type-exact $run = Closure(int):string */;
+
+                        return $run;
+                    }
+
+                    /** @param I&callable-object(int):string $a */
+                    function g(object $a): Closure {
+                        $invoke = $a->__invoke(...);
+                        /** @psalm-check-type-exact $invoke = Closure(int):string */;
+
+                        return $invoke;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:MethodOfAClassThatClassExistsFound' => [
+                'code' => '<?php
+                    function f(object $o): ?Closure {
+                        if (class_exists(Missing::class) && $o instanceof Missing) {
+                            $run = $o->run(...);
+                            /** @psalm-check-type-exact $run = Closure */;
+
+                            return $run;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:MagicInstanceMethod' => [
                 'code' => '<?php
                     /**
@@ -5132,6 +5230,33 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            // guard: these run on `$this`, or name the class that implements the method
+            'FirstClassCallable:InstanceAndAbstractMethodsThroughSelfStaticAndParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function length(): int { return 1; }
+                        abstract public static function size(): int;
+                        /** @return list<Closure> */
+                        public static function sizes(): array { return [static::size(...)]; }
+                    }
+                    final class Child extends Base {
+                        public static function size(): int { return 1; }
+                        /** @return list<Closure> */
+                        public function all(): array {
+                            return [
+                                self::length(...),
+                                static::length(...),
+                                parent::length(...),
+                                Base::length(...),
+                                self::size(...),
+                            ];
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // guard: the capabilities of an inherited __callStatic are read from its declaring class
             'FirstClassCallable:InheritedPureMagicStaticMethod' => [
                 'code' => '<?php
@@ -5184,7 +5309,7 @@ final class ClosureTest extends TestCase
 
                     abstract class A
                     {
-                        public function foo(int $i): string
+                        public static function foo(int $i): string
                         {
                             return (string) $i;
                         }
@@ -8402,6 +8527,51 @@ final class ClosureTest extends TestCase
                     $length = $closure();
                 ',
                 'error_message' => 'MixedAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethodOfAClassName' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'InvalidStaticInvocation',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:InstanceMethodThroughSelfInAStaticMethod' => [
+                'code' => '<?php
+                    final class Test {
+                        public function length(): int { return 1; }
+                        public static function get(): Closure { return self::length(...); }
+                    }
+                ',
+                'error_message' => 'NonStaticSelfCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:AbstractStaticMethod' => [
+                'code' => '<?php
+                    abstract class Test {
+                        abstract public static function length(): int;
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'AbstractMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:StaticMethodOfADeprecatedClass' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Test {
+                        public static function length(): int { return 1; }
+                    }
+                    $closure = Test::length(...);
+                ',
+                'error_message' => 'DeprecatedClass',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

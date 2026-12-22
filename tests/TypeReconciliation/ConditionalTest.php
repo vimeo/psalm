@@ -1522,7 +1522,7 @@ final class ConditionalTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$x===' => 'int|string',
+                    '$x===' => 'int|non-empty-string',
                 ],
             ],
             'varAssignedUnderConditionIsDefinedUnderTheSameCondition' => [

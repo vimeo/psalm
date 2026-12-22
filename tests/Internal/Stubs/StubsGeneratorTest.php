@@ -110,6 +110,26 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString('function f(string|int|float|bool|null $x)', $stub);
     }
 
+    public function testTheGeneratedStubKeepsMoreThanThreeLiterals(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param 1|2|3|4 $level */
+                function setLevel(int $level): void {}',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringContainsString('@param 1|2|3|4 $level', $stub);
+    }
+
     public function testTheGeneratedStubHasNoVarForTheNativeTypeOfAHookedProperty(): void
     {
         $this->project_analyzer->setPhpVersion('8.4', 'tests');

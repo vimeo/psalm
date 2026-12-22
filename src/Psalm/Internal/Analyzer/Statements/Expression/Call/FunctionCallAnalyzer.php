@@ -705,6 +705,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context,
                 );
 
+                NamedFunctionCallHandler::checkForbiddenFunction(
+                    $statements_analyzer,
+                    $stmt,
+                    strtolower($function_call_info->function_id),
+                );
+
                 return true;
             }
         }
@@ -857,16 +863,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
-        self::checkFunctionCallPurity(
-            $statements_analyzer,
-            $codebase,
-            $stmt,
-            $function_name,
-            $function_call_info,
-            $context,
-            $template_result,
-            $other_callees_type !== null,
-        );
+        // the calls a switch case is compared with aren't in the code
+        if (!$stmt->getAttribute('switchCaseCondition')) {
+            self::checkFunctionCallPurity(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $function_name,
+                $function_call_info,
+                $context,
+                $template_result,
+                $other_callees_type !== null,
+            );
+        }
 
         if ($function_call_info->function_storage !== null) {
             // the list says what a builtin does, its stub doesn't

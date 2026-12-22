@@ -41,8 +41,6 @@ final class SwitchAnalyzer
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->codebase;
-
         $was_inside_conditional = $context->inside_conditional;
 
         $context->inside_conditional = true;
@@ -61,24 +59,6 @@ final class SwitchAnalyzer
             $statements_analyzer,
         );
 
-        $temporary_switch_var_id = null;
-
-        if (!$switch_var_id
-            && ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
-                || $stmt->cond instanceof PhpParser\Node\Expr\MethodCall
-                || $stmt->cond instanceof PhpParser\Node\Expr\StaticCall
-            )
-        ) {
-            $temporary_switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
-            $switch_var_id = $temporary_switch_var_id;
-
-            $condition_type = $statements_analyzer->node_data->getType($stmt->cond) ?? Type::getMixed();
-
-            $context->vars_in_scope[$switch_var_id] = $condition_type;
-        }
-
-        $original_context = clone $context;
-
         // the last statement always breaks, by default
         $last_case_exit_type = 'break';
 
@@ -87,6 +67,7 @@ final class SwitchAnalyzer
         $has_default = false;
 
         $case_action_map = [];
+        $has_fall_through = false;
 
         // the switches directly around this one are targets of `continue N` too, which leaves them like `break N`,
         // while a loop around them is left to the actions of the switch (a `continue` of it ends the case)
@@ -122,7 +103,34 @@ final class SwitchAnalyzer
             }
 
             $case_exit_types[$i] = $last_case_exit_type;
+            $has_fall_through = $has_fall_through
+                || ($i < count($stmt->cases) - 1 && !ScopeAnalyzer::leavesScope($case_actions));
         }
+
+        $temporary_switch_var_id = null;
+
+        // the comparisons of a case that falls through are analysed again with those of the next one, although the
+        // condition is evaluated once: the value of one that writes a variable (`$i++`) is kept aside
+        if (!$switch_var_id
+            && ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
+                || $stmt->cond instanceof PhpParser\Node\Expr\MethodCall
+                || $stmt->cond instanceof PhpParser\Node\Expr\StaticCall
+                || ($has_fall_through && FormulaGenerator::getAssignedVarIds(
+                    $stmt->cond,
+                    $context->self,
+                    $statements_analyzer->node_data,
+                ))
+            )
+        ) {
+            $temporary_switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
+            $switch_var_id = $temporary_switch_var_id;
+
+            $condition_type = $statements_analyzer->node_data->getType($stmt->cond) ?? Type::getMixed();
+
+            $context->vars_in_scope[$switch_var_id] = $condition_type;
+        }
+
+        $original_context = clone $context;
 
         $switch_scope = new SwitchScope();
 
@@ -149,7 +157,6 @@ final class SwitchAnalyzer
 
             if (SwitchCaseAnalyzer::analyze(
                 $statements_analyzer,
-                $codebase,
                 $stmt,
                 $switch_var_id,
                 $case,
