@@ -73,7 +73,25 @@ final class PropertiesOfTemplateTest extends TestCase
                     /** @param A|B $object */
                     function setAny(object $object): void {
                         set($object, ["b" => 2]);
+                    }
+
+                    function setMixed(mixed $object): void {
+                        /** @psalm-suppress MixedArgument */
+                        set($object, ["b" => 2]);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function forward(object $object, array $properties): void {
+                        set($object, $properties);
+                        set($object, ["b" => 2]);
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
