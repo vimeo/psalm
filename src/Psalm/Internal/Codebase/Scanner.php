@@ -193,6 +193,9 @@ final class Scanner
      */
     private array $own_constants = [];
 
+    /** The file whose class-like the plugins get now */
+    private ?FileStorage $file_visited_by_plugins = null;
+
     /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
      *
@@ -354,6 +357,17 @@ final class Scanner
     }
 
     /**
+     * The classes a plugin queues for the file are kept in its storage, as the plugin is not called for a file that
+     * comes from the cache
+     *
+     * @psalm-external-mutation-free
+     */
+    public function setFileVisitedByPlugins(?FileStorage $file_storage): void
+    {
+        $this->file_visited_by_plugins = $file_storage;
+    }
+
+    /**
      * @param  array<string, mixed> $phantom_classes
      */
     public function queueClassLikeForScanning(
@@ -380,6 +394,10 @@ final class Scanner
         // avoid checking classes that we know will just end in failure
         if ($fq_classlike_name_lc === 'null' || str_ends_with($fq_classlike_name_lc, '\null')) {
             return;
+        }
+
+        if ($this->file_visited_by_plugins !== null) {
+            $this->file_visited_by_plugins->referenced_classlikes[$fq_classlike_name_lc] = $fq_classlike_name;
         }
 
         if (!isset($this->classlike_files[$fq_classlike_name_lc])

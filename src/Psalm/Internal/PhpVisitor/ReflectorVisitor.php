@@ -1437,7 +1437,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 [],
             );
 
-            $this->eventDispatcher->dispatchAfterClassLikeVisit($event);
+            $this->codebase->scanner->setFileVisitedByPlugins($this->file_storage);
+            try {
+                $this->eventDispatcher->dispatchAfterClassLikeVisit($event);
+            } finally {
+                $this->codebase->scanner->setFileVisitedByPlugins(null);
+            }
 
             // A stub file is scanned on every run (see FileScanner::scan()), and its class-likes complete the storage
             // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
