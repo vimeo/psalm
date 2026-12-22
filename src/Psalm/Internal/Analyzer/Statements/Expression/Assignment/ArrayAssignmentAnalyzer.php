@@ -922,18 +922,19 @@ final class ArrayAssignmentAnalyzer
                 }
             }
 
-            if ($array_type->hasType('null')) {
-                // an array or an object of any class is what isset() leaves of a value of an unknown type, not what
-                // is written to an item that holds null until then
-                if ($item_type->hasArray()
-                    && array_any(
-                        $item_type->getAtomicTypes(),
-                        static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->from_mixed,
-                    )
-                ) {
-                    return;
-                }
+            // an array or an object of any class is what isset() leaves of a value of an unknown type, not what is
+            // written to an item that holds null until then: in an array that is null or empty (as the binding made it)
+            if (($array_type->hasType('null') || $array_type->isEmptyArray())
+                && $item_type->hasArray()
+                && array_any(
+                    $item_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->from_mixed,
+                )
+            ) {
+                return;
+            }
 
+            if ($array_type->hasType('null')) {
                 // the item it held is not there when it was null
                 $array_type = $array_type->getBuilder();
                 $array_type->removeType('null');
