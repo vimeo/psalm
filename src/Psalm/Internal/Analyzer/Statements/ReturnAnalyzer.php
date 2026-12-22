@@ -1479,7 +1479,8 @@ final class ReturnAnalyzer
             $statements_analyzer->codebase,
             $closure_storage->return_type,
             // what a callable declared to return void gives is ignored: it may be anything
-            $callables[0]->return_type?->isVoid() && self::returnsAValue($expr)
+            $callables[0]->return_type?->isVoid()
+                && ($closure_storage->has_yield || self::returnsAValue($expr))
                 ? Type::getMixed()->setFromDocblock(true)
                 : $callables[0]->return_type,
         );

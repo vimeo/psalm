@@ -1329,7 +1329,7 @@ final class CallableTemplateTest extends TestCase
                             return function ($x) { $this->add($x); return $x; };
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:63 - Argument 1 of Box::add expects T:Box as mixed, but U:fn-',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:63 - Argument 1 of Box::add expects T:Box as mixed, but U:fn',
                 'error_levels' => ['MissingClosureReturnType'],
             ],
             'closureLiteralTemplateIsNoClassTemplate' => [

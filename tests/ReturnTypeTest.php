@@ -2261,6 +2261,13 @@ final class ReturnTypeTest extends TestCase
                             };
                         }
 
+                        /** @return Closure(): void */
+                        public function generator(): Closure {
+                            return function () {
+                                yield 1;
+                            };
+                        }
+
                         /** @return callable(string): void */
                         public function emptyBody(): callable {
                             return function (string $_s) {
