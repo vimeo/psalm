@@ -70,7 +70,8 @@ use function substr;
  * them: a write of it, and one of a name known exactly that some subclass may not have, also goes into a node of
  * the class, which the reads through these flows of the class, its ancestors and its subclasses read. That node holds
  * them under their names, as an array does, each under its own when the name is one of several known exactly. The
- * property an annotation names (`$this->data`) is the one the class declares, if it declares one, and never goes into that node.
+ * property an annotation names (`$this->data`) is the one the class declares, if it declares one, and never goes
+ * into that node.
  *
  * The property bag of a class (see PropertyBagTaints) holds the properties its objects don't declare: the flows into
  * and out of it and its elements (`$this->properties[$key]`) are also those of these properties, those of `@property`
