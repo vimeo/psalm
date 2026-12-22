@@ -7727,7 +7727,7 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'ownTemplateNestedInTheParentOfAnObjectWithoutTypeArgumentsIsUnknown' => [
+            'ownTemplateNestedInTheParentOfAnObjectWithoutTypeArgumentsIsItsBound' => [
                 'code' => '<?php
                     /** @template T */
                     class Envelope {}
@@ -9625,8 +9625,6 @@ final class ClassTemplateTest extends TestCase
 
                     class Foo {}
 
-                    class ChildFoo extends Foo {}
-
                     /** @template T */
                     class Holder {}
 
@@ -9645,7 +9643,7 @@ final class ClassTemplateTest extends TestCase
                             take($object);
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
             ],
             'ownTemplateNestedInAContravariantParentDoesNotFitAWiderUnion' => [
                 'code' => '<?php
@@ -9653,8 +9651,6 @@ final class ClassTemplateTest extends TestCase
                     class Envelope {}
 
                     class Foo {}
-
-                    class ChildFoo extends Foo {}
 
                     /** @template-contravariant T */
                     interface Holder {}
@@ -9674,7 +9670,33 @@ final class ClassTemplateTest extends TestCase
                             take($object);
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:34 - Argument 1 of take expects Holder<Envelope<Foo>|null>, but FooHolder provided',
+            ],
+            'ownTemplateNestedInAContravariantParentIsNotKnownToFitANarrowerType' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    class ChildFoo extends Foo {}
+
+                    /** @template-contravariant T */
+                    interface Holder {}
+
+                    /**
+                     * @template T of Foo
+                     * @implements Holder<list<T>>
+                     */
+                    class FooHolder implements Holder {}
+
+                    /** @param Holder<list<ChildFoo>> $holder */
+                    function take($holder): void {}
+
+                    /** @param mixed $object */
+                    function f($object): void {
+                        if ($object instanceof FooHolder) {
+                            take($object);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of take expects Holder<list<ChildFoo>>, but parent type FooHolder provided',
             ],
             'ownTemplateNestedInTheParentIsNotKnownToBeNarrowerThanItsBound' => [
                 'code' => '<?php
