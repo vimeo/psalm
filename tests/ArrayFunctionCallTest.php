@@ -6456,6 +6456,26 @@ final class ArrayFunctionCallTest extends TestCase
                         return $list;
                     }',
             ],
+            'arrayPushUnpackedIntersectionWithATemplateBoundToAUnion' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    /** @extends Traversable<int, string> */
+                    interface Strings extends Traversable {}
+
+                    /** @extends Traversable<int, float> */
+                    interface Floats extends Traversable {}
+
+                    /**
+                     * @template T of Strings|Floats
+                     * @param Traversable&T $values
+                     */
+                    function push(object $values): void {
+                        $list = [];
+                        array_push($list, ...$values);
+                        /** @psalm-check-type-exact $list = list<float|string> */
+                    }',
+            ],
             'arraySpliceOfTwoClassStringMapsKeepsOnlyTheirBounds' => [
                 'code' => '<?php
                     class Foo {}

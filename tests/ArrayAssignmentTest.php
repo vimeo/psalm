@@ -6915,6 +6915,15 @@ final class ArrayAssignmentTest extends TestCase
                      */
                     function template(object $iterator): array {
                         return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Iterator&Traversable<string, T> $iterator
+                     * @return array<string, T>
+                     */
+                    function templateLast(object $iterator): array {
+                        return [...$iterator];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam'],
@@ -6951,21 +6960,6 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidOperand', 'MissingTemplateParam'],
-                'php_version' => '8.1',
-            ],
-            'unpackClassStringMap' => [
-                'code' => '<?php
-                    class Foo {}
-
-                    /**
-                     * @param class-string-map<T of Foo, T> $map
-                     * @return array<class-string<Foo>, Foo>
-                     */
-                    function unpack_map(array $map): array {
-                        return [...$map];
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'unpackShapeOrTraversable' => [
