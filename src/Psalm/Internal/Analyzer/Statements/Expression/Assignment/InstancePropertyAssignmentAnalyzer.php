@@ -13,6 +13,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -24,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -95,6 +97,8 @@ use function count;
 use function explode;
 use function implode;
 use function str_ends_with;
+use function str_starts_with;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -233,6 +237,16 @@ final class InstancePropertyAssignmentAnalyzer
             if ($assigned_var_id !== null) {
                 $context->forgetNarrowedShapeProperty($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id);
+
+                self::addAssignedTypeToPossibleAliases(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $assigned_var_id,
+                    $assignment_value,
+                    $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                    $direct_assignment,
+                );
             }
         }
 
@@ -709,6 +723,255 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Another object may be the one whose property is assigned (`$other` may be `$this`): its property holds what it
+     * held or the assigned value, and nothing is known any more of what is under it when the property itself is
+     * assigned
+     *
+     * @param bool $assigns_property false when only an item of the property is written: ArrayAssignmentAnalyzer
+     *                               forgets the items
+     */
+    private static function addAssignedTypeToPossibleAliases(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PropertyFetch $stmt,
+        string $assigned_var_id,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assigned_type,
+        bool $assigns_property,
+    ): void {
+        $alias_ids = self::getPossibleAliases($statements_analyzer, $context, $stmt, $assigned_var_id);
+
+        if ($alias_ids === []) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+
+        // `$b->p = $a->p` leaves `$a->p` as it is, even when both are the same object
+        $value_id = $assignment_value === null
+            ? null
+            : ExpressionIdentifier::getExtendedVarId($assignment_value, $context->self, $statements_analyzer);
+
+        foreach ($alias_ids as $alias_id => $object_id) {
+            if ($alias_id === $value_id) {
+                continue;
+            }
+
+            $declared_type = self::getDeclaredTypeOfPossibleAlias(
+                $codebase,
+                $context->vars_in_scope[$object_id] ?? null,
+                substr($alias_id, strlen($object_id) + 2),
+            );
+            $added_type = $declared_type === null || $assigned_type->hasMixed()
+                ? $assigned_type
+                : self::getTypesPossiblyIn($codebase, $assigned_type, $declared_type);
+
+            // the assignment would have failed on that object: it is another one
+            if ($added_type === null) {
+                continue;
+            }
+
+            $existing_type = $context->vars_in_scope[$alias_id] ?? null;
+
+            if ($assigns_property) {
+                $context->removeDescendents(
+                    $alias_id,
+                    $existing_type ?? $added_type,
+                    $added_type,
+                    $statements_analyzer,
+                );
+            } else {
+                $context->removeVarFromConflictingClauses($alias_id);
+            }
+
+            if ($existing_type !== null) {
+                self::addTypeToPossibleAlias(
+                    $codebase,
+                    $context,
+                    $alias_id,
+                    $existing_type,
+                    $added_type,
+                    $declared_type,
+                );
+            }
+        }
+    }
+
+    /**
+     * @param string $alias_id a property, or an item of one, that held $existing_type and may now hold $added_type
+     */
+    public static function addTypeToPossibleAlias(
+        Codebase $codebase,
+        Context $context,
+        string $alias_id,
+        Union $existing_type,
+        Union $added_type,
+        ?Union $declared_type,
+    ): void {
+        $new_type = Type::combineUnionTypes($existing_type, $added_type, $codebase);
+        $context->possibly_assigned_var_ids[$alias_id] = true;
+
+        if ($added_type->hasMixed() && !$existing_type->hasMixed()) {
+            // a read gives the declared type
+            $context->forgetAssignedProperty($alias_id);
+
+            return;
+        }
+
+        // the next iterations may assign other values
+        if ($context->inside_loop && $declared_type !== null && $new_type->getId() !== $existing_type->getId()) {
+            $new_type = self::getTypesPossiblyIn($codebase, $declared_type, $new_type) ?? $declared_type;
+        }
+
+        $context->vars_in_scope[$alias_id] = $new_type->setParentNodes($existing_type->parent_nodes);
+    }
+
+    /**
+     * The properties in scope, or with something under them in scope, that may be the one written, of another
+     * variable that may hold the same object
+     *
+     * @return array<string, string> the id of the object of each of them
+     */
+    public static function getPossibleAliases(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PropertyFetch $stmt,
+        string $written_var_id,
+    ): array {
+        if (!$stmt->name instanceof PhpParser\Node\Identifier) {
+            return [];
+        }
+
+        $suffix = '->' . $stmt->name->name;
+        $suffix_length = strlen($suffix);
+        $written_object_id = substr($written_var_id, 0, -$suffix_length);
+        $alias_ids = [];
+
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            // `#found $this->p` tells what a check found, not what the property holds
+            if (str_starts_with($var_id, '#')) {
+                continue;
+            }
+
+            $position = strpos($var_id, $suffix);
+
+            while ($position !== false) {
+                $end = $position + $suffix_length;
+
+                if ($end === strlen($var_id) || $var_id[$end] === '[' || $var_id[$end] === '-') {
+                    $alias_ids[substr($var_id, 0, $end)] = substr($var_id, 0, $position);
+                }
+
+                $position = strpos($var_id, $suffix, $end);
+            }
+        }
+
+        unset($alias_ids[$written_var_id]);
+
+        foreach ($alias_ids as $alias_id => $object_id) {
+            // an object is taken not to hold itself (`$a->next->next = null` leaves `$a->next` as it is)
+            if (str_starts_with($written_object_id, $object_id . '->')
+                || str_starts_with($object_id, $written_object_id . '->')
+                || !self::mayBeTheSameObject($statements_analyzer, $context, $object_id, $written_object_id)
+            ) {
+                unset($alias_ids[$alias_id]);
+            }
+        }
+
+        return $alias_ids;
+    }
+
+    /**
+     * Whether two variables or properties may hold the same object, as far as their types and what the function-like
+     * assigns to them tell
+     */
+    public static function mayBeTheSameObject(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $first_id,
+        string $second_id,
+    ): bool {
+        $first_type = $context->vars_in_scope[$first_id] ?? null;
+        $second_type = $context->vars_in_scope[$second_id] ?? null;
+
+        if ($first_type !== null
+            && $second_type !== null
+            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                $statements_analyzer->codebase,
+                $first_type,
+                $second_type,
+            )
+        ) {
+            return false;
+        }
+
+        $source = $statements_analyzer->getSource();
+
+        if ($first_id === $second_id || !$source instanceof FunctionLikeAnalyzer) {
+            return true;
+        }
+
+        $origins = VariableOrigins::get($source->getFunctionLikeNode());
+        $first_is_created = $origins[$first_id] ?? null;
+        $second_is_created = $origins[$second_id] ?? null;
+
+        // an object the function-like creates is neither one it is given nor the one another `new` creates
+        return $first_is_created === null
+            || $second_is_created === null
+            || (!$first_is_created && !$second_is_created);
+    }
+
+    /**
+     * What the property is declared to hold, null when that isn't known for every type of the object
+     */
+    private static function getDeclaredTypeOfPossibleAlias(
+        Codebase $codebase,
+        ?Union $object_type,
+        string $property_name,
+    ): ?Union {
+        $declared_type = null;
+
+        foreach ($object_type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TNull) {
+                continue;
+            }
+
+            $type = $atomic instanceof TNamedObject && $codebase->classlike_storage_provider->has($atomic->value)
+                ? self::getExpandedPropertyType(
+                    $codebase,
+                    $atomic->value,
+                    $property_name,
+                    $codebase->classlike_storage_provider->get($atomic->value),
+                )
+                : null;
+
+            if ($type === null || $type->hasMixed() || $type->hasTemplate()) {
+                return null;
+            }
+
+            $declared_type = Type::combineUnionTypes($type, $declared_type, $codebase);
+        }
+
+        return $declared_type;
+    }
+
+    /**
+     * The types of a union that a value of another one may be of, null when there are none
+     */
+    private static function getTypesPossiblyIn(Codebase $codebase, Union $type, Union $other_type): ?Union
+    {
+        $kept_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $other_type, new Union([$atomic]))) {
+                $kept_types[] = $atomic;
+            }
+        }
+
+        return $kept_types === [] ? null : $type->setTypes($kept_types);
     }
 
     /**

@@ -351,6 +351,10 @@ final class Psalter
             $project_analyzer->getCodebase()->reportUnusedCode();
         }
 
+        if (isset($keyed_issues['UnusedPsalmSuppress']) || isset($keyed_issues['all'])) {
+            $project_analyzer->trackUnusedSuppressions();
+        }
+
         $project_analyzer->alterCodeAfterCompletion(
             array_key_exists('dry-run', $options),
             array_key_exists('safe-types', $options),

@@ -10,6 +10,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TypeNode;
 
+use function is_array;
 use function strtolower;
 
 /**
@@ -18,11 +19,11 @@ use function strtolower;
 final class ContainsClassLikeVisitor extends TypeFinder
 {
     /**
-     * @param lowercase-string|null $fq_classlike_name null for any class-like
+     * @param lowercase-string|array<lowercase-string, true>|null $fq_classlike_name null for any class-like
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly ?string $fq_classlike_name = null,
+        private readonly string|array|null $fq_classlike_name = null,
     ) {
     }
 
@@ -40,7 +41,15 @@ final class ContainsClassLikeVisitor extends TypeFinder
             return null;
         }
 
-        return $this->fq_classlike_name === null || strtolower($name) === $this->fq_classlike_name
+        if ($this->fq_classlike_name === null) {
+            return self::STOP_TRAVERSAL;
+        }
+
+        $name_lc = strtolower($name);
+
+        return (is_array($this->fq_classlike_name)
+            ? isset($this->fq_classlike_name[$name_lc])
+            : $name_lc === $this->fq_classlike_name)
             ? self::STOP_TRAVERSAL
             : null;
     }
