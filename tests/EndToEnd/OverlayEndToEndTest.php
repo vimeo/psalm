@@ -1899,9 +1899,13 @@ final class OverlayEndToEndTest extends TestCase
         $functions = '<?php namespace App;
             const LIMIT = 1;
             if (!defined("App\\\\MODE")) { define("App\\\\MODE", PHP_INT_SIZE); }
-            class_alias(\ArrayObject::class, "App\\\\Items");
+            class_alias(One::class, "App\\\\Alias");
             function helper(int $i): int { return $i; }';
-        $this->writeFiles(['functions.php' => $functions]);
+        $this->writeFiles([
+            'functions.php' => $functions,
+            'One.php' => '<?php namespace App; final class One {}',
+            'Two.php' => '<?php namespace App; final class Two {}',
+        ]);
         $this->autoloadFunctions();
         $this->recordReferences();
 
@@ -1911,7 +1915,7 @@ final class OverlayEndToEndTest extends TestCase
             ['const LIMIT = 1;', 'const LIMIT = 1, MORE = 2;'],
             ['namespace App;', 'namespace Other;'],
             ['!defined', 'defined'],
-            ['ArrayObject', 'ArrayIterator'],
+            ['One::class', 'Two::class'],
         ] as [$search, $replace]) {
             file_put_contents($this->project . '/changed.php', str_replace($search, $replace, $functions));
             $this->assertSame('unsupported', $this->failure(['--overlay=src/functions.php=changed.php'])[0], $replace);
