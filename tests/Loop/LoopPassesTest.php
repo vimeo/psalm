@@ -231,6 +231,36 @@ final class LoopPassesTest extends TestCase
                 }',
             1,
         ];
+        yield 'foreachValueAssignedInTheBody' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): void {
+                    foreach ($list as $s) {
+                        counted();
+                        $s = trim($s);
+                        $last = $s;
+                    }
+                }',
+            2,
+        ];
+        yield 'foreachKeyAndDestructuredValueAssignedInTheBody' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param array<string, array{string, string}> $list */
+                function f(array $list): void {
+                    foreach ($list as $k => [$a, $b]) {
+                        counted();
+                        $k = trim($k);
+                        $a = trim($a);
+                        $b = trim($b);
+                        $last = $k . $a . $b;
+                    }
+                }',
+            2,
+        ];
         yield 'nestedSearchLoops' => [
             '<?php
                 function counted(): void {}

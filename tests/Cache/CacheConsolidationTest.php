@@ -6,6 +6,7 @@ namespace Psalm\Tests\Cache;
 
 use Amp\Serialization\SerializationException;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Config;
 use Psalm\Internal\Cache;
@@ -23,6 +24,7 @@ use function basename;
 use function count;
 use function file_get_contents;
 use function file_put_contents;
+use function flock;
 use function glob;
 use function hash;
 use function hash_final;
@@ -37,6 +39,7 @@ use function restore_error_handler;
 use function set_error_handler;
 use function sort;
 use function str_repeat;
+use function str_starts_with;
 use function strlen;
 use function substr;
 use function substr_replace;
@@ -47,6 +50,7 @@ use function unpack;
 
 use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
+use const LOCK_UN;
 
 final class CacheConsolidationTest extends TestCase
 {
@@ -88,7 +92,7 @@ final class CacheConsolidationTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -120,7 +124,10 @@ final class CacheConsolidationTest extends TestCase
         return $config;
     }
 
-    /** @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks */
+    /**
+     * @param 'zstd'|'lz4'|'deflate'|'off'|null $compressor null for the one the config picks
+     * @return Cache<list<string>>
+     */
     private function newCache(bool $array_cache = true, ?string $compressor = null): Cache
     {
         return new Cache($this->newConfig($array_cache, $compressor), 'test_subdir');
@@ -500,6 +507,146 @@ final class CacheConsolidationTest extends TestCase
         $this->assertSame([], $errors);
     }
 
+    public function testDamagedConsolidatedRecordIsWrittenAgain(): void
+    {
+        $cache = $this->newCache();
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+
+        $path = $this->dataFile();
+        file_put_contents($path, substr((string) file_get_contents($path), 0, -1));
+
+        $writer = $this->newCache();
+        $this->assertNull($writer->getItem('a', 'hash a'));
+        $this->assertTrue($writer->hasItem('a'), 'its contents are stored, even if they are unusable');
+        $writer->saveItem('a', ['item a'], 'hash a');
+
+        $this->assertSame(['item a'], $this->newCache()->getItem('a', 'hash a'));
+    }
+
+    /**
+     * @return iterable<string, array{'zstd'|'lz4'|'deflate'|'off', string}>
+     * @psalm-pure
+     */
+    public static function provideDamagedIndexes(): iterable
+    {
+        foreach (['deflate', 'off'] as $compressor) {
+            yield "$compressor, empty" => [$compressor, ''];
+            yield "$compressor, not an index" => [$compressor, "\xFF\xFF\xFF"];
+        }
+        yield 'off, an empty index' => ['off', 'a:0:{}'];
+    }
+
+    /** @param 'zstd'|'lz4'|'deflate'|'off' $compressor */
+    #[DataProvider('provideDamagedIndexes')]
+    public function testCacheWithADamagedIndexStartsAgain(string $compressor, string $contents): void
+    {
+        $cache = $this->newCache(true, $compressor);
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+        // consolidate() waits until no other instance has the cache open
+        unset($cache);
+        file_put_contents($this->directory() . 'consolidated', $contents);
+
+        $writer = $this->newCache(true, $compressor);
+        $this->assertNull($writer->getItem('a', 'hash a'));
+        $writer->saveItem('a', ['new item a'], 'hash a');
+        $writer->consolidate();
+
+        $this->assertCount(3, $this->fileNames(), 'the data file of the damaged index is removed');
+        $this->assertSame(['new item a'], $this->newCache(true, $compressor)->getItem('a', 'hash a'));
+    }
+
+    /** Both processes open the cache, then the second one waits for the first one to consolidate it */
+    public function testConsolidatingACacheAnotherProcessJustConsolidatedKeepsItsEntries(): void
+    {
+        $this->newCache()->saveItem('a', ['item a'], 'hash a');
+
+        $first = $this->newCache();
+        $second = $this->newCache();
+        $this->consolidateWhileOpen($first, $second);
+        $second->consolidate();
+
+        $this->assertSame(['item a'], $second->getItem('a', 'hash a'));
+        unset($first, $second);
+        $this->assertSame(['item a'], $this->newCache()->getItem('a', 'hash a'));
+
+        // the second one now opened a data file, which the first one replaces
+        $first = $this->newCache();
+        $second = $this->newCache();
+        $first->saveItem('b', ['item b'], 'hash b');
+        $this->consolidateWhileOpen($first, $second);
+        $second->consolidate();
+
+        unset($first, $second);
+        $reader = $this->newCache();
+        $this->assertSame(['item a'], $reader->getItem('a', 'hash a'));
+        $this->assertSame(['item b'], $reader->getItem('b', 'hash b'));
+        $this->assertCount(3, $this->fileNames());
+    }
+
+    /**
+     * $other releases its lock, as it does while it waits for the exclusive one
+     *
+     * @param Cache<list<string>> $cache
+     * @param Cache<list<string>> $other
+     */
+    private function consolidateWhileOpen(Cache $cache, Cache $other): void
+    {
+        $lock = (new ReflectionProperty(Cache::class, 'lock'))->getValue($other);
+        $this->assertIsResource($lock);
+        flock($lock, LOCK_UN);
+        $cache->consolidate();
+        // the shared lock $cache holds after that, until its process ends
+        $lock = (new ReflectionProperty(Cache::class, 'lock'))->getValue($cache);
+        $this->assertIsResource($lock);
+        flock($lock, LOCK_UN);
+    }
+
+    /**
+     * @return iterable<string, array{?int, list<string>}> the last record is the one of 'a'
+     * @psalm-pure
+     */
+    public static function provideDamagedDataFileLengths(): iterable
+    {
+        yield 'gone' => [null, ['c']];
+        yield 'cut short in its last record' => [-1, ['b', 'c']];
+    }
+
+    /** @param list<string> $kept */
+    #[DataProvider('provideDamagedDataFileLengths')]
+    public function testConsolidatingWithADamagedDataFileDropsWhatItLost(?int $length, array $kept): void
+    {
+        $cache = $this->newCache(true, 'deflate');
+        $cache->saveItem('a', ['item a'], 'hash a');
+        $cache->consolidate();
+        $cache->saveItem('b', ['item b'], 'hash b');
+        $cache->consolidate();
+
+        $path = $this->dataFile();
+        $data = (string) file_get_contents($path);
+        unlink($path);
+        if ($length !== null) {
+            file_put_contents($path, substr($data, 0, $length));
+        }
+
+        unset($cache);
+        $cache = $this->newCache(true, 'deflate');
+        $cache->saveItem('c', ['item c'], 'hash c');
+        $cache->consolidate();
+        unset($cache);
+
+        $reader = $this->newCache(true, 'deflate');
+        $found = [];
+        foreach (['a', 'b', 'c'] as $key) {
+            if ($reader->getItem($key, "hash $key") === ["item $key"]) {
+                $found[] = $key;
+            }
+        }
+        $this->assertSame($kept, $found);
+        $this->assertCount(3, $this->fileNames());
+    }
+
     /** The index says which hash the record has, but the record is what counts */
     public function testConsolidatedRecordWithAnotherHashThanTheIndexIsAMiss(): void
     {
@@ -547,7 +694,7 @@ final class CacheConsolidationTest extends TestCase
         $this->assertNotFalse($index);
 
         /** @var array{string, array<string, array{string, int, int}>, array{string, string, int}|null} */
-        return $serializer->unserialize($index);
+        return $serializer->unserialize(substr($index, 16));
     }
 
     /** The compressed payload of the record of the key in the consolidated data file */
@@ -564,7 +711,10 @@ final class CacheConsolidationTest extends TestCase
         return substr($data, $offset + $header_length, $length - $header_length);
     }
 
-    /** @param iterable<string, array{string, string}> $items */
+    /**
+     * @param Cache<list<string>> $cache
+     * @param iterable<string, array{string, string}> $items
+     */
     private function saveAll(Cache $cache, iterable $items): void
     {
         foreach ($items as $key => [$item, $hash]) {
@@ -718,9 +868,10 @@ final class CacheConsolidationTest extends TestCase
 
         [$data_file, $entries, $dictionary] = $this->readIndex();
         $this->assertNotNull($dictionary);
-        $dictionary[0][0] = $dictionary[0][0] === 'a' ? 'b' : 'a';
+        $dictionary[0][0] = str_starts_with($dictionary[0], 'a') ? 'b' : 'a';
         $serializer = $this->newConfig(true, 'zstd')->getCacheSerializer();
-        file_put_contents($this->directory() . 'consolidated', $serializer->serialize([$data_file, $entries, $dictionary]));
+        $index = $serializer->serialize([$data_file, $entries, $dictionary]);
+        file_put_contents($this->directory() . 'consolidated', hash('xxh128', $index, true) . $index);
 
         $reader = $this->newCache(true, 'zstd');
         $this->assertNull($reader->getItem('key 1', 'hash 1'));

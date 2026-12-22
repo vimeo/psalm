@@ -19,7 +19,7 @@ higher level, a suppression or a baseline is the user's call.
 | Attribute | Default |
 |---|---|
 | `strictBinaryOperands`, `disableSuppressAll`, `ensureOverrideAttribute`, `sealAllMethods`, `sealAllProperties`, `findUnusedCode`, `findUnusedBaselineEntry`, `findUnusedIssueHandlerSuppression` | on |
-| `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock` | off |
+| `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `ensureStringOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock`, `reportMissingIterableValueType` | off |
 | `reportMixedIssues` | on at `errorLevel` 1 and 2 |
 | `findUnusedVariablesAndParams` | copies `findUnusedCode` when that is set; otherwise on at `errorLevel="1"` unless `reportMixedIssues="false"` |
 
@@ -59,7 +59,8 @@ Psalter fixes part of what a level adds. Pass the types the report shows that
 
 ```bash
 vendor/bin/psalter --issues=MissingReturnType,MissingPropertyType,MissingClosureReturnType,InvalidReturnType,\
-LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation,LegacySyntax \
+LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation,LegacySyntax,\
+LooseEqualityComparison \
   --php-version=<phpv> --dry-run
 ```
 
@@ -103,6 +104,16 @@ Fix in this order and rerun the preview between the steps: each step removes iss
 4. `RedundantNullsafeOperator` (level 1): replace the `?->` of a property fetch in `isset()`, `empty()` or the left side
    of `??` with `->` (`$a?->b ?? 1` becomes `$a->b ?? 1`). Keep it on method calls and on a chain whose offset or
    property name has side effects: the `?->` is what skips them for a null `$a`.
+5. `DynamicPropertyAssignment` (level 1): make the type of the name a union of the property names (`"id"|"name"`), or
+   assign each property by its name.
+6. `MissingStrictParameter` (level 1): pass the comparison the code means as the `$strict` argument of `in_array()`,
+   `array_search()` and `array_keys()`: `true` for `===`, `false` where it relies on `==`. Matching types don't make
+   them equivalent: `==` compares numeric strings as numbers, so `in_array('1e1', ['10'])` is `true` and becomes
+   `false` with `true`.
+7. `LooseEqualityComparison` (level 1): Psalter has replaced the `==`, `!=` and `<>` whose result can't change.
+   Replace the others with `===`/`!==` where the code means it; where it relies on `==` (numeric strings, arrays in
+   another key order, objects compared by value), keep it with `@psalm-suppress LooseEqualityComparison` and say why.
+   List classes compared by value in `<classesComparedByValue>` (see config.md).
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 

@@ -35,54 +35,31 @@ final class TypeScanner extends TypeVisitor
     protected function enterNode(TypeNode $type): ?int
     {
         if ($type instanceof TNamedObject) {
-            $fq_classlike_name_lc = strtolower($type->value);
-
             if (!isset($this->phantom_classes[$type->value])
-                && !isset($this->phantom_classes[$fq_classlike_name_lc])
+                && !isset($this->phantom_classes[strtolower($type->value)])
             ) {
-                $this->scanner->queueClassLikeForScanning(
-                    $type->value,
-                    false,
-                    !$type->from_docblock,
-                    $this->phantom_classes,
-                );
-
-                if ($this->file_storage) {
-                    $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->value;
-                }
+                $this->queue($type->value, $type->from_docblock);
             }
-        }
-
-        if ($type instanceof TClassConstant) {
-            $this->scanner->queueClassLikeForScanning(
-                $type->fq_classlike_name,
-                false,
-                !$type->from_docblock,
-                $this->phantom_classes,
-            );
-
-            if ($this->file_storage) {
-                $fq_classlike_name_lc = strtolower($type->fq_classlike_name);
-
-                $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->fq_classlike_name;
-            }
-        }
-
-        if ($type instanceof TLiteralClassString) {
-            $this->scanner->queueClassLikeForScanning(
-                $type->value,
-                false,
-                !$type->from_docblock,
-                $this->phantom_classes,
-            );
-
-            if ($this->file_storage) {
-                $fq_classlike_name_lc = strtolower($type->value);
-
-                $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->value;
-            }
+        } elseif ($type instanceof TClassConstant) {
+            $this->queue($type->fq_classlike_name, $type->from_docblock);
+        } elseif ($type instanceof TLiteralClassString) {
+            $this->queue($type->value, $type->from_docblock);
         }
 
         return null;
+    }
+
+    private function queue(string $fq_classlike_name, bool $from_docblock): void
+    {
+        $this->scanner->queueClassLikeForScanning(
+            $fq_classlike_name,
+            false,
+            !$from_docblock,
+            $this->phantom_classes,
+        );
+
+        if ($this->file_storage) {
+            $this->file_storage->referenced_classlikes[strtolower($fq_classlike_name)] = $fq_classlike_name;
+        }
     }
 }

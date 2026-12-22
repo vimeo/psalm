@@ -67,6 +67,9 @@ class CodeLocation
 
     private int $preview_end = -1;
 
+    /**
+     * -1 until calculateRealLocation() is called
+     */
     private int $selection_start = -1;
 
     private int $selection_end = -1;
@@ -84,8 +87,6 @@ class CodeLocation
     protected ?int $docblock_line_number = null;
 
     private ?int $regex_type = null;
-
-    private bool $have_recalculated = false;
 
     public ?CodeLocation $previous_location = null;
 
@@ -121,8 +122,8 @@ class CodeLocation
         /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
         $attributes = $stmt->getAttributes();
 
-        $this->file_start = (int) ($attributes['startFilePos'] ?? 0);
-        $this->file_end = (int) ($attributes['endFilePos'] ?? 0);
+        $this->file_start = $attributes['startFilePos'] ?? 0;
+        $this->file_end = $attributes['endFilePos'] ?? 0;
         $this->raw_file_start = $this->file_start;
         $this->raw_file_end = $this->file_end;
         $this->file_path = $file_source->getFilePath();
@@ -133,7 +134,6 @@ class CodeLocation
         $this->text = $selected_text;
 
         // the last doc comment, as PhpParser\Node::getDocComment() finds it
-        /** @var list<PhpParser\Comment> $comments */
         $comments = $attributes['comments'] ?? [];
         for ($i = count($comments) - 1; $i >= 0; $i--) {
             if ($comments[$i] instanceof Doc) {
@@ -144,7 +144,7 @@ class CodeLocation
 
         $this->preview_start = $this->docblock_start ?: $this->file_start;
 
-        $this->raw_line_number = (int) ($attributes['startLine'] ?? -1);
+        $this->raw_line_number = $attributes['startLine'] ?? -1;
 
         $this->docblock_line_number = $comment_line;
     }
@@ -214,9 +214,6 @@ class CodeLocation
         if ($this->regex_type !== null) {
             $state['regex_type'] = $this->regex_type;
         }
-        if ($this->have_recalculated) {
-            $state['have_recalculated'] = true;
-        }
 
         return $state;
     }
@@ -239,7 +236,26 @@ class CodeLocation
         int $raw_file_end,
         array $state,
     ): self {
-        /** @var class-string<CodeLocation> $class */
+        /**
+         * @var array{
+         *     class?: class-string<CodeLocation>,
+         *     end_line_number?: int,
+         *     file_start?: int,
+         *     file_end?: int,
+         *     single_line?: bool,
+         *     preview_start?: int,
+         *     preview_end?: int,
+         *     selection_start?: int,
+         *     selection_end?: int,
+         *     column_from?: int,
+         *     column_to?: int,
+         *     snippet?: string,
+         *     text?: string,
+         *     docblock_start?: int,
+         *     docblock_line_number?: int,
+         *     regex_type?: int,
+         * } $state
+         */
         $class = $state['class'] ?? self::class;
         unset($state['class']);
 
@@ -280,11 +296,9 @@ class CodeLocation
      */
     private function calculateRealLocation(): void
     {
-        if ($this->have_recalculated) {
+        if ($this->selection_start !== -1) {
             return;
         }
-
-        $this->have_recalculated = true;
 
         $this->selection_start = $this->file_start;
         $this->selection_end = $this->file_end + 1;
@@ -371,7 +385,7 @@ class CodeLocation
                 self::FUNCTION_RETURN_TYPE => '/\\:\s+(\\??\s*[A-Za-z0-9_\\\\\[\]]+)/',
                 self::FUNCTION_PARAM_TYPE => '/^(\\??\s*[A-Za-z0-9_\\\\\[\]]+)\s/',
                 self::FUNCTION_PHPDOC_RETURN_TYPE => '/@(?:psalm-)?return[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
-                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+(.*)/',
+                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+([^\r\n]*)/',
                 self::FUNCTION_PHPDOC_PARAM_TYPE => '/@(?:psalm-)?param[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
                 self::FUNCTION_PARAM_VAR => '/(\$[^ ]*)/',
                 self::CATCH_VAR => '/(\$[^ ^\)]*)/',

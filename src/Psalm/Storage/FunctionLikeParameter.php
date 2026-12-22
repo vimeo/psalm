@@ -6,6 +6,9 @@ namespace Psalm\Storage;
 
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ClassLikes;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
@@ -46,6 +49,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
      */
     public bool $declares_sinks = false;
 
+    /**
+     * The taints the value the body of the function-like gets in the parameter is a source of (`@psalm-taint-source`)
+     *
+     * @internal
+     */
+    public int $taint_source_types = 0;
+
     public bool $assert_untainted = false;
 
     public bool $type_inferred = false;
@@ -61,11 +71,42 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $may_keep_reference = false;
 
     /**
+     * The type the docblock gives to the whole array of a variadic parameter, if it only has int keys
+     * (`@param list<string> $args`)
+     *
+     * @internal
+     */
+    public ?string $int_keyed_docblock_type = null;
+
+    /**
      * @var list<AttributeStorage>
      */
     public array $attributes = [];
 
     public ?string $description = null;
+
+    // declared apart from the constructor, as a promoted property has no default for __serialize() to leave out
+    public bool $by_ref = false;
+
+    public ?Union $type = null;
+
+    public ?Union $signature_type = null;
+
+    public ?CodeLocation $location = null;
+
+    public ?CodeLocation $type_location = null;
+
+    public bool $is_optional = true;
+
+    public bool $is_nullable = false;
+
+    public bool $is_variadic = false;
+
+    public Union|UnresolvedConstantComponent|null $default_type = null;
+
+    public ?Union $out_type = null;
+
+    public ?Union $closure_this_type = null;
 
     /**
      * @param string $name parameter name, without the "$" prefix
@@ -73,19 +114,42 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
      */
     public function __construct(
         public string $name,
-        public bool $by_ref,
-        public ?Union $type = null,
-        public ?Union $signature_type = null,
-        public ?CodeLocation $location = null,
-        public ?CodeLocation $type_location = null,
-        public bool $is_optional = true,
-        public bool $is_nullable = false,
-        public bool $is_variadic = false,
-        public Union|UnresolvedConstantComponent|null $default_type = null,
-        public ?Union $out_type = null,
-        public ?Union $closure_this_type = null,
+        bool $by_ref,
+        ?Union $type = null,
+        ?Union $signature_type = null,
+        ?CodeLocation $location = null,
+        ?CodeLocation $type_location = null,
+        bool $is_optional = true,
+        bool $is_nullable = false,
+        bool $is_variadic = false,
+        Union|UnresolvedConstantComponent|null $default_type = null,
+        ?Union $out_type = null,
+        ?Union $closure_this_type = null,
     ) {
+        $this->by_ref = $by_ref;
+        $this->type = $type;
+        $this->signature_type = $signature_type;
+        $this->location = $location;
+        $this->type_location = $type_location;
         $this->signature_type_location = $type_location;
+        $this->is_optional = $is_optional;
+        $this->is_nullable = $is_nullable;
+        $this->is_variadic = $is_variadic;
+        $this->default_type = $default_type;
+        $this->out_type = $out_type;
+        $this->closure_this_type = $closure_this_type;
+    }
+
+    /**
+     * The type of the default value, once the constants it names are known
+     *
+     * @internal
+     */
+    public function resolveDefaultType(ClassLikes $classlikes, ?StatementsAnalyzer $statements_analyzer): ?Union
+    {
+        return $this->default_type instanceof UnresolvedConstantComponent
+            ? new Union([ConstantTypeResolver::resolve($classlikes, $this->default_type, $statements_analyzer)])
+            : $this->default_type;
     }
 
     /** @psalm-mutation-free */

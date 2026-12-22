@@ -12,7 +12,6 @@ use Psalm\Internal\Composer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_filter;
-use function array_keys;
 use function array_merge;
 use function array_sum;
 use function array_unique;
@@ -31,6 +30,7 @@ use function json_decode;
 use function ksort;
 use function ltrim;
 use function max;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function sort;
@@ -79,7 +79,12 @@ final class Creator
             self::TEMPLATE,
         );
 
-        if (is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
+        if (Path::isAbsolute($vendor_dir) && Path::isBasePath($current_dir, $vendor_dir)) {
+            $vendor_dir = Path::makeRelative($vendor_dir, $current_dir);
+        }
+
+        // an absolute path left is outside the project, so none of its files is analysed
+        if (!Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
             $template = str_replace(
                 '<directory name="vendor" />',
                 '<directory name="' . $vendor_dir . '" />',
@@ -143,31 +148,25 @@ final class Creator
             $issues_at_level[$issue_level][$issue_type] += 100 / $counted_types;
         }
 
+        $max_level = 0;
+
         foreach ($issues_at_level as $level => $issues) {
+            // the order of the issues may change how the sum is rounded
             ksort($issues);
 
-            // remove any issues where < 0.1% of expressions are affected
+            // ignore any issues where < 0.1% of expressions are affected
             $filtered_issues = array_filter(
                 $issues,
                 static fn($amount): bool => $amount > 0.1,
             );
 
             if (array_sum($filtered_issues) > 0.5) {
-                $issues_at_level[$level] = $filtered_issues;
-            } else {
-                unset($issues_at_level[$level]);
+                $max_level = max($max_level, $level);
             }
         }
 
-        if (!$issues_at_level) {
-            return 1;
-        }
-
-        if (count($issues_at_level) === 1) {
-            return array_keys($issues_at_level)[0] + 1;
-        }
-
-        return max(...array_keys($issues_at_level)) + 1;
+        // 8 is the most lenient level, although an issue can have it as its error level
+        return min($max_level + 1, 8);
     }
 
     /**
@@ -212,6 +211,8 @@ final class Creator
             } catch (JsonException $e) {
                 throw new ConfigCreationException(
                     'Invalid composer.json at ' . $composer_json_location . ': ' . $e->getMessage(),
+                    0,
+                    $e,
                 );
             }
             if (!is_array($composer_json)) {

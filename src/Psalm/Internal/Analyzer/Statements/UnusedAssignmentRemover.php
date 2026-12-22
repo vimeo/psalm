@@ -184,7 +184,7 @@ final class UnusedAssignmentRemover
         $str_for_token = "<?php\n" . substr($stmt_content, $var_start_loc, $end_bound - $var_start_loc + 1);
         $token_list = array_slice(token_get_all($str_for_token), 1);   //Ignore "<?php"
 
-        $offset_count = strlen($token_list[0][1]);
+        $offset_count = strlen(is_array($token_list[0]) ? $token_list[0][1] : $token_list[0]);
         $iter = 1;
 
         // Check if second token is just whitespace

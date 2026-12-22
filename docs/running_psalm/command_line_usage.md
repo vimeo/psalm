@@ -72,6 +72,12 @@ Type coverage is the number in Psalm's summary line and on [Shepherd](#shepherd)
 
 Only full runs are checked: the option can't be combined with file paths, `--set-baseline` or `--update-baseline`, and the config attribute is skipped on such runs.
 
+With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error, `2` new errors, `255` no answer.
+
+## Overlay analysis
+
+`--overlay=ORIGINAL=REPLACEMENT` (repeatable) and `--overlays-from=FILE|-` report the issues that would be new if files had other contents, without changing anything on disk or in the cache. They need a reference index, written by a normal run with `--record-references`. `--overlay-timeout=SECONDS` limits the run from its start. See [Overlay analysis](overlays.md). Overlay analysis is experimental: these options, the exit statuses and the JSON output may change in any release.
+
 ## Shepherd
 
 [Shepherd](https://shepherd.dev) is a free service for public GitHub projects that stores the results of your CI Psalm runs and shows your type coverage over time, with README badges.
@@ -100,18 +106,13 @@ See [Finding out why Psalm is slow](performance.md) for how to read the profile.
 
 To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev/docs/running_psalm/installation/#docker-image).  
 
-Psalm also has a couple of command-line options that will result in faster builds:
+Use `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core).
 
-- `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core)
-- `--diff` which only checks files you’ve updated since the last run (and their dependents).
-
-In Psalm 4 `--diff` is turned on by default (you can disable it with `--no-diff`).
+Every run checks all files. Diff mode, which checked only the files changed since the last run, is disabled, so `--diff` and `--no-diff` are accepted but have no effect.
 
 Data from the last run is stored in the *cache directory*, which may be set in [configuration](./configuration.md).
 If you are running Psalm on a build server, you may want to configure the server to ensure that the cache directory
 is preserved between runs.
-
-Running them together (e.g. `--threads=8 --diff`) will result in the fastest possible Psalm run.
 
 ### Consolidating the cache
 
