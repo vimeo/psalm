@@ -9301,6 +9301,20 @@ final class TaintTest extends TestCase
                     /** @psalm-suppress UndefinedPropertyFetch */
                     echo $y->other;',
             ],
+            'propertyIsNotTaintedByTheOneCloneWithSets' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class User {
+                        public string $id = "";
+                        public string $name = "";
+                    }
+
+                    $original = new User();
+                    $u = clone($original, ["id" => (string) $_GET["user_id"]]);
+                    echo $u->name;
+                    echo $original->id;',
+                'php_version' => '8.5',
+            ],
             'itemOfAnArrayNarrowedByIssetDoesNotTakeWhatAnArrayAccessClassReturns' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -45762,6 +45776,29 @@ final class TaintTest extends TestCase
                     $u = $u->withId($_GET["user_id"]);
                     echoId($u);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintPropertySetByCloneWith' => [
+                'code' => '<?php
+                    class User {
+                        public string $id = "";
+                    }
+
+                    $u = clone(new User(), ["id" => (string) $_GET["user_id"]]);
+                    echo $u->id;',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.5',
+            ],
+            'taintPropertyOfSpecializedInstanceSetByCloneWith' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    class User {
+                        public string $id = "";
+                    }
+
+                    $u = clone(new User(), ["id" => (string) $_GET["user_id"]]);
+                    echo $u->id;',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.5',
             ],
             'taintSpecializedInstancePropertySetByChildClass' => [
                 'code' => '<?php

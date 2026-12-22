@@ -2106,10 +2106,11 @@ final class Context
     /**
      * The ids of the variables in scope and of those the clauses assert on
      *
+     * @internal
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getKnownVarIds(): array
+    public function getKnownVarIds(): array
     {
         $var_ids = array_keys($this->vars_in_scope);
 
