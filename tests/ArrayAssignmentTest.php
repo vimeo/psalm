@@ -2451,6 +2451,178 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{x: 2, y: 1}',
                 ],
             ],
+            'itemUnderALoopKeyNarrowedToOneValueIsOneTheArrayHas' => [
+                'code' => '<?php
+                    /** @param array<string, array{id: int, n?: string}> $x */
+                    function f(array $x): void {
+                        foreach ($x as $k => $_row) {
+                            if ($k === "p") {
+                                $x[$k]["n"] = "n";
+                                echo $x[$k]["id"];
+                            }
+                        }
+                    }',
+            ],
+            'arrayWrittenUnderALoopKeyNarrowedToOneValueKeepsItsType' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array{id: int, n?: string}> $x
+                     * @return array<string, array{id: int, n?: string}>
+                     */
+                    function f(array $x): array {
+                        foreach ($x as $k => $_row) {
+                            if ($k === "p") {
+                                $x[$k]["n"] = "n";
+                            }
+                        }
+                        return $x;
+                    }',
+            ],
+            'itemUnderALoopKeyNarrowedBySwitchIsOneTheArrayHas' => [
+                'code' => '<?php
+                    /** @param array<int, array{id: int, n?: string}> $x */
+                    function f(array $x): void {
+                        foreach ($x as $k => $_row) {
+                            switch ($k) {
+                                case 0:
+                                    $x[$k]["n"] = "n";
+                                    echo $x[$k]["id"];
+                            }
+                        }
+                    }',
+            ],
+            'itemOfAnOptionalArrayOfKnownKeysLoopedOverIsOneItHolds' => [
+                'code' => '<?php
+                    /** @param array{a?: array{p: array{id: int, n?: string}, q: array{id: int, n?: string}}} $x */
+                    function f(array $x): void {
+                        foreach ($x["a"] ?? [] as $k => $_row) {
+                            $x["a"][$k]["n"] = "n";
+                            echo $x["a"][$k]["id"];
+                        }
+                    }
+
+                    /** @param array{a?: array<"p"|"q", array{id: int, n?: string}>} $x */
+                    function g(array $x): void {
+                        foreach ($x["a"] ?? [] as $k => $_row) {
+                            $x["a"][$k]["n"] = "n";
+                        }
+                        foreach ($x["a"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                    }',
+            ],
+            'itemOfAnOptionalArrayLoopedOverIsOneItHolds' => [
+                'code' => '<?php
+                    /** @param array{rows?: array<int, array{id: int, name?: string}>} $x */
+                    function f(array $x): void {
+                        foreach ($x["rows"] ?? [] as $k => $row) {
+                            $x["rows"][$k]["name"] = "n" . $row["id"];
+                            echo $x["rows"][$k]["id"];
+                        }
+                        foreach ($x["rows"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                        foreach (array_keys($x["rows"] ?? []) as $k) {
+                            $x["rows"][$k]["name"] = "n";
+                        }
+                        foreach ($x["rows"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                    }',
+            ],
+            'writeUnderSeveralLiteralKeysOfAnOptionalItemTakesTheItemAsOneTheArrayHas' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{p: array{c: int, d: int}, q: array{c: int, d: int}}} $x
+                     * @param "p"|"q" $k
+                     */
+                    function f(array $x, string $k): void {
+                        $x["a"][$k]["c"] = 1;
+                        /** @psalm-check-type-exact $x = array{a: array{p: array{c: int, d: int}, q: array{c: int, d: int}}|array{p?: array{c: 1, d: int}, q?: array{c: 1, d: int}}} */;
+                    }',
+            ],
+            'offsetAssignedToAnOptionalItemMakesItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{a?: array{t: int}} $x */
+                    function f(array $x): void {
+                        $x["a"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, y: 2}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function g(array $x): void {
+                        $x["a"]["b"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{b: array{y: 2}, t?: int}} */;
+                    }
+
+                    /** @param array{a: array{t: int}} $x */
+                    function h(array $x): void {
+                        $x["a"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t: int, y: 2}} */;
+                    }
+
+                    function i(): void {
+                        $a = [1 => ["flags" => [1], "options" => []]];
+                        if (rand(0, 1)) {
+                            $a[2] = ["flags" => [], "options" => []];
+                        }
+                        foreach ($a as $k => $d) {
+                            $a[$k]["flags"] = array_merge($d["flags"], [3]);
+                        }
+
+                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2: array{flags: non-empty-list<1|3>, options: array<never, never>}} */;
+                    }
+
+                    $items = [];
+                    try {
+                        $items["a"]["b"]["t"] = random_int(0, 9);
+                    } catch (Exception $_) {
+                    }
+                    $items["a"]["b"]["y"] = 2;',
+                'assertions' => [
+                    '$items===' => 'array{a: array{b: array{t?: int<0, 9>, y: 2}}}',
+                ],
+            ],
+            'offsetsAssignedUnderAnOptionalOrNullItemMakeItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{a?: array{b: array{t: int}}} $x */
+                    function deeper(array $x): void {
+                        $x["a"]["b"]["y"] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{b: array{t?: int, y: 2}}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function appended(array $x): void {
+                        $x["a"][] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<int<0, max>, 2>}} */;
+                    }
+
+                    /** @param array{a?: array{t: int}} $x */
+                    function underAComputedKey(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<string, 2>}} */;
+                    }
+
+                    /** @param array{a: array{t: int}|null} $x */
+                    function underAComputedKeyOfNull(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t?: int, ...<string, 2>}} */;
+                    }
+
+                    /** @param array{a: array{t: int}} $x */
+                    function underAComputedKeyOfAnItemItHas(array $x, string $k): void {
+                        $x["a"][$k] = 2;
+
+                        /** @psalm-check-type-exact $x = array{a: array{t: int, ...<string, 2>}} */;
+                    }',
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -9540,6 +9712,26 @@ final class ArrayAssignmentTest extends TestCase
 
                         foreach ($t["a"] as $_) {
                         }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnOptionalItemWrittenUnderAnotherOffsetIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a?: array{t: int}} $x */
+                    function f(array $x): int {
+                        $x["a"]["y"] = 2;
+
+                        return $x["a"]["t"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnItemUnderAnOptionalItemWrittenUnderAnotherOffsetIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a?: array{b: array{t: int}}} $x */
+                    function f(array $x): int {
+                        $x["a"]["b"]["y"] = 2;
+
+                        return $x["a"]["b"]["t"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
