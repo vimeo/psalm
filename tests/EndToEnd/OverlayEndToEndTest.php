@@ -39,6 +39,7 @@ use function proc_open;
 use function realpath;
 use function rmdir;
 use function sort;
+use function sprintf;
 use function str_contains;
 use function str_replace;
 use function stream_get_contents;
@@ -254,6 +255,34 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
         // the answer every file that references A gives
         $this->assertStringContainsString('"verify":"same"', $process->getErrorOutput());
+    }
+
+    /**
+     * Psalm checks the return type of a dependency where it is called, and reports it at the first call of the project
+     */
+    public function testAnIssueReportedOnceForAllCallsIsNotNewAtAnotherCall(): void
+    {
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</projectFiles>',
+            '</projectFiles><extraFiles><directory name="lib" /></extraFiles>',
+            self::CONFIG,
+        ));
+        mkdir($this->project . '/lib');
+        file_put_contents(
+            $this->project . '/lib/V.php',
+            '<?php namespace Lib; class V { /** @return Missing */ public function get() { return $GLOBALS["x"]; } }',
+        );
+        $caller = '<?php namespace App; final class %s { public function f(\Lib\V $v): void { %s } }';
+        $this->writeFiles([
+            'A.php' => sprintf($caller, 'A', '$v->get();'),
+            'B.php' => sprintf($caller, 'B', ''),
+        ]);
+        $this->recordReferences();
+
+        [$code, $envelope] = $this->overlay(['src/B.php' => sprintf($caller, 'B', '$v->get();')]);
+
+        $this->assertSame(['src/B.php'], $envelope['analyzed_files']);
+        $this->assertSame([0, []], [$code, $envelope['new_issues']]);
     }
 
     public function testCacheIsNotWritten(): void
@@ -947,6 +976,34 @@ final class OverlayEndToEndTest extends TestCase
             ],
             ['src/A.php' => str_replace('public function foo', 'private function foo', $a)],
             [['InaccessibleMethod', 'src/T.php', 'error']],
+        ];
+
+        yield 'issue in a trait that another class has already' => [
+            [
+                'T.php' => '<?php namespace App; trait T { public function t(): int { return strlen($this->v()); } }',
+                'A.php' => '<?php namespace App; final class A { use T; public function v(): int { return 1; } }',
+                'B.php' => '<?php namespace App; final class B { use T; public function v(): string { return ""; } }',
+            ],
+            ['src/B.php' => '<?php namespace App; final class B { use T; public function v(): int { return 1; } }'],
+            [],
+        ];
+
+        yield 'issue in an included file that another file including it has already' => [
+            [
+                'k.php' => '<?php echo strlen($x);',
+                'a.php' => '<?php $x = []; require __DIR__ . "/k.php";',
+                'b.php' => '<?php $x = ""; require __DIR__ . "/k.php";',
+            ],
+            ['src/b.php' => '<?php $x = []; require __DIR__ . "/k.php";'],
+            [],
+        ];
+
+        // the scan reports it, which reads the file as it is on disk and then the overlay
+        $twice = 'final class A { public function f(): int { return 1; } public function f(): int { return 2; } }';
+        yield 'method declared twice, on another line' => [
+            ['A.php' => '<?php namespace App; ' . $twice],
+            ['src/A.php' => "<?php namespace App;\n\n" . $twice],
+            [],
         ];
 
         yield 'constant expression of another class' => [

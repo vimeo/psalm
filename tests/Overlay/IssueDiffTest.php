@@ -7,8 +7,10 @@ namespace Psalm\Tests\Overlay;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Overlay\IssueDiff;
+use Psalm\Internal\Overlay\ReferenceIndex;
 use Psalm\Tests\TestConfig;
 
+use function array_column;
 use function array_map;
 use function str_repeat;
 use function substr;
@@ -50,6 +52,119 @@ final class IssueDiffTest extends TestCase
                 $new_issues,
             ),
         );
+    }
+
+    /**
+     * @param list<IssueArray> $recorded the issues of the whole project, of which $base has those of some files
+     * @param list<IssueArray> $base
+     * @param list<IssueArray> $overlay
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideRecordedCases')]
+    public function testIssuesOfFilesThatAreNotAnalysed(
+        array $recorded,
+        array $base,
+        array $overlay,
+        array $expected,
+    ): void {
+        $keys = [];
+        foreach ($recorded as $issue) {
+            $keys[ReferenceIndex::getIssueKey(
+                $issue['type'],
+                $issue['message'],
+                $issue['file_path'],
+                $issue['from'],
+                $issue['group'] ?? null,
+            )] = true;
+        }
+        $old = str_repeat('x', 100);
+
+        $new_issues = IssueDiff::getNewIssues(
+            $base,
+            $overlay,
+            [self::FILE => [$old, str_repeat('y', 10) . $old]],
+            [],
+            new TestConfig(),
+            $keys,
+        );
+
+        $this->assertSame(
+            $expected,
+            array_map(
+                static fn(array $issue): string => $issue['file_name'] . ' ' . $issue['message'] . ' @' . $issue['from'],
+                $new_issues,
+            ),
+        );
+        $this->assertSame([], array_column($new_issues, 'group'));
+    }
+
+    /**
+     * @return iterable<string, array{list<IssueArray>, list<IssueArray>, list<IssueArray>, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideRecordedCases(): iterable
+    {
+        $in_trait = static fn(int $from): array => [
+            ...self::issue('InvalidArgument', 'bad', $from),
+            'file_name' => 'src/T.php',
+            'file_path' => '/project/src/T.php',
+        ];
+        $grouped = static fn(string $file): array => [
+            ...self::issue('UndefinedDocblockClass', 'Missing does not exist', 50),
+            'file_name' => 'src/' . $file,
+            'file_path' => '/project/src/' . $file,
+            'group' => '/project/vendor/V.php:10',
+        ];
+        $direct = self::issue('UndefinedDocblockClass', 'Missing does not exist', 70);
+
+        yield 'an issue of a trait another class has already is not new' => [
+            [$in_trait(50)],
+            [],
+            [$in_trait(50)],
+            [],
+        ];
+
+        yield 'an issue at another place of the trait is new' => [
+            [$in_trait(50)],
+            [$in_trait(50)],
+            [$in_trait(50), $in_trait(80)],
+            ['src/T.php bad @80'],
+        ];
+
+        yield 'an issue that is at another place of the trait instead is not new' => [
+            [$in_trait(50)],
+            [$in_trait(50)],
+            [$in_trait(80)],
+            [],
+        ];
+
+        yield 'the place says nothing in an overlaid file' => [
+            [self::issue('InvalidArgument', 'bad', 50)],
+            [],
+            [self::issue('InvalidArgument', 'bad', 50)],
+            ['src/A.php bad @50'],
+        ];
+
+        yield 'an issue reported once for all calls is not new at another one' => [
+            [$grouped('Z.php')],
+            [],
+            [$grouped('a.php')],
+            [],
+        ];
+
+        yield 'the same issue reported for the code itself is new' => [
+            [$grouped('Z.php')],
+            [],
+            [$grouped('a.php'), $direct],
+            ['src/A.php Missing does not exist @70'],
+        ];
+
+        yield 'an issue reported once for all calls that no call had is new' => [
+            [],
+            [],
+            [$grouped('a.php')],
+            ['src/a.php Missing does not exist @50'],
+        ];
     }
 
     public function testTheBaselineDoesNotCoverAnUnsuppressibleIssue(): void

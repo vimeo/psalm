@@ -42,6 +42,7 @@ use function usort;
  *     selected_text: string,
  *     from: int,
  *     line_from: int,
+ *     group?: string,
  *     ...
  * }
  * @psalm-type GeneratedNames = array<string, true>
@@ -90,6 +91,8 @@ final class IssueDiff
      * @param array<string, array{string, string}> $contents path of an overlaid file => [contents, overlay]
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param Config $config the types it lets the baseline cover
+     * @param array<array-key, true> $recorded the issues of the whole project without the overlays, see
+     *      ReferenceIndex::getIssueKey()
      * @return list<IssueArray>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -99,19 +102,13 @@ final class IssueDiff
         array $contents,
         array $baseline,
         Config $config,
+        array $recorded = [],
     ): array {
         $file_paths = array_keys($contents);
         foreach ([...$base, ...$overlay] as $issue) {
             $file_paths[] = $issue['file_path'];
         }
         $generated = self::getGeneratedNames(array_unique($file_paths));
-
-        $base_by_identity = [];
-        foreach ($base as $issue) {
-            if (!isset(self::NEVER_INTRODUCED[$issue['type']])) {
-                $base_by_identity[self::getIdentity($issue, $generated)][] = $issue;
-            }
-        }
 
         $kept = [];
         foreach ($overlay as $issue) {
@@ -121,9 +118,25 @@ final class IssueDiff
         }
         $overlay = $kept;
 
+        // Both lists are of some files only. An issue that is new among them is not new to the project if a file that
+        // is not analysed reports it too: in a trait it uses, a file it includes, or for a call like its own
+        $known = [];
         $overlay_by_identity = [];
         foreach ($overlay as $i => $issue) {
-            $overlay_by_identity[self::getIdentity($issue, $generated)][] = $i;
+            $key = self::getRecordedKey($issue, $contents, $recorded);
+            if ($key !== null) {
+                $known[$key] = true;
+            } else {
+                $overlay_by_identity[self::getIdentity($issue, $generated)][] = $i;
+            }
+        }
+
+        $base_by_identity = [];
+        foreach ($base as $issue) {
+            $key = self::getRecordedKey($issue, $contents, $recorded);
+            if (!isset(self::NEVER_INTRODUCED[$issue['type']]) && ($key === null || !isset($known[$key]))) {
+                $base_by_identity[self::getIdentity($issue, $generated)][] = $issue;
+            }
         }
 
         $windows = [];
@@ -200,6 +213,7 @@ final class IssueDiff
             }
 
             if (isset($introduced[$i])) {
+                unset($issue['group']);
                 $new_issues[] = $issue;
             }
         }
@@ -272,6 +286,31 @@ final class IssueDiff
             [':#:#', '$1#'],
             $value,
         ) ?? $value;
+    }
+
+    /**
+     * @param IssueArray $issue
+     * @param array<string, array{string, string}> $contents
+     * @param array<array-key, true> $recorded
+     * @return ?string null for an issue the recording did not have, or in an overlaid file, where the place moves
+     * @psalm-pure
+     */
+    private static function getRecordedKey(array $issue, array $contents, array $recorded): ?string
+    {
+        $group = $issue['group'] ?? null;
+        if (!$recorded || ($group === null && isset($contents[$issue['file_path']]))) {
+            return null;
+        }
+
+        $key = ReferenceIndex::getIssueKey(
+            $issue['type'],
+            $issue['message'],
+            $issue['file_path'],
+            $issue['from'],
+            $group,
+        );
+
+        return isset($recorded[$key]) ? $key : null;
     }
 
     /**

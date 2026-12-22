@@ -104,7 +104,7 @@ final class Pass
         return [$strategy, $strategy === Strategy::VISIBILITY ? array_values($members) : []];
     }
 
-    /** What the code using a class only finds with a reference to it, or what only the classes inheriting from it see */
+    /** What the code using a class only finds with a reference to it, and what only the classes inheriting from it see */
     private const MEMBER_LEAVES = '#^/classlikes/[^/]+/(?:methods/(?!__invoke/)|pseudo_|\w+_ids/|initialized_properties/'
         . '|properties/[^/]+/(?!(?:signature_)?type/|(?:set_)?visibility$|is_static$)'
         . '|aliases/|(?:docblock_)?suppressed_issues/|string_starts/|description$)#';
@@ -288,7 +288,11 @@ final class Pass
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
-                $issues[] = $issue->toReportArray();
+                $data = $issue->toReportArray();
+                if ($issue->group_key !== null) {
+                    $data['group'] = $issue->group_key;
+                }
+                $issues[] = $data;
             }
         }
 
