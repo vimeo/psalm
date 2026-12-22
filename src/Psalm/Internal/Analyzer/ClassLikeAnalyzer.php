@@ -315,6 +315,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $this->fq_class_name,
             );
 
+            // a trait the class uses itself, whose method the code of another trait it uses calls: its issues are
+            // reported at its own `use` statement
+            $caller_owner = IssueBuffer::getIssueOwner();
+            if ($class_use_location === null && $caller_owner?->fq_class_name === $this->fq_class_name) {
+                IssueBuffer::unsetIssueOwner();
+            } else {
+                $caller_owner = null;
+            }
+
             $owns_issues = $this->ownIssuesOfTrait($codebase, $trait_storage->name, $trait, $class_use_location);
 
             try {
@@ -361,6 +370,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 if ($owns_issues) {
                     IssueBuffer::unsetIssueOwner();
                 }
+
+                IssueBuffer::setIssueOwner($caller_owner);
             }
 
             $trait_file_analyzer->clearSourceBeforeDestruction();

@@ -1269,6 +1269,21 @@ final class Bat
         );
     }
 
+    public function testAnIssueOfATraitHelperThatTheConstructorOfAnotherTraitCallsIsReportedOnceAtItsUse(): void
+    {
+        $this->assertSame(
+            self::withSeparators([
+                'MixedAssignment lib/InitHelper.php:9:9',
+                'UndefinedConstant src/Constructed.php:8:9'
+                    . ' (In trait Edges\InitHelper, which Edges\Constructed uses: lib/InitHelper.php:9)',
+            ]),
+            self::issuesOfFiles(
+                $this->getIssuesOfTheOwnerLocationFixture(null, fixture: 'OwnerLocationEdges'),
+                ['src/Constructed.php', 'lib/Constructs.php', 'lib/InitHelper.php'],
+            ),
+        );
+    }
+
     /**
      * @param list<string> $issues
      * @param list<string> $file_names
