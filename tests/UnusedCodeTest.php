@@ -3168,6 +3168,31 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(A::class);',
             ],
+            'usedConstructorInstantiatedFromAnObjectAndItsGetClass' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct() { echo "a"; }
+                    }
+                    final class B {
+                        public function __construct() { echo "b"; }
+                    }
+
+                    function f(A $a, B $b): void {
+                        h(new $a(), new (get_class($b))());
+                    }
+
+                    function h(A $a, B $b): void {
+                        echo $a::class, $b::class;
+                    }
+
+                    /** @param array{A, B} $objects */
+                    function g(array $objects): void {
+                        f($objects[0], $objects[1]);
+                    }
+
+                    /** @psalm-suppress MixedArgument */
+                    g($GLOBALS["objects"]);',
+            ],
             'declarationThatNeverRunsReplacedByAClassAlias' => [
                 'code' => '<?php
                     if (false) {
