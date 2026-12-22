@@ -114,7 +114,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * How many literals the key of an array assignment can be, at most, to be assigned under each of them
      */
-    private const MAX_KEY_VALUES = 8;
+    public const MAX_KEY_VALUES = 8;
 
     /**
      * @param bool $by_reference whether the item is passed by reference, and $assignment_value_type is what the call
