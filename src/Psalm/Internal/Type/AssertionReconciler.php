@@ -4773,7 +4773,7 @@ final class AssertionReconciler extends Reconciler
                     $existing_var_type->getAtomicTypes(),
                     static fn(Atomic $part): bool => $part instanceof TTemplateParamClass,
                 )) {
-                    return new Union(self::narrowClassStrings(
+                    $narrowed_class_strings = self::narrowClassStrings(
                         $codebase,
                         $existing_var_type,
                         $assertion_type,
@@ -4787,7 +4787,11 @@ final class AssertionReconciler extends Reconciler
                         $new_type,
                         $template_type_map,
                         true,
-                    ));
+                    );
+
+                    if ($narrowed_class_strings) {
+                        return new Union($narrowed_class_strings);
+                    }
                 }
 
                 $new_type_has_interface_string = self::canBeInterface($codebase, $assertion_type->value);
