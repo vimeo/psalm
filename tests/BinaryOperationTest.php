@@ -3706,6 +3706,19 @@ final class BinaryOperationTest extends TestCase
                     }
                     PHP,
             ],
+            'bitwiseOperationOnATemplateBoundByAStringTemplateGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of string
+                     * @template U of T
+                     * @param U $u
+                     */
+                    function f(string $u, string $s): string {
+                        return $u & $s;
+                    }
+                    PHP,
+            ],
             'bitwiseOperationOfAFloatAndAStringThatMayBeNumericMayGiveAnInt' => [
                 'code' => <<<'PHP'
                     <?php
