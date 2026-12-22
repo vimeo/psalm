@@ -575,12 +575,21 @@ final class TemplateStandinTypeReplacer
         array $original_atomic_types,
     ): ?Union {
         if ($atomic_type instanceof TTemplateParam) {
+            // each template of `K|V` given for `K|V` takes itself
+            if ($input_type->hasType($atomic_type->getKey())) {
+                $input_type = self::withoutAtomicTypes(
+                    $input_type,
+                    static fn(Atomic $_, string $key): bool => $key !== $atomic_type->getKey()
+                        && ($original_atomic_types[$key] ?? null) instanceof TTemplateParam,
+                );
+            }
+
             // a class string a `class-string<T>` of the union takes binds that atom, not the bare `T` of the union
             // (`Foo::class` for `class-string<T>|T` is not a `T`)
             $class_strings = self::getClassStringsOfTemplateParamClasses($original_atomic_types, $template_result)
                 [$atomic_type->param_name][$atomic_type->defining_class] ?? null;
 
-            if ($class_strings !== null) {
+            if ($input_type !== null && $class_strings !== null) {
                 $input_type = self::withoutAtomicTypes(
                     $input_type,
                     static fn(Atomic $input_atomic_type): bool

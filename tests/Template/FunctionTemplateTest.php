@@ -6932,6 +6932,31 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'eachTemplateOfAUnionGivenTheSameUnionBindsItself' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param K|V|null $either
+                     * @param array<K, V> $map
+                     * @return array<K, V>
+                     */
+                    function fill($either, array $map): array {
+                        return count($map) > 2 ? $map : fill($either, $map);
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param K|V $either
+                     * @return array{K, V}
+                     */
+                    function split($either): array {
+                        $both = split($either);
+                        /** @psalm-check-type-exact $both = list{K, V} */;
+                        return $both;
+                    }',
+            ],
             'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
                 'code' => '<?php
                     /**
@@ -8243,12 +8268,37 @@ final class FunctionTemplateTest extends TestCase
                     $int = make(IntBox::class);
                     $any = make(AnyBox::class);
                     $box = make(Box::class);
-                    $date = make(DateBox::class);',
+                    $date = make(DateBox::class);
+
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Pair {}
+
+                    /**
+                     * @template U
+                     * @implements Pair<int, U>
+                     */
+                    class IntPair implements Pair {}
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param class-string<Pair<K, V>> $class
+                     * @return K
+                     */
+                    function makeKey(string $class) {
+                        throw new Exception();
+                    }
+
+                    $key = makeKey(IntPair::class);',
                 'assertions' => [
                     '$int===' => 'int',
                     '$any===' => 'mixed',
                     '$box===' => 'mixed',
                     '$date===' => 'DateTimeInterface',
+                    '$key===' => 'int',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
