@@ -1166,6 +1166,30 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * A pipe may never get the input there, see newProcess()
+     */
+    public function testTheInputOfAProcessIsAFileOnWindows(): void
+    {
+        $arguments = ['a b', '"quoted"', '100%', 'a&b', '^!'];
+        $process = self::newProcess(
+            [PHP_BINARY, '-r', 'echo json_encode([
+                stream_get_contents(STDIN),
+                (fstat(STDIN)["mode"] & 0170000) === 0100000,
+                array_slice($argv, 1),
+            ]);', '--', ...$arguments],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            "{\"a\": \"%PATH% é\"}\n",
+        );
+        $process->mustRun();
+
+        $this->assertSame(
+            ["{\"a\": \"%PATH% é\"}\n", DIRECTORY_SEPARATOR === '\\', $arguments],
+            json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    /**
      * A shell with job control makes the first command of a pipeline the leader of its process group
      */
     public function testTheDeadlineDoesNotStopTheOtherCommandsOfAPipeline(): void
