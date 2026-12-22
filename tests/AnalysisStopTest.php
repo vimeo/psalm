@@ -2183,7 +2183,7 @@ final class AnalysisStopTest extends TestCase
                             return $this->f() + strlen(self::s());
                         }
                     }',
-                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10'],
+                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10', 'AbstractMethodCall 11'],
                 '8.1',
             ],
             'classThatDeclaresAnAbstractMethodWithoutBeingAbstractIsAnalysed' => [

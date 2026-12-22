@@ -1052,7 +1052,7 @@ final class ArithmeticOpAnalyzer
     /**
      * The sum of two arrays: the keys of the left one win
      */
-    private static function addArrays(
+    public static function addArrays(
         ?Codebase $codebase,
         TArray|TKeyedArray $left,
         TArray|TKeyedArray $right,
@@ -1374,7 +1374,7 @@ final class ArithmeticOpAnalyzer
     /**
      * Reports a null or nullable operand, and returns whether it is null
      */
-    private static function reportNullOperand(
+    public static function reportNullOperand(
         ?StatementsSource $statements_source,
         PhpParser\Node\Expr $operand,
         Union $operand_type,

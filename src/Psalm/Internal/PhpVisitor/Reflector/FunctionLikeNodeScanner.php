@@ -18,7 +18,6 @@ use Psalm\Config;
 use Psalm\DocComment;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -45,7 +44,6 @@ use Psalm\Issue\DuplicateFunction;
 use Psalm\Issue\DuplicateMethod;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\InvalidDocblock;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PrivateFinalMethod;
@@ -316,7 +314,11 @@ final class FunctionLikeNodeScanner
                         $cased_function_id,
                     );
                 } catch (DocblockParseException $e) {
-                    $storage->docblock_issues[] = self::getDocblockIssue($e, $cased_function_id, $code_location);
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        $cased_function_id,
+                        $code_location,
+                    );
                 }
             }
 
@@ -735,21 +737,6 @@ final class FunctionLikeNodeScanner
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function getDocblockIssue(
-        DocblockParseException $e,
-        string $cased_function_id,
-        CodeLocation $location,
-    ): InvalidDocblock|MissingDocblockType {
-        $message = $e->getMessage() . ' in docblock for ' . $cased_function_id;
-
-        return $e instanceof IncorrectDocblockException
-            ? new MissingDocblockType($message, $location)
-            : new InvalidDocblock($message, $location);
-    }
-
-    /**
      * Gives the constructor $stmt scanned (see start()), if it is unannotated and trivial, what it needs (see
      * getTrivialConstructorCapabilities()). The body of a stubbed constructor is not what runs, so it is never trivial.
      */
@@ -899,7 +886,7 @@ final class FunctionLikeNodeScanner
 
             return array_pop($var_comments);
         } catch (DocblockParseException $e) {
-            $storage->docblock_issues[] = self::getDocblockIssue(
+            $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
                 $e,
                 $cased_function_id,
                 new CodeLocation($this->file_scanner, $param, null, true),

@@ -2164,13 +2164,16 @@ final class AssertionReconciler extends Reconciler
      * Narrowing a `Parent<A, B>` to a child class whose templates are passed straight to Parent's
      * (`@extends Parent<T, U>`, `@implements Iterator[P]<K, V>`) gives the child those arguments:
      * `Iterator[pure]<int, string>` narrowed to `Child` is a `Child[pure]<int, string>`. With
-     * $unknown_as_star, the other type templates are `*` rather than leaving the child without arguments.
+     * $unknown_as_star, the other type templates are `*` rather than leaving the child without arguments. An argument
+     * outside the bound of the child's template leaves the child without arguments, unless it is not $check_bounds
+     * (the arguments of `static<...>` are those the method declares, whatever the child's bounds).
      */
-    private static function inferTemplateParamsFromParent(
+    public static function inferTemplateParamsFromParent(
         Codebase $codebase,
         TNamedObject $child,
         TGenericObject $parent,
         bool $unknown_as_star = false,
+        bool $check_bounds = true,
     ): TNamedObject {
         if (!$codebase->classlike_storage_provider->has($child->value)
             || !$codebase->classlike_storage_provider->has($parent->value)
@@ -2232,7 +2235,9 @@ final class AssertionReconciler extends Reconciler
 
                     if ($projection?->isUnknown()) {
                         $projections[count($type_params)] = $projection;
-                    } elseif (!UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))) {
+                    } elseif ($check_bounds
+                        && !UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))
+                    ) {
                         // an argument outside the child's bound: no such child has it
                         return $child;
                     }
@@ -4806,8 +4811,85 @@ final class AssertionReconciler extends Reconciler
 
             return $new_type->getSingleAtomic();
         } else {
-            return new TMixed();
+            return ($allow_string_comparison && !$existing_has_object
+                ? self::narrowTemplatesOfStringsToClass(
+                    $assertion,
+                    $codebase,
+                    $existing_var_type,
+                    $template_type_map,
+                )
+                : null) ?? new TMixed();
         }
+    }
+
+    /**
+     * A `T of string` that names the class A is a `T of class-string<A>`
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @return ?Union null when no part of the type is a template of strings, or when another part may be an object
+     */
+    private static function narrowTemplatesOfStringsToClass(
+        IsAClass $assertion,
+        Codebase $codebase,
+        Union $existing_var_type,
+        array $template_type_map,
+    ): ?Union {
+        $templates = [];
+
+        foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
+            if (self::isNeitherObjectNorString($existing_type_part)) {
+                continue;
+            }
+
+            if (!$existing_type_part instanceof TTemplateParam
+                || !array_all(
+                    $existing_type_part->as->getAtomicTypes(),
+                    static fn(Atomic $part): bool => $part instanceof TString
+                        || $part instanceof TTemplateParam
+                        || self::isNeitherObjectNorString($part),
+                )
+            ) {
+                return null;
+            }
+
+            $bound = self::handleIsA(
+                $assertion,
+                $codebase,
+                $existing_type_part->as,
+                $template_type_map,
+                null,
+                null,
+                [],
+            );
+
+            if ($bound instanceof Atomic) {
+                $bound = $bound instanceof TClassString
+                    ? self::filterTypeWithAnother($codebase, $existing_type_part->as, new Union([$bound]))
+                    : null;
+            }
+
+            if ($bound === null) {
+                return null;
+            }
+
+            $templates[] = $existing_type_part->replaceAs($bound);
+        }
+
+        return $templates === [] ? null : new Union($templates);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNeitherObjectNorString(Atomic $type): bool
+    {
+        return $type instanceof TNull
+            || $type instanceof TArray
+            || $type instanceof TKeyedArray
+            || ($type instanceof Scalar
+                && !$type instanceof TString
+                && !$type instanceof TArrayKey
+                && !$type instanceof TScalar);
     }
 
     /**
