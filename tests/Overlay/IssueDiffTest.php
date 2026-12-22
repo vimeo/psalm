@@ -220,6 +220,42 @@ final class IssueDiffTest extends TestCase
             ['info InvalidScalarArgument ' . $argument('old') . ' @40'],
         ];
 
+        // `h($x);` to `h($y); h($x);`
+        yield 'new code before old code with the same message is the new one' => [
+            [self::issue('InvalidScalarArgument', $argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', $argument('old'), 50, '$y'),
+                self::issue('InvalidScalarArgument', $argument('old'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+            [],
+            ['error InvalidScalarArgument ' . $argument('old') . ' @50'],
+        ];
+
+        // `$x = 'old'; h($x);` to `$x = 'other'; h('old'); h($x); // comment`
+        yield 'a new issue with the message of an old one inside the edit is the new one' => [
+            [self::issue('InvalidScalarArgument', $argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', $argument('old'), 40, "'old'"),
+                self::issue('InvalidScalarArgument', $argument('other'), 60, '$x'),
+            ],
+            [$old, substr($old, 0, 30) . str_repeat('z', 50) . substr($old, 60)],
+            [],
+            ['error InvalidScalarArgument ' . $argument('old') . ' @40'],
+        ];
+
+        // the same code in a function after it, which ends like the old one
+        yield 'the same code with another literal after an old one is the new one' => [
+            [self::issue('InvalidScalarArgument', $argument('old'), 50, '$x')],
+            [
+                self::issue('InvalidScalarArgument', $argument('old'), 50, '$x'),
+                self::issue('InvalidScalarArgument', $argument('new'), 80, '$x'),
+            ],
+            [$old, substr($old, 0, 40) . str_repeat('z', 30) . substr($old, 40)],
+            [],
+            ['error InvalidScalarArgument ' . $argument('new') . ' @80'],
+        ];
+
         yield 'an old issue with a rewritten literal stays where it is' => [
             [self::issue('InvalidScalarArgument', $argument('a'), 10)],
             [
