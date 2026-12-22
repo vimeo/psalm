@@ -105,6 +105,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -187,6 +188,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
+
+    /**
+     * What `$this` is where the body starts, if its class has templates and `@psalm-self-out` does not change them
+     */
+    private ?TGenericObject $generic_this_type = null;
 
     /**
      * The arrays held by properties that an unset() left with a value their type does not allow: by variable, the
@@ -453,6 +459,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $cased_method_id,
             $overridden_method_ids,
         ] = $function_information;
+
+        $this->generic_this_type = $storage instanceof MethodStorage && $storage->self_out_type !== null
+            ? null
+            : self::getGenericThisType($context);
 
         if ($this instanceof MethodAnalyzer && !$context->collect_initializations) {
             $this->checkTaintEscapeWithoutEffect();
@@ -4403,6 +4413,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         self::$no_effects_hashes = [];
     }
 
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getGenericThisType(Context $context): ?TGenericObject
+    {
+        $this_type = $context->vars_in_scope['$this'] ?? null;
+        $this_object = $this_type?->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        return $this_object instanceof TGenericObject ? $this_object : null;
+    }
+
     public function getLocalReturnType(Union $storage_return_type, bool $final = false, ?string $self = null): Union
     {
         if ($this->local_return_type) {
@@ -4415,7 +4436,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->codebase,
             $storage_return_type,
             $self,
-            $self,
+            $this->generic_this_type ?? $self,
             $this->getParentFQCLN(),
             true,
             true,
@@ -4724,7 +4745,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $codebase,
                     $storage->return_type,
                     $context->self,
-                    $context->self,
+                    self::getGenericThisType($context) ?? $context->self,
                     $this->getParentFQCLN(),
                 );
             } else {
