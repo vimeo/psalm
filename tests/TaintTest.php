@@ -24976,6 +24976,16 @@ final class TaintTest extends TestCase
                     echo implode("", array_map("join_words", ...matrix()));',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMapGivesUnpackedArraysAfterAnotherOneToANamedCallback' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function matrix(): array { return [["a", (string) $_GET["a"]]]; }
+
+                    function second(string $_a, string $b): string { return $b; }
+
+                    echo implode("", array_map("second", ["s"], ...matrix()));',
+                'error_message' => 'TaintedHtml',
+            ],
             'arrayMapGivesTheOtherArraysToAVariadicParameter' => [
                 'code' => '<?php // --taint-analysis
                     $input = (string) $_GET["a"];

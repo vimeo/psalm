@@ -844,15 +844,25 @@ final class ArrayFunctionCallTest extends TestCase
 
                     $ofPair = array_map("repeat", ...pair());
                     $ofMethod = array_map([new Repeater(), "repeat"], ...pair());
+                    /** @return Generator<int, list<string>> */
+                    function generate(): Generator { yield ["a"]; yield ["b"]; }
+
+                    /** @return iterable<int, list<string>> */
+                    function iterate(): iterable { return [["a"], ["b"]]; }
+
                     $ofStaticMethod = array_map("Repeater::twice", ...[["a", "b"]]);
                     $ofLists = array_map("strcmp", ...lists());
-                    $ofAListAndLists = array_map("strcmp", ["a"], ...lists());',
+                    $ofAListAndLists = array_map("strcmp", ["a"], ...lists());
+                    $ofGenerator = array_map("strcmp", ...generate());
+                    $ofIterable = array_map("strcmp", ...iterate());',
                 'assertions' => [
                     '$ofPair===' => 'list<string>',
                     '$ofMethod===' => 'list<string>',
                     '$ofStaticMethod===' => 'list{string, string}',
                     '$ofLists===' => 'array<array-key, int>',
                     '$ofAListAndLists===' => 'non-empty-list<int>',
+                    '$ofGenerator===' => 'array<array-key, int>',
+                    '$ofIterable===' => 'array<array-key, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -10658,14 +10668,20 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     function half(int $i): float { return $i / 2; }
 
-                    array_map("half", ...[["hello"]]);',
-                'error_message' => 'Argument 1 of half expects int, but \'hello\' provided',
+                    /** @return array{list<string>} */
+                    function arrays(): array { return [["hello"]]; }
+
+                    array_map("half", ...arrays());',
+                'error_message' => 'Argument 1 of half expects int, but string provided',
             ],
             'arrayMapOfUnpackedArraysWithTooManyForTheNamedCallback' => [
                 'code' => '<?php
                     function half(int $i): float { return $i / 2; }
 
-                    array_map("half", ...[[1], [2]]);',
+                    /** @return array{list<int>, list<int>} */
+                    function arrays(): array { return [[1], [2]]; }
+
+                    array_map("half", ...arrays());',
                 'error_message' => 'TooManyArguments',
             ],
             'arrayFindWithoutACallbackIsTooFewArguments' => [

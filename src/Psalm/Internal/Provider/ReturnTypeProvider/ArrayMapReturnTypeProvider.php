@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
@@ -26,6 +27,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
@@ -367,7 +369,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $arg_types = [];
 
         if ($array_arg_union_type = $statements_analyzer->node_data->getType($array_arg->value)) {
-            $arg_types = self::replaceTemplatesByBounds($array_arg_union_type, $statements_analyzer->codebase)
+            // a template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
+            $arg_types = ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_arg_union_type)
                 ->getAtomicTypes();
 
             if (isset($arg_types['array'])) {
@@ -407,26 +410,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $array_arg_type,
             Type::combineUnionTypes($array_arg_type->key ?? Type::getArrayKey(), Type::getInt()),
         ];
-    }
-
-    /**
-     * A template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function replaceTemplatesByBounds(Union $type, Codebase $codebase): Union
-    {
-        $expanded_type = null;
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            $expanded_type = Type::combineUnionTypes(
-                $expanded_type,
-                $atomic_type instanceof TTemplateParam ? $atomic_type->as : new Union([$atomic_type]),
-                $codebase,
-            );
-        }
-
-        return $expanded_type;
     }
 
     /**
@@ -721,7 +704,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         }
 
-
         $source = $statements_analyzer->getSource();
         $function_location = $source instanceof FunctionLikeAnalyzer
             ? $source->getFunctionLikeStorage($statements_analyzer)->stmt_location
@@ -859,7 +841,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             if ($array_type !== null
                 && ($array = ArrayType::getOnlyArray(
-                    self::replaceTemplatesByBounds($array_type, $statements_analyzer->codebase),
+                    ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_type),
                 )) !== null
                 && ArrayType::isNonEmpty($array)
             ) {
@@ -1032,9 +1014,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return new VirtualFuncCall(new VirtualFullyQualified($function_id, $attributes), $fake_args, $attributes);
         }
 
-        $parts = explode('::', $function_id);
-        assert(isset($parts[1]));
-        [$class, $method] = $parts;
+        [$class, $method] = explode('::', $function_id);
         $identifier = new VirtualIdentifier($method, $attributes);
 
         if (!str_starts_with($class, '$')) {
@@ -1069,7 +1049,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $unpacked_type = $statements_analyzer->node_data->getType($unpacked_arg->value);
         $array_types = ArgumentsAnalyzer::getUnpackedValues($codebase, $unpacked_type);
 
-        if ($array_types) {
+        if ($array_types !== null && $array_types !== []) {
             $elements_type = new Union([TKeyedArray::make(
                 array_map(
                     static fn(Union $array_type): Union => self::getElementType($array_type, $codebase)
@@ -1088,30 +1068,33 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return $elements_type->addParentNodes(
-            RekeyedArrayTaints::getArrayNodesOfUnpacked($statements_analyzer, $unpacked_arg),
+            RekeyedArrayTaints::getArgumentNodesOfUnpacked($statements_analyzer, $unpacked_arg),
         );
     }
 
     /**
-     * The type of the elements of an array, mixed if a part of its type is no array
+     * The type of the elements of an array or iterator, mixed if it may be something else that can be one
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getElementType(Union $array_type, Codebase $codebase): Union
+    private static function getElementType(Union $iterable_type, Codebase $codebase): Union
     {
         $element_type = null;
 
-        foreach (self::replaceTemplatesByBounds($array_type, $codebase)->getAtomicTypes() as $atomic_type) {
-            $array = ArrayType::infer($atomic_type);
-
-            if ($array === null) {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $iterable_type)->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type->isIterable($codebase)) {
+                $element_type = Type::combineUnionTypes(
+                    $element_type,
+                    ArrayType::infer($atomic_type)->value
+                        ?? $codebase->getKeyValueParamsForTraversableObject($atomic_type)[1],
+                    $codebase,
+                );
+            } elseif (!AtomicKind::isNeverArray($atomic_type)) {
                 return Type::getMixed();
             }
-
-            $element_type = Type::combineUnionTypes($element_type, $array->value, $codebase);
         }
 
-        return $element_type;
+        return $element_type ?? Type::getMixed();
     }
 
     /**
