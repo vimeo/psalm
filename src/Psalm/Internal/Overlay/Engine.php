@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Composer;
 use Psalm\Internal\RuntimeCaches;
+use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
@@ -142,6 +143,14 @@ final class Engine
         }
 
         [$strategy, $members] = Pass::classify($signatures, $registry_files);
+
+        foreach ($paths as $path) {
+            if (IssueBuffer::getIssuesDataForFile($path)) {
+                // the scan reports some issues itself (a method declared twice, a syntax error): those of the file as
+                // it is on disk are still there, next to those of the overlay
+                $strategy = Strategy::FRESH;
+            }
+        }
 
         if ($request->forced_strategy !== null) {
             $strategy = $request->forced_strategy;
@@ -280,6 +289,7 @@ final class Engine
             $contents,
             $this->baseline,
             $config,
+            $this->index->issues,
         );
 
         return Protocol::envelope(

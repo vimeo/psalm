@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Composer;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\IssueBuffer;
 use Symfony\Component\Filesystem\Path;
 
 use function array_keys;
@@ -16,6 +17,7 @@ use function array_values;
 use function clearstatcache;
 use function count;
 use function file_exists;
+use function hash;
 use function hash_file;
 
 /**
@@ -28,6 +30,7 @@ use function hash_file;
  *     members: array<string, list<string>>,
  *     stamps: array<string, ?string>,
  *     project_files: list<string>,
+ *     issues: array<array-key, true>,
  * }
  * @internal
  */
@@ -39,12 +42,14 @@ final class ReferenceIndex
      * @param array<string, list<string>> $members code use graph node of a class member => the files referencing it
      * @param array<string, ?string> $stamps file => its content hash, null if it did not exist
      * @param list<string> $project_files
+     * @param array<array-key, true> $issues what the run reported, see getIssueKey()
      */
     public function __construct(
         public readonly array $files,
         public readonly array $members,
         public readonly array $stamps,
         public readonly array $project_files,
+        public readonly array $issues,
     ) {
     }
 
@@ -70,7 +75,36 @@ final class ReferenceIndex
 
         $members = $file_reference_provider->getFilesReferencingMembers($codebase);
 
-        return new self($files, $members, $stamps, $project_files);
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $issues[self::getIssueKey(
+                    $issue->type,
+                    $issue->message,
+                    $issue->file_path,
+                    $issue->from,
+                    $issue->group_key,
+                )] = true;
+            }
+        }
+
+        return new self($files, $members, $stamps, $project_files, $issues);
+    }
+
+    /**
+     * An issue at its place, or wherever it is for one that is reported once for all callers
+     *
+     * @param ?string $group see IssueBuffer::setIssueGroup()
+     * @psalm-pure
+     */
+    public static function getIssueKey(
+        string $type,
+        string $message,
+        string $file_path,
+        int $from,
+        ?string $group,
+    ): string {
+        return hash('xxh3', $type . "\0" . $message . "\0" . ($group ?? $file_path . "\0" . $from));
     }
 
     public function save(FileReferenceCacheProvider $cache): void
@@ -80,6 +114,7 @@ final class ReferenceIndex
             'members' => $this->members,
             'stamps' => $this->stamps,
             'project_files' => $this->project_files,
+            'issues' => $this->issues,
         ]);
     }
 
@@ -91,7 +126,13 @@ final class ReferenceIndex
             return null;
         }
 
-        return new self($data['files'], $data['members'], $data['stamps'], $data['project_files']);
+        return new self(
+            $data['files'],
+            $data['members'],
+            $data['stamps'],
+            $data['project_files'],
+            $data['issues'],
+        );
     }
 
     /**
