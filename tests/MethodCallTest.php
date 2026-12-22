@@ -4931,6 +4931,27 @@ final class MethodCallTest extends TestCase
                     'PossiblyInvalidArgument',
                 ],
             ],
+            'methodExistsOfAnEnumThatHasTheMethod' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string { return "x"; }
+                    }
+
+                    /** @param Suit|int $suit */
+                    function check($suit): string {
+                        return method_exists($suit, "label") ? $suit->label() : "";
+                    }
+
+                    /** @param Suit|int $suit */
+                    function checkBuiltin($suit): array {
+                        return method_exists($suit, "cases") ? $suit::cases() : [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+                'php_version' => '8.1',
+            ],
             'negatedMethodExistsOfABuiltinClassKeepsTheBranchPossible' => [
                 'code' => '<?php
                     function f(DateTime $date): string {
