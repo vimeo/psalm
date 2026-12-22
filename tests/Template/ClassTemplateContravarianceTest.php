@@ -595,6 +595,22 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => ['InvalidTemplateParam'],
             ],
+            'sinkOfATemplateDoesNotFitASinkOfAUnionWithIt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T
+                     * @param Sink<T> $sink
+                     * @return Sink<T|int>
+                     */
+                    function give(Sink $sink): Sink {
+                        return $sink;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidReturnType'],
+            ],
             'preventContravariantReturn' => [
                 'code' => '<?php
                     /** @template-contravariant T */
