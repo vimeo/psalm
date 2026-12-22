@@ -976,6 +976,7 @@ final class NewAnalyzer extends CallAnalyzer
                 self::setGenericType(
                     $statements_analyzer,
                     $stmt,
+                    $context,
                     $storage,
                     $fq_class_name,
                     $from_static,
@@ -1057,6 +1058,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $new_location,
             );
             $lower_bound->from_constraint_fallback = $arg_bound->from_constraint_fallback;
+            $lower_bound->suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
             $lower_bounds[] = $lower_bound;
         }
@@ -2385,6 +2387,7 @@ final class NewAnalyzer extends CallAnalyzer
     private static function getGenericParamTypes(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
         ClassLikeStorage $storage,
         TemplateResult $template_result,
         string $fq_class_name,
@@ -2462,6 +2465,23 @@ final class NewAnalyzer extends CallAnalyzer
                 $arg_bounds = self::getArgumentBounds($bound_templates, $lower_bounds, $method_storage);
 
                 if ($arg_bounds !== []) {
+                    // the arguments were only checked against the templates of the parents one by one
+                    if (!isset($storage->purity_templates[$template_name])
+                        && count(self::getTemplateBounds($templates, $lower_bounds)) > 1
+                        && self::getTemplateBounds($templates, $template_result->conflicting_templates) === []
+                    ) {
+                        $joined_result = new TemplateResult([], []);
+                        $joined_result->lower_bounds[$template_name][$fq_class_name] = $arg_bounds;
+
+                        self::checkTemplateResult(
+                            $statements_analyzer,
+                            $joined_result,
+                            new CodeLocation($statements_analyzer, $stmt),
+                            strtolower($fq_class_name) . '::__construct',
+                            $context,
+                        );
+                    }
+
                     $generic_param_type = self::getTypeVariableOfBoundTemplate(
                         $statements_analyzer,
                         $stmt,
@@ -2500,6 +2520,7 @@ final class NewAnalyzer extends CallAnalyzer
     private static function setGenericType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
         ClassLikeStorage $storage,
         string $fq_class_name,
         bool $from_static,
@@ -2512,6 +2533,7 @@ final class NewAnalyzer extends CallAnalyzer
         $generic_param_types = self::getGenericParamTypes(
             $statements_analyzer,
             $stmt,
+            $context,
             $storage,
             $template_result,
             $fq_class_name,
@@ -2623,6 +2645,7 @@ final class NewAnalyzer extends CallAnalyzer
         self::setGenericType(
             $statements_analyzer,
             $stmt,
+            $context,
             $storage,
             $fq_class_name,
             $from_static,
