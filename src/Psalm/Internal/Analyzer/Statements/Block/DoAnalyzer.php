@@ -54,7 +54,8 @@ final class DoAnalyzer
 
         $loop_scope = new LoopScope($do_context, $context);
         $loop_scope->protected_var_ids = $context->protected_var_ids;
-        $loop_scope->runs_once = LoopAnalyzer::isAlwaysFalsyCondition($statements_analyzer, $stmt->cond);
+        $loop_scope->runs_once = LoopAnalyzer::isAlwaysFalsyCondition($statements_analyzer, $stmt->cond)
+            && !ScopeAnalyzer::containsGoto($stmt->stmts);
 
         if ($loop_scope->runs_once) {
             $inner_loop_context = self::analyzeIterations($statements_analyzer, $stmt, $loop_scope);
@@ -473,9 +474,9 @@ final class DoAnalyzer
                 $node instanceof PhpParser\Node\Stmt\For_ => [$node->stmts, $node->loop],
                 $node instanceof PhpParser\Node\Stmt\Foreach_,
                 $node instanceof PhpParser\Node\Stmt\While_ => [$node->stmts],
-                // a statement that throws skips the next ones, and the loop may go on after the catch
+                // the loop may go on after the catch
                 $node instanceof PhpParser\Node\Stmt\TryCatch
-                    => $node->catches ? [array_slice($node->stmts, 1), ...$node->catches] : [],
+                    => $node->catches ? [...self::getNodesSkippedByAThrow($node->stmts), ...$node->catches] : [],
                 $node instanceof PhpParser\Node\Expr\Closure
                     && array_filter($node->uses, static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef)
                     => [$node->stmts],
@@ -494,6 +495,35 @@ final class DoAnalyzer
         }
 
         return $bounds;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the body of a try
+     * @return list<PhpParser\Node\Expr|array<PhpParser\Node\Stmt>> what follows the first statement, in the body and
+     *                                                              in the statements it starts with
+     * @psalm-mutation-free
+     */
+    private static function getNodesSkippedByAThrow(array $stmts): array
+    {
+        $skipped = [];
+
+        while ($stmts) {
+            $stmts = array_values($stmts);
+            $skipped[] = array_slice($stmts, 1);
+            $first_stmt = $stmts[0];
+
+            if ($first_stmt instanceof PhpParser\Node\Stmt\Do_) {
+                $skipped[] = $first_stmt->cond;
+            }
+
+            $stmts = $first_stmt instanceof PhpParser\Node\Stmt\Block
+                || $first_stmt instanceof PhpParser\Node\Stmt\Do_
+                || $first_stmt instanceof PhpParser\Node\Stmt\TryCatch
+                    ? $first_stmt->stmts
+                    : [];
+        }
+
+        return $skipped;
     }
 
     /**

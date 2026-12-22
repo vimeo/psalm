@@ -500,6 +500,53 @@ final class DoTest extends TestCase
                         /** @psalm-check-type-exact $s = "a"|5 */;
                     }',
             ],
+            'doWhileFalseKeepsACallRememberedBeforeIt' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (strpos($s, "a") === false) {
+                            return 0;
+                        }
+                        do {
+                            $p = strpos($s, "a");
+                            $s = "b" . $s;
+                        } while (false);
+                        return $p;
+                    }',
+            ],
+            'doWhileFalseWithAGotoBackInItsBodyMayRunItAgain' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        do {
+                            again:
+                            if ($a !== null) {
+                                echo $a;
+                            }
+                            $a = "x";
+                            if (rand(0, 1)) {
+                                goto again;
+                            }
+                        } while (false);
+                    }',
+            ],
+            'doWhileFalseVariableAFinallyAssignsBeforeAContinueMayBeSetAfterIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            try {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                echo ".";
+                            } finally {
+                                $z = 4;
+                            }
+                        } while (false);
+                        if (isset($z)) {
+                            echo $z;
+                        }
+                    }',
+            ],
             'doWhileFalseInsideALoopSeesTheNextIterations' => [
                 'code' => '<?php
                     function f(): void {
@@ -2065,6 +2112,139 @@ final class DoTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:17',
+            ],
+            'doWhileMethodCallAfterACallThatMayThrowInATryFinallyInATry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    /** @param callable():void $mayThrow */
+                    function f(callable $mayThrow): void {
+                        $a = null;
+                        do {
+                            try {
+                                try {
+                                    $mayThrow();
+                                    $a->foo();
+                                } finally { echo "."; }
+                            } catch (Exception $_) {
+                                $a = new A();
+                            }
+                        } while (rand(0, 1));
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+            ],
+            'doWhileMethodCallAfterACallThatMayThrowInADoWhileInATry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    /** @param callable():void $mayThrow */
+                    function f(callable $mayThrow): void {
+                        $a = null;
+                        do {
+                            try {
+                                do {
+                                    $mayThrow();
+                                    $a->foo();
+                                } while (rand(0, 1));
+                            } catch (Exception $_) {
+                                $a = new A();
+                            }
+                        } while (rand(0, 1));
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+            ],
+            'doWhileMethodCallAfterACallThatMayThrowInABlockInATry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    /** @param callable():void $mayThrow */
+                    function f(callable $mayThrow): void {
+                        $a = null;
+                        do {
+                            try {
+                                {
+                                    $mayThrow();
+                                    $a->foo();
+                                }
+                            } catch (Exception $_) {
+                                $a = new A();
+                            }
+                        } while (rand(0, 1));
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+            ],
+            'doWhileMethodCallInAFinallyInATryRunsForSure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    /** @param callable():void $mayThrow */
+                    function f(callable $mayThrow): void {
+                        $a = null;
+                        do {
+                            try {
+                                try {
+                                    $mayThrow();
+                                } finally {
+                                    $a->foo();
+                                }
+                            } catch (Exception $_) {
+                                $a = new A();
+                            }
+                        } while (rand(0, 1));
+                    }
+                    PHP,
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21 - '
+                    . 'Cannot call method foo on null',
+            ],
+            'doWhileFalseVariableAFinallyAssignsBeforeABreakIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            try {
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                echo ".";
+                            } finally {
+                                $z = 4;
+                            }
+                        } while (false);
+                        echo $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'doWhileOffsetOfAVariableTheBodyMakesMixedIsMixedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mx(): mixed {
+                        return json_decode("[]");
+                    }
+                    function f(): void {
+                        do {
+                            /** @var mixed $row */
+                            $row = mx();
+                        } while (!isset($row["id"]));
+                        var_dump($row["id"]);
+                    }
+                    PHP,
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'doWhileFirstStatementOfATryRunsForSure' => [
                 'code' => <<<'PHP'
