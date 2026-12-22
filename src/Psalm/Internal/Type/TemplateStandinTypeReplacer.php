@@ -918,15 +918,32 @@ final class TemplateStandinTypeReplacer
             return $input_type;
         }
 
+        // a callable binds the templates of `Closure(): T` only with a known return type
+        $non_callable_atomic_types = array_values(array_filter(
+            $generic_atomic_types,
+            static fn(Atomic $type): bool => !$type instanceof TClosure && !$type instanceof TCallable,
+        ));
+
         // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
         return self::withoutAtomicTypes(
             $input_type,
             static fn(Atomic $input_atomic_type): bool => self::isContainedByAny(
                 $codebase,
                 $input_atomic_type,
-                $generic_atomic_types,
+                self::hasKnownReturnType($codebase, $input_atomic_type)
+                    ? $generic_atomic_types
+                    : $non_callable_atomic_types,
             ),
         );
+    }
+
+    private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
+    {
+        $callable = $atomic_type instanceof TCallableObject
+            ? $atomic_type->callable
+            : CallableTypeComparator::getCallableFromAtomic($codebase, $atomic_type);
+
+        return $callable?->return_type !== null;
     }
 
     /**

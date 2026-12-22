@@ -7383,7 +7383,21 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $resolved = int|string */;
                     }
 
-                    $name = resolve("strlen");',
+                    $name = resolve("strlen");
+
+                    /**
+                     * @param callable-string|int $string
+                     * @param callable-array|int $array
+                     * @param callable-object|int $object
+                     */
+                    function keep($string, $array, $object): void {
+                        $a = resolve($string);
+                        /** @psalm-check-type-exact $a = callable-string|int */;
+                        $b = resolve($array);
+                        /** @psalm-check-type-exact $b = callable-array|int */;
+                        $c = resolve($object);
+                        /** @psalm-check-type-exact $c = callable-object|int */;
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
