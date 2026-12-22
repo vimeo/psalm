@@ -158,11 +158,12 @@ final class EncapsulatedStringAnalyzer
                         if ($string_context !== null) {
                             $removed_taints |= $string_context->getRemovedTaints();
                             $position_removed_taints |= $string_context->getPositionRemovedTaints();
-                            ConcatAnalyzer::addPositionSinksForExpression(
+                            ConcatAnalyzer::addPositionSinks(
                                 $statements_analyzer,
                                 $string_context,
-                                $part,
-                                $context,
+                                $casted_part_type->parent_nodes,
+                                $part_type->getTaintsToRemove($codebase->getInputTaints()),
+                                $var_location,
                             );
                         }
 
