@@ -10,7 +10,6 @@ use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
@@ -62,7 +61,7 @@ final class ArrayChunkReturnTypeProvider implements FunctionReturnTypeProviderIn
                 ]);
             }
 
-            return $array instanceof TNonEmptyArray || ($array instanceof TKeyedArray && $array->isNonEmpty())
+            return ArrayType::isNonEmpty($array)
                 ? new Union([Type::getNonEmptyListAtomic(new Union([$chunk_type]))])
                 : Type::getList(new Union([$chunk_type]));
         }

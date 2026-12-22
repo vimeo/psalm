@@ -828,14 +828,12 @@ final class ClassConstAnalyzer
             }
 
             if ($class_constant_type) {
-                if ($context->calling_method_id !== null) {
-                    $codebase->addReferenceToClassConstant(
-                        $fq_class_name_lc,
-                        $const_name,
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $context,
-                    );
-                }
+                $codebase->addReferenceToClassConstant(
+                    $fq_class_name_lc,
+                    $const_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $context,
+                );
 
                 IssueBuffer::maybeAdd(
                     new InaccessibleClassConstant(
@@ -845,14 +843,12 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif ($context->check_consts) {
-                if ($context->calling_method_id !== null) {
-                    $codebase->addReferenceToMissingClassConstant(
-                        $fq_class_name_lc,
-                        $const_name,
-                        new CodeLocation($statements_analyzer, $stmt),
-                        $context,
-                    );
-                }
+                $codebase->addReferenceToMissingClassConstant(
+                    $fq_class_name_lc,
+                    $const_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $context,
+                );
 
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
@@ -874,14 +870,13 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
-        if ($context->calling_method_id) {
-            $codebase->addReferenceToClassConstant(
-                $fq_class_name_lc,
-                $const_name,
-                new CodeLocation($statements_analyzer, $stmt),
-                $context,
-            );
-        }
+        $codebase->addReferenceToClassConstant(
+            $fq_class_name_lc,
+            $const_name,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+            $context,
+            $statements_analyzer->getFilePath(),
+        );
 
         if ($codebase->alter_code && !$moved_class) {
             $declaring_const_id = $fq_class_name_lc . '::' . $const_name;

@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
@@ -312,6 +313,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
         // one missing class is enough for what the call returns to be unknown
         if ($result->has_missing_class) {

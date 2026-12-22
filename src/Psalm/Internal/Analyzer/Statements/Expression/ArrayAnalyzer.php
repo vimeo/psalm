@@ -1133,6 +1133,7 @@ final class ArrayAnalyzer
                     'Cannot add an item with an offset beyond PHP_INT_MAX',
                     new CodeLocation($statements_analyzer, $item),
                 ),
+                $statements_analyzer->getSuppressedIssues(),
             );
             return null;
         }

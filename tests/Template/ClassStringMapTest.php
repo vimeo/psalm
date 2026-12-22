@@ -115,6 +115,53 @@ final class ClassStringMapTest extends TestCase
                         takesVariadic(...$arr);
                     }',
             ],
+            'classStringMapBindsArrayAndIterableTemplatesToTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return V|null
+                     */
+                    function firstValue(array $a): mixed {
+                        foreach ($a as $v) {
+                            return $v;
+                        }
+
+                        return null;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param iterable<K, V> $a
+                     * @return K|null
+                     */
+                    function firstKey(iterable $a): mixed {
+                        foreach ($a as $k => $_) {
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param iterable<string, Foo> $a */
+                    function takesIterable(iterable $a): void {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        $value = firstValue($m);
+                        /** @psalm-check-type-exact $value = Foo|null */;
+                        $key = firstKey($m);
+                        /** @psalm-check-type-exact $key = class-string<Foo>|null */;
+                        takesIterable($m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assignClassStringMapInConstruct' => [
                 'code' => '<?php
                     class A {

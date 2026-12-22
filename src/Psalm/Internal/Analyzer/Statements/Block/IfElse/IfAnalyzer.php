@@ -364,10 +364,7 @@ final class IfAnalyzer
                     $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
                 }
 
-                $if_context->loop_scope->vars_possibly_in_scope = [
-                    ...$vars_possibly_in_scope,
-                    ...$if_context->loop_scope->vars_possibly_in_scope,
-                ];
+                $if_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
             } elseif (!$has_leaving_statements) {
                 $if_scope->new_vars_possibly_in_scope = $vars_possibly_in_scope;
             }
@@ -421,14 +418,16 @@ final class IfAnalyzer
 
         foreach ($reconciled_var_ids as $changed_var_id => $_) {
             foreach ($branch_context->vars_in_scope as $var_id => $_) {
-                if (Reconciler::dependsOnNarrowedVar(
-                    $codebase,
-                    $var_id,
-                    $changed_var_id,
-                    $branch_context->vars_in_scope,
-                )
+                // the cheap checks come first: this runs for every variable in scope and every variable narrowed
+                if (str_contains($var_id, $changed_var_id)
                     && !array_key_exists($var_id, $reconciled_var_ids)
                     && !array_key_exists($var_id, $cond_referenced_var_ids)
+                    && Reconciler::dependsOnNarrowedVar(
+                        $codebase,
+                        $var_id,
+                        $changed_var_id,
+                        $branch_context->vars_in_scope,
+                    )
                     // an asserted offset of an array keeps its type, unless the narrowed var is its index or it is
                     // mixed. One of anything else (a string, a callable) is read again from what that was narrowed to
                     && (!isset($asserted_types[$var_id])

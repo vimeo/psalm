@@ -320,7 +320,7 @@ final class CloneAnalyzer
                     $is_method_visible = MethodAnalyzer::isMethodVisible(
                         $clone_method_id,
                         $context,
-                        $statements_analyzer->getSource(),
+                        $statements_analyzer,
                     );
                     if ($does_method_exist && !$is_method_visible) {
                         $invalid_clones[] = $clone_type_part->getId();
