@@ -272,6 +272,25 @@ final class ScanFromCacheTest extends TestCase
         );
     }
 
+    /**
+     * PHP has the function, whichever version the code is analyzed for: the polyfill doesn't replace its signature.
+     */
+    public function testCachedPolyfillOfANativeFunction(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile(
+            $this->srcPath('polyfill.php'),
+            '<?php function ctype_alpha(string $text): string { return $text; }',
+        );
+        $file_provider->registerFile(
+            $this->srcPath('usage.php'),
+            '<?php function is_word(string $text): bool { return ctype_alpha($text); }',
+        );
+
+        self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'cold');
+        self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'warm');
+    }
+
     public function testClassDeclaredByAnotherFileSinceTheStorageWasCached(): void
     {
         [$config, $file_provider, $providers] = $this->createProviders();
@@ -488,14 +507,19 @@ final class ScanFromCacheTest extends TestCase
     }
 
     /**
+     * @param ?string $autoloaded_file the name in `src` of a file Composer loads
      * @return list<string> `file:type` of the issues
      */
-    private function analyze(Config $config, Providers $providers): array
+    private function analyze(Config $config, Providers $providers, ?string $autoloaded_file = null): array
     {
         RuntimeCaches::clearAll();
         IssueBuffer::clear();
 
         $project_analyzer = new ProjectAnalyzer($config, $providers);
+        if ($autoloaded_file !== null) {
+            $file_path = $this->srcPath($autoloaded_file);
+            $project_analyzer->getCodebase()->scanAutoloadedFiles([$file_path => $file_path]);
+        }
         $project_analyzer->check($config->base_dir);
         $project_analyzer->finish(microtime(true), PSALM_VERSION);
 
