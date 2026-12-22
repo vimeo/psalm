@@ -705,11 +705,15 @@ final class ClassLikes
     {
         $fq_trait_name_lc = strtolower($fq_trait_name);
 
+        $storage = $this->classlike_storage_provider->get($fq_trait_name);
+
         if (isset($this->trait_nodes[$fq_trait_name_lc])) {
+            if (\Psalm\Internal\ReadLog::$on && $storage->location) {
+                \Psalm\Internal\ReadLog::$sources[$storage->location->file_path] = true;
+            }
+
             return $this->trait_nodes[$fq_trait_name_lc];
         }
-
-        $storage = $this->classlike_storage_provider->get($fq_trait_name);
 
         if (!$storage->location) {
             throw new UnexpectedValueException('Storage should exist for ' . $fq_trait_name);
