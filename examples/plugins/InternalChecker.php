@@ -19,7 +19,9 @@ final class InternalChecker implements AfterClassLikeAnalysisInterface
     public static function afterStatementAnalysis(AfterClassLikeAnalysisEvent $event): ?bool
     {
         $storage = $event->getClasslikeStorage();
+        // An @api class under Psalm\Internal is one the plugin API hands out, e.g. the IssueData of AfterAnalysisEvent
         if (!$storage->internal
+            && !$storage->public_api
             && str_starts_with($storage->name, 'Psalm\\Internal')
             && $storage->location
         ) {

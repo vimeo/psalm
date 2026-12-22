@@ -21,7 +21,6 @@ use Psalm\Internal\Type\StringRefinement;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\MixedOperand;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Union;
 
@@ -58,7 +57,7 @@ final class EncapsulatedStringAnalyzer
 
         // those of the parts so far (see StringRefinement), null before the first one
         $refinements = null;
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $literal_string = "";
 
@@ -137,10 +136,7 @@ final class EncapsulatedStringAnalyzer
 
                     $parent_nodes[$new_parent_node->id] = $new_parent_node;
 
-                    $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                    $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                    $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+                    [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
                     $taints = $added_taints & ~$removed_taints;
                     if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
@@ -162,7 +158,13 @@ final class EncapsulatedStringAnalyzer
                         if ($string_context !== null) {
                             $removed_taints |= $string_context->getRemovedTaints();
                             $position_removed_taints |= $string_context->getPositionRemovedTaints();
-                            ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $string_context, $part);
+                            ConcatAnalyzer::addPositionSinks(
+                                $statements_analyzer,
+                                $string_context,
+                                $casted_part_type->parent_nodes,
+                                $part_type->getTaintsToRemove($codebase->getInputTaints()),
+                                $var_location,
+                            );
                         }
 
                         foreach ($casted_part_type->parent_nodes as $parent_node) {
@@ -274,7 +276,7 @@ final class EncapsulatedStringAnalyzer
             IssueBuffer::maybeAdd(
                 new MixedOperand(
                     'Interpolated value cannot be a non-string template param',
-                    new CodeLocation($statements_analyzer->getSource(), $part),
+                    new CodeLocation($statements_analyzer, $part),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -320,7 +322,7 @@ final class EncapsulatedStringAnalyzer
     private static function checkDollarBraceInterpolation(StatementsAnalyzer $statements_analyzer, Expr $part): void
     {
         $start = (int) $part->getAttribute('startFilePos');
-        $contents = $statements_analyzer->getCodebase()->getFileContents($statements_analyzer->getFilePath());
+        $contents = $statements_analyzer->codebase->getFileContents($statements_analyzer->getFilePath());
 
         // `"{${expr}}"` is still allowed
         if (substr($contents, $start, 2) === '${' && ($start === 0 || $contents[$start - 1] !== '{')) {

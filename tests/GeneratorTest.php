@@ -517,6 +517,80 @@ final class GeneratorTest extends TestCase
                 }',
             [],
         ];
+        yield 'yield forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield 1;
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield from [1];
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() forgets a global bound in the function' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() may leave null in a global bound in the function' => [
+            '<?php
+                function load(): string {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last === null) {
+                        return "";
+                    }
+                    Fiber::suspend();
+                    return $last;
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a global bound in the function keeps its narrowing without a suspension' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            ['TypeDoesNotContainType', 'NoValue'],
+        ];
         yield 'another call in a loop waiting for a property' => [
             '<?php
                 function tick(): void { echo "tick"; }
@@ -1176,6 +1250,23 @@ final class GeneratorTest extends TestCase
                     '$a' => 'int|null',
                 ],
             ],
+            'generatorOfYieldsAndYieldFromsHasTheTypesOfAll' => [
+                'code' => '<?php
+                    /** @return ArrayIterator<string, int> */
+                    function ints(): ArrayIterator { return new ArrayIterator(["a" => 1]); }
+                    /** @return ArrayObject<int, bool> */
+                    function bools(): ArrayObject { return new ArrayObject([true]); }
+
+                    $a = (function () { yield from ["a", "b"]; yield 1.5; })();
+                    $b = (function () { yield 1.5; yield from ints(); yield from bools(); })();
+                    foreach ($b as $key => $value) {}',
+                'assertions' => [
+                    '$a===' => "Generator[pure]<int, 'a'|'b'|float(1.5), mixed, null>",
+                    '$key===' => 'int|string',
+                    '$value===' => 'bool|float(1.5)|int',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType', 'PossiblyUndefinedGlobalVariable'],
+            ],
             'generatorReturnType' => [
                 'code' => '<?php
                     /** @return Generator<int, stdClass> */
@@ -1290,7 +1381,8 @@ final class GeneratorTest extends TestCase
                     $g = $arrow();',
                 'assertions' => [
                     '$r===' => '5',
-                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                    // what `yield` gives is what is sent to the generator
+                    '$g===' => 'Generator[pure]<int, 1, mixed, mixed>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
@@ -2874,6 +2966,59 @@ final class GeneratorTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'method Task::run requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'convertingAnObjectWhoseToStringWritesItAfterHandingItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            $this->uses++;
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        return (string) new Task();
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The context is pure but possibly-mutating method Task::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutatingAnObjectWhoseToStringHandedItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function use(): void {
+                            $this->uses++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        $task = new Task();
+                        $name = "$task";
+                        $task->use();
+                        return $name;
+                    }',
+                'error_message' => 'method Task::use requires write-props',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

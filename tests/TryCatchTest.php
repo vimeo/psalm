@@ -174,6 +174,17 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = random_int(0, 1);
+                            echo $x;
+                        } catch (Exception $e) {
+                        }
+                        unset($x);
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
@@ -238,6 +249,64 @@ final class TryCatchTest extends TestCase
                         return strlen($o);
                     }',
             ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchCallsANeverFunction' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void {
+                        exit(1);
+                    }
+
+                    function f(?string $o): int {
+                        try {
+                            $ok = $o !== null;
+                            echo random_int(0, 1);
+                        } catch (Exception $e) {
+                            fail();
+                        }
+
+                        return $ok ? strlen($o) : 0;
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchLeavesTheLoopIteration' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $o) {
+                            try {
+                                $ok = $o !== null;
+                                echo random_int(0, 1);
+                            } catch (RuntimeException $e) {
+                                continue;
+                            } catch (Exception $e) {
+                                break;
+                            }
+
+                            if ($ok) {
+                                echo strlen($o);
+                            }
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyIsReachableThroughTheOnlyCatchThatGoesOn' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $o) {
+                            try {
+                                if ($o === "a") {
+                                    throw new Exception();
+                                }
+                            } catch (RuntimeException $e) {
+                                continue;
+                            } catch (Exception $e) {
+                            }
+
+                            if ($o === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'conditionBeforeTheTryHoldsAfterACatchThatContinues' => [
                 'code' => '<?php
                     function f(?string $o): int {
@@ -283,6 +352,33 @@ final class TryCatchTest extends TestCase
                         }
 
                         return $h;
+                    }',
+            ],
+            'variableAssignedInAForeachAlwaysEnteredInATryIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function withALeavingCatch(): int {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                $h = $i;
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return $h + $i;
+                    }
+
+                    /** @param non-empty-list<int> $a */
+                    function withFinally(array $a): int {
+                        try {
+                            foreach ($a as $i) {
+                                $h = $i;
+                            }
+                        } finally {
+                            echo 1;
+                        }
+
+                        return $h + $i;
                     }',
             ],
             'finallySeesAVariableSetBeforeAReturnInTheTry' => [
@@ -470,6 +566,33 @@ final class TryCatchTest extends TestCase
 
                         return $foo;
                     }',
+            ],
+            'variableAssignedBeforeEveryBreakOfADoWhileInATryIsDefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): int {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+
+                        return 1;
+                    }
+
+                    function g(): void {
+                        try {
+                            do {
+                                $a = f();
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } while (rand(0, 1));
+                        } catch (Exception $e) {
+                            return;
+                        }
+
+                        echo $a;
+                    }
+                    PHP,
             ],
             'variableAssignedInADoWhileInATryWithAFinallyIsDefinedAfterIt' => [
                 'code' => '<?php
@@ -768,6 +891,59 @@ final class TryCatchTest extends TestCase
                                 fail();
                             }
                         } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatThrowsAnInterfaceAssigned' => [
+                'code' => '<?php
+                    interface ParentError extends Throwable {}
+                    interface ChildError extends ParentError {}
+
+                    function caughtByTheParent(bool $missing, ChildError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ParentError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function alwaysCaughtByTheParent(ChildError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if (random_int(0, 1)) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ParentError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        } catch (Throwable $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function maybeCaughtByTheChild(bool $missing, ParentError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ChildError $e) {
                             /** @psalm-check-type-exact $reason = "missing file"|null */
                             echo $e->getMessage();
                         }
@@ -1276,6 +1452,162 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'catchSeesAValueTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "install";
+                            install();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"start" */
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+
+                        if ($step === "download") {
+                            echo "The download failed";
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesAValueOverwrittenInANestedTryThatDoesNotCatchIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            try {
+                                $step = "download";
+                                download();
+                                $step = "done";
+                            } catch (LogicException) {
+                            }
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchDoesNotSeeAValueOverwrittenBeforeAnythingThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            $step = "install";
+                            install();
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "install"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesEveryValueAVariableHoldsInTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchKeepsThePreTryTypeOfAVariableTheTryNeverAssigns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        $other = "keep";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "done";
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $other = "keep" */
+                            echo $other;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchSeesTheTypeOfAVariableAssignedInABranchThatCallsAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function upload(string $path): void {
+                        if (!is_readable($path)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(string $path): string {
+                        $reason = 'none';
+                        try {
+                            if ($path !== '') {
+                                $reason = 'upload of ' . $path;
+                                upload($path);
+                                return 'done';
+                            }
+                        } catch (RuntimeException) {
+                            /** @psalm-check-type-exact $reason = non-falsy-string */
+                            return $reason;
+                        }
+
+                        return 'nothing';
+                    }
+                    PHP,
+            ],
+            'catchSeesTheTypesBeforeAndAfterAnUntypedByReferenceCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function begin(?string $loader, &$state): void {
+                        $state = [];
+                    }
+
+                    function tasks(array $state): string {
+                        return 'x';
+                    }
+
+                    function run(array $settings): void {
+                        $state = $settings + ['interactive' => true];
+                        try {
+                            begin(null, $state);
+                            $out = tasks($state);
+                        } catch (RuntimeException) {
+                            $out = 'e';
+                        }
+
+                        /** @psalm-check-type-exact $state = array<array-key, mixed>|mixed */
+                        echo json_encode([$state, $out]);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType', 'MixedArgument'],
+            ],
             'finallySeesAValueTheCatchOverwritesLater' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1344,6 +1676,497 @@ final class TryCatchTest extends TestCase
                         }
                     }
                     PHP,
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, int> $b */
+                    function known(array $b): void {
+                        try {
+                            $b["s"] = 1;
+                            g();
+                            $b["s"] = 2;
+                        } finally {
+                            if (isset($b["s"]) && $b["s"] === 1) {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithACatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                        } catch (\Exception $e) {
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithAReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): int {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                            return 1;
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithAThrow' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                            throw new \Exception();
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLaterWithABreakAndAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            $a = [];
+                            try {
+                                $a["s"] = "download";
+                                g();
+                                $a["s"] = "done";
+                                if ($c) {
+                                    continue;
+                                }
+                                break;
+                            } finally {
+                                if (isset($a["s"]) && $a["s"] === "download") {
+                                    echo "failed";
+                                }
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'finallySeesWhatABreakOrAContinueOutOfASwitchOutsideALoopLeaves' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        switch ($n) {
+                            case 1:
+                                $x = null;
+                                try {
+                                    if ($c) {
+                                        $x = "a";
+                                        break;
+                                    }
+                                    $x = 5;
+                                } finally {
+                                    if (is_string($x)) {
+                                        echo $x;
+                                    }
+                                }
+                                break;
+                            case 2:
+                                $y = null;
+                                try {
+                                    if ($c) {
+                                        $y = "a";
+                                        continue;
+                                    }
+                                    $y = 5;
+                                } finally {
+                                    if (is_string($y)) {
+                                        echo $y;
+                                    }
+                                }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                $x = "a";
+                                break;
+                            }
+                            $x = 5;
+                        } finally {
+                            takesInt($x);
+                        }
+                    }',
+            ],
+            'finallyDoesNotSeeWhatAContinueThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(bool $c): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if ($c) {
+                                    $x = "a";
+                                    continue;
+                                }
+                                $x = 2;
+                            }
+                            $x = 5;
+                        } finally {
+                            takesInt($x);
+                        }
+                    }',
+            ],
+            'finallyDoesNotSeeWhatABreakOfASwitchThatStaysInTheTryLeaves' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $n): void {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                            try {
+                                switch ($n) {
+                                    case 1:
+                                        $x = "a";
+                                        break;
+                                }
+                                $x = 5;
+                            } finally {
+                                takesInt($x);
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatABreakThatStaysInTheTryLeavesWhenTheCodeAfterItsLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(bool $c): void {
+                        $x = 1;
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if ($c) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if ($x === "a") {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesAVariableOnlyTheLoopDefinesWhenTheCodeAfterTheLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function leftByABreak(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function continued(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    continue;
+                                }
+                                $x = "b";
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function neitherBrokenNorContinued(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                $x = "a";
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function infiniteLoop(): void {
+                        try {
+                            while (true) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function loopInACase(int $n): void {
+                        try {
+                            switch ($n) {
+                                case 1:
+                                    foreach ([1, 2] as $_) {
+                                        if (rand(0, 1)) {
+                                            $x = "a";
+                                            break;
+                                        }
+                                    }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function switchInALoop(int $n): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                switch ($n) {
+                                    case 1:
+                                        $x = "a";
+                                        break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function continueTwo(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                foreach ([1, 2] as $_) {
+                                    if (rand(0, 1)) {
+                                        $x = "a";
+                                        continue 2;
+                                    }
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function openedThenReleased(): void {
+                        try {
+                            foreach (["a", "b"] as $path) {
+                                if (is_file($path)) {
+                                    $handle = fopen($path, "r");
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $handle = null;
+                        } finally {
+                            if (isset($handle) && is_resource($handle)) {
+                                fclose($handle);
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatAConditionalBreakOfASwitchOutsideALoopLeavesWhenTheCodeAfterItThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(int $n): void {
+                        try {
+                            switch ($n) {
+                                case 1:
+                                    if (rand(0, 1)) {
+                                        $x = "a";
+                                        break;
+                                    }
+                                    echo 1;
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } finally {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'catchSeesAVariableOnlyALoopOfTheTryDefinesWhenTheCodeAfterTheLoopThrows' => [
+                'code' => '<?php
+                    function mayThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    $x = "a";
+                                    break;
+                                }
+                            }
+                            mayThrow();
+                            $x = 5;
+                        } catch (Exception $_) {
+                            if (isset($x) && is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesWhatABreakTwoOutOfTheTryLeaves' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                            try {
+                                foreach ([1, 2] as $_) {
+                                    if ($c) {
+                                        $x = "a";
+                                        break 2;
+                                    }
+                                }
+                                $x = 5;
+                            } finally {
+                                if ($x === "a") {
+                                    echo $x;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'finallySeesAPropertyUnknownBeforeTheTryThatTheTryOverwritesLaterWithAReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    final class P {
+                        public string $s = "";
+                    }
+
+                    function f(P $p): int {
+                        try {
+                            $p->s = "download";
+                            g();
+                            $p->s = "done";
+                            return 1;
+                        } finally {
+                            if ($p->s === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'finallySeesAValueAReferenceArgumentOverwritesLater' => [
                 'code' => <<<'PHP'
@@ -2340,6 +3163,152 @@ final class TryCatchTest extends TestCase
                         private function workThatMayOrMayNotThrow(): void {}
                     }',
             ],
+            'finallySeesAVariableTheCatchOfEveryExceptionDefinesInABlock' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            {
+                                $x = 20;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'finallySeesAVariableEveryBranchOfAnIfInTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            } elseif ($c) {
+                                $x = 30;
+                            } else {
+                                $x = 40;
+                            }
+                            $y = 20;
+                            mightThrow();
+                        } finally {
+                            echo $x . $y;
+                        }
+                    }',
+            ],
+            'finallySeesAVariableAfterABreakOrReturnThatOnlyLeavesALoopOrAClosureInTheTry' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function loop(): void {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                if ($i === 1) {
+                                    continue;
+                                }
+                                break;
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function nestedLoops(): void {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                while (mt_rand(0, 1)) {
+                                    break 2;
+                                }
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function inSwitch(int $i): void {
+                        try {
+                            switch ($i) {
+                                case 1:
+                                    break;
+                                default:
+                                    mightThrow();
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function inClosure(): void {
+                        try {
+                            $f = static function (): int {
+                                return 1;
+                            };
+                            $x = $f();
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'finallySeesAVariableTheTryAndTheCatchOfEveryExceptionDefine' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function throwable(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function exceptionOrError(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception | Error $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function exceptionThenError(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (RuntimeException $e) {
+                            $x = 20;
+                        } catch (Exception $e) {
+                            $x = 30;
+                        } catch (Error $e) {
+                            $x = 40;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
             'finallyArgIsNotUndefinedIfSet' => [
                 'code' => '<?php
                     function fooFunction (): string {
@@ -2792,6 +3761,24 @@ final class TryCatchTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAnAlwaysEnteredForeachInATryMaySkipIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function f(): int {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                $h = $i;
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return $h;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php
                     function g(): void {}
@@ -2812,6 +3799,17 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'unsetOfAnItemOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = ["a" => random_int(0, 1)];
+                        } catch (Exception $e) {
+                        }
+                        unset($x["a"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php
@@ -3078,6 +4076,31 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function upload(string $path): void {
+                        if (!is_readable($path)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(string $path): string {
+                        try {
+                            if ($path !== '') {
+                                $reason = 'upload of ' . $path;
+                                upload($path);
+                                return 'done';
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return 'nothing';
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'finallySeesANullTheTryOverwritesLater' => [
                 'code' => <<<'PHP'
@@ -3360,6 +4383,328 @@ final class TryCatchTest extends TestCase
                         }
 
                         echo $u;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallyDoesNotSeeAVariableAfterABreakThatLeavesTheTryLoopsToo' => [
+                'code' => '<?php
+                    function f(): void {
+                        foreach ([1, 2] as $i) {
+                            try {
+                                if ($i === 1) {
+                                    break;
+                                }
+                                $x = 10;
+                            } catch (Throwable $e) {
+                                $x = 20;
+                            } finally {
+                                echo $x;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheCatchOfEveryExceptionMayThrowBeforeDefining' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            mightThrow();
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableACatchOfEveryExceptionDefinesInABlockAfterAThrowingCall' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            {
+                                mightThrow();
+                                $x = 20;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableOnlyOneBranchOfAnIfInTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            }
+                            mightThrow();
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableABranchOfAnIfInTheCatchOfEveryExceptionMayThrowBeforeDefining' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                            } else {
+                                mightThrow();
+                                $x = 30;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableAfterAnIfWhoseConditionInTheCatchOfEveryExceptionMayThrow' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if (mightThrow()) {
+                                $x = 20;
+                            } else {
+                                $x = 30;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheCatchOfEveryExceptionDefinesAfterAnIfThatMayThrow' => [
+                'code' => '<?php
+                    function mightThrow(): bool { return true; }
+
+                    function f(bool $b, bool $c): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                            $y = 10;
+                        } catch (Throwable $e) {
+                            if ($b) {
+                                $x = 20;
+                                mightThrow();
+                            } else {
+                                $x = 30;
+                            }
+                            $y = 20;
+                        } finally {
+                            echo $x;
+                            echo $y;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:34',
+            ],
+            'finallySeesAVariableACatchOfEveryExceptionDoesNotDefine' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception $e) {
+                            $x = 20;
+                        } catch (Error $e) {
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAReturnWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(bool $c): void {
+                        try {
+                            if ($c) {
+                                return;
+                            }
+                            mightThrow();
+                            $x = 1;
+                        } catch (Throwable $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAReturnWithCatchesOfExceptionAndError' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(bool $c): void {
+                        try {
+                            if ($c) {
+                                return;
+                            }
+                            mightThrow();
+                            $x = 1;
+                        } catch (Exception | Error $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAReturnOfANestedTryWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(bool $c): void {
+                        try {
+                            try {
+                                if ($c) {
+                                    return;
+                                }
+                                mightThrow();
+                            } finally {
+                                echo "inner";
+                            }
+                            $x = 1;
+                        } catch (Throwable $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAYieldWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    /** @return Generator<int, int, mixed, void> */
+                    function gen(): Generator {
+                        try {
+                            yield 1;
+                            mightThrow();
+                            $x = 1;
+                        } catch (Throwable $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAYieldFromWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    /** @return Generator<int, int, mixed, void> */
+                    function gen(): Generator {
+                        try {
+                            yield from [1];
+                            mightThrow();
+                            $x = 1;
+                        } catch (Throwable $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheTryDefinesAfterAGotoWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(bool $c): void {
+                        try {
+                            if ($c) {
+                                goto out;
+                            }
+                            mightThrow();
+                            $x = 1;
+                        } catch (Throwable $e) {
+                            $x = 2;
+                        } finally {
+                            echo $x;
+                        }
+                        out:
+                        echo "out";
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableOnlyTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                        } catch (Throwable $e) {
+                            $failure = $e;
+                        } finally {
+                            echo get_class($failure);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:44 - Possibly undefined variable $failure',
+            ],
+            'finallySeesAVariableOnlyTheTryDefinesWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $duration = 1.5;
+                        } catch (Throwable $e) {
+                        } finally {
+                            echo $duration;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Possibly undefined variable $duration',
+            ],
+            'finallySeesAVariableTheCatchOfSomeExceptionsDefines' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

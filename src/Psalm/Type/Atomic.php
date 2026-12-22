@@ -44,7 +44,6 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -59,6 +58,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -80,10 +80,13 @@ use Stringable;
 
 use function array_any;
 use function array_keys;
+use function array_values;
 use function count;
 use function is_array;
 use function is_numeric;
 use function strtolower;
+
+use const PHP_INT_MAX;
 
 /**
  * @psalm-immutable
@@ -92,6 +95,24 @@ use function strtolower;
 abstract class Atomic implements TypeNode, Stringable
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * The PHP version from which a native type declaration of the name is the type: before it, it is a class
+     */
+    private const NATIVE_TYPE_VERSIONS = [
+        'null' => 7_00_00,
+        'iterable' => 7_01_00,
+        'void' => 7_01_00,
+        'object' => 7_02_00,
+        'false' => 8_00_00,
+        'mixed' => 8_00_00,
+        'never' => 8_01_00,
+        'true' => 8_02_00,
+        // only docblocks have them
+        'numeric' => PHP_INT_MAX,
+        'resource' => PHP_INT_MAX,
+        'scalar' => PHP_INT_MAX,
+    ];
 
     /**
      * @psalm-mutation-free
@@ -211,20 +232,26 @@ abstract class Atomic implements TypeNode, Stringable
         $result->from_docblock = $from_docblock;
         return $result;
     }
+
     /**
-     * @psalm-suppress InaccessibleProperty Allowed during construction
-     * @param int $analysis_php_version_id contains php version when the type comes from signature
+     * @param int|null $analysis_php_version_id contains php version when the type comes from signature
      * @param array<string, array<string, Union>> $template_type_map
      * @param array<string, TypeAlias> $type_aliases
      * @psalm-pure
      */
     private static function createInner(
         string $value,
-        ?int   $analysis_php_version_id = null,
-        array  $template_type_map = [],
-        array  $type_aliases = [],
-        bool   $from_docblock = false,
+        ?int $analysis_php_version_id,
+        array $template_type_map,
+        array $type_aliases,
+        bool $from_docblock,
     ): Atomic {
+        if ($analysis_php_version_id !== null
+            && $analysis_php_version_id < (self::NATIVE_TYPE_VERSIONS[$value] ?? 0)
+        ) {
+            return new TNamedObject($value);
+        }
+
         switch ($value) {
             case 'int':
                 return new TInt();
@@ -240,28 +267,16 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TBool();
 
             case 'void':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return new TVoid();
-                }
-
-                break;
+                return new TVoid();
 
             case 'array-key':
                 return new TArrayKey();
 
             case 'iterable':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_01_00) {
-                    return new TIterable();
-                }
-
-                break;
+                return TIterable::withoutTypeParams();
 
             case 'never':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 8_01_00) {
-                    return new TNever();
-                }
-
-                break;
+                return new TNever();
 
             case 'never-return':
             case 'never-returns':
@@ -270,11 +285,7 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TNever();
 
             case 'object':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_02_00) {
-                    return new TObject();
-                }
-
-                break;
+                return new TObject();
 
             case 'pure-callable':
                 return new TCallable(
@@ -284,68 +295,31 @@ abstract class Atomic implements TypeNode, Stringable
             case 'callable':
                 return new TCallable();
 
-            case 'pure':
-            case 'impure':
-            case 'read-props':
-            case 'write-this-props':
-            case 'write-props':
-            case 'read-globals':
-            case 'write-globals':
-            case 'write-refs':
-            case 'io':
-            case 'time':
-                return new TCapabilities(Capabilities::NAMES[$value], $from_docblock);
-
             case 'array':
             case 'associative-array':
                 return new TArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'non-empty-array':
                 return new TNonEmptyArray([
                     new Union([new TArrayKey($from_docblock)]),
-                    new Union([new TMixed(false, $from_docblock)]),
+                    new Union([TMixed::omitted($from_docblock)]),
                 ]);
 
             case 'callable-array':
-                $classString = new TClassString(
-                    'object',
-                    null,
-                    false,
-                    false,
-                    false,
-                    true,
-                );
-                $object = new TObject(true);
-                $string = new TNonEmptyString(true);
-                return TKeyedArray::makeCallable([
-                    new Union([$classString, $object]),
-                    new Union([$string]),
-                ]);
-
             case 'callable-list':
-                $classString = new TClassString(
-                    'object',
-                    null,
-                    false,
-                    false,
-                    false,
-                    true,
-                );
-                $object = new TObject(true);
-                $string = new TNonEmptyString(true);
                 return TKeyedArray::makeCallable([
-                    new Union([$classString, $object]),
-                    new Union([$string]),
-                ], null, true);
+                    new Union([new TClassString(from_docblock: true), new TObject(true)]),
+                    new Union([new TNonEmptyString(true)]),
+                ], is_list: $value === 'callable-list');
 
             case 'list':
-                return Type::getListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-list':
-                return Type::getNonEmptyListAtomic(Type::getMixed(false, $from_docblock));
+                return Type::getNonEmptyListAtomic(new Union([TMixed::omitted($from_docblock)]));
 
             case 'non-empty-string':
             case 'non-empty-uppercase-string': // TODO implement TNonEmptyUppercaseString
@@ -362,8 +336,6 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TNonEmptyLowercaseString();
 
             case 'resource':
-                return $analysis_php_version_id !== null ? new TNamedObject($value) : new TResource();
-
             case 'open-resource':
                 return new TResource();
 
@@ -384,37 +356,22 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TIntRange(0, null);
 
             case 'numeric':
-                return $analysis_php_version_id !== null ? new TNamedObject($value) : new TNumeric();
+                return new TNumeric();
 
             case 'true':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 8_02_00) {
-                    return new TTrue();
-                }
-                return new TNamedObject($value);
+                return new TTrue();
 
             case 'false':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 8_00_00) {
-                    return new TFalse();
-                }
-
-                return new TNamedObject($value);
+                return new TFalse();
 
             case 'scalar':
-                return $analysis_php_version_id !== null ? new TNamedObject($value) : new TScalar();
+                return new TScalar();
 
             case 'null':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 7_00_00) {
-                    return new TNull();
-                }
-
-                return new TNamedObject($value);
+                return new TNull();
 
             case 'mixed':
-                if ($analysis_php_version_id === null || $analysis_php_version_id >= 8_00_00) {
-                    return new TMixed();
-                }
-
-                return new TNamedObject($value);
+                return new TMixed();
 
             case 'callable-object':
                 return new TCallableObject();
@@ -426,14 +383,10 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClassString();
 
             case 'interface-string':
-                $type = new TClassString();
-                $type->is_interface = true;
-                return $type;
+                return new TClassString(is_interface: true);
 
             case 'enum-string':
-                $type = new TClassString();
-                $type->is_enum = true;
-                return $type;
+                return new TClassString(is_enum: true);
 
             case 'trait-string':
                 return new TTraitString();
@@ -480,8 +433,16 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClosure();
         }
 
+        if (isset(Capabilities::NAMES[$value])) {
+            return new TCapabilities(Capabilities::NAMES[$value], $from_docblock);
+        }
+
         if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
+        }
+
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
         }
 
         if (is_numeric($value[0])) {
@@ -600,6 +561,13 @@ abstract class Atomic implements TypeNode, Stringable
             );
         }
         if ($this->hasTraversableInterface($codebase)) {
+            if ($this->extra_types) {
+                return self::mergeIterables(
+                    [$this->setIntersectionTypes([]), ...array_values($this->extra_types)],
+                    $codebase,
+                );
+            }
+
             // the key and value types, and what iterating it may do (TPurity)
             $traversable_params = strtolower($this->value) === 'traversable'
                 ? ($this instanceof TGenericObject ? $this->type_params : [])
@@ -612,7 +580,12 @@ abstract class Atomic implements TypeNode, Stringable
                     ),
                 );
 
-            if ($traversable_params === []) {
+            // the params of a class that doesn't say what it iterates over are its own templates
+            if ($traversable_params === []
+                || (strtolower($this->value) !== 'traversable'
+                    && !isset($codebase->classlike_storage_provider->get($this->value)
+                        ->template_extended_params['Traversable']))
+            ) {
                 return new TIterable();
             }
 
@@ -632,6 +605,44 @@ abstract class Atomic implements TypeNode, Stringable
         throw new InvalidArgumentException("{$this->getId()} is not an iterable");
     }
 
+    /**
+     * The iterable an object of all these types is: `Foo&Traversable<int, string>` is one through its `Traversable`.
+     * What a type doesn't tell, another may: those written with type arguments are read first.
+     *
+     * @param non-empty-list<Atomic> $types
+     * @psalm-pure
+     */
+    private static function mergeIterables(array $types, Codebase $codebase): TIterable
+    {
+        $iterable = new TIterable();
+
+        foreach ([true, false] as $is_generic) {
+            foreach ($types as $type) {
+                if ($type instanceof TGenericObject !== $is_generic || !$type->hasTraversableInterface($codebase)) {
+                    continue;
+                }
+
+                $other_iterable = $type->getIterable($codebase);
+
+                $iterable = new TIterable(
+                    [
+                        $iterable->type_params[0]->isMixed()
+                            ? $other_iterable->type_params[0]
+                            : $iterable->type_params[0],
+                        $iterable->type_params[1]->isMixed()
+                            ? $other_iterable->type_params[1]
+                            : $iterable->type_params[1],
+                    ],
+                    [],
+                    false,
+                    $iterable->hasDefaultPurity() ? $other_iterable->purity : $iterable->purity,
+                );
+            }
+        }
+
+        return $iterable;
+    }
+
     public function isCountable(Codebase $codebase): bool
     {
         return $this->hasCountableInterface($codebase)
@@ -644,48 +655,12 @@ abstract class Atomic implements TypeNode, Stringable
      */
     public function hasTraversableInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'traversable'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'Traversable',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'Traversable',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasTraversableInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'traversable', 'Traversable');
     }
 
     public function hasCountableInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'countable'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'Countable',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'Countable',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasCountableInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'countable', 'Countable');
     }
 
     public function isArrayAccessibleWithStringKey(Codebase $codebase): bool
@@ -694,7 +669,34 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
-            || ($this instanceof TNamedObject && $this->value === 'SimpleXMLElement');
+            || $this->isSimpleXmlElement($codebase);
+    }
+
+    /**
+     * SimpleXMLElement and the classes extending it take offsets without implementing ArrayAccess
+     *
+     * @internal
+     */
+    final protected function isSimpleXmlElement(Codebase $codebase): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        if (strtolower($this->value) === 'simplexmlelement'
+            || ($codebase->classlike_storage_provider->has($this->value)
+                && $codebase->classExtendsOrImplements($this->value, 'SimpleXMLElement'))
+        ) {
+            return true;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isSimpleXmlElement($codebase)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function isArrayAccessibleWithIntOrStringKey(Codebase $codebase): bool
@@ -705,25 +707,37 @@ abstract class Atomic implements TypeNode, Stringable
 
     public function hasArrayAccessInterface(Codebase $codebase): bool
     {
-        return $this instanceof TNamedObject
-            && (
-                strtolower($this->value) === 'arrayaccess'
-                || ($codebase->classOrInterfaceExists($this->value)
-                    && ($codebase->classExtendsOrImplements(
-                        $this->value,
-                        'ArrayAccess',
-                    ) || $codebase->interfaceExtends(
-                        $this->value,
-                        'ArrayAccess',
-                    )))
-                || (
-                    $this->extra_types
-                    && array_any(
-                        $this->extra_types,
-                        static fn(Atomic $a): bool => $a->hasArrayAccessInterface($codebase),
-                    )
-                )
-            );
+        return $this->isOrImplements($codebase, 'arrayaccess', 'ArrayAccess');
+    }
+
+    /**
+     * Whether the type is the interface, or a class or interface that implements or extends it, or is intersected
+     * with one
+     *
+     * @internal
+     * @psalm-assert-if-true TNamedObject $this
+     */
+    final protected function isOrImplements(Codebase $codebase, string $interface_lc, string $interface): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        if (strtolower($this->value) === $interface_lc
+            || ($codebase->classOrInterfaceExists($this->value)
+                && ($codebase->classImplements($this->value, $interface)
+                    || $codebase->interfaceExtends($this->value, $interface)))
+        ) {
+            return true;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isOrImplements($codebase, $interface_lc, $interface)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     #[Override]
@@ -765,16 +779,21 @@ abstract class Atomic implements TypeNode, Stringable
             if (is_array($value)) {
                 $changed = false;
                 /** @psalm-suppress MixedAssignment */
-                foreach ($value as &$type) {
+                foreach ($value as $offset => $type) {
                     if (!$type instanceof TypeNode) {
                         continue;
                     }
 
                     $type_orig = $type;
                     $result = $visitor->traverse($type);
-                    $changed = $changed || $type !== $type_orig;
+                    if ($type !== $type_orig) {
+                        $value[$offset] = $type;
+                        $changed = true;
+                    }
+                    if (!$result) {
+                        break;
+                    }
                 }
-                unset($type);
             } elseif ($value instanceof TypeNode) {
                 $value_orig = $value;
                 $result = $visitor->traverse($value);
@@ -806,7 +825,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<string>
+     * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
+     *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
+     *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
+     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -935,6 +957,54 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
+     * Whether the other type is this one, or an array made of the same types. Two other objects that say the same may
+     * be said to differ
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isSameAs(self $other): bool
+    {
+        if ($this === $other) {
+            return true;
+        }
+
+        if ($this::class !== $other::class
+            || $this->from_docblock !== $other->from_docblock
+            || $this->from_type_variable !== $other->from_type_variable
+        ) {
+            return false;
+        }
+
+        if ($this instanceof TString && $other instanceof TString) {
+            return $this->is_php_binary === $other->is_php_binary
+                && ($this::class === TString::class
+                    || $this::class === TNonEmptyString::class
+                    || $this::class === TNonFalsyString::class
+                    || ($this::class === TLiteralString::class
+                        && $other instanceof TLiteralString
+                        && $this->value === $other->value));
+        }
+
+        if ($this instanceof TLiteralInt && $other instanceof TLiteralInt) {
+            return $this->value === $other->value;
+        }
+
+        if ($this instanceof TMixed && $other instanceof TMixed) {
+            return $this::class === TMixed::class
+                && $this->from_loop_isset === $other->from_loop_isset
+                && $this->is_number === $other->is_number;
+        }
+
+        return $this::class === TInt::class
+            || $this::class === TFloat::class
+            || $this::class === TBool::class
+            || $this::class === TTrue::class
+            || $this::class === TFalse::class
+            || $this::class === TNull::class;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isTruthy(): bool
@@ -957,7 +1027,10 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        if ($this instanceof TNonFalsyString || $this instanceof TNonFalsyNumericString) {
+        if ($this instanceof TNonFalsyString
+            || $this instanceof TNonFalsyNumericString
+            || $this instanceof TNonFalsyNonspecificLiteralString
+        ) {
             return true;
         }
 
@@ -982,10 +1055,6 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TIntRange && !$this->contains(0)) {
-            return true;
-        }
-
-        if ($this instanceof TLiteralClassString) {
             return true;
         }
 
@@ -1052,11 +1121,25 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        $may_be_falsy = static fn(Atomic $type): bool => $type->isObjectThatMayBeFalsy();
+        if (!$this instanceof TNamedObject && !$this instanceof TTemplateParam && !$this instanceof TIterable) {
+            return false;
+        }
 
-        return (($this instanceof TNamedObject || $this instanceof TTemplateParam || $this instanceof TIterable)
-                && array_any($this->extra_types, $may_be_falsy))
-            || ($this instanceof TTemplateParam && array_any($this->as->getAtomicTypes(), $may_be_falsy));
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isObjectThatMayBeFalsy()) {
+                return true;
+            }
+        }
+
+        if ($this instanceof TTemplateParam) {
+            foreach ($this->as->getAtomicTypes() as $bound_type) {
+                if ($bound_type->isObjectThatMayBeFalsy()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -6,9 +6,11 @@ namespace Psalm\Internal\Scope;
 
 use PhpParser;
 use Psalm\Internal\Clause;
+use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
+use function array_merge_recursive;
 
 /**
  * @internal
@@ -46,14 +48,22 @@ final class SwitchScope
     public ?array $redefined_vars = null;
 
     /**
-     * @var array<string, Union>|null
+     * @var array<string, Union>
      */
-    public ?array $possibly_redefined_vars = null;
+    public array $possibly_redefined_vars = [];
 
     /**
-     * @var array<PhpParser\Node\Stmt>
+     * The last type added to each of $possibly_redefined_vars, where adding it changed nothing: the cases that leave
+     * a variable alone all add the type it had before the switch
+     *
+     * @var array<string, Union>
      */
-    public array $leftover_statements = [];
+    public array $settled_types = [];
+
+    /**
+     * The statements of the cases that fall through to the case being analysed, under the conditions they run in
+     */
+    public ?VirtualIf $fall_through_if = null;
 
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
@@ -97,11 +107,6 @@ final class SwitchScope
     public array $fall_through_negated_clauses = [];
 
     /**
-     * @var array<string, bool>|null
-     */
-    public ?array $new_assigned_var_ids = null;
-
-    /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
      * a case assigned the variable they are keyed by)
      *
@@ -117,6 +122,13 @@ final class SwitchScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The assignments leaving a variable mixed on a way out of a case to the code after the switch
+     *
+     * @var array<string, list<int>>
+     */
+    public array $mixed_assignment_offsets = [];
+
+    /**
      * The references released on every way out of the cases so far, those to the loops around the switch included,
      * null before there is one
      *
@@ -126,10 +138,15 @@ final class SwitchScope
 
     /**
      * @param array<string, true> $null_array_offsets_read
+     * @param array<string, list<int>> $mixed_assignment_offsets
      * @psalm-external-mutation-free
      */
-    public function addWayOut(array $null_array_offsets_read): void
+    public function addWayOut(array $null_array_offsets_read, array $mixed_assignment_offsets): void
     {
+        $this->mixed_assignment_offsets = array_merge_recursive(
+            $this->mixed_assignment_offsets,
+            $mixed_assignment_offsets,
+        );
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $null_array_offsets_read);

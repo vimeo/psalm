@@ -19,10 +19,14 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_count_values;
 use function array_filter;
 use function array_map;
 use function array_values;
 use function dirname;
+use function getcwd;
+use function spl_autoload_register;
+use function spl_autoload_unregister;
 use function str_ends_with;
 
 use const DIRECTORY_SEPARATOR;
@@ -32,6 +36,53 @@ final class MethodSignatureTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * A class a stub declares is not internal, and the check of a parameter against the builtin one doesn't run the
+     * autoloader to find that out: both parents are loaded alike, whether or not the child overrides a method
+     */
+    public function testNativeParamTypeOfAStubbedClassDoesNotRunTheAutoloader(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $autoloaded = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $autoloader = static function (string $class_name) use (&$autoloaded): void {
+            $autoloaded[] = $class_name;
+        };
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stubbed.phpstub',
+            '<?php
+                class StubbedParentOfAnOverride { public function m(object $o): void {} }
+                class StubbedParentOfNoOverride { public function m(object $o): void {} }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class ChildOverriding extends StubbedParentOfAnOverride {
+                    public function m(object $o): void {}
+                }
+
+                final class ChildNotOverriding extends StubbedParentOfNoOverride {}',
+        );
+
+        spl_autoload_register($autoloader);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $loaded = array_count_values($autoloaded);
+
+        self::assertSame($loaded['StubbedParentOfNoOverride'] ?? 0, $loaded['StubbedParentOfAnOverride'] ?? 0);
+    }
 
     public function testStubNativeReturnWithoutGeneratedMetadata(): void
     {
@@ -877,6 +928,48 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'builtinMethodParamKeptOrWidenedByAnOverride' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet($offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class H extends SplObjectStorage {
+                        public function attach(object $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class W extends SplObjectStorage {
+                        public function attach(mixed $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(mixed ...$objects): void {}
+                    }
+
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, mixed &$wouldBlock = null): bool { return true; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'widenedParamOfAMethodOfABuiltinInterface' => [
                 'code' => '<?php
                     final class Handler implements SessionHandlerInterface
@@ -1621,6 +1714,83 @@ final class MethodSignatureTest extends TestCase
                         public function a(int ...$x): void {}
                     }',
             ],
+            'variadicParameterReplacedByAnOptionalOneAndAVariadicOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$all): void {} }
+                    class B extends A { public function f(int $first = 0, int|string ...$rest): void {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parameterNamedAsInOneOfTheInterfacesOfTheClassUsingTheMethod' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    interface J { public function f(int $b): void; }
+
+                    trait T { public function f(int $b): void {} }
+                    final class FromTrait implements I, J { use T; }
+
+                    class P { public function f(int $b): void {} }
+                    final class FromParent extends P implements I, J {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pseudoMethodHasNoNativeSignature' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayIterator<int, string>
+                     * @method string current()
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Names extends ArrayIterator {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pseudoMethodOfAMethodReturningByReference' => [
+                'code' => '<?php
+                    class ByRef {
+                        /** @var array<int, string> */
+                        private array $a = [];
+
+                        /** @return array<int, string> */
+                        public function &get(): array { return $this->a; }
+                    }
+
+                    /** @method array<int, string> get() */
+                    class Child extends ByRef {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractMethodOfATraitTheParentImplements' => [
+                'code' => '<?php
+                    abstract class A { public function f(): void {} }
+                    trait T { abstract public function f(): void; }
+                    abstract class B extends A { use T; }
+                    class C extends B {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateStaticMethodIsNotOverridden' => [
+                'code' => '<?php
+                    trait T { private static function g(): void {} }
+                    class A {
+                        use T;
+
+                        private static function f(): void {}
+                        public static function callAll(): void { self::f(); self::g(); }
+                    }
+                    class B extends A {
+                        public function f(): void {}
+                        public function g(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'abstractConstructorCompatibleChild' => [
                 'code' => '<?php
                     abstract class A {
@@ -1750,6 +1920,23 @@ final class MethodSignatureTest extends TestCase
 
                     class B extends A {
                         public function foo() {}
+                    }',
+            ],
+            'allowEmptyReturnInSubclassWithNullableReturnType' => [
+                'code' => '<?php
+                    class A {
+                        /** @return ?int */
+                        public function foo(bool $b) {
+                            return $b ? 5 : null;
+                        }
+                    }
+
+                    class B extends A {
+                        public function foo(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+                        }
                     }',
             ],
             'selfReturnShouldBeParent' => [
@@ -2344,6 +2531,136 @@ final class MethodSignatureTest extends TestCase
                         public function __construct() {}
                     }',
             ],
+            'selfAndParentInATraitAreThoseOfTheClassUsingIt' => [
+                'code' => '<?php
+                    class Q {}
+
+                    interface I {
+                        public function takesSelf(C $x): void;
+                        public function takesParent(Q $x): void;
+                        public function givesParent(): Q;
+
+                        /** @param C $x */
+                        public function documentsSelf($x): void;
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array;
+                    }
+
+                    trait T {
+                        public function takesSelf(self $x): void {}
+                        public function takesParent(parent $x): void {}
+                        public function givesParent(): parent { return new Q(); }
+
+                        /** @param self $x */
+                        public function documentsSelf($x): void {}
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    class C extends Q implements I { use T; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAMethodTheParentTakesFromATraitIsTheParent' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P { public function f(P $x): void {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfAndParentInATraitAreThoseOfTheParentUsingIt' => [
+                'code' => '<?php
+                    class Q {}
+
+                    interface I {
+                        public function takesSelf(P $x): void;
+                        public function takesParent(Q $x): void;
+                        public function givesParent(): Q;
+
+                        /** @param P $x */
+                        public function documentsSelf($x): void;
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array;
+                    }
+
+                    trait T {
+                        public function takesSelf(self $x): void {}
+                        public function takesParent(parent $x): void {}
+                        public function givesParent(): parent { return new Q(); }
+
+                        /** @param self $x */
+                        public function documentsSelf($x): void {}
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    class P extends Q { use T; }
+                    class C extends P implements I {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitTheParentUsesThroughAnotherTrait' => [
+                'code' => '<?php
+                    interface I { public function f(P $x): void; }
+
+                    trait T1 {
+                        abstract public function givesSelf(): self;
+                        public function f(self $x): void {}
+
+                        /** @return list<self> */
+                        public function documentsSelf(): array { return []; }
+                    }
+
+                    trait T2 { use T1; }
+                    abstract class P { use T2; }
+
+                    class C extends P implements I {
+                        public function givesSelf(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documentsSelf(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfATraitMethodOfTheParentWithTheTypesOfTheParent' => [
+                'code' => '<?php
+                    class Q {}
+
+                    trait T {
+                        abstract public function givesSelf(): self;
+
+                        /** @return list<self> */
+                        public function documentsSelf(): array { return []; }
+
+                        /** @return list<parent> */
+                        public function documentsParent(): array { return []; }
+                    }
+
+                    abstract class P extends Q { use T; }
+
+                    class C extends P {
+                        public function givesSelf(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documentsSelf(): array { return []; }
+
+                        /** @return list<Q> */
+                        public function documentsParent(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowStaticInheritance' => [
                 'code' => '<?php
                     class A {
@@ -2889,6 +3206,55 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayAccessOffsetGetNarrowedFromMixed' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(int $offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:55 - Argument 1 of A::offsetGet has wrong type \'int\', expecting \'mixed\' as defined by ArrayAccess::offsetGet',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachNarrowedFromObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class E extends SplObjectStorage {
+                        public function attach(stdClass $object, mixed $info = null): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:57 - Argument 1 of E::attach has wrong type \'stdClass\', expecting \'object\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachCoveredByAVariadicOfTheTypeOfItsFirstParam' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(object ...$objects): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:58 - Argument 1 of V::attach has wrong type \'object\', expecting \'mixed\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'untypedParamOfABuiltinMethodNarrowed' => [
+                'code' => '<?php
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, ?bool &$wouldBlock = null): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:70 - Argument 2 of F::flock has wrong type \'bool|null\', expecting \'mixed\' as defined by SplFileObject::flock',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
                 'code' => '<?php
                     interface I {
@@ -3247,6 +3613,30 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'variadicParameterReplacedByAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$a): void {} }
+                    class B extends A { public function f(int $a = 0): void {} }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Method B::f must have a variadic',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicParameterWithAnotherTypeAfterAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int ...$a): void {} }
+                    class B extends A { public function f(int $a = 0, string ...$rest): void {} }',
+                'error_message' => 'Argument 2 of B::f has wrong type \'string\', expecting \'int\' as defined by A::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicParameterPassedByValueAfterAnOptionalOne' => [
+                'code' => '<?php
+                    class A { public function f(int &...$a): void {} }
+                    class B extends A { public function f(int &$a = 0, int ...$rest): void {} }',
+                'error_message' => 'Argument 2 of B::f is not passed by reference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'variadicParameterIsNotPassedByReferenceLikeTheOmittedParameter' => [
                 'code' => '<?php
                     interface I {
@@ -3430,6 +3820,25 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'Argument 2 of B::fooFoo has wrong type \'int\', expecting \'bool\' as defined ' .
                     'by A::fooFoo',
             ],
+            'methodOfTheParentNamesAnArgumentDifferentlyThanTheInterface' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    class P { public function f(int $b): void {} }
+                    final class C extends P implements I {}',
+                'error_message' => 'Argument 1 of P::f has wrong name $b, expecting $a as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodOfTheParentNamesAnArgumentDifferentlyThanTheInterface' => [
+                'code' => '<?php
+                    interface I { public function f(int $a): void; }
+                    trait T { public function f(int $b): void {} }
+                    class P { use T; }
+                    final class C extends P implements I {}',
+                'error_message' => 'Argument 1 of T::f has wrong name $b, expecting $a as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'differentArgumentNames' => [
                 'code' => '<?php
                     class A {
@@ -3544,6 +3953,110 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'abstractMethodInPlaceOfAConcreteOneOfAnAbstractClass' => [
+                'code' => '<?php
+                    abstract class A { public function f(): void {} }
+                    abstract class B extends A { abstract public function f(): void; }',
+                'error_message' => 'Method B::f cannot be abstract when inherited method A::f is non-abstract',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodInPlaceOfAnInstanceOne' => [
+                'code' => '<?php
+                    class A { public function f(): void {} }
+                    class B extends A { public static function f(): void {} }',
+                'error_message' => 'Method B::f must not be static, as A::f is not',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticOne' => [
+                'code' => '<?php
+                    class A { public static function f(): void {} }
+                    class B extends A { public function f(): void {} }',
+                'error_message' => 'Method B::f must be static, as A::f is',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodInPlaceOfAnInstanceOneOfAnInterface' => [
+                'code' => '<?php
+                    interface I { public function f(): void; }
+                    class B implements I { public static function f(): void {} }',
+                'error_message' => 'Method B::f must not be static, as I::f is not',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'voidInPlaceOfMixed' => [
+                'code' => '<?php
+                    class A { public function f(): mixed { return 1; } }
+                    class B extends A { public function f(): void {} }',
+                'error_message' => 'Method B::f with return type \'void\' is different to return type \'mixed\' of inherited',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitIsNotTheOtherImplementation' => [
+                'code' => '<?php
+                    interface I { public function f(D $x): void; }
+                    trait T { public function f(self $x): void {} }
+                    class C implements I { use T; }
+                    class D {}',
+                'error_message' => 'Argument 1 of T::f has wrong type \'C\', expecting \'D\' as defined by I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticAbstractOneOfATrait' => [
+                'code' => '<?php
+                    trait T { abstract public static function f(): void; }
+                    class A { use T; public function f(): void {} }',
+                'error_message' => 'Method A::f must be static, as T::f is',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitTheParentUsesIsNotTheChild' => [
+                'code' => '<?php
+                    interface I { public function f(): C; }
+                    trait T { public function f(): self { return $this; } }
+                    class P { use T; }
+                    class C extends P implements I {}',
+                'error_message' => 'Method T::f with return type \'self\' is different to return type \'C\' of inherited method I::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnAbstractMethodOfATraitTheParentUsesIsNotTheChild' => [
+                'code' => '<?php
+                    trait T { abstract public function f(self $x): void; }
+                    abstract class P { use T; }
+                    class C extends P { public function f(C $x): void {} }',
+                'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceMethodInPlaceOfAStaticAbstractOneOfATraitBefore80' => [
+                'code' => '<?php
+                    trait T { abstract public static function f(): void; }
+                    class A { use T; public function f(): void {} }',
+                'error_message' => 'TraitMethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'optionalParameterInPlaceOfTheVariadicOneOfAnAbstractTraitMethodBefore80' => [
+                'code' => '<?php
+                    trait T { abstract public function f(int ...$a): void; }
+                    class A { use T; public function f(int $a = 0): void {} }',
+                'error_message' => 'TraitMethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'methodOfATraitOfATraitInAClassWithAMissingParent' => [
+                'code' => '<?php
+                    interface I { public function f(): void; }
+                    trait T1 { public function f(): void {} }
+                    trait T2 { use T1; }
+                    class B extends Missing { public function g(): void {} }
+                    final class D extends B implements I { use T2; }',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitReturnTypeMismatch' => [
                 'code' => '<?php
                     class A {
@@ -3607,6 +4120,59 @@ final class MethodSignatureTest extends TestCase
                         public function foo(B $a) : void {}
                     }',
                 'error_message' => 'TraitMethodSignatureMismatch',
+            ],
+            'abstractTraitMethodUnderAnAliasWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(string $a) : void;
+                    }
+
+                    trait U {
+                        use T { foo as bar; }
+                    }
+
+                    class C {
+                        use U;
+
+                        public function foo(string $a) : void {}
+                        public function bar(int $a) : void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:49 - Argument 1 of C::bar has wrong type \'int\', expecting \'string\' as defined by T::foo',
+            ],
+            'abstractTraitMethodAliasedToTheConstructorWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return void */
+                        abstract public function init(int $a);
+                    }
+
+                    abstract class A {
+                        use T { init as __construct; }
+                    }
+
+                    class B extends A {
+                        public function init(int $a) : void {}
+                        public function __construct(string $a) {}
+                    }',
+                'error_message' => 'ConstructorSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:60 - Argument 1 of B::__construct has wrong type \'string\', expecting \'int\' as defined by T::init',
+            ],
+            'traitMethodMadePublicSeveralClassesAboveWithDifferentParamType' => [
+                'code' => '<?php
+                    trait T {
+                        private function foo(int $a) : void {}
+                    }
+
+                    class A {
+                        use T { foo as public bar; }
+                    }
+
+                    class B extends A {}
+                    class C extends B {}
+
+                    class D extends C {
+                        public function bar(string $a) : void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:52 - Argument 1 of D::bar has wrong type \'string\', expecting \'int\' as defined by T::foo',
             ],
             'mustOmitReturnType' => [
                 'code' => '<?php
@@ -4061,6 +4627,14 @@ final class MethodSignatureTest extends TestCase
                         public function __construct(int $a, int $b) {}
                     }',
                 'error_message' => 'ConstructorSignatureMismatch',
+            ],
+            'requiredParameterInPlaceOfTheVariadicOneOfAnAbstractConstructor' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int ...$a); }
+                    class B extends A { public function __construct(int $a) {} }',
+                'error_message' => 'ConstructorSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'abstractConstructorInGrandparent' => [
                 'code' => '<?php

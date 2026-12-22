@@ -176,6 +176,75 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                     'TaintedSSRF on line 4',
                 ],
             ],
+            'psrLoggerLeaksPersonalData' => [
+                '<?php
+                    /** @psalm-taint-source pii */
+                    function email(): string { return ""; }
+                    /** @psalm-taint-source user_secret */
+                    function password(): string { return ""; }
+
+                    final class FileLogger extends Psr\Log\AbstractLogger {
+                        /** @psalm-capabilities read-props */
+                        public function log($level, string|\Stringable $message, array $context = []): void {}
+                    }
+
+                    function logAll(Psr\Log\LoggerInterface $logger, FileLogger $file, Psr\Log\NullLogger $null): void {
+                        $email = email();
+                        $logger->emergency($email);
+                        $logger->alert("login of " . $email);
+                        $logger->critical("login of {$email}");
+                        $logger->error("login", ["email" => $email]);
+                        $logger->warning("login", ["user" => ["email" => $email]]);
+                        $logger->notice("login", context: [$email => true]);
+                        $logger->info(sprintf("login of %s", $email));
+                        $logger->debug("login", ["user" => json_encode(["email" => $email])]);
+                        $logger->log("info", $email);
+                        $logger->log("info", "login", ["email" => $email]);
+                        $file->info($email);
+                        $file->log("info", "login", ["email" => $email]);
+                        $null->info($email);
+                        $logger->info("login", ["email" => hash("sha256", $email)]);
+                        $logger->info("login", ["id" => 1]);
+                        $logger->info(password());
+                        $logger->info("login", ["password" => password()]);
+                    }',
+                [
+                    'TaintedPii on line 14',
+                    'TaintedPii on line 15',
+                    'TaintedPii on line 16',
+                    'TaintedPii on line 17',
+                    'TaintedPii on line 18',
+                    'TaintedPii on line 19',
+                    'TaintedPii on line 20',
+                    'TaintedPii on line 21',
+                    'TaintedPii on line 22',
+                    'TaintedPii on line 23',
+                    'TaintedPii on line 24',
+                    'TaintedPii on line 25',
+                    'TaintedPii on line 26',
+                ],
+            ],
+            'monologLoggerLeaksPersonalData' => [
+                '<?php
+                    /** @psalm-taint-source pii */
+                    function email(): string { return ""; }
+
+                    function logAll(Monolog\Logger $logger): void {
+                        $logger->info(email());
+                        $logger->error("login", ["email" => email()]);
+                        $logger->log("info", email());
+                        $logger->addRecord(Monolog\Level::Debug, email());
+                        $logger->addRecord(Monolog\Level::Debug, "login", ["email" => email()]);
+                        $logger->info("login", ["email" => md5(email())]);
+                    }',
+                [
+                    'TaintedPii on line 10',
+                    'TaintedPii on line 6',
+                    'TaintedPii on line 7',
+                    'TaintedPii on line 8',
+                    'TaintedPii on line 9',
+                ],
+            ],
             'loggerCapabilities' => [
                 '<?php
                     /** @psalm-capabilities read-props */
@@ -255,12 +324,37 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                         $null_logger->log("info", "message");
                     }',
                 [
-                    'ImmutableDependency on line 24',
-                    'ImmutableDependency on line 25',
                     'ImpureMethodCall on line 34',
                     'ImpureMethodCall on line 35',
                     'ImpureMethodCall on line 36',
                 ],
+            ],
+            'psrLoggerUnannotatedImplementations' => [
+                '<?php
+                    final class AuditLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function __construct(private Psr\Log\LoggerInterface $parent) {}
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            $this->parent->log($level, $message, $context);
+                        }
+                    }
+
+                    final class StderrLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            file_put_contents("php://stderr", "$message\n", FILE_APPEND);
+                        }
+                    }
+
+                    final class CastLogger extends Psr\Log\AbstractLogger {
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            echo (string) $message;
+                        }
+                    }',
+                [],
             ],
             'handlerSetupCapabilities' => [
                 '<?php
@@ -303,10 +397,7 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                             return parent::setFormatter($formatter);
                         }
                     }',
-                [
-                    'ImmutableDependency on line 20',
-                    'ImmutableDependency on line 21',
-                ],
+                [],
             ],
         ];
     }
