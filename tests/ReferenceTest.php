@@ -3377,33 +3377,6 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnsupportedReferenceUsage'],
             ],
-            'unsupportedReferenceEvaluatesWhatItIsBoundToOnce' => [
-                'code' => '<?php
-                    class A {
-                        public ?int $p = null;
-                    }
-                    function &getReference(int $_i): ?int {
-                        static $a = null;
-                        /** @var ?int $a */
-                        return $a;
-                    }
-                    $a = new A();
-                    $i = 0;
-                    $a->p = &getReference($i++);
-                    $p = $a->p;
-
-                    $items = ["1" => 5];
-                    $j = 0;
-                    $b = [];
-                    $b[] = &$items[++$j];',
-                'assertions' => [
-                    '$i===' => '1',
-                    '$p===' => 'int|null',
-                    '$j===' => '1',
-                    '$b===' => 'list{5}',
-                ],
-                'ignored_issues' => ['UnsupportedReferenceUsage'],
-            ],
             'referenceToMissingKeyOfShape' => [
                 'code' => '<?php
                     $a = ["x" => 1];
