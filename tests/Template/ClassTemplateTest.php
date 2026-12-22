@@ -7870,14 +7870,16 @@ final class ClassTemplateTest extends TestCase
             ],
             'propertyHoldingThisAsATypeArgumentMayBeOfTheClassItself' => [
                 'code' => '<?php
-                    /** @template-covariant TParent */
+                    interface ParentNode {}
+
+                    /** @template-covariant TParent of ParentNode|null */
                     class Node {}
 
                     /**
-                     * @template TParent
+                     * @template TParent of ParentNode|null
                      * @extends Node<TParent>
                      */
-                    class ArrayNode extends Node {
+                    class ArrayNode extends Node implements ParentNode {
                         /** @var Node<$this> */
                         protected Node $prototype;
 
@@ -7886,8 +7888,10 @@ final class ClassTemplateTest extends TestCase
                             $this->prototype = $prototype;
                         }
 
-                        public function isNested(): bool {
-                            return $this->prototype instanceof self;
+                        public function finish(): void {
+                            if ($this->prototype instanceof self) {
+                                $this->prototype->finish();
+                            }
                         }
                     }',
             ],
