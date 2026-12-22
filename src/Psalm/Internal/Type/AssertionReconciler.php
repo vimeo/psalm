@@ -29,6 +29,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayValue;
+use Psalm\Storage\Assertion\HasMethod;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsAClass;
 use Psalm\Storage\Assertion\IsClassEqual;
@@ -798,7 +799,9 @@ final class AssertionReconciler extends Reconciler
             $simply_reconciled_type = SimpleAssertionReconciler::reconcile(
                 $assertion,
                 $codebase,
-                $existing_var_type,
+                $assertion instanceof HasMethod
+                    ? self::withEveryTemplateBoundClass($existing_var_type, $template_type_map)
+                    : $existing_var_type,
                 $key,
                 $negated,
                 $code_location,
@@ -3045,6 +3048,13 @@ final class AssertionReconciler extends Reconciler
         }
 
         foreach ($type_1_atomic->extra_types as $constraint) {
+            // the subclass, or a child of it, may have the members of the shape
+            if ($constraint instanceof TObjectWithProperties
+                && self::getShapedObject($codebase, $constraint, $type_2_atomic) !== null
+            ) {
+                continue;
+            }
+
             if ($constraint::class !== TNamedObject::class || !$codebase->interfaceExists($constraint->value)) {
                 return null;
             }
@@ -3482,6 +3492,16 @@ final class AssertionReconciler extends Reconciler
         $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase);
         if ($object_intersection !== null) {
             return $object_intersection;
+        }
+
+        // the classes two class-strings name are narrowed as the objects of them
+        if ($type_1_atomic::class === TClassString::class
+            && $type_2_atomic::class === TClassString::class
+            && $type_1_atomic->as_type !== null
+            && $type_2_atomic->as_type !== null
+            && ($class = self::intersectNamedObjects($type_1_atomic->as_type, $type_2_atomic->as_type, $codebase))
+        ) {
+            return $type_2_atomic->setAs($class->value, $class);
         }
 
         $matching_atomic_type = null;
