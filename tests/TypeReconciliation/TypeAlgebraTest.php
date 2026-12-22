@@ -2786,6 +2786,111 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anItemPassedByReferenceLosesTheClausesAboutIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{k: ?int} */
+                        public array $items = ["k" => null];
+                        /** @var array{k: ?int} */
+                        public static array $static_items = ["k" => null];
+                    }
+
+                    /** @param-out ?int $x */
+                    function set(?int &$x, int $v): void {
+                        $x = $v > 0 ? $v : null;
+                    }
+
+                    /** @param array{k: ?int} $a */
+                    function local(array $a, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        set($a["k"], 0);
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /** @param array{k: ?int} $a */
+                    function inABranch(array $a, bool $b, bool $c): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        if ($c) {
+                            set($a["k"], 0);
+                        }
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /** @param array<string, ?int> $a */
+                    function underAVariableKey(array $a, string $k, bool $b): void {
+                        if ($b && $a[$k] === null) {
+                            return;
+                        }
+                        set($a[$k], 0);
+                        if ($b && $a[$k] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function property(C $c, bool $b): void {
+                        if ($b && $c->items["k"] === null) {
+                            return;
+                        }
+                        set($c->items["k"], 0);
+                        if ($b && $c->items["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    function staticProperty(bool $b): void {
+                        if ($b && C::$static_items["k"] === null) {
+                            return;
+                        }
+                        set(C::$static_items["k"], 0);
+                        if ($b && C::$static_items["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
+            'aWriteUnderAVariableKeyLosesTheClausesAboutTheItemsItMayWrite' => [
+                'code' => '<?php
+                    /** @param-out ?int $x */
+                    function set(?int &$x, int $v): void {
+                        $x = $v > 0 ? $v : null;
+                    }
+
+                    /**
+                     * @param array{k: ?int, l: ?int} $a
+                     * @param "k"|"l" $key
+                     */
+                    function assigned(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        echo (int) $a[$key];
+                        $a[$key] = null;
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }
+
+                    /**
+                     * @param array{k: ?int, l: ?int} $a
+                     * @param "k"|"l" $key
+                     */
+                    function byReference(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        set($a[$key], 0);
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+            ],
             'aBuiltinTakingAnArgumentByReferenceOnTheRightOfAnAndLosesWhatTheLeftSideTestedOfIt' => [
                 'code' => '<?php
                     /**
@@ -8441,6 +8546,42 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'aWriteUnderAVariableKeyKeepsTheClausesAboutTheItemsItCannotWrite' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: ?int, l: ?int, m: ?int} $a
+                     * @param "l"|"m" $key
+                     */
+                    function f(array $a, string $key, bool $b): void {
+                        if ($b && $a["k"] === null) {
+                            return;
+                        }
+                        echo (int) $a[$key];
+                        $a[$key] = null;
+                        if ($b && $a["k"] === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'anItemPassedByReferenceKeepsTheClausesAboutAnotherItem' => [
+                'code' => '<?php
+                    function set(?int &$x): void {
+                        $x = null;
+                    }
+
+                    /** @param array{k: ?int, other: ?int} $a */
+                    function f(array $a, bool $b): void {
+                        if ($b && $a["other"] === null) {
+                            return;
+                        }
+                        set($a["k"]);
+                        if ($b && $a["other"] === null) {
+                            echo "null";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'propertyNarrowedBeforeATryIsForgottenInFinallyWhenTheTryReassignsItsObject' => [
                 'code' => '<?php
                     final class D {
