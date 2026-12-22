@@ -15,12 +15,8 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 
 use function array_column;
-use function array_filter;
-use function array_intersect_key;
 use function array_keys;
-use function array_values;
 use function assert;
-use function basename;
 use function dirname;
 use function explode;
 use function fclose;
@@ -31,10 +27,8 @@ use function function_exists;
 use function getenv;
 use function glob;
 use function hash_file;
-use function in_array;
 use function is_dir;
 use function is_resource;
-use function is_string;
 use function json_decode;
 use function json_encode;
 use function ksort;
@@ -42,7 +36,6 @@ use function microtime;
 use function mkdir;
 use function posix_kill;
 use function preg_match;
-use function preg_replace;
 use function proc_close;
 use function proc_open;
 use function realpath;
@@ -329,7 +322,7 @@ final class OverlayEndToEndTest extends TestCase
      * The changed file is one that only the run itself finds
      *
      * @param array<string, string> $files
-     * @param array{string, ?string} $change a file and its contents once the references are recorded
+     * @param array{string, string} $change a file and its contents once the references are recorded
      */
     #[DataProvider('provideInputsOfTheRun')]
     public function testAChangedInputThatTheConfigDoesNotNameMakesTheIndexStale(
@@ -338,7 +331,10 @@ final class OverlayEndToEndTest extends TestCase
         array $change,
     ): void {
         file_put_contents($this->project . '/psalm.xml', $config);
-        $this->writeProject([], [...$files, 'src/A.php' => self::A]);
+        $filesystem = new Filesystem();
+        foreach ([...$files, 'src/A.php' => self::A] as $path => $contents) {
+            $filesystem->dumpFile($this->project . '/' . $path, $contents);
+        }
         $this->recordReferences();
         $this->assertSame([], $this->overlay(['src/A.php' => self::A])[1]['new_issues']);
 
@@ -369,16 +365,9 @@ final class OverlayEndToEndTest extends TestCase
                     array_map($registration->addStubFile(...), glob(dirname(__DIR__, 2) . "/stubs/*.phpstub"));
                 }
             }';
-        $stubs = ['src/Plugin/Plugin.php' => $plugin, 'stubs/one.phpstub' => '<?php class One {}'];
-
-        yield 'stub a plugin registers' => [
-            $with_plugin,
-            $stubs,
-            ['stubs/one.phpstub', '<?php class One { public int $x = 1; }'],
-        ];
         yield 'stub a plugin registers since the references were recorded' => [
             $with_plugin,
-            $stubs,
+            ['src/Plugin/Plugin.php' => $plugin, 'stubs/one.phpstub' => '<?php class One {}'],
             ['stubs/two.phpstub', '<?php class Two {}'],
         ];
 
@@ -1140,233 +1129,6 @@ final class OverlayEndToEndTest extends TestCase
             ['src/k.php' => '<?php $x = [];'],
             [['InvalidArgument', 'src/i.php', 'error']],
         ];
-    }
-
-    /**
-     * The answer has the errors that a run of the changed project reports and one of the project does not
-     *
-     * @param list<string> $autoloaded_files the `files` of the autoloader, in the order it includes them
-     * @param array<string, string> $files
-     * @param array<string, string> $overlays
-     * @param list<string>|string $expected the types of the new errors, or a part of the message of an answer that is
-     *      `unsupported`
-     */
-    #[DataProvider('provideProjects')]
-    public function testAnswersLikeTwoRuns(
-        array $autoloaded_files,
-        array $files,
-        array $overlays,
-        array|string $expected,
-    ): void {
-        $this->writeProject($autoloaded_files, $files);
-        $this->recordReferences();
-
-        if (is_string($expected)) {
-            $arguments = [];
-            foreach ($overlays as $path => $contents) {
-                $replacement = $this->project . '/replacement-' . basename($path);
-                file_put_contents($replacement, $contents);
-                $arguments[] = '--overlay=' . $path . '=' . $replacement;
-            }
-            [$kind, $message] = $this->failure($arguments);
-            $this->assertSame('unsupported', $kind);
-            $this->assertStringContainsString($expected, $message);
-
-            return;
-        }
-
-        [$code, $envelope] = $this->overlay($overlays);
-        $new_errors = $this->getNewErrorsOfTwoRuns($files, $overlays);
-        $this->assertSame($expected, array_column($new_errors, 0));
-        /** @var list<array<string, mixed>> $new_issues */
-        $new_issues = $envelope['new_issues'];
-        $this->assertSame($new_errors, self::describeErrors($new_issues));
-        $this->assertSame($expected ? 2 : 0, $code);
-    }
-
-    /**
-     * @return iterable<string, array{list<string>, array<string, string>, array<string, string>, list<string>|string}>
-     * @psalm-pure
-     */
-    public static function provideProjects(): iterable
-    {
-        $invalid_return = ['InvalidReturnStatement', 'InvalidReturnType'];
-
-        yield 'int-mask in place of the ints it stands for' => [
-            [],
-            [
-                'src/M.php' => '<?php namespace App; final class M {
-                    /** @return 0|1|2|3|4|5|6|7 */
-                    public static function f(): int { return 1; }
-                }',
-                'src/U.php' => '<?php namespace App;
-                    final class U { public function f(): bool { return M::f() === 3; } }',
-            ],
-            ['src/M.php' => '<?php namespace App; final class M {
-                    /** @return int-mask<1, 2, 4> */
-                    public static function f(): int { return 1; }
-                }'],
-            ['IntMaskComparison'],
-        ];
-
-        $interface_and_parent = [
-            'src/I.php' => '<?php namespace App; interface I { public function i(): int; }',
-            'src/Base.php' => '<?php namespace App;
-                abstract class Base implements I { public function i(): int { return 1; } }',
-        ];
-
-        // its name has its position
-        $anonymous = '<?php namespace App; final class A {
-            public function f(): I {
-                echo 1;
-                return new class extends Base { #[\Override] public function i(): int { return 2; } };
-            }
-        }';
-        yield 'body before an anonymous class with a parent' => [
-            [],
-            [...$interface_and_parent, 'src/A.php' => $anonymous],
-            ['src/A.php' => str_replace('echo 1;', 'echo 10; echo strlen(5);', $anonymous)],
-            ['InvalidScalarArgument'],
-        ];
-
-        $renamed = '<?php namespace App;
-            final class Child extends Base { #[\Override] public function i(): int { return 2; } }';
-        yield 'renamed class with a parent' => [
-            [],
-            [
-                ...$interface_and_parent,
-                'src/A.php' => $renamed,
-                'src/U.php' => '<?php namespace App;
-                    final class U { public function f(): int { return (new Child())->i(); } }',
-            ],
-            ['src/A.php' => str_replace('Child', 'Renamed', $renamed)],
-            ['UndefinedClass'],
-        ];
-
-        $aliased = [
-            'src/Original.php' => '<?php namespace App;
-                abstract class Original { public function one(): int { return 1; } }',
-            'src/aliases.php' => '<?php class_alias(\App\Original::class, "App\Alias"); function noop(): void {}',
-            'src/U.php' => '<?php namespace App;
-                final class U { public function f(Alias $alias): int { return $alias->one(); } }',
-        ];
-        $without_alias = ['src/aliases.php' => '<?php function noop(): void {}'];
-
-        yield 'removed class_alias of a class of another file' => [
-            [],
-            $aliased,
-            $without_alias,
-            ['UnanalyzedCode', 'UndefinedClass'],
-        ];
-
-        yield 'removed class_alias of a parent class' => [
-            [],
-            [
-                ...$aliased,
-                'src/z.php' => '<?php namespace App;
-                    final class Z extends Alias { public function g(): int { return $this->one(); } }',
-            ],
-            $without_alias,
-            ['UnanalyzedCode', 'UnanalyzedCode', 'UndefinedClass', 'UndefinedClass'],
-        ];
-
-        yield 'class_alias of another class' => [
-            [],
-            [
-                ...$aliased,
-                'src/Other.php' => '<?php namespace App;
-                    abstract class Other { public function one(): string { return ""; } }',
-            ],
-            ['src/aliases.php' => '<?php class_alias(\App\Other::class, "App\Alias"); function noop(): void {}'],
-            $invalid_return,
-        ];
-
-        yield 'removed class_alias of an autoloaded file' => [
-            ['src/aliases.php'],
-            $aliased,
-            $without_alias,
-            'src/aliases.php, and a class_alias() in it cannot be undone',
-        ];
-
-        yield 'function body beside the class_alias of an autoloaded file' => [
-            ['src/aliases.php'],
-            $aliased,
-            ['src/aliases.php' => '<?php class_alias(\App\Original::class, "App\Alias"); function noop(): void { echo 1; }'],
-            [],
-        ];
-    }
-
-    /**
-     * @param list<string> $autoloaded_files
-     * @param array<string, string> $files
-     */
-    private function writeProject(array $autoloaded_files, array $files): void
-    {
-        $filesystem = new Filesystem();
-        foreach ($files as $path => $contents) {
-            $filesystem->dumpFile($this->project . '/' . $path, $contents);
-        }
-
-        file_put_contents(
-            $this->project . '/composer.json',
-            json_encode(['autoload' => ['psr-4' => ['App\\' => 'src/'], 'files' => $autoloaded_files]], JSON_THROW_ON_ERROR),
-        );
-        self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
-    }
-
-    /**
-     * @param array<string, string> $files
-     * @param array<string, string> $overlays
-     * @return list<array{string, string, string}> see describeErrors()
-     */
-    private function getNewErrorsOfTwoRuns(array $files, array $overlays): array
-    {
-        $errors = [];
-        foreach ([$overlays, array_intersect_key($files, $overlays)] as $written) {
-            foreach ($written as $path => $contents) {
-                file_put_contents($this->project . '/' . $path, $contents);
-            }
-
-            $process = self::newProcess(
-                [PHP_BINARY, $this->psalm, '--no-cache', '--output-format=json', '--no-progress', '--threads=1'],
-                $this->project,
-                self::agentEnvVarsToUnset(),
-            );
-            $process->run();
-            $this->assertContains($process->getExitCode(), [0, 2], $process->getErrorOutput());
-            /** @var list<array<string, mixed>> $issues */
-            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-            $errors[] = self::describeErrors($issues);
-        }
-
-        return array_values(array_filter(
-            $errors[0],
-            static fn(array $error): bool => !in_array($error, $errors[1], true),
-        ));
-    }
-
-    /**
-     * The type, file and message of the errors, without the position that the name of an anonymous class contains
-     *
-     * @param list<array<string, mixed>> $issues
-     * @return list<array{string, string, string}>
-     * @psalm-pure
-     */
-    private static function describeErrors(array $issues): array
-    {
-        $errors = [];
-        foreach ($issues as $issue) {
-            if ($issue['severity'] === 'error') {
-                $errors[] = [
-                    (string) $issue['type'],
-                    (string) $issue['file_name'],
-                    (string) preg_replace('/_php_\d+_\d+/', '_php', (string) $issue['message']),
-                ];
-            }
-        }
-        sort($errors);
-
-        return $errors;
     }
 
     /** @param array<string, string> $files */

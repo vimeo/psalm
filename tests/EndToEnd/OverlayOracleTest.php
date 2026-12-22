@@ -104,6 +104,50 @@ final class OverlayOracleTest extends TestCase
                     PHP,
             ],
         ],
+        'classes' => [
+            [],
+            [
+                'src/Original.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    abstract class Original { public function one(): int { return 1; } }
+                    PHP,
+                'src/Other.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    abstract class Other { public function one(): string { return ''; } }
+                    PHP,
+                'src/aliases.php' => <<<'PHP'
+                    <?php
+                    class_alias(\App\Original::class, 'App\Alias');
+                    PHP,
+                'src/User.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class User { public function one(Alias $alias): int { return $alias->one(); } }
+                    PHP,
+                // scanned after aliases.php, so its parent is Original at once
+                'src/z.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Child extends Alias { public function two(): int { return $this->one() + 1; } }
+                    PHP,
+                'src/Factory.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    final class Factory
+                    {
+                        public function make(): Original
+                        {
+                            $one = 1;
+                            echo $one + 1;
+
+                            return new class extends Original {};
+                        }
+                    }
+                    PHP,
+            ],
+        ],
     ];
 
     /** @var array<string, OverlayOracle> fixture or project => its copy, recorded */
@@ -256,6 +300,23 @@ final class OverlayOracleTest extends TestCase
             'shop', ['src/Legacy.php', "return 'legacy';", 'return null;'], 'S2',
             ['info InvalidNullableReturnType src/Legacy.php:14', 'info NullableReturnStatement src/Legacy.php:16'],
         ];
+        yield 'int-mask bits' => [
+            'shop', ['src/Price.php', '0|1|2|3', 'int-mask<1, 2>'], 'S2',
+            ['IntMaskComparison src/Report.php:22'],
+        ];
+        yield 'renamed class with a parent' => [
+            'shop', ['src/Discount.php', 'class Discount', 'class Rebate'], 'S3',
+            [
+                'InvalidArgument src/Checkout.php:11',
+                'UndefinedClass src/Checkout.php:16',
+                'UndefinedClass src/Factory.php:11',
+                'UndefinedClass src/Factory.php:9',
+            ],
+            ['MissingPureAnnotation src/Checkout.php:14', 'UnusedClass src/Discount.php:7'],
+        ];
+        yield 'file with a class_alias that stays' => [
+            'shop', ['lib/aliases.php', 'declare(strict_types=1);', ''], 'S2', [],
+        ];
         yield 'issue only a plugin reports' => [
             'billing', ['src/Account.php', "\$this->audit('charge');", ''], 'S2',
             ['UnauditedChange src/Account.php:14'],
@@ -294,6 +355,29 @@ final class OverlayOracleTest extends TestCase
             'boot', ['src/Base.php', 'BASE = 1', 'BASE = 2'], 'S3-fresh',
             ['InvalidReturnStatement src/Reader.php:20', 'InvalidReturnType src/Reader.php:19'],
         ];
+
+        yield 'removed class_alias of a class of another file' => [
+            'classes', ['src/aliases.php', "class_alias(\App\Original::class, 'App\Alias');", ''], 'S3-fresh',
+            [
+                'UnanalyzedCode src/User.php:3',
+                'UnanalyzedCode src/z.php:3',
+                'UndefinedClass src/User.php:3',
+                'UndefinedClass src/z.php:3',
+            ],
+        ];
+        yield 'class_alias of another class' => [
+            'classes', ['src/aliases.php', 'Original::class', 'Other::class'], 'S3-fresh',
+            [
+                'InvalidOperand src/z.php:3',
+                'InvalidReturnStatement src/User.php:3',
+                'InvalidReturnStatement src/z.php:3',
+                'InvalidReturnType src/User.php:3',
+                'InvalidReturnType src/z.php:3',
+            ],
+        ];
+        yield 'body before an anonymous class with a parent' => [
+            'classes', ['src/Factory.php', '$one = 1;', '$one = [];'], 'S0', ['InvalidOperand src/Factory.php:8'],
+        ];
     }
 
     /**
@@ -329,6 +413,16 @@ final class OverlayOracleTest extends TestCase
         yield 'function that gives the value of a constant' => [
             'level', ['src/functions.php', 'return 1', 'return 2'], 'src/define.php tells the value of LEVEL',
         ];
+    }
+
+    public function testAPluginStubEditedAfterTheRecordingMakesTheIndexStale(): void
+    {
+        self::$oracles['edited stub'] = $oracle = self::createOracle('billing');
+        $stub = '<?php namespace Vendor; class Gateway extends \Billing\Fees {}';
+        file_put_contents($oracle->project . '/stubs/gateway.phpstub', $stub);
+
+        $change = ['src/Fees.php', 'fee(): int', 'fee(): ?int'];
+        $this->assertRefused('references_stale', 'gateway.phpstub changed', 'edited stub', $change);
     }
 
     /** @param array{string, string, string} $change see check() */
