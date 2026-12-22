@@ -659,14 +659,15 @@ final class ExpressionAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                // Analyze as if it were a normal assignment and just pretend the reference doesn't exist, but for what
-                // it is bound to, which was evaluated above
-                $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
+                // Analyze as if it were a normal assignment and just pretend the reference doesn't exist, but for the
+                // offset it binds, which PHP creates
+                $was_inside_by_ref_offset = $context->inside_by_ref_offset;
+                $context->inside_by_ref_offset = $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch;
 
                 try {
                     return self::analyzeAssignment($statements_analyzer, $stmt, $context, $from_stmt);
                 } finally {
-                    $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
+                    $context->inside_by_ref_offset = $was_inside_by_ref_offset;
                 }
             }
 
