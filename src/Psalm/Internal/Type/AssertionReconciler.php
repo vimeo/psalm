@@ -1543,10 +1543,11 @@ final class AssertionReconciler extends Reconciler
                 );
             }
 
+            $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
             $intersection_type = self::filterTypeWithAnother(
                 $codebase,
-                $existing_var_type,
-                new Union([$new_type_part]),
+                self::withEveryTemplateBoundClass($existing_var_type, $template_type_map),
+                self::withEveryTemplateBoundClass(new Union([$new_type_part]), $template_type_map),
                 $any_scalar_type_match_found,
                 $assertion instanceof IsIdentical,
                 $assertion instanceof IsLooselyEqual,
@@ -3181,7 +3182,35 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The class-string of two templates is that of the first one bounded by the second one, which is of both: `T of U`
+     * The type with the class-strings of templates bounded by several classes (`T of A|B`) naming any of them, as they
+     * do until an assertion narrows them, instead of the first one only
+     *
+     * @param array<string, array<string, Union>> $template_type_map
+     * @psalm-capabilities read-props
+     */
+    public static function withEveryTemplateBoundClass(Union $type, array $template_type_map): Union
+    {
+        $types = [];
+        $changed = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParamClass) {
+                $expanded = $atomic_type->withEveryBoundClass(
+                    $template_type_map[$atomic_type->param_name][$atomic_type->defining_class] ?? null,
+                );
+                $changed = $changed || $expanded !== $atomic_type;
+                $atomic_type = $expanded;
+            }
+
+            $types[] = $atomic_type;
+        }
+
+        return $changed ? $type->setTypes($types) : $type;
+    }
+
+    /**
+     * The class-string of two templates is that of the first one bounded by the second one, which is of both: `T of U`;
+     * of one template narrowed in only one of them, it is the narrowed one
      */
     private static function intersectTemplateClassStrings(
         TTemplateParamClass $type_1_atomic,
@@ -3190,6 +3219,18 @@ final class AssertionReconciler extends Reconciler
     ): ?TTemplateParamClass {
         if (!AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)) {
             return null;
+        }
+
+        if ($type_1_atomic->param_name === $type_2_atomic->param_name
+            && $type_1_atomic->defining_class === $type_2_atomic->defining_class
+            && $type_1_atomic->template_bound === null
+            && $type_2_atomic->template_bound === null
+        ) {
+            return $type_1_atomic->narrowed_bounds !== null
+                && ($type_2_atomic->narrowed_bounds === null
+                    || count($type_1_atomic->narrowed_bounds) <= count($type_2_atomic->narrowed_bounds))
+                ? $type_1_atomic
+                : $type_2_atomic;
         }
 
         $template_2 = $type_2_atomic->getTemplateParam();
@@ -4616,7 +4657,7 @@ final class AssertionReconciler extends Reconciler
             $class_string->defining_class,
             is_interface: $class_string->is_interface,
             is_enum: $class_string->is_enum,
-            narrowed_bounds: $bound_classes === null ? null : $narrowed_bounds,
+            narrowed_bounds: $narrowed_bounds,
         );
     }
 
