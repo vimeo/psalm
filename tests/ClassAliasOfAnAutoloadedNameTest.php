@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PharData;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\IssueBuffer;
@@ -194,6 +195,61 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
     }
 
     /** A file of the library the autoloader finds for the class-like `Lib\<name>` */
+    /**
+     * The autoloader has loaded the alias, and has no file for its name. The analysis of the constructor needs the
+     * storage of the closure, which only a deep scan of the file creates.
+     */
+    public function testAClassExtendsAnAliasTheAutoloaderLoaded(): void
+    {
+        $path = $this->lib_dir . DIRECTORY_SEPARATOR . 'LoadedBase.php';
+        file_put_contents($path, '<?php
+            namespace PsalmTestAliasLib;
+            abstract class LoadedBase {
+                protected int $n;
+                public function __construct() {
+                    $increment = function (int $i): int { return $i + 1; };
+                    $this->n = $increment(1);
+                }
+            }
+            class_alias(LoadedBase::class, "PsalmTestAliasLib\OldLoadedBase");');
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $path;
+
+        $this->analyze('<?php
+            final class Kid extends PsalmTestAliasLib\OldLoadedBase {
+                private string $s;
+                public function __construct() {
+                    parent::__construct();
+                    $this->s = "s";
+                }
+                public function get(): string { return $this->s . (string) $this->n; }
+            }');
+
+        $this->assertTrue($this->project_analyzer->getCodebase()->scanner->getScannedFiles()[$path]);
+    }
+
+    /**
+     * realpath() gives no path for it
+     */
+    public function testAClassOfAnArchive(): void
+    {
+        $archive = $this->lib_dir . DIRECTORY_SEPARATOR . 'lib.tar';
+        // BypassFinals warns that the new archive does not exist yet
+        @(new PharData($archive))->addFromString('Packed.php', '<?php
+            namespace Lib;
+            final class Packed {
+                public function get(): int { return 1; }
+            }');
+        $config = $this->project_analyzer->getConfig();
+        assert($config instanceof TestConfig);
+        $config->composer_files['Lib\Packed'] = 'phar://' . $archive . '/Packed.php';
+
+        $this->analyze('<?php
+            function get(Lib\Packed $packed): int {
+                return $packed->get();
+            }');
+    }
+
     private function writeLib(string $file_name, string $contents): void
     {
         $path = $this->lib_dir . DIRECTORY_SEPARATOR . $file_name;
