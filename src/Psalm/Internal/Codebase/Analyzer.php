@@ -560,6 +560,12 @@ final class Analyzer
             Perf\Collector::poolEnd();
         } elseif ($in_copy && Snapshot::isSupported()) {
             $this->analyzeInCopy($codebase);
+        } elseif (\Psalm\Internal\UnitRecords::isOn()) {
+            \Psalm\Internal\UnitRecords::run(
+                $codebase,
+                $this->files_to_analyze,
+                fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
+            );
         } elseif (!\Psalm\Internal\UnitLog::runIsolated(
             $this->files_to_analyze,
             fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
@@ -2013,7 +2019,9 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
-        $codebase->taint_flow_graph?->forgetDispatches();
+        if (!\Psalm\Internal\UnitRecords::hasFault('dispatch')) {
+            $codebase->taint_flow_graph?->forgetDispatches();
+        }
         InheritedMethodTaints::clearCache();
         $codebase->global_constant_types_by_wildcard = [];
         TypeExpander::clearCache();

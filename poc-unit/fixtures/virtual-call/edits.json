@@ -1,0 +1,4 @@
+[{"name":"an override stops printing","replace":{"src/Child.php":["echo $s; ",""]}},
+ {"name":"another override","changes":{"src/Other.php":"<?php\nfinal class Other extends Base { public function run(string $s): string { passthru($s); return ''; } }\n"}},
+ {"name":"the method of the base gets a body","replace":{"src/Base.php":["abstract public function run(string $s): string;","public function run(string $s): string { return $s; }"]}},
+ {"name":"another caller of it before","changes":{"src/A.php":"<?php\nfunction a(Base $b): void { $b->run((string) $_POST['y']); }\n"}}]

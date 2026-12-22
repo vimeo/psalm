@@ -1,0 +1,2 @@
+[{"name":"the polyfill returns a string","replace":{"src/poly.php":["int { return count($list); }","string { return 'a'; }"]}},
+ {"name":"no longer included","replace":{"src/B.php":["require_once __DIR__ . '/poly.php';\n",""]}}]

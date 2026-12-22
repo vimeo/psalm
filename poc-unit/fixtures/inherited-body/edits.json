@@ -1,0 +1,3 @@
+[{"name":"the override escapes","replace":{"src/Users.php":["'<b>' . $s","htmlspecialchars($s)"]}},
+ {"name":"the inherited body no longer prints","replace":{"src/Repo.php":["echo $this->table . $s; ",""]}},
+ {"name":"the class overrides the method","replace":{"src/Users.php":["{ protected","{ public function show(string $s): string { return ''; } protected"]}}]

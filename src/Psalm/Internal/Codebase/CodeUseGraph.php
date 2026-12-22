@@ -761,6 +761,10 @@ final class CodeUseGraph
     {
         \Psalm\Internal\UnitLog::$unit === null
             || \Psalm\Internal\UnitLog::add('mutation', __FUNCTION__, \func_get_args());
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$positions[$info['location']->file_path] = true;
+        }
+
         $existing = $this->mutation_info[$node_id] ?? null;
 
         if ($existing !== null && $existing['fresh'] && !$info['fresh']) {

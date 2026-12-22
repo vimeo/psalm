@@ -1,0 +1,2 @@
+[{"name":"the constant another is made of","replace":{"src/Z.php":["'one'","'uno'"]}},
+ {"name":"another constant of the wildcard","replace":{"src/A.php":["final class A {\n","final class A {\n    public const X_NEW = 'one';\n"]}}]

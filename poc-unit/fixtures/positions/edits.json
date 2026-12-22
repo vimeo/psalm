@@ -1,0 +1,3 @@
+[{"name":"the parameter takes a string","replace":{"src/Callee.php":["take(int $i): int { return $i; }","take(string $i): int { return strlen($i); }"]}},
+ {"name":"only the body changes","replace":{"src/Callee.php":["return $i;","return $i + 1;"]}},
+ {"name":"the method moves","replace":{"src/Callee.php":["{\n    public","{\n\n\n    public"]}}]

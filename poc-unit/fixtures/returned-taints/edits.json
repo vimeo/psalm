@@ -1,0 +1,1 @@
+[{"name":"nothing dirty is returned","replace":{"src/M.php":["\"dirty\"","\"clean\""]}}]

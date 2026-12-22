@@ -1,0 +1,2 @@
+[{"name":"the constant is a string","replace":{"src/A.php":["const SUM = LIST_OF[0] + LIST_OF[1];","const SUM = 'x';"]}},
+ {"name":"the constant is gone","replace":{"src/A.php":["const SUM = LIST_OF[0] + LIST_OF[1];",""]}}]

@@ -1,0 +1,2 @@
+[{"name":"the trait is right","replace":{"src/T.php":["public function id(int $x): string { return $x; }","public function id(int $x): int { return $x; }"]}},
+ {"name":"another class uses it","changes":{"src/C.php":"<?php\nfinal class C { use T; }\n"}}]

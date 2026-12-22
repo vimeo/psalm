@@ -1,0 +1,1 @@
+[{"name":"the class no longer implements the interface","replace":{"src/B.php":["implements I",""]}}]

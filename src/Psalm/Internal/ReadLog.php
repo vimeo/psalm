@@ -46,6 +46,9 @@ final class ReadLog
     /** @var array<string, true> files whose text or statements were read */
     public static array $sources = [];
 
+    /** @var array<string, true> files that the results hold a position in, of one of their declarations */
+    public static array $positions = [];
+
     /** @var array<string, true> paths checked for existence */
     public static array $paths = [];
 
@@ -63,7 +66,7 @@ final class ReadLog
     public static function start(string $unit): void
     {
         self::$classes = self::$files = self::$names = self::$functions = [];
-        self::$constants = self::$sources = self::$paths = self::$lists = [];
+        self::$constants = self::$sources = self::$positions = self::$paths = self::$lists = [];
         self::$on = true;
 
         $trace = (string) getenv('PSALM_READLOG_TRACE');
@@ -83,6 +86,9 @@ final class ReadLog
         $classes = ClassLikeStorageProvider::getAll();
         foreach (self::$classes as $name => $_) {
             $keys[(isset($classes[$name]) ? 'c:' : '!c:') . $name] = true;
+        }
+        foreach (self::$positions as $path => $_) {
+            $keys['p:' . \strtolower($path)] = true;
         }
         foreach ([
             'f:' => self::$files,

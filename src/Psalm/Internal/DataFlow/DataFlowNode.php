@@ -167,6 +167,10 @@ final class DataFlowNode implements Stringable
         ?string $specialization_key = null,
         int $taints = 0,
     ): self {
+        if (\Psalm\Internal\ReadLog::$on && $code_location !== null) {
+            \Psalm\Internal\ReadLog::$positions[$code_location->file_path] = true;
+        }
+
         if ($specialization_key === null) {
             $unspecialized_id = null;
         } else {
@@ -190,6 +194,10 @@ final class DataFlowNode implements Stringable
      */
     public static function getSpecializationKey(CodeLocation $specialization_location): string
     {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$positions[$specialization_location->file_path] = true;
+        }
+
         return strtolower($specialization_location->file_name) . ':' . $specialization_location->raw_file_start
             . self::$location_suffix;
     }
