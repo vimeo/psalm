@@ -698,6 +698,20 @@ final class PropertiesOfTest extends TestCase
                         }
                     }
 
+                    interface HasProps {
+                        /** @return properties-of<static> */
+                        public function props();
+                    }
+
+                    /** @mixin HasProps */
+                    final class MixInterface {
+                        public int $other = 1;
+
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
                     /** @mixin Plain */
                     final class MixPlain {
                         public function __call(string $n, array $a): mixed {
@@ -713,10 +727,12 @@ final class PropertiesOfTest extends TestCase
                     }
 
                     $p = (new MixPlain())->props()["p"];
-                    $v = (new MixBox())->props()["v"];',
+                    $v = (new MixBox())->props()["v"];
+                    $i = (new MixInterface())->props();',
                 'assertions' => [
                     '$p===' => 'int',
                     '$v===' => 'int|null',
+                    '$i===' => 'properties-of<HasProps>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
