@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
@@ -2015,6 +2016,7 @@ final class Analyzer
         $codebase->global_constant_types_by_wildcard = [];
         TypeExpander::clearCache();
         $codebase->analyzer->constructors_of_unit = [];
+        NamespaceAnalyzer::clearCache();
 
         \Psalm\Internal\UnitLog::begin($file_path);
 
