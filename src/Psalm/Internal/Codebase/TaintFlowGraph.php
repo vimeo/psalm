@@ -1733,7 +1733,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private function linkClosureCalls(): void
     {
-        // argument node id => param node id => the specialized calls the argument leaves, '' for any
+        // argument node id => param node id => the specialized calls the argument leaves, '' for any => closure node id
         $links = [];
 
         if ($this->closure_calls !== [] && $this->closure_params !== []) {
@@ -1754,7 +1754,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     foreach ($this->closure_calls[$callee_id] as $argument_id => $argument_param) {
                         foreach ($params as $offset => [$param_id, , $is_variadic]) {
                             if (self::isGivenToParam($argument_param, $offset, $is_variadic, $params)) {
-                                $links[$argument_id][$param_id][$call ?? ''] = true;
+                                $links[$argument_id][$param_id][$call ?? ''] = $closure_id;
                             }
                         }
                     }
@@ -1767,19 +1767,30 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($links as $argument_id => $params) {
             $argument_node = $this->table->decode($argument_id, $this->nodes[$argument_id]);
-            // a node with a path of its own isn't left through its specializations (see TaintFlowResolution::walk())
-            $params_in_any_call = array_filter($params, static fn(array $calls): bool => isset($calls['']));
+            $closures_in_any_call = [];
 
-            if (count($params_in_any_call) > self::MAX_CLOSURES_OF_ARGUMENT) {
-                Perf\Collector::cap('taint.closures_of_argument');
-                $params = array_diff_key($params, $params_in_any_call);
-                $params_in_any_call = [];
+            foreach ($params as $calls) {
+                if (isset($calls[''])) {
+                    $closures_in_any_call[$calls['']] = true;
+                }
             }
+
+            if (count($closures_in_any_call) > self::MAX_CLOSURES_OF_ARGUMENT) {
+                Perf\Collector::cap('taint.closures_of_argument');
+                $closures_in_any_call = [];
+
+                foreach ($params as $param_id => $_) {
+                    unset($params[$param_id]['']);
+                }
+            }
+
+            // a node with a path of its own isn't left through its specializations (see TaintFlowResolution::walk())
+            $in_any_call = $closures_in_any_call !== [];
 
             foreach ($params as $param_id => $calls) {
                 $param_node = $this->table->decode($param_id, $this->nodes[$param_id]);
 
-                foreach ($params_in_any_call !== [] ? [null] : array_keys($calls) as $call) {
+                foreach ($in_any_call ? [null] : array_keys($calls) as $call) {
                     $from_node = $call === null ? $argument_node : $argument_node->withSpecialization(
                         $argument_id . self::SPECIALIZATION_SEPARATOR . $call,
                         $argument_id,
