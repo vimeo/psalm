@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
-use PharData;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\IssueBuffer;
@@ -14,6 +13,7 @@ use function assert;
 use function file_put_contents;
 use function getcwd;
 use function mkdir;
+use function realpath;
 use function substr;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -194,7 +194,6 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             }');
     }
 
-    /** A file of the library the autoloader finds for the class-like `Lib\<name>` */
     /**
      * The autoloader has loaded the alias, and has no file for its name. The analysis of the constructor needs the
      * storage of the closure, which only a deep scan of the file creates.
@@ -225,7 +224,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
                 public function get(): string { return $this->s . (string) $this->n; }
             }');
 
-        $this->assertTrue($this->project_analyzer->getCodebase()->scanner->getScannedFiles()[$path]);
+        $this->assertTrue($this->project_analyzer->getCodebase()->scanner->getScannedFiles()[(string) realpath($path)]);
     }
 
     /**
@@ -233,16 +232,9 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
      */
     public function testAClassOfAnArchive(): void
     {
-        $archive = $this->lib_dir . DIRECTORY_SEPARATOR . 'lib.tar';
-        // BypassFinals warns that the new archive does not exist yet
-        @(new PharData($archive))->addFromString('Packed.php', '<?php
-            namespace Lib;
-            final class Packed {
-                public function get(): int { return 1; }
-            }');
         $config = $this->project_analyzer->getConfig();
         assert($config instanceof TestConfig);
-        $config->composer_files['Lib\Packed'] = 'phar://' . $archive . '/Packed.php';
+        $config->composer_files['Lib\Packed'] = 'phar://' . __DIR__ . '/fixtures/class_in_an_archive.tar/Packed.php';
 
         $this->analyze('<?php
             function get(Lib\Packed $packed): int {
@@ -250,6 +242,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             }');
     }
 
+    /** A file of the library the autoloader finds for the class-like `Lib\<name>` */
     private function writeLib(string $file_name, string $contents): void
     {
         $path = $this->lib_dir . DIRECTORY_SEPARATOR . $file_name;
