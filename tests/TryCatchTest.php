@@ -174,6 +174,17 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfAVariableDefinedInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $x = random_int(0, 1);
+                            echo $x;
+                        } catch (Exception $e) {
+                        }
+                        unset($x);
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
