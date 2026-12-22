@@ -37,6 +37,7 @@ final class Engine
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
      * @param list<key-of<SkippedPasses::ISSUES>> $not_checked the passes over the whole project the configuration runs
+     * @param list<string> $not_modelled the names of the plugins: what their hooks read is not known
      * @param bool $taint whether the configuration runs a taint analysis
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
@@ -47,6 +48,7 @@ final class Engine
         private readonly array $baseline,
         private readonly array $registry_files,
         private readonly array $not_checked,
+        private readonly array $not_modelled,
         private readonly bool $taint,
         private readonly Closure $rebootstrap,
     ) {
@@ -222,6 +224,7 @@ final class Engine
             $this->baseline,
             $this->registry_files,
             $this->not_checked,
+            $this->not_modelled,
             $this->taint,
             $this->rebootstrap,
         );
@@ -260,7 +263,7 @@ final class Engine
      * @param list<IssueArray> $base_issues
      * @param list<IssueArray> $overlay_issues
      * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>}
+     *     not_checked: list<string>, not_modelled: list<string>}
      */
     public function buildEnvelope(Request $request, array $files, array $base_issues, array $overlay_issues): array
     {
@@ -283,6 +286,7 @@ final class Engine
             $new_issues,
             array_map(static fn(string $file): string => self::relativePath($config, $file), $files),
             $request->whole_project ? [] : $this->not_checked,
+            $this->not_modelled,
         );
     }
 

@@ -10,7 +10,6 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\CliUtils;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Overlay\Engine;
 use Psalm\Internal\Overlay\IssueDiff;
@@ -276,6 +275,9 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
+        $not_modelled = $config->getPluginNames();
+        sort($not_modelled);
+
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
             foreach (ClassLikeStorageProvider::getAll() as $storage) {
@@ -296,6 +298,7 @@ final class OverlayCommand
             $baseline,
             $registry_files,
             $not_checked,
+            $not_modelled,
             $taint,
             $rebootstrap,
         );
@@ -361,10 +364,6 @@ final class OverlayCommand
         ?float $deadline,
         array $removed,
     ): array {
-        $command = [PHP_BINARY, Path::makeAbsolute($argv[0] ?? '', $cwd), ...self::getAnalysisArguments($argv)];
-        $command[] = '--overlays-from=-';
-        $command[] = '--output-format=json';
-
         $env = getenv();
         $env[self::FRESH_ENV] = '1';
         // killed on the deadline: a process the restarter would leave behind is not
@@ -381,7 +380,7 @@ final class OverlayCommand
         $env[RuntimeDeclarations::REMOVED_ENV] = RuntimeDeclarations::encode($removed);
 
         $process = proc_open(
-            CliUtils::withoutShell($command),
+            self::getFreshCommand($argv, $cwd),
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR],
             $pipes,
             $cwd,
@@ -395,6 +394,25 @@ final class OverlayCommand
         fclose($pipes[0]);
 
         return [$process, $pipes[1]];
+    }
+
+    /**
+     * This command, answering a request from STDIN. The arguments are the operator's, and proc_open() passes them as
+     * arguments, not to a shell.
+     *
+     * @param array<int, string> $argv
+     * @return list<string>
+     * @psalm-taint-escape shell
+     */
+    private static function getFreshCommand(array $argv, string $cwd): array
+    {
+        return [
+            PHP_BINARY,
+            Path::makeAbsolute($argv[0] ?? '', $cwd),
+            ...self::getAnalysisArguments($argv),
+            '--overlays-from=-',
+            '--output-format=json',
+        ];
     }
 
     /**

@@ -28,5 +28,7 @@
         <ignored-regex>#^\[BC\] REMOVED: Property Psalm\\Storage\\FileStorage\#\$builtin_param_classlikes was removed$#</ignored-regex>
         <!-- A promoted property has no default: the constructor still requires $by_ref, which is only declared apart from it. -->
         <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Storage\\FunctionLikeParameter\#\$by_ref changed default value from NULL to false$#</ignored-regex>
+        <!-- Only Psalm fills it and reads it, to find the files that depend on the declarations of others. -->
+        <ignored-regex>#^\[BC\] (REMOVED|CHANGED): Property Psalm\\Storage\\FileStorage\#\$classlikes_used_in_declarations was (removed|marked "@internal")$#</ignored-regex>
     </baseline>
 </roave-bc-check>
