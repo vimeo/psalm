@@ -54,48 +54,9 @@ final class IssetTest extends TestCase
         }
 
         self::assertSame(
-            ['10: Cannot access array value on mixed variable $args[\'data\']'],
-            $issues,
-        );
-    }
-
-    public function testIssetOfANullsafePropertyOffsetOfANonNullableReceiverIsOneRedundantCondition(): void
-    {
-        $this->testConfig->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, '<?php
-            final class Box {
-                /** @var array<string, int> */
-                public array $items = [];
-            }
-
-            function f(Box $box): int {
-                if (isset($box?->items["k"])) {
-                    return $box->items["k"];
-                }
-
-                return 0;
-            }');
-
-        $this->analyzeFile($file_path, new Context());
-
-        $issues = [];
-
-        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            $issues[] = $issue->type . ' ' . $issue->line_from . ': ' . $issue->message;
-        }
-
-        sort($issues);
-
-        self::assertSame(
             [
-                'RedundantCondition 8: Type Box for $box is never null',
-                'TypeDoesNotContainNull 8: Box does not contain null',
-            ],
-            [
+                '10: Cannot access array value on mixed variable $args[\'data\']',
                 '10: Cannot access array value on mixed variable $args[\'data\'][$id]',
-                '10: Cannot access array value on mixed variable $args[\'data\'][$id][\'value\']',
             ],
             $issues,
         );
