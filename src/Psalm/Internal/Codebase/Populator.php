@@ -221,6 +221,16 @@ final class Populator
 
                 $class_storage->dependent_classlikes = $dependents;
             }
+
+            // the parent classes populated earlier, which only their direct dependents were added to
+            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+                foreach ($class_storage->parent_classes as $parent_class_lc => $_) {
+                    if ($this->classlike_storage_provider->has($parent_class_lc)) {
+                        $parent_storage = $this->classlike_storage_provider->get($parent_class_lc);
+                        $parent_storage->dependent_classlikes[strtolower($class_storage->name)] = true;
+                    }
+                }
+            }
         }
 
         $this->progress->debug('FileStorage is populated' . "\n");
