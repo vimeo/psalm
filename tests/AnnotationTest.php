@@ -3465,6 +3465,33 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'promotedPropertyStaysNullableWhenItsDocblockLeavesNullOut' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var positive-int */
+                            public ?int $a,
+                            /** @var int */
+                            public ?int $b = null,
+                        ) {
+                        }
+                    }
+
+                    $a = new A(null);
+                    $_a = $a->a;
+                    $_b = $a->b;
+
+                    if ($a->b === null) {
+                        echo "null";
+                    }',
+                'assertions' => [
+                    '$_a===' => 'int<1, max>|null',
+                    '$_b===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'globalDocBlock' => [
                 'code' => '<?php
                     function f(): string {
@@ -5808,6 +5835,24 @@ final class AnnotationTest extends TestCase
                     new UserRole("a");
                     ',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'promotedPropertyDocblockTypeRepeatingItsNativeType' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var int */
+                            public int $a,
+                        ) {
+                        }
+                    }
+
+                    function isInt(A $a): bool {
+                        return is_int($a->a);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -7554,6 +7554,38 @@ final class ClassTemplateExtendsTest extends TestCase
                     return random_int(0, 1) ? 123 : yield new a;
                 }',
             ],
+            'yieldWithADescription' => [
+                'code' => '<?php
+                    /** @psalm-yield int the number of bytes */
+                    final class Read {}
+
+                    /** @return Generator<int, Read, mixed, int> */
+                    function read(): Generator {
+                        $bytes = yield new Read();
+                        return $bytes;
+                    }',
+            ],
+            'useWithADescription' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Holder {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class IntHolder {
+                        /** @use Holder<int> the numbers */
+                        use Holder;
+                    }
+
+                    $value = (new IntHolder(1))->value;',
+                'assertions' => ['$value===' => 'int'],
+            ],
             'multiLineTemplateExtends' => [
                 'code' => '<?php
                     interface IdInterface {}
@@ -9371,6 +9403,12 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @implements */
                     final class C implements I {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21 - Implemented class cannot be empty in docblock for C',
+            ],
+            'invalidYieldType' => [
+                'code' => '<?php
+                    /** @psalm-yield int| */
+                    final class Read {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33',
             ],
             'useTagWithoutClass' => [
                 'code' => '<?php
