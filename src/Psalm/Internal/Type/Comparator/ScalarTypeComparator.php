@@ -262,6 +262,8 @@ final class ScalarTypeComparator
 
     /**
      * Types that share a Union slot key are not always related: a subclass refines its parent, not the reverse
+     *
+     * @psalm-pure
      */
     private static function isSameOrRefined(Scalar $input_type_part, Scalar $container_type_part): bool
     {
@@ -278,7 +280,7 @@ final class ScalarTypeComparator
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-props
      */
     private static function recordScalarMismatch(
         Scalar $input_type_part,

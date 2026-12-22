@@ -91,7 +91,13 @@ final class StringTypeComparator
                 return strlen($input->value) === 1;
             }
 
-            return $input instanceof TSingleLetter || self::coerce($result);
+            if ($input instanceof TSingleLetter) {
+                return true;
+            }
+
+            self::coerce($result);
+
+            return false;
         }
 
         if ($container instanceof TDecimalIntString || $container instanceof TNonDecimalIntString) {
@@ -104,8 +110,13 @@ final class StringTypeComparator
             }
 
             // no class, function or trait name is a decimal int
-            return ($container instanceof TNonDecimalIntString && StringRefinement::isNameString($input))
-                || self::coerce($result);
+            if ($container instanceof TNonDecimalIntString && StringRefinement::isNameString($input)) {
+                return true;
+            }
+
+            self::coerce($result);
+
+            return false;
         }
 
         if (StringRefinement::isNameString($container)) {
@@ -118,14 +129,11 @@ final class StringTypeComparator
             return true;
         }
 
-        if ($input instanceof TLiteralString
-            || ($input instanceof TClassString && ($missing_refinements & StringRefinement::LOWERCASE) !== 0)
-            || self::isNameAndNumeric($input, $missing_refinements)
-        ) {
-            return false;
+        if (!$input instanceof TLiteralString && !self::isNameAndNumeric($input, $missing_refinements)) {
+            self::coerce($result);
         }
 
-        return self::coerce($result);
+        return false;
     }
 
     /**
@@ -140,14 +148,20 @@ final class StringTypeComparator
         ?TypeComparisonResult $result,
     ): bool {
         if ($input instanceof TLiteralString) {
+            if ($input->value !== $container->value) {
+                return false;
+            }
+
             if ($container instanceof TLiteralClassString
                 && !$input instanceof TLiteralClassString
                 && !$codebase->config->allow_string_standin_for_class
             ) {
-                return self::coerce($result);
+                self::coerce($result);
+
+                return false;
             }
 
-            return $input->value === $container->value;
+            return true;
         }
 
         if ($input instanceof TClassString && $container instanceof TLiteralClassString) {
@@ -223,15 +237,24 @@ final class StringTypeComparator
                     );
                 }
 
-                return self::coerce($result);
+                self::coerce($result);
+
+                return false;
             }
         } elseif ($input instanceof TLiteralString || $input instanceof TClassString) {
             return $input instanceof TLiteralClassString && $codebase->classlikes->traitExists($input->value);
         }
 
-        return !StringRefinement::isNumeric($input) && self::coerce($result);
+        if (!StringRefinement::isNumeric($input)) {
+            self::coerce($result);
+        }
+
+        return false;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getClassStringOf(TDependentGetClass $type): TClassString
     {
         $class_type = $type->as_type->getSingleAtomic();
@@ -282,15 +305,12 @@ final class StringTypeComparator
     }
 
     /**
-     * @return false
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-props
      */
-    private static function coerce(?TypeComparisonResult $result): bool
+    private static function coerce(?TypeComparisonResult $result): void
     {
         if ($result) {
             $result->type_coerced = true;
         }
-
-        return false;
     }
 }
