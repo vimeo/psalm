@@ -1525,7 +1525,7 @@ final class Methods
      * @template T of Atomic
      * @param T $type
      * @return T
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function unbindStatic(Atomic $type): Atomic
     {
