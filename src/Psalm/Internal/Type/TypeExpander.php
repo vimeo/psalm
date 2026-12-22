@@ -2376,28 +2376,31 @@ final class TypeExpander
     private function expandPropertiesOf(TPropertiesOf $return_type): array
     {
         $return_type = $this->replaceSelfAndParent($return_type);
-        $static_class = self::getStaticClass($this->self_class, $this->static_class_type);
+        $is_static = strtolower($return_type->classlike_type->value) === 'static';
 
-        if (strtolower($return_type->classlike_type->value) === 'static') {
-            if ($this->static_class_type === null
+        if ($is_static) {
+            $static_class_type = $this->static_class_type;
+
+            // the object a method of a mixin is called on is not of the class of the method
+            if ($static_class_type instanceof TNamedObject
                 && $this->self_class !== null
-                && $this->codebase->classlikes->getStorageFor($this->self_class)?->template_types !== null
+                && $this->codebase->classExists($this->self_class)
+                && !self::isOrExtends($this->codebase, $static_class_type->value, $this->self_class)
             ) {
-                // the type arguments of the object are not known yet
-                return [$return_type];
+                $static_class_type = null;
             }
 
-            if ($this->static_class_type instanceof TGenericObject) {
+            $static_class = self::getStaticClass($this->self_class, $static_class_type);
+
+            if ($static_class_type instanceof TGenericObject) {
                 $return_type = new TPropertiesOf(
-                    $this->static_class_type,
+                    $static_class_type,
                     $return_type->visibility_filter,
                     $return_type->from_docblock,
                 );
+            } elseif ($static_class !== null) {
+                $return_type = $return_type->replaceClassLike('static', $static_class);
             }
-        }
-
-        if ($static_class !== null) {
-            $return_type = $return_type->replaceClassLike('static', $static_class);
         }
 
         $class_type = $return_type->classlike_type;
@@ -2425,12 +2428,23 @@ final class TypeExpander
 
         if ($class_type instanceof TGenericObject) {
             $class_type = $class_type->setTypeParams(array_map($this->expand(...), $class_type->type_params));
+            $object_type = $class_type;
+        } elseif ($is_static && ($class_storage->template_types ?? []) !== []) {
+            // the call binds the templates of the parents, the type arguments of the object being unknown here
+            $object_type = null;
+        } else {
+            $object_type = self::getWithOwnTemplates($class_storage);
         }
 
         self::$expanding_properties[$class_id] = true;
 
         try {
-            return [$this->getPropertiesOf($class_type, $return_type->visibility_filter, $class_storage)];
+            return [$this->getPropertiesOf(
+                $class_storage,
+                $return_type->visibility_filter,
+                $class_type instanceof TGenericObject ? $class_type : $class_storage->name,
+                $object_type,
+            )];
         } finally {
             unset(self::$expanding_properties[$class_id]);
         }
@@ -2438,11 +2452,13 @@ final class TypeExpander
 
     /**
      * @param TPropertiesOf::VISIBILITY_*|null $visibility_filter
+     * @param ?TGenericObject $object_type the class whose type arguments its parents get, null to keep their templates
      */
     private function getPropertiesOf(
-        TNamedObject $class_type,
-        ?int $visibility_filter,
         ClassLikeStorage $class_storage,
+        ?int $visibility_filter,
+        string|TGenericObject $static_class_type,
+        ?TGenericObject $object_type,
     ): Atomic {
         // only a subclass of this class could add properties
         $all_sealed = $class_storage->final;
@@ -2461,7 +2477,7 @@ final class TypeExpander
             $expander = new self(
                 $this->codebase,
                 $storage->name,
-                $class_type instanceof TGenericObject ? $class_type : $class_storage->name,
+                $static_class_type,
                 $storage->parent_class,
                 $this->evaluate_class_constants,
                 $this->evaluate_conditional_types,
@@ -2487,11 +2503,11 @@ final class TypeExpander
                     // an untyped property exists and holds anything
                     $type = $property->type ?? Type::getMixed();
 
-                    if (($property_source->template_types ?? []) !== []) {
+                    if ($object_type !== null && ($property_source->template_types ?? []) !== []) {
                         $type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                             $this->codebase,
                             $type,
-                            self::getWithOwnTemplates($class_type, $class_storage),
+                            $object_type,
                             $class_storage,
                             $property_source,
                             false,
@@ -2518,24 +2534,17 @@ final class TypeExpander
     }
 
     /**
-     * The class with its own templates for type arguments if it has none, to read what it passes to its parents
+     * The class with its own templates for type arguments, to read what it passes to its parents
      *
      * @psalm-capabilities read-props
      */
-    private static function getWithOwnTemplates(
-        TNamedObject $class_type,
-        ClassLikeStorage $class_storage,
-    ): TGenericObject {
-        if ($class_type instanceof TGenericObject) {
-            return $class_type;
-        }
-
+    private static function getWithOwnTemplates(ClassLikeStorage $class_storage): TGenericObject
+    {
         $type_params = [];
 
         foreach ($class_storage->template_types ?? [] as $name => $bounds) {
-            foreach ($bounds as $defining_class => $bound) {
-                $type_params[] = new Union([new TTemplateParam($name, $bound, $defining_class)]);
-            }
+            $defining_class = array_key_first($bounds);
+            $type_params[] = new Union([new TTemplateParam($name, $bounds[$defining_class], $defining_class)]);
         }
 
         // the argument of a class without templates is not read
