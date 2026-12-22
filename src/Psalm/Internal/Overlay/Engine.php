@@ -147,10 +147,19 @@ final class Engine
      *
      * @param list<string> $files
      * @return list<IssueArray>
+     * @throws OverlayFailure if the project is not the one that was scanned any more
      */
     public function analyze(array $files, bool $whole_project): array
     {
-        return Pass::analyze($this->project_analyzer, $files, $whole_project, $this->taint);
+        try {
+            return $files ? Pass::analyze($this->project_analyzer, $files, $whole_project, $this->taint) : [];
+        } finally {
+            // also when it failed: the analysis reads the files again
+            $change = $this->state->getChange($this->project_analyzer->findProjectFiles());
+            if ($change !== null) {
+                throw ProjectState::getFailure($change);
+            }
+        }
     }
 
     /**

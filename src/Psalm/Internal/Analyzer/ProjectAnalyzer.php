@@ -327,9 +327,21 @@ final class ProjectAnalyzer
      */
     public function initProjectFiles(): array
     {
-        if ($this->project_files_initialized && $this->project_files !== null) {
-            return $this->project_files;
+        if (!$this->project_files_initialized || $this->project_files === null) {
+            $this->project_files = $this->findProjectFiles();
+            $this->project_files_initialized = true;
         }
+
+        return $this->project_files;
+    }
+
+    /**
+     * The project files there are now
+     *
+     * @return array<string,string>
+     */
+    public function findProjectFiles(): array
+    {
         $project_files = [];
         $file_extensions = $this->config->getFileExtensions();
         foreach ($this->config->getProjectDirectories() as $dir_name) {
@@ -347,9 +359,8 @@ final class ProjectAnalyzer
         foreach ($this->config->getProjectFiles() as $file_path) {
             $project_files[$file_path] = $file_path;
         }
-        $this->project_files_initialized = true;
 
-        return $this->project_files = $project_files;
+        return $project_files;
     }
 
     /**

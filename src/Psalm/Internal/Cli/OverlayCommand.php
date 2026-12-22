@@ -50,6 +50,7 @@ use function stream_get_contents;
 use function stream_select;
 use function strpos;
 use function substr;
+use function time;
 use function unserialize;
 
 use const DIRECTORY_SEPARATOR;
@@ -295,6 +296,7 @@ final class OverlayCommand
             );
         }
 
+        $verified_at = time();
         $project_files = $project_analyzer->initProjectFiles();
         $stale = $index->getStaleReason($project_files);
         if ($stale !== null) {
@@ -308,7 +310,7 @@ final class OverlayCommand
             );
         }
 
-        $state = ProjectState::take($config, $index, $project_files);
+        $state = ProjectState::take($config, $index, $project_files, $verified_at);
         if ($pass !== null && $pass['identity'] !== $state->identity) {
             throw ProjectState::getFailure('another file, config or version of Psalm');
         }

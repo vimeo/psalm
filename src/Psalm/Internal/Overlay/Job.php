@@ -80,7 +80,7 @@ final class Job
             [$strategy, $files, $removed] = $engine->chooseFiles($request);
             $send(['strategy' => $strategy, 'files' => $files, 'removed' => $removed]);
 
-            if ($strategy !== Strategy::FRESH && $files) {
+            if ($strategy !== Strategy::FRESH) {
                 $send(['issues' => $engine->analyze($files, $request->whole_project)]);
             }
         };
@@ -238,31 +238,13 @@ final class Job
     {
         $this->files = $files;
 
-        foreach ($files as $file) {
-            if (!ReferenceIndex::isUnchanged($file, $this->engine->index->stamps[$file] ?? null)) {
-                $this->fail(new OverlayFailure(
-                    OverlayFailure::PROJECT_CHANGED,
-                    $file . ' changed since the analysis started',
-                ));
-
-                return;
-            }
-        }
-
-        if (!$files) {
-            $this->overlay_issues = [];
-            $this->base_issues = [];
-
-            return;
-        }
-
         if ($this->strategy === Strategy::FRESH) {
             // the process that chose the files scanned the project as it is first
             $this->overlay_worker?->kill();
             $this->overlay_worker = $this->spawn($files, $this->request->overlays, $removed);
         }
 
-        $this->base_issues = ($this->memo_get)($files, $this->request->whole_project);
+        $this->base_issues = $files ? ($this->memo_get)($files, $this->request->whole_project) : [];
 
         if ($this->base_issues === null) {
             $engine = $this->engine;

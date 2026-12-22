@@ -64,6 +64,7 @@ use function var_export;
 use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_SLASHES;
 use const PHP_BINARY;
 
 /**
@@ -721,36 +722,79 @@ final class OverlayEndToEndTest extends TestCase
 
     #[TestWith(['--clear-cache'])]
     #[TestWith(['--consolidate-cache'])]
-    public function testCacheCommandsSayTheyWaitForTheServer(string $option): void
+    public function testTheCacheIsFreeWhileTheServerRuns(string $option): void
     {
         $this->skipWithoutServer();
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
         [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
-        $initialized = $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
-        $this->assertSame(1, $initialized['result']['protocol'] ?? null);
+        $this->ask($server, $input, ['id' => 1, 'method' => 'initialize', 'params' => ['protocol' => 1]]);
+        $analyze = ['method' => 'analyze', 'params' => ['overlays' => [
+            ['path' => 'src/A.php', 'contents' => str_replace('public function', 'private function', self::A)],
+        ]]];
+        $before = $this->ask($server, $input, ['id' => 2, ...$analyze])['result'] ?? null;
+        $this->assertNotNull($before);
+        // of other files, so that the server has not kept the pass without the overlays
+        $analyze_b = ['method' => 'analyze', 'params' => ['overlays' => [
+            ['path' => 'src/B.php', 'contents' => str_replace('foo()', 'bar()', self::B)],
+        ]]];
+        [, $expected_b] = $this->overlay(['src/B.php' => str_replace('foo()', 'bar()', self::B)]);
 
         $command = self::newProcess([PHP_BINARY, $this->psalm, $option], $this->project, self::agentEnvVarsToUnset());
         $command->start();
-        $deadline = microtime(true) + 10.0;
-        while (!str_contains($command->getErrorOutput(), 'Waiting for other Psalm processes')
-            && $command->isRunning()
-            && microtime(true) < $deadline
-        ) {
+        $deadline = microtime(true) + 20.0;
+        while ($command->isRunning() && microtime(true) < $deadline) {
             usleep(10_000);
         }
-        $waiting = $command->isRunning();
-        $stderr = $command->getErrorOutput();
-
-        $this->stopServer($server, $input);
-        $command->wait();
-
-        $this->assertTrue($waiting, 'the snapshot holds the cache until it stops');
-        $this->assertStringContainsString(
-            'Waiting for other Psalm processes (for example `psalm --overlay-server`) to release the cache',
-            $stderr,
-        );
+        $this->assertFalse($command->isRunning(), 'it waits for the server');
         $this->assertSame(0, $command->getExitCode(), $command->getErrorOutput());
+
+        $this->assertSame($before, $this->ask($server, $input, ['id' => 3, ...$analyze])['result'] ?? null);
+        $this->assertSame($expected_b, $this->ask($server, $input, ['id' => 4, ...$analyze_b])['result'] ?? null);
+        $this->stopServer($server, $input);
+    }
+
+    /**
+     * @param string $path of a file the request does not analyse
+     */
+    #[DataProvider('provideProjectChanges')]
+    public function testNoAnswerIsAboutAProjectThatChanged(string $path, string $contents, string $change): void
+    {
+        $this->skipWithoutServer();
+        $c = '<?php namespace App; final class C { public function f(B $b): int { return $b->useA(new A()); } }';
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B, 'C.php' => $c]);
+        $this->recordReferences();
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server']);
+        $overlay = ['src/C.php' => str_replace('f(B $b): int', 'f(B $b): string', $c)];
+        $analyze = ['method' => 'analyze', 'params' => [
+            'overlays' => [['path' => 'src/C.php', 'contents' => $overlay['src/C.php']]],
+        ]];
+        $before = $this->ask($server, $input, ['id' => 1, ...$analyze]);
+        $this->assertSame(['src/C.php'], $before['result']['analyzed_files'] ?? $before);
+
+        file_put_contents($this->project . '/' . $path, $contents);
+        $this->recordReferences();
+
+        // the server has kept the pass without the overlays, but not the project it was about
+        $changed = $this->ask($server, $input, ['id' => 2, ...$analyze]);
+        $this->assertSame('project_changed', $changed['error']['data']['kind'] ?? $changed);
+        $this->assertStringContainsString($change, json_encode($changed, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+        $this->ask($server, $input, ['id' => 3, 'method' => 'projectChanged', 'params' => []]);
+        [, $expected] = $this->overlay($overlay);
+        $this->assertSame($expected, $this->ask($server, $input, ['id' => 4, ...$analyze])['result'] ?? null);
+        $this->stopServer($server, $input);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideProjectChanges(): iterable
+    {
+        yield 'a file' => ['src/B.php', str_replace('final class', 'class', self::B), 'src/B.php changed'];
+        yield 'a new file' => ['src/D.php', '<?php namespace App; final class D {}', 'src/D.php is new'];
+        yield 'the config' => ['psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG), 'psalm.xml changed'];
     }
 
     public function testNotCheckedListsWhatTheConfigRuns(): void

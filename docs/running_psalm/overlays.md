@@ -184,10 +184,24 @@ The envelope, the issues in it and the server's answers can gain keys without a 
 → {"jsonrpc":"2.0","id":4,"method":"shutdown"}
 ```
 
-Up to `--threads` requests run at once, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`. After files change on disk, send `projectChanged`.
+Up to `--threads` requests run at once, and answers may come out of order. The id of a request must not be the id of another one that has no answer yet: such a request is answered with `invalid_request`.
 
 `identity` is another one when the config, the version of Psalm or a recorded file is another one: until then, also after a restart of the server with the same options, the same request has the same answer.
 
 When the snapshot process cannot start (a config error or a baseline it cannot read, for example), every request is answered with the kind of the failure (`config`), and the server tries again after a few seconds, or at once after `projectChanged`. Without pcntl (Windows) the server answers every request with `unsupported`: run `psalm --overlays-from=-` for each request there.
 
-The snapshot reads the cache for as long as it runs. `psalm --clear-cache` and `psalm --consolidate-cache` wait until it stops, and say so on standard error.
+The server answers about the project it scanned. After a change on disk to a project file, the config or another recorded file, every request gets `project_changed` until you record again and say so:
+
+```bash
+vendor/bin/psalm --record-references     # finishes while the server runs
+```
+
+```text
+→ {"jsonrpc":"2.0","id":5,"method":"analyze","params":{...}}
+← {"jsonrpc":"2.0","id":5,"error":{"code":-32000,"message":"The project is not the one Psalm scanned (/app/src/B.php changed): ...","data":{"kind":"project_changed"}}}
+→ {"jsonrpc":"2.0","id":6,"method":"projectChanged","params":{}}
+← {"jsonrpc":"2.0","id":6,"result":{}}
+→ {"jsonrpc":"2.0","id":7,"method":"analyze","params":{...}}      # answered
+```
+
+`psalm --clear-cache` and `psalm --consolidate-cache` do not wait for the server either. On Windows they wait for the overlay commands that are running, a few seconds each.
