@@ -107,10 +107,10 @@ echo '{"whole_project": true, "overlays": [{"path": "src/A.php", "replacement": 
 
 `unused_code` includes `ClassMustBeFinal`. The third pass is `purity_suggestions`, for a config with `suggestPurityAnnotations="true"`.
 
-`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration, a route file or a template can miss or misjudge what the plugin reports:
+`not_modelled` names every enabled plugin, for `whole_project` requests too. Psalm does not know which files a plugin reads, so an overlay of a migration or a route file can miss or misjudge what the plugin reports:
 
 ```bash
-# the overlay changes $table->string('title') to $table->integer('title') in a migration,
+# with database/ in <projectFiles>, the overlay changes $table->string('title') to $table->integer('title') in a migration,
 # and src/Titles.php returns $post->title from a method declared string
 vendor/bin/psalm \
   --overlay=database/migrations/2026_01_01_000000_create_posts_table.php=/tmp/create_posts_table.php --output-format=json
@@ -119,17 +119,33 @@ vendor/bin/psalm \
 
 The custom scanners and checkers of [`<fileExtensions>`](configuration.md#fileextensions) are not listed.
 
+## Changes Psalm does not answer
+
+Composer loads the files in the `files` list of its `autoload` section into Psalm itself, as they are on disk. If an overlay of such a file changes what loading them gives, the answer is `255` with the kind `unsupported`:
+
+```php
+// a constant that another file of the list reads: `const DOUBLE = BASE * 2;`
+const BASE = 1;                            // BASE = 2: unsupported
+
+// a constant whose value only the code of the project gives
+function level(): int { return 1; }        // return 2: unsupported
+define('LEVEL', level());
+
+// a class_alias()
+class_alias(\App\A::class, 'App\Old');    // removed: unsupported
+
+// constants whose value PHP gives do not matter
+define('ROOT', dirname(__DIR__));
+function twice(int $i): int { return $i; } // return $i * 2: answered
+```
+
+While a constant like `LEVEL` is there, every overlay of a file of the list is `unsupported`.
+
 ## Known limits
 
 In these cases the exit status can be `0` although a normal run reports a new issue. The comment names the change in the overlay and what is missed:
 
 ```php
-// in a file Composer always loads ("files" in the autoload section)
-class_alias(\App\A::class, 'App\Old');    // removed: new \App\Old() stays valid
-
-// in one such file, with const BASE = 1; in another
-const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
-
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid
 
@@ -137,7 +153,7 @@ enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stay
 public function f(int $x = A::X)           // A::X = 2: f() still returns int
 ```
 
-The last two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
+Both keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
 
 ## Several files, inline contents
 
@@ -150,7 +166,12 @@ echo '{"overlays": [{"path": "src/A.php", "contents": "<?php ..."}, {"path": "sr
 
 Relative paths are relative to the directory Psalm runs in.
 
-Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
+Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`. So is a file that Psalm neither analyses nor scans:
+
+```bash
+vendor/bin/psalm --overlay=README.md=/tmp/README.md
+# exit 255: README.md is not a file Psalm analyses or scans in this project
+```
 
 ## Timeouts
 
