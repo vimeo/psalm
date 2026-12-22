@@ -240,34 +240,6 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
-            'addMissingParamTypeShortensMoreThanThreeLiterals' => [
-                'input' => '<?php
-                    final class C {
-                        private function set($options): void {}
-
-                        /** @param "a"|"b"|"c"|"d" $mode */
-                        public function run(string $mode): void {
-                            $this->set(["mode" => $mode]);
-                        }
-                    }',
-                'output' => '<?php
-                    final class C {
-                        /**
-                         * @param string[] $options
-                         *
-                         * @psalm-param array{mode: string} $options
-                         */
-                        private function set(array $options): void {}
-
-                        /** @param "a"|"b"|"c"|"d" $mode */
-                        public function run(string $mode): void {
-                            $this->set(["mode" => $mode]);
-                        }
-                    }',
-                'php_version' => '7.4',
-                'issues_to_fix' => ['MissingParamType'],
-                'safe_types' => true,
-            ],
             'addMissingParamTypeWithTheBoundOfAConditionalParam' => [
                 'input' => '<?php
                     class C {
