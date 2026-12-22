@@ -99,6 +99,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_count_values;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
@@ -152,7 +153,10 @@ abstract class CallAnalyzer
         string $method_name,
         Context $context,
     ): void {
-        if (!$context->collect_initializations || !$context->self || $source->getMethodName() === $method_name) {
+        if (!$context->collect_initializations
+            || $context->self === null
+            || $source->getMethodName() === $method_name
+        ) {
             return;
         }
 
@@ -2525,13 +2529,21 @@ abstract class CallAnalyzer
             if ($assertion_type->isSingleAtomic()) {
                 $atomic_type = $assertion_type->getSingleAtomic();
 
-                // a value of the bound of a template may not be of the type the template stands for, and any value is
-                // `mixed`
                 if ($written_type instanceof TTemplateParam
                     && $written_type->as->getId() === $atomic_type->getId()
-                    && (!$rule instanceof IsType || $atomic_type::class === TMixed::class)
                 ) {
-                    return [];
+                    // a value of the bound of a template may not be of the type the template stands for, and any value
+                    // is `mixed`
+                    if (!$rule instanceof IsType || $atomic_type::class === TMixed::class) {
+                        return [];
+                    }
+
+                    // the template may stand for a type within its bound, so being of it isn't redundant
+                    $rule = new IsType(
+                        $atomic_type,
+                        $rule->comparand
+                            ?? ExpressionIdentifier::getPositionId($expr) . ':' . $written_type->param_name,
+                    );
                 }
 
                 if ($is_unknown_value && $rule instanceof IsType) {
@@ -2690,7 +2702,7 @@ abstract class CallAnalyzer
                 $context->vars_in_scope,
                 $context->references_in_scope,
                 $changed_var_ids,
-                array_map(static fn(): bool => true, $type_assertions),
+                array_fill_keys(array_keys($type_assertions), true),
                 $statements_analyzer,
                 $template_type_map,
                 $context->inside_loop,

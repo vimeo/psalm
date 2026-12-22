@@ -13,6 +13,7 @@ use function strtolower;
 
 /**
  * @internal
+ * @psalm-capabilities read-props
  */
 final class AssertionsFromInheritanceResolver
 {
@@ -21,7 +22,7 @@ final class AssertionsFromInheritanceResolver
      * the ones inherited from the methods it overrides: those of parent classes first
      *
      * @return array{array<int, Possibilities>, array<int, Possibilities>, array<int, Possibilities>}
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     public static function resolve(
         Codebase $codebase,
@@ -50,7 +51,7 @@ final class AssertionsFromInheritanceResolver
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     public static function hasAny(
         Codebase $codebase,

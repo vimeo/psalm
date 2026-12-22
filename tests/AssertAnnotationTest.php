@@ -3254,6 +3254,33 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertedTemplateThatStandsForItsBoundIsNotRedundantOnAValueOfItsBound' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|T $class
+                     * @psalm-assert T $value
+                     */
+                    function assertIs(mixed $value, string|object $class): void {}
+
+                    /** @template T of Foo */
+                    class Handler {
+                        /** @psalm-assert T $foo */
+                        public function assertSupports(Foo $foo): void {}
+                    }
+
+                    function f(Foo $foo, object $object, Handler $handler): Foo {
+                        assertIs($foo, $object);
+                        $handler->assertSupports($foo);
+
+                        return $foo;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'everyAssertionOfACallOnTheSameVariableIsKept' => [
                 'code' => '<?php
                     /**
