@@ -1761,6 +1761,56 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $items = non-empty-list<list<array{0: string, 1: list<int>, 2?: bool}>> */;
                     }',
             ],
+            'foreachInTheScopeOfAValueOfARecursiveTypeAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /** @param Tree $tree */
+                        public static function sum(array $tree): int {
+                            $sum = $tree["value"];
+                            foreach ($tree["children"] as $child) {
+                                $sum += self::sum($child);
+                            }
+                            return $sum;
+                        }
+                    }',
+            ],
+            'foreachNestingAValueOfARecursiveTypeAliasKeepsItsType' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /**
+                         * @param Tree $tree
+                         * @param list<int> $values
+                         * @return Tree
+                         */
+                        public static function wrap(array $tree, array $values): array {
+                            foreach ($values as $value) {
+                                $tree = ["value" => $value, "children" => [$tree]];
+                            }
+                            return $tree;
+                        }
+                    }',
+            ],
+            'foreachNestingAShapeHoldingAValueOfARecursiveTypeAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{value: int, children: list<Tree>} */
+                    final class Forest {
+                        /**
+                         * @param Tree $tree
+                         * @param list<string> $names
+                         */
+                        public static function name(array $tree, array $names): string {
+                            $node = ["tree" => $tree, "name" => "", "next" => null];
+                            foreach ($names as $name) {
+                                $node = ["tree" => $tree, "name" => $name, "next" => $node];
+                            }
+                            $value = $node["tree"]["value"];
+                            /** @psalm-check-type-exact $value = int */;
+                            return $node["name"];
+                        }
+                    }',
+            ],
             'foreachCounterIncrementedFromACoalesceIsNotAUnionOfLiterals' => [
                 'code' => '<?php
                     /** @param list<string> $words */
