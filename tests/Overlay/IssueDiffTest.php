@@ -107,6 +107,47 @@ final class IssueDiffTest extends TestCase
             ['error InvalidReturnStatement bad @80'],
         ];
 
+        $argument = static fn(string $literal): string
+            => "Argument 1 of App\\ti expects int, but '" . $literal . "' provided";
+        foreach (['' => [], ', the old one in the baseline' => ["'old'"]] as $suffix => $snippets) {
+            $baseline = $snippets
+                ? ['src/A.php' => ['InvalidScalarArgument' => ['o' => 1, 's' => $snippets]]]
+                : [];
+
+            yield 'another literal before an old one inside the edit is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', $argument('new'), 30, "'new'"),
+                    self::issue('InvalidScalarArgument', $argument('old'), 70, "'old'"),
+                ],
+                [$old, substr($old, 0, 20) . str_repeat('z', 60) . substr($old, 60)],
+                $baseline,
+                ['error InvalidScalarArgument ' . $argument('new') . ' @30'],
+            ];
+
+            yield 'another literal where an old one was is the new one' . $suffix => [
+                [self::issue('InvalidScalarArgument', $argument('old'), 50, "'old'")],
+                [
+                    self::issue('InvalidScalarArgument', $argument('new'), 50, "'new'"),
+                    self::issue('InvalidScalarArgument', $argument('old'), 60, "'old'"),
+                ],
+                [$old, substr($old, 0, 51) . str_repeat('z', 10) . substr($old, 51)],
+                $baseline,
+                ['error InvalidScalarArgument ' . $argument('new') . ' @50'],
+            ];
+        }
+
+        yield 'an old issue with a rewritten literal stays where it is' => [
+            [self::issue('InvalidScalarArgument', $argument('a'), 10)],
+            [
+                self::issue('InvalidScalarArgument', $argument('b'), 10),
+                self::issue('InvalidScalarArgument', $argument('c'), 80),
+            ],
+            [$old, substr($old, 0, 12) . str_repeat('z', 70) . substr($old, 82)],
+            [],
+            ['error InvalidScalarArgument ' . $argument('c') . ' @80'],
+        ];
+
         yield 'an issue that moved inside the edit is not new' => [
             [self::issue('InvalidReturnStatement', 'bad', 20)],
             [self::issue('InvalidReturnStatement', 'bad', 40)],
