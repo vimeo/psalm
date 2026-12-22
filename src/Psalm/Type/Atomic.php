@@ -80,6 +80,7 @@ use Stringable;
 
 use function array_any;
 use function array_keys;
+use function array_values;
 use function count;
 use function is_array;
 use function is_numeric;
@@ -561,7 +562,10 @@ abstract class Atomic implements TypeNode, Stringable
         }
         if ($this->hasTraversableInterface($codebase)) {
             if ($this->extra_types) {
-                return self::mergeIterables([$this->setIntersectionTypes([]), ...$this->extra_types], $codebase);
+                return self::mergeIterables(
+                    [$this->setIntersectionTypes([]), ...array_values($this->extra_types)],
+                    $codebase,
+                );
             }
 
             // the key and value types, and what iterating it may do (TPurity)
@@ -606,6 +610,7 @@ abstract class Atomic implements TypeNode, Stringable
      * What a type doesn't tell, another may: those written with type arguments are read first.
      *
      * @param non-empty-list<Atomic> $types
+     * @psalm-pure
      */
     private static function mergeIterables(array $types, Codebase $codebase): TIterable
     {
@@ -669,8 +674,10 @@ abstract class Atomic implements TypeNode, Stringable
 
     /**
      * SimpleXMLElement and the classes extending it take offsets without implementing ArrayAccess
+     *
+     * @internal
      */
-    private function isSimpleXmlElement(Codebase $codebase): bool
+    final protected function isSimpleXmlElement(Codebase $codebase): bool
     {
         if (!$this instanceof TNamedObject) {
             return false;
