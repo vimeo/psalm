@@ -905,18 +905,6 @@ final class ArrayAssignmentAnalyzer
                 }
             }
 
-            // an array or an object of any class is what isset() leaves of a value of an unknown type, not what is
-            // written to an item of an array that is still empty, as the binding of a reference made it
-            if ($array_type->isEmptyArray()
-                && $item_type->hasArray()
-                && array_any(
-                    $item_type->getAtomicTypes(),
-                    static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->from_mixed,
-                )
-            ) {
-                return;
-            }
-
             $key_values = self::getKeyValuesOfOffset($context, $key);
 
             if (count($key_values) === 1) {
