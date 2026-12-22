@@ -3018,15 +3018,13 @@ final class SimpleAssertionReconciler extends Reconciler
                 : Type::getNonEmptyString();
 
             // a template is narrowed by what it is bounded by only when it does not intersect as it is
-            $item = Type::intersectUnionTypes($value, $property, $codebase);
-
-            // a literal-string may be the name of a class, but Psalm has no type for both: it stays a literal-string
-            if ($item === null || !UnionTypeComparator::isContainedBy($codebase, $item, $value)) {
-                $item = Type::intersectUnionTypes($value, $name_property, $codebase) ?? $item;
-            }
-
-            $item ??= Type::intersectUnionTypes(self::withTemplatesAsTheirBounds($value), $property, $codebase)
-                ?? Type::intersectUnionTypes(self::withTemplatesAsTheirBounds($value), $name_property, $codebase);
+            $item = self::intersectCallableItem($codebase, $value, $property, $name_property)
+                ?? self::intersectCallableItem(
+                    $codebase,
+                    self::withTemplatesAsTheirBounds($value),
+                    $property,
+                    $name_property,
+                );
 
             if ($item === null || $item->isNever()) {
                 return null;
@@ -3036,6 +3034,20 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return TKeyedArray::makeCallable($properties);
+    }
+
+    private static function intersectCallableItem(
+        Codebase $codebase,
+        Union $value,
+        Union $property,
+        Union $name_property,
+    ): ?Union {
+        $item = Type::intersectUnionTypes($value, $property, $codebase);
+
+        // a literal-string may be the name of a class, but Psalm has no type for both: it stays a literal-string
+        return $item === null || !UnionTypeComparator::isContainedBy($codebase, $item, $value)
+            ? Type::intersectUnionTypes($value, $name_property, $codebase) ?? $item
+            : $item;
     }
 
     /**

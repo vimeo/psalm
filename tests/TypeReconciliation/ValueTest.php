@@ -2415,6 +2415,20 @@ final class ValueTest extends TestCase
                     '$a===' => 'callable-array{0: non-empty-literal-string, 1: non-empty-literal-string}',
                 ],
             ],
+            'arrayOfATemplateOfLiteralStringsMayBeCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of literal-string
+                     * @param array<int, T> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: non-empty-literal-string, 1: non-empty-literal-string} */
+                        }
+                    }
+                    PHP,
+            ],
             'callableInstanceOfClosureKeepsItsSignature' => [
                 'code' => <<<'PHP'
                     <?php
