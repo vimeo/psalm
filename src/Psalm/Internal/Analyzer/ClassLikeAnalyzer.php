@@ -1125,7 +1125,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function isProtectedPropertyVisible(
+    public static function isProtectedPropertyVisible(
         Codebase $codebase,
         string $appearing_class,
         string $property_name,
