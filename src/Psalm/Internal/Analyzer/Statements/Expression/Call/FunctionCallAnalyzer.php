@@ -3719,6 +3719,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
+            // a template is one of the types it is bounded by (`T of Traversable`)
+            if ($atomic instanceof TTemplateParam) {
+                if (!self::isOnlyObjects($atomic->as)) {
+                    return false;
+                }
+
+                continue;
+            }
+
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
                 return false;
             }

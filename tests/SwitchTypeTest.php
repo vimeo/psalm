@@ -3627,6 +3627,33 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'openArrayShapeACaseReplacesKeepsTheTypesOfTheCasesThatLeaveItAlone' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $a
+                     * @param array{b: float, ...} $b
+                     */
+                    function f(string $s, array $a, array $b): void {
+                        switch ($s) {
+                            case "1":
+                                break;
+                            case "2":
+                                $a = $b;
+                                break;
+                            case "3":
+                                break;
+                            case "4":
+                                break;
+                            case "5":
+                                break;
+                        }
+
+                        /** @psalm-trace $a */
+                        echo "end";
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:25 - $a: non-empty-array{a?: int|mixed|string, b?: float|string',
+            ],
             'impossibleCaseOfAnOffsetTheConditionAssigns' => [
                 'code' => '<?php
                     /** @return "a"|"b" */

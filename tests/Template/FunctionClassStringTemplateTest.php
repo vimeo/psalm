@@ -2141,7 +2141,7 @@ final class FunctionClassStringTemplateTest extends TestCase
                             takeInvoice($name);
                         }
                     }',
-                'error_message' => 'but interface-string<T:fn-take as Refundable> provided',
+                'error_message' => 'but interface-string<T:fn-take is Refundable> provided',
             ],
             'interfaceStringOfATemplateKeepsItsKindForACallersTemplate' => [
                 'code' => '<?php
