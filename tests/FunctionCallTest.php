@@ -1874,6 +1874,119 @@ final class FunctionCallTest extends TestCase
                     $r = stream_select($read, $w = null, $e = null, 0);',
                 'assertions' => [],
             ],
+            'socketSelectKeepsOnlyTheReadySockets' => [
+                'code' => '<?php
+                    function isReadable(Socket $peer): bool {
+                        $ready = [$peer];
+                        $write = null;
+                        $except = null;
+                        if (socket_select($ready, $write, $except, 2) === false) {
+                            return false;
+                        }
+
+                        /** @psalm-check-type-exact $write = null */
+                        /** @psalm-check-type-exact $except = null */
+                        return $ready !== [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'socketSelectKeepsTheKeysOfTheSockets' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, Socket> $read
+                     * @param non-empty-list<Socket> $write
+                     * @param array{a: Socket, b: Socket}|null $except
+                     */
+                    function select(array $read, array $write, ?array $except): void {
+                        socket_select($read, $write, $except, null);
+                        /** @psalm-check-type-exact $read = array<string, Socket> */
+                        /** @psalm-check-type-exact $write = array<int<0, max>, Socket> */
+                        /** @psalm-check-type-exact $except = array<"a"|"b", Socket>|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'socketSelectKeepsAnEmptyArrayEmpty' => [
+                'code' => '<?php
+                    /** @param list<Socket> $sockets */
+                    function takesList(array $sockets): void {}
+
+                    function waitFor(Socket $peer): void {
+                        $ready = [$peer];
+                        $write = [];
+                        $except = null;
+                        socket_select($ready, $write, $except, 2);
+                        takesList($write);
+                        $write[] = $peer;
+                        takesList($write);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'socketSelectTakesResourcesBeforePhp80' => [
+                'code' => '<?php
+                    /** @param resource $peer */
+                    function isReadable($peer): bool {
+                        $ready = ["peer" => $peer];
+                        $write = null;
+                        $except = null;
+                        socket_select($ready, $write, $except, 2);
+
+                        /** @psalm-check-type-exact $ready = array<"peer", resource> */
+                        /** @psalm-check-type-exact $write = null */
+                        return $ready !== [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'socketSelectSetsTheUndefinedVariablesToNull' => [
+                'code' => '<?php
+                    function waitFor(Socket $peer): void {
+                        $ready = [$peer];
+                        socket_select($ready, $write, $except, 2);
+                        /** @psalm-check-type-exact $write = null */
+                        /** @psalm-check-type-exact $except = null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'socketSelectTypesAMixedArgument' => [
+                'code' => '<?php
+                    function waitFor(mixed $read): void {
+                        $write = null;
+                        $except = null;
+                        socket_select($read, $write, $except, 2);
+                        /** @psalm-check-type-exact $read = array<array-key, Socket>|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'socketSelectWritesAPropertyAndAnArrayItem' => [
+                'code' => '<?php
+                    final class Loop {
+                        /** @var array<int, Socket> */
+                        public array $read = [];
+                    }
+
+                    function isReady(Loop $loop, Socket $peer): bool {
+                        $loop->read = [$peer];
+                        $sets = ["write" => [$peer]];
+                        $except = null;
+                        socket_select($loop->read, $sets["write"], $except, 2);
+
+                        return $loop->read !== [] || $sets["write"] !== [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'existenceChecksOfALowercaseOrLiteralStringKeepTheNameType' => [
                 'code' => <<<'PHP'
                     <?php
@@ -10647,6 +10760,22 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
+            ],
+            'socketSelectMayNotLeaveAList' => [
+                'code' => '<?php
+                    final class Loop {
+                        /** @var list<Socket> */
+                        public array $read = [];
+
+                        public function wait(): void {
+                            $write = null;
+                            $except = null;
+                            socket_select($this->read, $write, $except, 2);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'streamSelectDoesNotTakeAContextBeforePhp86' => [
                 'code' => '<?php
