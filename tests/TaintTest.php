@@ -100,6 +100,25 @@ final class TaintTest extends TestCase
         'InvalidArgument', 'UndefinedVariable', 'WeakHash', 'InsecureCookie',
         'DeprecatedFunction', 'DeprecatedMethod', 'DeprecatedSyntax', 'DynamicPropertyAssignment',
     ];
+
+    public function testBuiltinsCalledInAnotherCaseRemoveTheSameTaints(): void
+    {
+        $this->testConfig->setCustomErrorLevel('WrongCaseFunction', Config::REPORT_SUPPRESS);
+        $this->testConfig->setCustomErrorLevel('PossiblyInvalidArgument', Config::REPORT_SUPPRESS);
+        $this->testConfig->setCustomErrorLevel('PossiblyInvalidCast', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                echo SPRINTF("%d", $_GET["a"]);
+                echo Preg_Replace("/[^a-z]/", "", (string) $_GET["a"]);',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $this->assertSame([], IssueBuffer::getIssuesData());
+    }
+
     public function testTheResultOfAValidationRemovesTheTaintsOfTheValueValidated(): void
     {
         $this->testConfig->throw_exception = false;
@@ -9955,6 +9974,74 @@ final class TaintTest extends TestCase
                     echo $query(["a" => (string) $_GET["a"]]);',
                 'php_version' => '8.1',
             ],
+            'callableOfABuiltinEscapingDependingOnItsArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $html = htmlspecialchars(...);
+                    echo $html((string) $_GET["a"]);
+                    $number = filter_var(...);
+                    echo (string) $number($_GET["a"], FILTER_SANITIZE_NUMBER_INT);
+                    $json = json_encode(...);
+                    header("X-Data: " . (string) $json((string) $_GET["a"]));',
+                'php_version' => '8.1',
+            ],
+            'callableStringOfABuiltinEscapingDependingOnItsArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $html = "htmlspecialchars";
+                    echo $html((string) $_GET["a"]);
+                    echo call_user_func("htmlspecialchars", (string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
+            'valueBoundByACallableOfExecuteIsNotReadFromAnotherTable' => [
+                'code' => '<?php // --taint-analysis
+                    function store(PDO $db): void {
+                        $statement = $db->prepare("INSERT INTO notes (text) VALUES (?)");
+                        $execute = $statement->execute(...);
+                        $execute([(string) $_GET["a"]]);
+                    }
+
+                    function show(PDO $db): void {
+                        $result = $db->query("SELECT name FROM users");
+                        echo (string) $result->fetchColumn();
+                    }',
+                'php_version' => '8.1',
+            ],
+            'callableOfAnInheritedMethodWritingIntoTheStoreOfItsOwnClass' => [
+                'code' => '<?php // --taint-analysis
+                    abstract class Registry {
+                        /** @psalm-flow ($value) -> static::$data[$key] */
+                        public static function set(string $key, string $value): void {}
+                        /** @psalm-flow static::$data[$key] -> return */
+                        public static function get(string $key): string { return ""; }
+                    }
+                    final class A extends Registry {}
+                    final class B extends Registry {}
+
+                    $set = A::set(...);
+                    $set("a", (string) $_GET["a"]);
+                    echo B::get("a");',
+                'php_version' => '8.1',
+            ],
+            'callableOfAFunctionOrMethodWithAConditionalEscape' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                    function show(string $s, bool $escape = true): string {
+                        return $escape ? htmlspecialchars($s) : $s;
+                    }
+
+                    final class View {
+                        /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                        public function show(string $s, bool $escape = true): string {
+                            return $escape ? htmlspecialchars($s) : $s;
+                        }
+                    }
+
+                    $f = show(...);
+                    echo $f((string) $_GET["a"]);
+                    echo $f(escape: true, s: (string) $_GET["a"]);
+                    $m = (new View())->show(...);
+                    echo $m((string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
             'callableWithAFlowReturnsOnlyTheTaintsItsReturnTypeCanHold' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-flow ($s) -> return */
@@ -12582,6 +12669,13 @@ final class TaintTest extends TestCase
 
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
+            ],
+            'proxyFlowIntoAMethodOfAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-flow proxy Missing::run($value) -> return */
+                    function forward(string $value): string { return $value; }
+
+                    echo forward("a");',
             ],
             'proxyFlowOfAnOmittedOptionalParameterPassesNoArgument' => [
                 'code' => '<?php
@@ -40610,6 +40704,99 @@ final class TaintTest extends TestCase
 
                     $f = echoback(...);
                     echo $f((string) $_GET["untrusted"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintRemovedByOneOfTheBranchesOfAnUndecidedEscape' => [
+                'code' => '<?php
+                    /** @psalm-taint-escape ($attribute is true ? "has_quotes" : "html") */
+                    function show(string $s, bool $attribute): string {
+                        return $attribute ? str_replace("\'", "", $s) : htmlspecialchars($s);
+                    }
+
+                    function render(bool $attribute): void {
+                        echo show((string) $_GET["a"], $attribute);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintRemovedByANullableBranchOfAnEscape' => [
+                'code' => '<?php
+                    /** @psalm-taint-escape ($safe is true ? "html"|null : null) */
+                    function show(string $s, bool $safe): string {
+                        return $safe && rand(0, 1) ? htmlspecialchars($s) : $s;
+                    }
+
+                    echo show((string) $_GET["a"], true);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputFromAParameterOrTheEscapingCallableAssignedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): string $escape */
+                    function render(Closure $escape, bool $html): void {
+                        if ($html) {
+                            $escape = htmlspecialchars(...);
+                        }
+                        echo $escape((string) $_GET["a"]);
+                    }
+
+                    render(fn(string $value): string => $value, false);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintedInputFromFirstClassCallableOfARawDigest' => [
+                'code' => '<?php
+                    function render(bool $raw): void {
+                        $f = md5(...);
+                        echo $f((string) $_GET["a"], $raw);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputFromFirstClassCallableOfAnInheritedConditionalSource' => [
+                'code' => '<?php
+                    interface Reader {
+                        /** @psalm-taint-source ($key is "body" ? "input" : null) */
+                        public function read(string $key): string;
+                    }
+                    final class Request implements Reader {
+                        public function read(string $key): string { return ""; }
+                    }
+
+                    $read = (new Request())->read(...);
+                    echo $read("body");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputFromFirstClassCallableNotEscapingForItsArguments' => [
+                'code' => '<?php
+                    /** @psalm-taint-escape ($escape is true ? "html"|"has_quotes" : null) */
+                    function show(string $s, bool $escape = true): string {
+                        return $escape ? htmlspecialchars($s) : $s;
+                    }
+
+                    $f = show(...);
+                    echo $f((string) $_GET["a"]);
+                    echo $f((string) $_GET["a"], false);',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+            ],
+            'taintedInputFromFirstClassCallableReadingAStore' => [
+                'code' => '<?php
+                    apcu_store("a", (string) $_GET["a"]);
+                    $f = apcu_fetch(...);
+                    echo (string) $f("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputStoredInADatabaseByAFirstClassCallable' => [
+                'code' => '<?php
+                    function store(mysqli $db): void {
+                        $query = mysqli_query(...);
+                        $text = mysqli_real_escape_string($db, (string) $_POST["t"]);
+                        $query($db, "INSERT INTO notes (text) VALUES (\'" . $text . "\')");
+                    }
+
+                    function show(mysqli $db): void {
+                        $result = mysqli_query($db, "SELECT text FROM notes");
+                        if ($result instanceof mysqli_result) {
+                            echo (string) ($result->fetch_assoc() ?? [])["text"];
+                        }
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedInputToFirstClassCallableSink' => [

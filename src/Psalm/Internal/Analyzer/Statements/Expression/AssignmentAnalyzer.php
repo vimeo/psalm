@@ -2173,6 +2173,16 @@ final class AssignmentAnalyzer
             $statements_analyzer,
         );
 
+        if ($lhs_var_id === '$this' && IssueBuffer::acceptsOrRecords(
+            new InvalidScope(
+                'Cannot re-assign ' . $lhs_var_id,
+                new CodeLocation($statements_analyzer, $stmt->var),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        )) {
+            return true;
+        }
+
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
             $var_comments = self::getVarComments($statements_analyzer, $doc_comment, $stmt);

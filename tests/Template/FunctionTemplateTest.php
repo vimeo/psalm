@@ -7067,6 +7067,234 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrGenericObjectOfItBindsEachPartOfAUnionArgument' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /** @implements Task<string> */
+                    final class StringTask implements Task {}
+
+                    /**
+                     * @template T
+                     * @param list<Task<T>|T> $items
+                     * @return list<T>
+                     */
+                    function run(array $items): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Task<T> $item
+                     * @return T
+                     */
+                    function runOne(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<Task<T>|T> $item
+                     * @return T
+                     */
+                    function runNested(Task $item): mixed {
+                        throw new Exception();
+                    }
+
+                    final class Runner {
+                        /**
+                         * @template T
+                         * @param list<Task<T>|T> $items
+                         * @return list<T>
+                         */
+                        public function run(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param Task<T>|T $item
+                         * @return T
+                         */
+                        public static function runOne(mixed $item): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @param Task<string> $name
+                     * @param Task<string>|int $either
+                     * @param Task<Task<string>|int> $nested
+                     * @param Task<never> $never
+                     */
+                    function test(Task $name, Task|int $either, Task $nested, Task $never): void {
+                        $before = run([$name, 12]);
+                        /** @psalm-check-type-exact $before = list<12|string> */;
+
+                        $after = run([12, $name]);
+                        /** @psalm-check-type-exact $after = list<12|string> */;
+
+                        $subclass = run([12, new StringTask()]);
+                        /** @psalm-check-type-exact $subclass = list<12|string> */;
+
+                        $only_tasks = run([$name, new StringTask()]);
+                        /** @psalm-check-type-exact $only_tasks = list<string> */;
+
+                        $with_never = run([12, $never]);
+                        /** @psalm-check-type-exact $with_never = list<12> */;
+
+                        $one = runOne($either);
+                        /** @psalm-check-type-exact $one = int|string */;
+
+                        $deep = runNested($nested);
+                        /** @psalm-check-type-exact $deep = int|string */;
+
+                        $from_method = (new Runner())->run([12, $name]);
+                        /** @psalm-check-type-exact $from_method = list<12|string> */;
+
+                        $from_static_method = Runner::runOne($either);
+                        /** @psalm-check-type-exact $from_static_method = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrGenericObjectOfItDoesNotBindTheObjectsTheGenericOneTakes' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /** @implements Task<int> */
+                    final class IntTask implements Task {}
+
+                    final class Runner {
+                        /**
+                         * @template T
+                         * @param list<Task<T>|T> $items
+                         * @return list<T>
+                         */
+                        public function run(array $items): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template T
+                         * @param Task<T>|T $item
+                         * @return T
+                         */
+                        public static function runOne(mixed $item): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return Task<int> */
+                    function task(): Task {
+                        return new IntTask();
+                    }
+
+                    /** @return Task<int>|IntTask|string */
+                    function taskOrString(): Task|string {
+                        return new IntTask();
+                    }
+
+                    $list = (new Runner())->run([task(), new IntTask()]);
+                    $list_with_string = (new Runner())->run([task(), new IntTask(), "a"]);
+                    $list_with_int = (new Runner())->run([task(), new IntTask(), 1]);
+                    $one = Runner::runOne(taskOrString());',
+                'assertions' => [
+                    '$list===' => 'list<int>',
+                    '$list_with_string===' => "list<'a'|int>",
+                    '$list_with_int===' => 'list<int>',
+                    '$one===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOrGenericObjectOrAnotherContainerOfItBindsWhatEachHolds' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Task {}
+
+                    /**
+                     * @template T
+                     * @param Task<T>|iterable<T>|T $item
+                     * @return T
+                     */
+                    function orIterable(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<T>|(Closure(): T)|T $item
+                     * @return T
+                     */
+                    function orClosure(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Task<T>|list<T>|T $item
+                     * @return T
+                     */
+                    function orList(mixed $item): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @return Task<string>|list<int> */
+                    function taskOrList(): Task|array {
+                        return [];
+                    }
+
+                    /** @return Task<string>|(Closure(): float) */
+                    function taskOrClosure(): Task|Closure {
+                        return static fn(): float => 1.5;
+                    }
+
+                    /** @return Task<string>|list<int>|bool */
+                    function taskOrListOrBool(): Task|array|bool {
+                        return [];
+                    }
+
+                    $iterable = orIterable(taskOrList());
+                    $closure = orClosure(taskOrClosure());
+                    $list = orList(taskOrListOrBool());',
+                'assertions' => [
+                    '$iterable===' => 'int|string',
+                    '$closure===' => 'string',
+                    '$list===' => 'bool|int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invariantGenericObjectPinsTheTemplateBesideASubtypeOfItsArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @param list<Box<T>|T> $items
+                     * @return T
+                     */
+                    function run(array $items): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @return Box<Countable> */
+                    function box(): Box {
+                        throw new Exception();
+                    }
+
+                    $value = run([box(), new ArrayObject([1])]);',
+                'assertions' => [
+                    '$value===' => 'Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOrContainerOfItBindsEachPartOfAUnionArgumentAfterAnotherArgumentBoundIt' => [
                 'code' => '<?php
                     /**
@@ -11808,6 +12036,24 @@ final class FunctionTemplateTest extends TestCase
                         pick($a, $b);
                     }',
                 'error_message' => 'Incompatible types found for T',
+                'php_version' => '8.0',
+            ],
+            'invariantGenericOrBareTemplateInAListKeepsEqualityBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @param list<Box<T>|T> $items
+                     */
+                    function run(array $items): void {}
+
+                    /** @param Box<string> $box */
+                    function test(Box $box): void {
+                        run([$box, 12]);
+                    }',
+                'error_message' => 'Incompatible types found for T (12 is not in string',
                 'php_version' => '8.0',
             ],
             'invariantNonIterableGenericOrIterableKeepsEqualityBound' => [
