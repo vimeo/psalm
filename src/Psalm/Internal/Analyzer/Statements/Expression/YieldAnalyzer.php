@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -42,10 +43,10 @@ final class YieldAnalyzer
 
         $var_comment_type = null;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
 
             foreach ($var_comments as $var_comment) {
                 if (!$var_comment->type) {
@@ -352,6 +353,8 @@ final class YieldAnalyzer
     /**
      * The id of the function-like a generator is returned by: the body of a method of a trait is analyzed as one
      * of each class using it (see FunctionLikeAnalyzer::getBodyMethodId())
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function getCasedGeneratorId(FunctionLikeAnalyzer $source, Context $context): string
     {

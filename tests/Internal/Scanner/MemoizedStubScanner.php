@@ -101,6 +101,36 @@ final class MemoizedStubScanner extends FileScanner
     /** In bytes of serialized storages: the least recently used scans go first */
     private const MAX_SIZE = 150_000_000;
 
+    /** The tags that hold a type, then a description */
+    private const TAGS_WITH_A_DESCRIPTION = [
+        'param',
+        'psalm-param',
+        'return',
+        'psalm-return',
+        'var',
+        'throws',
+        'extends',
+        'template-extends',
+        'implements',
+        'template-implements',
+    ];
+
+    /** The tags Psalm reads no name in: what follows them is a text */
+    private const TAGS_WITHOUT_NAMES = [
+        'deprecated',
+        'link',
+        'no-named-arguments',
+        'psalm-external-mutation-free',
+        'psalm-immutable',
+        'psalm-impure',
+        'psalm-mutation-free',
+        'psalm-pure',
+        'readonly',
+        'see',
+        'since',
+        'todo',
+    ];
+
     /** How many scans were replaced by the result of an earlier one */
     public static int $restored_scans = 0;
 
@@ -234,6 +264,7 @@ final class MemoizedStubScanner extends FileScanner
 
     /**
      * @psalm-assert-if-true class-string $name
+     * @psalm-pure
      */
     private static function isNative(string $name): bool
     {
@@ -479,16 +510,14 @@ final class MemoizedStubScanner extends FileScanner
         [$files, $classes, $deep_classes] = $scanner->takeQueue();
         [$queued_files, $queued_classes, $queued_deep_classes] = $earlier_queue;
         $queue = [];
-        foreach ($classes as $name_lc => $name) {
-            $store_failure = $scanner_data[4][$name] ?? true;
-            $queue[] = [$name, isset($deep_classes[$name_lc]), $store_failure];
-
-            // as Scanner::queueClassLikeForScanning() does
-            if (!isset($queued_classes[$name_lc]) || $store_failure) {
-                $queued_classes[$name_lc] = $name;
-            }
+        foreach ($classes as $name) {
+            $queue[] = [$name, isset($deep_classes[strtolower($name)]), $scanner_data[4][$name] ?? true];
         }
-        $scanner->restoreQueue([$queued_files + $files, $queued_classes, $queued_deep_classes + $deep_classes]);
+        $scanner->restoreQueue([
+            $queued_files + $files,
+            $queued_classes + $classes,
+            $queued_deep_classes + $deep_classes,
+        ]);
 
         // a string start resolved from the `new` of every class scanned so far
         $starts = self::takeConstructorArgumentStarts($codebase);
@@ -582,6 +611,7 @@ final class MemoizedStubScanner extends FileScanner
      * @param array<string, ClassLikeStorage> $created
      * @param array<string, ClassLikeStorage> $storages
      * @return list<array{'class'|'interface'|'trait'|'enum', string, ?string}>
+     * @psalm-capabilities read-props
      */
     private function getKinds(FileStorage $file_storage, array $created, array $storages): array
     {
@@ -627,8 +657,12 @@ final class MemoizedStubScanner extends FileScanner
         foreach (PhpToken::tokenize($contents) as $token) {
             if ($token->is(T_DOC_COMMENT)) {
                 foreach (DocblockParser::parse($token->text, 0)->tags as $tag => $lines) {
+                    if (in_array($tag, self::TAGS_WITHOUT_NAMES, true)) {
+                        continue;
+                    }
+
                     foreach ($lines as $line) {
-                        if (in_array($tag, ['param', 'return', 'var'], true) && trim($line) !== '') {
+                        if (in_array($tag, self::TAGS_WITH_A_DESCRIPTION, true) && trim($line) !== '') {
                             try {
                                 // a description follows the type
                                 $line = CommentAnalyzer::splitDocLine($line)[0];

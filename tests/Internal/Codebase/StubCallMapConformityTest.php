@@ -253,7 +253,7 @@ final class StubCallMapConformityTest extends TestCase
         $variadic = false;
         $optional = false;
 
-        if ($key[0] === '&') {
+        if (str_starts_with($key, '&')) {
             $by_ref = true;
             $key = substr($key, 1);
         }

@@ -46,7 +46,7 @@ final class BaselineMatcher
         string $type,
         string $selected_text,
     ): bool {
-        if (!$config->isSuppressible($type)) {
+        if (!$config->isBaselinable($type)) {
             return false;
         }
 

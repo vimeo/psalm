@@ -1088,6 +1088,19 @@ final class DoTest extends TestCase
                     '$b===' => '5',
                 ],
             ],
+            'doWhileConditionAfterAContinueIsNotSettledByWhatTheEndOfTheBodySays' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if ($a === null && $b === null) {
+                                throw new Exception();
+                            }
+                        } while ($a === null && $b === null);
+                    }',
+            ],
             'doWhileVarAssignedBeforeContinueIsDefinedAfterTheLoop' => [
                 'code' => '<?php
                     function f(): void {
@@ -1670,19 +1683,15 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [50, 'PossiblyUndefinedVariable', 'Possibly undefined variable $w, first seen on line 52'],
                 [70, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [84, 'NullPropertyFetch', 'Cannot get property on null variable $x'],
-                [84, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $x->n of type C|null'],
-                [
-                    84,
-                    'PossiblyNullPropertyFetch',
-                    'Cannot get property on possibly null variable $x->n->n of type C|null',
-                ],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n'],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n->n'],
                 [93, 'PossiblyInvalidCast', 'stdClass cannot be cast to string'],
                 [103, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [114, 'InvalidCast', 'stdClass cannot be cast to string'],
@@ -1726,19 +1735,15 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [50, 'PossiblyUndefinedVariable', 'Possibly undefined variable $w, first seen on line 52'],
                 [70, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [84, 'NullPropertyFetch', 'Cannot get property on null variable $x'],
-                [84, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $x->n of type C|null'],
-                [
-                    84,
-                    'PossiblyNullPropertyFetch',
-                    'Cannot get property on possibly null variable $x->n->n of type C|null',
-                ],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n'],
+                [84, 'NullPropertyFetch', 'Cannot get property on null variable $x->n->n'],
                 [103, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [114, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [130, 'PossiblyNullPropertyFetch', 'Cannot get property on possibly null variable $last of type Row|null'],
@@ -1862,6 +1867,19 @@ final class DoTest extends TestCase
                                 continue;
                             }
                         } while ($x < 5);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'doWhileConditionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            $y = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($y);
+                        } while (print $y);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
@@ -2074,6 +2092,24 @@ final class DoTest extends TestCase
                                 return;
                             }
                         } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'doWhileConditionAfterAContinueThatSkippedAClauseOfSeveralVarsIsPossiblyNull' => [
+                'code' => '<?php
+                    function takesObject(stdClass $o): bool {
+                        return $o === new stdClass();
+                    }
+
+                    function f(?stdClass $a, ?stdClass $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (!$a && !$b) {
+                                return;
+                            }
+                        } while (!$a && takesObject($b));
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],

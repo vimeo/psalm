@@ -70,7 +70,7 @@ final class DynamicFunctionStorage
         $storage->capabilities = $this->capabilities;
         $storage->variadic = $this->variadic;
 
-        if (!empty($this->templates)) {
+        if ($this->templates !== []) {
             $storage->template_types = [];
 
             foreach ($this->templates as $template) {

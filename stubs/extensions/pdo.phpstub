@@ -159,10 +159,15 @@ class PDO
 /**
  * @template TValue
  *
- * @template-implements Traversable<int, TValue>
+ * @template-implements IteratorAggregate[impure]<int, TValue>
  */
-class PDOStatement implements Traversable
+class PDOStatement implements IteratorAggregate
 {
+    /**
+     * @return Iterator<int, TValue>
+     */
+    public function getIterator(): Iterator {}
+
     /**
      * @psalm-taint-sink callable $class
      *

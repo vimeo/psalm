@@ -25,7 +25,6 @@ use Psalm\Issue\UnresolvableInclude;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -67,7 +66,7 @@ final class IncludeAnalyzer
         Context $context,
         ?Context $global_context = null,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
         if (!$config->allow_includes) {
@@ -122,44 +121,20 @@ final class IncludeAnalyzer
             );
         }
 
-        if ($stmt_expr_type
-            && $statements_analyzer->taint_flow_graph
-            && $stmt_expr_type->parent_nodes
-            && !$config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
-        ) {
-            $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
-
-            $include_param_sink = DataFlowNode::getForCallableArg(
-                'builtin',
-                'include',
-                0,
-                $arg_location,
-                TaintKind::INPUT_INCLUDE,
+        if ($stmt_expr_type && $stmt_expr_type->parent_nodes && $statements_analyzer->taint_flow_graph) {
+            $statements_analyzer->addValueSink(
+                $stmt,
+                $context,
+                $stmt_expr_type,
+                DataFlowNode::getForCallableArg(
+                    'builtin',
+                    'include',
+                    0,
+                    new CodeLocation($statements_analyzer, $stmt->expr),
+                    TaintKind::INPUT_INCLUDE,
+                ),
+                'arg',
             );
-
-            $statements_analyzer->taint_flow_graph->addSink($include_param_sink);
-
-            $codebase = $statements_analyzer->getCodebase();
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-            $taints = $added_taints & ~$removed_taints;
-            if ($taints !== 0) {
-                $taint_source = $include_param_sink->setTaints($taints);
-                $statements_analyzer->taint_flow_graph->addSource($taint_source);
-            }
-
-            foreach ($stmt_expr_type->parent_nodes as $parent_node) {
-                $statements_analyzer->taint_flow_graph->addPath(
-                    $parent_node,
-                    $include_param_sink,
-                    'arg',
-                    $added_taints,
-                    $removed_taints,
-                );
-            }
         }
 
         if ($path_to_file) {
@@ -200,7 +175,7 @@ final class IncludeAnalyzer
                                 in_array($stmt->type, [
                                     PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE,
                                     PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE,
-                                ])
+                                ], true)
                                 // its top-level code analyzed as command-line code may run outside of it from here
                                 && ($cli_only || !$current_file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))
                             )
@@ -233,16 +208,8 @@ final class IncludeAnalyzer
                 $include_file_analyzer->cli_only = $cli_only;
                 $include_file_analyzer->includer_variable_use_graph = $statements_analyzer->variable_use_graph;
 
-                $include_file_analyzer->addParentFilePath($current_file_analyzer->getFilePath());
+                $current_file_analyzer->passIncludeChainTo($include_file_analyzer);
                 $include_file_analyzer->addRequiredFilePath($current_file_analyzer->getFilePath());
-
-                foreach ($current_file_analyzer->getRequiredFilePaths() as $required_file_path => $from_cli_only_code) {
-                    $include_file_analyzer->addRequiredFilePath($required_file_path, $from_cli_only_code);
-                }
-
-                foreach ($current_file_analyzer->getParentFilePaths() as $parent_file_path) {
-                    $include_file_analyzer->addParentFilePath($parent_file_path);
-                }
 
                 $this_type = $context->vars_in_scope['$this'] ?? null;
 
@@ -255,6 +222,11 @@ final class IncludeAnalyzer
                         $context,
                         $global_context,
                     );
+
+                    if ($include_file_analyzer->analysis_stopped) {
+                        // the code that isn't analysed may define any variable
+                        $context->check_variables = false;
+                    }
 
                     // the included code can't make `$this` another object: what it checks about it narrows the type
                     // (`$this instanceof Child`), anything else is not what `$this` is
