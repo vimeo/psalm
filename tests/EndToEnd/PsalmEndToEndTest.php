@@ -10,24 +10,32 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
 use Psalm\Tests\TemporaryDirectory;
 use ReflectionClass;
-use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function assert;
 use function basename;
 use function dirname;
+use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function fwrite;
+use function getenv;
 use function getmypid;
 use function json_decode;
 use function json_encode;
 use function ltrim;
+use function microtime;
 use function mkdir;
 use function preg_replace;
+use function proc_close;
+use function proc_get_status;
+use function proc_open;
+use function proc_terminate;
 use function realpath;
 use function scandir;
 use function sort;
@@ -40,6 +48,7 @@ use function symlink;
 use function time;
 use function touch;
 use function unlink;
+use function usleep;
 use function var_export;
 
 use const DIRECTORY_SEPARATOR;
@@ -338,7 +347,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         // the three slashes of a Windows path too
         $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
-        $input = new InputStream();
+        $input = '';
         foreach ([
             ['id' => 1, 'method' => 'initialize', 'params' => [
                 'processId' => getmypid(),
@@ -354,24 +363,40 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ]]],
         ] as $message) {
             $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
-            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+            $input .= 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body;
         }
 
-        $server = self::newProcess(
+        // not newProcess(): the server stops at the end of its input, and Symfony may never write to a pipe on Windows
+        $output_file = self::$tmpDir . '/lsp-stdout.txt';
+        $error_file = self::$tmpDir . '/lsp-stderr.txt';
+        $server = proc_open(
             [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            [0 => ['pipe', 'r'], 1 => ['file', $output_file, 'w'], 2 => ['file', $error_file, 'w']],
+            $pipes,
             $root,
-            self::agentEnvVarsToUnset(),
+            array_diff_key(getenv(), self::agentEnvVarsToUnset()),
         );
-        $server->setInput($input);
-        $server->start();
-        $output = '';
-        $server->waitUntil(static function (string $_, string $text) use (&$output): bool {
-            $output .= $text;
-            return str_contains($output, '"diagnostics":');
-        });
-        $server->stop(0);
+        $this->assertIsResource($server);
+        /** @var array{resource} $pipes */
+        fwrite($pipes[0], $input);
 
-        $this->assertStringContainsString($expected, $output, $server->getErrorOutput());
+        $give_up = microtime(true) + self::PROCESS_TIMEOUT;
+        do {
+            usleep(20_000);
+            $running = proc_get_status($server)['running'];
+            $done = str_contains((string) file_get_contents($output_file), '"diagnostics":');
+        } while (!$done && $running && microtime(true) < $give_up);
+        fclose($pipes[0]);
+        if (!$done) {
+            proc_terminate($server);
+        }
+        proc_close($server);
+
+        $this->assertStringContainsString(
+            $expected,
+            (string) file_get_contents($output_file),
+            (string) file_get_contents($error_file),
+        );
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
