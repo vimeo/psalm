@@ -174,7 +174,6 @@ final class ArgumentsAnalyzer
         'extract' => self::BY_REF_ARRAY_FUNCTION,
         'array_push' => self::BY_REF_OWN_OUT_TYPE,
         'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
-        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
         'array_splice' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
@@ -5068,16 +5067,6 @@ final class ArgumentsAnalyzer
                     );
 
                     return null;
-                }
-            }
-
-            if ($method_id === 'socket_select') {
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
                 }
             }
 
