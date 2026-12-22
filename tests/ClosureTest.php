@@ -3882,6 +3882,20 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureReturningStaticInAFinalClass' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return Closure(): static */
+                        public function make(): Closure {
+                            return function (): static {
+                                return new static();
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureWithParentReturnInATrait' => [
                 'code' => '<?php
                     trait Upcasts {
