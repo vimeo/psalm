@@ -13,6 +13,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\KeyedArrayComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\ConditionalTemplateVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
@@ -25,6 +26,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
@@ -58,9 +60,9 @@ use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
+use function array_flip;
 use function array_keys;
 use function array_map;
-use function array_search;
 use function array_slice;
 use function array_values;
 use function assert;
@@ -423,6 +425,10 @@ final class TemplateStandinTypeReplacer
         ?string $bound_equality_classlike = null,
         int $depth = 1,
     ): Union {
+        if ($union_type->getRecursiveParts() !== null) {
+            return $union_type;
+        }
+
         if (LeafTypes::isLeafUnion($union_type)) {
             return $union_type;
         }
@@ -1740,6 +1746,17 @@ final class TemplateStandinTypeReplacer
         Atomic $atomic_input_type,
         array &$matching_atomic_types,
     ): void {
+        // a map given for another array holds the classes of its bound and their objects
+        if ($atomic_input_type instanceof TClassStringMap
+            && !$base_type instanceof TClassStringMap
+            && ($key === 'array' || $key === 'iterable')
+        ) {
+            $atomic_input_type = new TArray([
+                ClassStringMapBoundReplacer::getKeyType($atomic_input_type),
+                ClassStringMapBoundReplacer::getValueType($atomic_input_type),
+            ]);
+        }
+
         $part_key = $atomic_input_type->getKey(false);
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
@@ -2222,33 +2239,31 @@ final class TemplateStandinTypeReplacer
 
         $extra_types = [];
 
-        if ($atomic_type->extra_types) {
-            foreach ($atomic_type->extra_types as $extra_type) {
-                $extra_type = self::replace(
-                    new Union([$extra_type]),
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $input_type,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $replace,
-                    $add_lower_bound,
-                    $bound_equality_classlike,
-                    $depth + 1,
-                );
+        foreach ($atomic_type->extra_types as $extra_type) {
+            $extra_type = self::replace(
+                new Union([$extra_type]),
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth + 1,
+            );
 
-                if ($extra_type->isSingleAtomic()) {
-                    $extra_type = $extra_type->getSingleAtomic();
+            if ($extra_type->isSingleAtomic()) {
+                $extra_type = $extra_type->getSingleAtomic();
 
-                    if ($extra_type instanceof TNamedObject
-                        || $extra_type instanceof TTemplateParam
-                        || $extra_type instanceof TIterable
-                        || $extra_type instanceof TObjectWithProperties
-                    ) {
-                        $extra_types[$extra_type->getKey()] = $extra_type;
-                    }
+                if ($extra_type instanceof TNamedObject
+                    || $extra_type instanceof TTemplateParam
+                    || $extra_type instanceof TIterable
+                    || $extra_type instanceof TObjectWithProperties
+                ) {
+                    $extra_types[$extra_type->getKey()] = $extra_type;
                 }
             }
         }
@@ -3307,6 +3322,11 @@ final class TemplateStandinTypeReplacer
                 $codebase,
             );
 
+            // an alias can't hold a template
+            if ($mapped_type->getRecursiveParts() !== null) {
+                return $mapped_type;
+            }
+
             $mapped_type_atomic_types = array_values($mapped_type->getAtomicTypes());
 
             if (count($mapped_type_atomic_types) > 1
@@ -3667,6 +3687,11 @@ final class TemplateStandinTypeReplacer
      */
     private static function replaceStatic(Union $type, TNamedObject $object): Union
     {
+        // a recursive alias has no `static`
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
         $atomic_types = [];
         $changed = false;
 
@@ -3833,16 +3858,17 @@ final class TemplateStandinTypeReplacer
     ): array {
         $input_unbound_offsets = [];
 
+        $input_class_storage = $codebase->classlike_storage_provider->has($input_type_part->value)
+            ? $codebase->classlike_storage_provider->get($input_type_part->value)
+            : null;
+
         if ($input_type_part instanceof TGenericObject || $input_type_part instanceof TIterable) {
             $input_type_params = $input_type_part instanceof TGenericObject
                 ? self::readGeneratorReturn($input_type_part->value, $input_type_part->type_params)
                 : $input_type_part->type_params;
 
             // left-out templates (`Foo<A>`, purity ones of `Iterator<int, int>`) take their default, never mixed
-            if ($input_type_part instanceof TGenericObject
-                && $codebase->classlike_storage_provider->has($input_type_part->value)
-            ) {
-                $input_class_storage = $codebase->classlike_storage_provider->get($input_type_part->value);
+            if ($input_type_part instanceof TGenericObject && $input_class_storage !== null) {
                 $input_type_params = TemplateDefaults::fillTypeArguments(
                     $input_type_params,
                     $input_class_storage,
@@ -3859,9 +3885,8 @@ final class TemplateStandinTypeReplacer
                     }
                 }
             }
-        } elseif ($codebase->classlike_storage_provider->has($input_type_part->value)) {
-            $class_storage = $codebase->classlike_storage_provider->get($input_type_part->value);
-
+        } elseif ($input_class_storage !== null) {
+            $class_storage = $input_class_storage;
             $container_class = $container_type_part->value;
 
             if (strtolower($input_type_part->value) === strtolower($container_type_part->value)) {
@@ -3879,10 +3904,6 @@ final class TemplateStandinTypeReplacer
         } else {
             $input_type_params = [];
         }
-
-        $input_class_storage = $codebase->classlike_storage_provider->has($input_type_part->value)
-            ? $codebase->classlike_storage_provider->get($input_type_part->value)
-            : null;
 
         $input_projections = $input_type_part instanceof TGenericObject ? $input_type_part->getProjections() : [];
         $input_star_offsets = [];
@@ -3981,6 +4002,7 @@ final class TemplateStandinTypeReplacer
                 $new_input_params = [];
                 $mapped_star_offsets = [];
                 $mapped_offsets = [];
+                $template_offsets = array_flip(array_keys($input_template_types ?? []));
 
                 foreach ($params as $extended_input_param_type) {
                     $new_input_param = null;
@@ -4003,26 +4025,20 @@ final class TemplateStandinTypeReplacer
 
                         $candidate_param_types = [];
 
-                        if ($extended_templates) {
-                            foreach ($extended_templates as $template) {
-                                if (!isset(
-                                    $input_class_storage->template_types
-                                        [$template->param_name]
-                                        [$template->defining_class],
-                                )) {
-                                    continue;
-                                }
-
-                                $old_params_offset = (int) array_search(
-                                    $template->param_name,
-                                    array_keys($input_class_storage->template_types),
-                                    true,
-                                );
-
-                                $candidate_offsets[] = $old_params_offset;
-                                $candidate_param_types[] = ($read_type_params[$old_params_offset] ?? Type::getMixed())
-                                    ->setProperties(['from_template_default' => true]);
+                        foreach ($extended_templates as $template) {
+                            if (!isset(
+                                $input_class_storage->template_types
+                                    [$template->param_name]
+                                    [$template->defining_class],
+                            )) {
+                                continue;
                             }
+
+                            $old_params_offset = $template_offsets[$template->param_name];
+
+                            $candidate_offsets[] = $old_params_offset;
+                            $candidate_param_types[] = ($read_type_params[$old_params_offset] ?? Type::getMixed())
+                                ->setProperties(['from_template_default' => true]);
                         }
 
                         $new_input_param = Type::combineUnionTypes(

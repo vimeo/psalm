@@ -231,7 +231,7 @@ final class BinaryOpAnalyzer
                     $stmt::class,
                     $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->left),
                     $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->right),
-                    $statements_analyzer->getCodebase()->analysis_php_version_id,
+                    $statements_analyzer->codebase->analysis_php_version_id,
                 ),
             );
 
@@ -274,7 +274,7 @@ final class BinaryOpAnalyzer
                         $stmt::class,
                         $stmt_left_type,
                         $stmt_right_type,
-                        $statements_analyzer->getCodebase()->analysis_php_version_id,
+                        $statements_analyzer->codebase->analysis_php_version_id,
                     ),
             );
 
@@ -286,7 +286,7 @@ final class BinaryOpAnalyzer
                 LooseEqualityAnalyzer::analyze($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
             }
 
-            if (!$statements_analyzer->getCodebase()->config->allow_string_standin_for_class
+            if (!$statements_analyzer->codebase->config->allow_string_standin_for_class
                 && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
@@ -312,7 +312,7 @@ final class BinaryOpAnalyzer
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual)
-                && $statements_analyzer->getCodebase()->config->strict_binary_operands
+                && $statements_analyzer->codebase->config->strict_binary_operands
                 && $stmt_left_type
                 && $stmt_right_type
                 && (($stmt_left_type->isSingleAtomic() && $stmt_left_type->hasBool())
@@ -331,7 +331,7 @@ final class BinaryOpAnalyzer
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual)
-                && $statements_analyzer->getCodebase()->config->strict_nullable_comparison
+                && $statements_analyzer->codebase->config->strict_nullable_comparison
             ) {
                 self::checkForNullableOperands($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
             }
@@ -664,7 +664,7 @@ final class BinaryOpAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($literal_type->getAtomicTypes() as $literal) {
             if ($literal::class !== TLiteralString::class) {
@@ -766,7 +766,7 @@ final class BinaryOpAnalyzer
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
             ? (self::isArithmetic($stmt)
-                ? $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints())
+                ? $result_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints())
                 : TaintKind::ALL)
             : 0;
 
@@ -789,7 +789,7 @@ final class BinaryOpAnalyzer
             }
 
             $removed_taints |= Type::getFloat()->getTaintsToRemove(
-                $statements_analyzer->getCodebase()->getInputTaints(),
+                $statements_analyzer->codebase->getInputTaints(),
             );
         }
 
@@ -854,7 +854,7 @@ final class BinaryOpAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
+    public static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
     {
         return $stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus
@@ -1063,7 +1063,7 @@ final class BinaryOpAnalyzer
                     $statements_analyzer,
                     $left_context,
                     $operand_parent_nodes,
-                    $operand_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()),
+                    $operand_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
                     new CodeLocation($statements_analyzer, $operand),
                 );
             }

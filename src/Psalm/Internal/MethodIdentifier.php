@@ -70,6 +70,6 @@ final class MethodIdentifier implements Stringable
     #[Override]
     public function __toString(): string
     {
-        return $this->fq_class_name . '::' . $this->method_name;
+        return "$this->fq_class_name::$this->method_name";
     }
 }

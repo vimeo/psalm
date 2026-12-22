@@ -129,6 +129,19 @@ final class ClassLikeStringComparator
             return false;
         }
 
+        // the class-string of a template is that of another one only if an object of the template is one of the other
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && !AtomicTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part->getTemplateParam(),
+                $container_type_part->getTemplateParam(),
+                $allow_interface_equality,
+            )
+        ) {
+            return false;
+        }
+
         $is_unbounded = $container_type_part instanceof TClassString
             && $container_type_part->as === 'object'
             && !$container_type_part->as_type;

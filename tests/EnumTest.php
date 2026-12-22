@@ -458,6 +458,19 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'enumInstantiationSuppressedInTheDocblock' => [
+                'code' => '<?php
+                    enum Status {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(): void {
+                        new Status;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'matchOnTheValueOfAUnionOfEnums' => [
                 'code' => '<?php
                     enum Foo1: string {
@@ -1193,6 +1206,54 @@ final class EnumTest extends TestCase
                 ',
                 'assertions' => [
                     '$_z===' => 'enum(Status::Closed)|enum(Status::Open)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromAndTryFromOfAValueOfEveryCaseReturnTheEnum' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                    }
+
+                    enum Empty_: int {}
+
+                    $from = Status::from(rand(1, 10));
+                    $tryFrom = Status::tryFrom(rand(1, 10));
+                    $literals = Status::from(rand(0, 1) ? 1 : 2);
+                    $empty = Empty_::tryFrom(rand(1, 10));
+                ',
+                'assertions' => [
+                    '$from===' => 'Status',
+                    '$tryFrom===' => 'Status|null',
+                    '$literals===' => 'Status',
+                    '$empty===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseKeepsMatchAndComparisonPrecision' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    $status = Status::from(rand(1, 10));
+                    $label = match ($status) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                        Status::Busted => "busted",
+                    };
+                    $value = $status->value;
+                    $other = $status === Status::Open ? null : $status;
+                ',
+                'assertions' => [
+                    '$label===' => "'busted'|'closed'|'open'",
+                    '$value===' => '1|2|3',
+                    '$other===' => 'enum(Status::Busted)|enum(Status::Closed)|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2193,7 +2254,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades)|null',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit|null',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2217,7 +2278,7 @@ final class EnumTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: enum(Suit::Hearts)|enum(Suit::Spades',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $suit: Suit',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2406,6 +2467,38 @@ final class EnumTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'insufficientMatchesForBackedEnumFromOfAValueOfEveryCase' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    echo match (Status::from(rand(1, 10))) {
+                        Status::Open => "open",
+                        Status::Closed => "closed",
+                    };',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumFromOfAValueOfEveryCaseIsCoercedToFewerCases' => [
+                'code' => '<?php
+                    enum Status: int {
+                        case Open = 1;
+                        case Closed = 2;
+                        case Busted = 3;
+                    }
+
+                    /** @param Status::Open|Status::Closed $status */
+                    function close(Status $status): void {}
+
+                    close(Status::from(rand(1, 10)));',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -6554,6 +6554,36 @@ final class CallableTest extends TestCase
                         use HasConditions;
                     }',
             ],
+            'closureWrittenInATraitIsAcceptedForAClosureOfStatic' => [
+                'code' => '<?php
+                    trait Filters {
+                        public function run(): void {
+                            $this->where(function (self $typed): void {});
+                            $this->where(function ($untyped): void {
+                                $untyped->run();
+                            });
+                            $this->where(fn (self $arrow): int => 1);
+                        }
+
+                        /** @param Closure(static): mixed $column */
+                        public function where(Closure $column): void {
+                            $column($this);
+                        }
+                    }
+
+                    final class One {
+                        use Filters;
+                    }
+
+                    class Two {
+                        use Filters;
+                    }
+
+                    final class Three extends Two {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'finalClassForwardsItsCallableOfListOfStaticParamFromATrait' => [
                 'code' => '<?php
                     trait Visits {
@@ -7385,6 +7415,39 @@ final class CallableTest extends TestCase
                         private static function staticTick(): bool
                         {
                             return true;
+                        }
+                    }',
+            ],
+            'nonStaticCallbackNamedByAParentClassIsCalledOnThis' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                        protected function prot(int $i): int { return $i; }
+                        protected static function protStatic(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return list<int> */
+                        public function run(): array {
+                            return [
+                                ...array_map([Base::class, "inst"], [1]),
+                                ...array_map("Base::inst", [1]),
+                                ...array_map([Base::class, "prot"], [1]),
+                                ...array_map([Base::class, "protStatic"], [1]),
+                            ];
+                        }
+                    }',
+            ],
+            'nonStaticCallbackNamedByAParentClassInAClosureIsCalledOnThis' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return Closure(): list<int> */
+                        public function run(): Closure {
+                            return fn(): array => array_map([Base::class, "inst"], [1]);
                         }
                     }',
             ],
@@ -9349,6 +9412,28 @@ final class CallableTest extends TestCase
                 'error_message' => 'Method QueryBuilder::extra does not exist',
                 'error_levels' => ['InvalidArgument'],
             ],
+            'closureWrittenInATraitWithAnUnrelatedParamIsRejectedForAClosureOfStatic' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    trait Filters {
+                        public function run(): void {
+                            $this->where(function (Other $other): void {});
+                        }
+
+                        /** @param Closure(static): mixed $column */
+                        public function where(Closure $column): void {
+                            $column($this);
+                        }
+                    }
+
+                    final class One {
+                        use Filters;
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Argument 1 of One::where expects Closure[impure](One):mixed, but Closure[pure](Other):void provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'nonPublicCallbackOfANativeFunctionWrittenInAnotherCaseFromAnotherClass' => [
                 'code' => '<?php
                     final class A {
@@ -10769,6 +10854,145 @@ final class CallableTest extends TestCase
                 $foo = new Foo();
                 run(array($foo, "hello"));',
                 'error_message' => 'InvalidArgument',
+            ],
+            'nonPublicMethodOfAFullyQualifiedStringGivenToANullableCallable' => [
+                'code' => '<?php
+                    class Foo {
+                        private static function bar(): void {}
+                    }
+
+                    function foo(?callable $c): void {}
+
+                    foo("\Foo::bar");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:25 - Argument 1 of foo expects a public static callable, but a non-public',
+            ],
+            'nonStaticCallbackNamedByAParentClassInAStaticMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return list<int> */
+                        public static function run(): array {
+                            return array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAParentClassInAStaticClosure' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return Closure(): list<int> */
+                        public function run(): Closure {
+                            return static fn(): array => array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAParentClassGivenToAMethodCallingItLater' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+
+                        /** @param callable(int): int $c */
+                        public function take(callable $c): int { return $c(1); }
+                    }
+
+                    final class Child extends Base {
+                        public function run(): int {
+                            return $this->take([Base::class, "inst"]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticErrorHandlerNamedByAParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public function handle(int $level, string $message): bool { return $level > 0 && $message !== ""; }
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            set_error_handler([Base::class, "handle"]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticSessionHandlerNamedByAParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public function open(string $path, string $name): bool { return $path !== $name; }
+                        public static function close(): bool { return true; }
+                        public static function read(string $id): string { return $id; }
+                        public static function write(string $id, string $data): bool { return $id !== $data; }
+                        public static function destroy(string $id): bool { return $id !== ""; }
+                        public static function gc(string $lifetime): bool { return $lifetime !== ""; }
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            session_set_save_handler(
+                                [Base::class, "open"],
+                                [Base::class, "close"],
+                                [Base::class, "read"],
+                                [Base::class, "write"],
+                                [Base::class, "destroy"],
+                                [Base::class, "gc"],
+                            );
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAParentClassGivenToAFunction' => [
+                'code' => '<?php
+                    class Base {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    function take(callable $c): void {}
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            take([Base::class, "inst"]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'nonStaticCallbackNamedByAnotherClass' => [
+                'code' => '<?php
+                    class Other {
+                        public function inst(int $i): int { return $i; }
+                    }
+
+                    final class Child {
+                        /** @return list<int> */
+                        public function run(): array {
+                            return array_map([Other::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'abstractCallbackNamedByAParentClass' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public function inst(int $i): int;
+                    }
+
+                    final class Child extends Base {
+                        public function inst(int $i): int { return $i; }
+
+                        /** @return list<int> */
+                        public function run(): array {
+                            return array_map([Base::class, "inst"], [1]);
+                        }
+                    }',
+                'error_message' => 'expects a public static callable, but a non-static callable provided',
             ],
             'callableMethodOutOfClassContextNonStaticNonPublic' => [
                 'code' => '<?php

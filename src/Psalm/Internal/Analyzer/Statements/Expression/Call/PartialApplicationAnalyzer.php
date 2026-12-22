@@ -66,8 +66,8 @@ final class PartialApplicationAnalyzer
         PartialApplication $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $codebase = $statements_analyzer->codebase;
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         self::checkPhpVersion($statements_analyzer, $stmt);
 
@@ -167,11 +167,11 @@ final class PartialApplicationAnalyzer
 
     public static function checkPhpVersion(StatementsAnalyzer $statements_analyzer, PartialApplication $stmt): void
     {
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_06_00) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_06_00) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Partial function application requires PHP 8.6',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -253,7 +253,7 @@ final class PartialApplicationAnalyzer
     private static function getCallMapSignatures(StatementsAnalyzer $statements_analyzer, string $function_id): ?array
     {
         if (!InternalCallMapHandler::inCallMap($function_id)
-            || $statements_analyzer->getCodebase()->functions->hasStubbedFunction($function_id)
+            || $statements_analyzer->codebase->functions->hasStubbedFunction($function_id)
         ) {
             return null;
         }
@@ -357,7 +357,7 @@ final class PartialApplicationAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($fq_class_name === null
             || !$codebase->classlike_storage_provider->has($codebase->classlikes->getUnAliasedName($fq_class_name))
@@ -575,7 +575,7 @@ final class PartialApplicationAnalyzer
             return false;
         }
 
-        return (bool) $statements_analyzer->getCodebase()->functions->findStorage(
+        return (bool) $statements_analyzer->codebase->functions->findStorage(
             $statements_analyzer,
             $closure->callable_id,
         )?->template_types;
@@ -648,7 +648,7 @@ final class PartialApplicationAnalyzer
         $param_type = $param->type ?? Type::getMixed();
         // what any later call of the closure may leave in it, whatever it is called with
         $out_type = TypeExpander::expandUnion(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $param->out_type ?? $param_type,
             null,
             null,

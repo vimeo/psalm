@@ -581,6 +581,42 @@ function foo() : string {
 $a = foo();
 ```
 
+### UnusedPsalmSuppress
+
+This removes the issues a `@psalm-suppress` annotation suppresses in vain, the annotation once it suppresses none, and
+the docblock once it is empty
+
+Running `vendor/bin/psalter --issues=UnusedPsalmSuppress` on
+
+```php
+<?php
+/** @psalm-suppress MixedAssignment */
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment, InvalidArgument
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
+gives
+
+```php
+<?php
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
 ### ParamNameMismatch
 
 This aligns child class param names with their parent.

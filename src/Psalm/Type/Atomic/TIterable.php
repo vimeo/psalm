@@ -16,8 +16,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function count;
-
 /**
  * denotes the `iterable` type(which can also result from an `is_iterable` check).
  *
@@ -123,13 +121,12 @@ final class TIterable extends Atomic
         return true;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        if ($include_extra && $this->extra_types) {
-            // do nothing
-        }
-
         return 'iterable';
     }
 
@@ -186,10 +183,6 @@ final class TIterable extends Atomic
     public function equals(Atomic $other_type, bool $ensure_source_equality): bool
     {
         if (!$other_type instanceof self) {
-            return false;
-        }
-
-        if (count($this->type_params) !== count($other_type->type_params)) {
             return false;
         }
 
