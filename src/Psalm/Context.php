@@ -28,6 +28,8 @@ use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\KeyOfListFinder;
+use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\DependentType;
@@ -36,6 +38,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
+use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 use ReflectionReference;
 use RuntimeException;
@@ -141,7 +144,10 @@ final class Context
     /**
      * Set of references to variables in another scope. These references will be marked as used if they are assigned to.
      *
-     * @var array<string, true>
+     * A reference to an item of an array is always one of them. The value is false when that array is local: writing
+     * the reference is then a local write.
+     *
+     * @var array<string, bool>
      */
     public array $references_to_external_scope = [];
 
@@ -814,6 +820,12 @@ final class Context
         Context $confusing_scope_context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
+        foreach ($this->references_to_external_scope as $reference_id => $_) {
+            if ($confusing_scope_context->references_to_external_scope[$reference_id] ?? false) {
+                $this->references_to_external_scope[$reference_id] = true;
+            }
+        }
+
         $references = $confusing_scope_context->references_in_scope
             + $confusing_scope_context->references_to_external_scope;
         foreach ($references as $reference_id => $_) {
@@ -2218,6 +2230,7 @@ final class Context
                         }
                     }
 
+                    $this->releaseKeysOfListInClauses($bound_list_var_id);
                     $this->parent_remove_vars['#keys ' . $bound_list_var_id] = ++self::$clause_removal_count;
 
                     break;
@@ -2275,6 +2288,12 @@ final class Context
                 continue;
             }
 
+            foreach ($list_var_ids as $list_var_id => $_) {
+                if (isset($released_ids['#keys ' . $list_var_id])) {
+                    $this->releaseKeysOfListInClauses($list_var_id);
+                }
+            }
+
             foreach ($this->vars_in_scope as $var_id => $type) {
                 foreach ($list_var_ids as $list_var_id => $_) {
                     if ((isset($released_ids['#keys ' . $list_var_id])
@@ -2295,37 +2314,57 @@ final class Context
     }
 
     /**
-     * @psalm-pure
+     * A remembered comparison with a key of the list (`$same = $n === $i`) no longer says that the variable compared
+     * holds a key of it
+     *
+     * @psalm-external-mutation-free
      */
-    private static function hasKeyOfList(Union $type, string $list_var_id): bool
+    private function releaseKeysOfListInClauses(string $list_var_id): void
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
-                return true;
+        foreach ($this->clauses as $clause_key => $clause) {
+            foreach ($clause->possibilities as $var_id => $assertions) {
+                $released = false;
+
+                foreach ($assertions as $assertion_key => $assertion) {
+                    $atomic_type = $assertion->getAtomicType();
+
+                    if ($atomic_type !== null && self::hasKeyOfList($atomic_type, $list_var_id)) {
+                        $assertions[$assertion_key] = $assertion->setAtomicType(
+                            self::withoutKeyOfList($atomic_type, $list_var_id),
+                        );
+                        $released = true;
+                    }
+                }
+
+                if ($released) {
+                    $clause = $clause->withVarPossibilities($var_id, $assertions);
+                    assert($clause !== null);
+                    $this->clauses[$clause_key] = $clause;
+                }
             }
         }
-
-        return false;
     }
 
     /**
      * @psalm-pure
      */
-    private static function withoutKeyOfList(Union $type, string $list_var_id): Union
+    private static function hasKeyOfList(TypeNode $type, string $list_var_id): bool
     {
-        $atomic_types = $type->getAtomicTypes();
+        return (new KeyOfListFinder($list_var_id))->isIn($type);
+    }
 
-        foreach ($atomic_types as $atomic_key => $atomic_type) {
-            if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
-                $atomic_types[$atomic_key] = new TIntRange(
-                    $atomic_type->min_bound,
-                    $atomic_type->max_bound,
-                    $atomic_type->from_docblock,
-                );
-            }
-        }
+    /**
+     * @template T of TypeNode
+     * @param T $type
+     * @return T
+     * @psalm-pure
+     * @psalm-suppress ImpureMethodCall KeyOfListReleaser clones what it changes
+     */
+    private static function withoutKeyOfList(TypeNode $type, string $list_var_id): TypeNode
+    {
+        (new KeyOfListReleaser($list_var_id))->traverse($type);
 
-        return $type->setTypes($atomic_types);
+        return $type;
     }
 
     /**

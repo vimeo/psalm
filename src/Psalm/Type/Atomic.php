@@ -737,19 +737,21 @@ abstract class Atomic implements TypeNode, Stringable
             if (is_array($value)) {
                 $changed = false;
                 /** @psalm-suppress MixedAssignment */
-                foreach ($value as &$type) {
+                foreach ($value as $offset => $type) {
                     if (!$type instanceof TypeNode) {
                         continue;
                     }
 
                     $type_orig = $type;
                     $result = $visitor->traverse($type);
-                    $changed = $changed || $type !== $type_orig;
+                    if ($type !== $type_orig) {
+                        $value[$offset] = $type;
+                        $changed = true;
+                    }
                     if (!$result) {
                         break;
                     }
                 }
-                unset($type);
             } elseif ($value instanceof TypeNode) {
                 $value_orig = $value;
                 $result = $visitor->traverse($value);
