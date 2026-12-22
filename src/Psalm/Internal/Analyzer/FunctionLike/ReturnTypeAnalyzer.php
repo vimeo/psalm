@@ -40,6 +40,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
+use Psalm\Internal\TypeVisitor\LiteralUnionShortener;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImplicitToStringCast;
@@ -1539,7 +1540,7 @@ final class ReturnTypeAnalyzer
 
         $manipulator->setReturnType(
             $php_type,
-            $inferred_return_type->toNamespacedString(
+            LiteralUnionShortener::shorten($inferred_return_type)->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
                 $fqcln,

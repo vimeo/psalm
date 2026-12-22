@@ -61,6 +61,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\LiteralUnionShortener;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
@@ -3789,7 +3790,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->source->getFQCLN(),
                     $project_analyzer->getCodebase()->analysis_php_version_id,
                 ) : null,
-            $inferred_return_type->toNamespacedString(
+            LiteralUnionShortener::shorten($inferred_return_type)->toNamespacedString(
                 $this->source->getNamespace(),
                 $this->source->getAliasedClassesFlipped(),
                 $this->source->getFQCLN(),

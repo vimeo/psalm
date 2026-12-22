@@ -196,6 +196,25 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\\A' => 'Ns\\B',
                 ],
             ],
+            'renameClassInAParamTypeWithMoreThanThreeLiterals' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /** @param A|\'a\'|\'b\'|\'c\'|\'d\' $value */
+                    function f($value): void {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /** @param \'a\'|\'b\'|\'c\'|\'d\'|B $value */
+                    function f($value): void {}',
+                'migrations' => [
+                    'Ns\\A' => 'Ns\\B',
+                ],
+            ],
             'renameClassInTheConditionalReturnTypeOnAParameter' => [
                 'input' => '<?php
                     namespace Ns;
