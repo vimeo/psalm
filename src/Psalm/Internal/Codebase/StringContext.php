@@ -347,8 +347,8 @@ final class StringContext
     }
 
     /**
-     * Where the string ends when it can end here or at $other. Two different places in the same start tag are both
-     * ready for its next attribute.
+     * Where the string ends when it can end here or at $other. In the same start tag, the same place in two attributes
+     * is kept, in an unknown attribute, and two different places outside quotes are both ready for the next attribute.
      *
      * @psalm-mutation-free
      */
