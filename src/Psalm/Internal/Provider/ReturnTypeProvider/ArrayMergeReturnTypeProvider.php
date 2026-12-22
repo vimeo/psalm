@@ -140,7 +140,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
      * none; null when it isn't an array
      *
      * @return array{list<Atomic>, bool, bool}|null
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     private static function getUnpackedTypeParts(Atomic $type_part): ?array
     {

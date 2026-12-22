@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -163,17 +164,13 @@ final class MergedArray
      */
     public function getType(): Union
     {
-        if ($this->properties === [] && $this->rest_value_types === []) {
-            return Type::getEmptyArray();
-        }
-
         if ($this->properties !== []) {
             $keeps_shape = $this->canKeepShape();
 
             $shape = TKeyedArray::make(
                 $this->properties,
                 $this->class_strings ?: null,
-                $keeps_shape && $this->rest_value_types !== [] ? $this->getRestParams() : null,
+                $keeps_shape ? $this->getRestParams() : null,
                 $keeps_shape && $this->is_list,
             );
 
@@ -194,13 +191,15 @@ final class MergedArray
             $this->addRest($key_type->getAtomicTypes(), $value_type);
         }
 
-        if ($this->is_list) {
-            $value_type = TypeCombiner::combine($this->rest_value_types, $this->codebase);
+        $type_params = $this->getRestParams();
 
-            return $this->is_non_empty ? Type::getNonEmptyList($value_type) : Type::getList($value_type);
+        if ($type_params === null) {
+            return Type::getEmptyArray();
         }
 
-        $type_params = $this->getRestParams();
+        if ($this->is_list) {
+            return $this->is_non_empty ? Type::getNonEmptyList($type_params[1]) : Type::getList($type_params[1]);
+        }
 
         return new Union([$this->is_non_empty ? new TNonEmptyArray($type_params) : new TArray($type_params)]);
     }
@@ -223,11 +222,17 @@ final class MergedArray
     }
 
     /**
-     * @return array{Union, Union}
+     * The key and value types of the items whose keys aren't known, null if there are none
+     *
+     * @return array{Union, Union}|null
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function getRestParams(): array
+    private function getRestParams(): ?array
     {
+        if ($this->rest_key_types === [] || $this->rest_value_types === []) {
+            return null;
+        }
+
         return [
             TypeCombiner::combine($this->rest_key_types, $this->codebase, true),
             TypeCombiner::combine($this->rest_value_types, $this->codebase),
@@ -301,15 +306,11 @@ final class MergedArray
         $this->is_list = $this->is_list && $key_type->isInt();
         $this->offsets_unknown = $this->offsets_unknown || ArrayAnalyzer::canHoldAnInt($key_type);
 
-        $key_types = [];
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            // array_merge() renumbers the int keys from 0
-            $key_types[] = !$this->keeps_int_keys && $atomic_type instanceof TInt && $atomic_type::class !== TInt::class
-                ? new TIntRange(0, null)
-                : $atomic_type;
+        if (!$this->keeps_int_keys) {
+            $key_type = ArrayAnalyzer::getRenumberedKeyType($key_type);
         }
 
-        $this->addRest($key_types, $value_type);
+        $this->addRest($key_type->getAtomicTypes(), $value_type);
     }
 
     /**
@@ -328,17 +329,23 @@ final class MergedArray
     }
 
     /**
-     * Whether a key type can hold the key. Psalm types a key that PHP casts to an int, like `'5'`, as an int, so int
-     * types hold only int keys and string types only string keys. Literal, int range and refined string types can also
-     * rule a key out; any other type, a template or a class-string among them, may hold it.
+     * Whether a key type can hold the key. PHP casts a key like `'5'` to an int, which a string type may hide. Literal,
+     * int range and refined string types can rule a key out, as can the bound of a template; any other type, a
+     * class-string among them, may hold it.
      *
      * @param array-key $key
      * @psalm-pure
      */
-    private static function canHoldKey(Union $key_type, int|string $key): bool
+    public static function canHoldKey(Union $key_type, int|string $key): bool
     {
+        if (is_int($key) && ArrayAnalyzer::mayHideIntKey($key_type)) {
+            return true;
+        }
+
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TInt) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $holds_key = self::canHoldKey($atomic_type->as, $key);
+            } elseif ($atomic_type instanceof TInt) {
                 $holds_key = is_int($key)
                     && (!$atomic_type instanceof TLiteralInt || $atomic_type->value === $key)
                     && (!$atomic_type instanceof TIntRange || $atomic_type->contains($key));
