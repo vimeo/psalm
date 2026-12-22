@@ -22035,6 +22035,21 @@ final class TaintTest extends TestCase
                     [$printer, "show"]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfACallableStringOrANamedFunction' => [
+                'code' => '<?php
+                    final class A {
+                        public static function show(string $s): string {
+                            echo $s;
+                            return $s;
+                        }
+                    }
+
+                    function f(bool $b): void {
+                        $f = $b ? "A::show" : "trim";
+                        $f((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfACallableArrayNamingAnEmptyMethod' => [
                 'code' => '<?php
                     final class Printer {
@@ -23062,6 +23077,50 @@ final class TaintTest extends TestCase
                     $f = Closure::fromCallable("readline");
                     echo (string) $f();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'firstClassCallableOfASourceOrANamedFunction' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function source(string $s): string {
+                        return $s;
+                    }
+
+                    function f(bool $b): void {
+                        $f = $b ? source(...) : "trim";
+                        echo $f("a");
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'callableParamOrTheCallableAssignedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): string $f */
+                    function f(Closure $f, bool $b): void {
+                        if ($b) {
+                            $f = strtoupper(...);
+                        }
+                        echo $f("a");
+                    }
+
+                    f(static fn(string $_s): string => (string) $_GET["a"], false);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'callableParamOrTheCallableOrTheNamedFunctionAssignedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): string $f */
+                    function f(Closure $f, int $i): void {
+                        if ($i === 1) {
+                            $f = strtoupper(...);
+                        } elseif ($i === 2) {
+                            $f = "trim";
+                        }
+                        echo $f("a");
+                    }
+
+                    f(static fn(string $_s): string => (string) $_GET["a"], 0);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'closureFromCallableOfABuiltinSink' => [
                 'code' => '<?php // --taint-analysis
