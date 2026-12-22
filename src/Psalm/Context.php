@@ -366,6 +366,12 @@ final class Context
     public bool $inside_logical_operand = false;
 
     /**
+     * Whether this is the context of an operand of `&&` that is a `&&` itself: what it checks holds for the operands
+     * after it, unlike what a `&&` further down in an operand checks (`!($a && $b)`, `f($a && $b)`)
+     */
+    public bool $is_and_operand_of_and = false;
+
+    /**
      * Classes checked in a negated condition (`!class_exists($c)`): where that condition holds the class is missing,
      * so only the `::class` of it is valid
      *

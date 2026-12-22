@@ -82,6 +82,7 @@ final class AndAnalyzer
 
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
+        $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
 
         $left_context->cond_referenced_var_ids = [];
         $left_context->assigned_var_ids = [];
@@ -233,6 +234,7 @@ final class AndAnalyzer
         }
 
         $right_context->inside_logical_operand = true;
+        $right_context->is_and_operand_of_and = self::isAnd($stmt->right);
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow (`(bool) class_exists(A::class)`), which every check adds
         $right_context->phantom_classes = [
@@ -256,6 +258,7 @@ final class AndAnalyzer
         $pre_right_assigned_var_ids = $right_context->assigned_var_ids;
         $pre_right_remove_vars = $right_context->parent_remove_vars;
         $pre_right_vars_in_scope = $right_context->vars_in_scope;
+        $pre_right_phantom_files = $right_context->phantom_files;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
             return false;
@@ -289,9 +292,23 @@ final class AndAnalyzer
             $left_context->vars_possibly_in_scope,
         );
 
-        // an enclosing `&&` gives its right operand what both sides checked
-        if ($context->inside_conditional || $context->inside_logical_operand) {
+        // the file checked before may not be the one a variable the right side assigns names now
+        $outdated_phantom_files = array_intersect_key(
+            $pre_right_phantom_files,
+            array_diff_assoc($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+        );
+
+        foreach ([$left_context, $right_context] as $operand_context) {
+            $operand_context->phantom_files = array_diff_key(
+                $operand_context->phantom_files,
+                $outdated_phantom_files,
+            );
+        }
+
+        if ($context->inside_conditional) {
             self::mergeSymbolAndFileChecks($context, $right_context);
+        } elseif ($context->is_and_operand_of_and) {
+            self::passChecksToEnclosingAnd($stmt, $context, $left_context, $right_context);
         }
 
         if ($context->inside_conditional) {
@@ -374,6 +391,49 @@ final class AndAnalyzer
         }
 
         return $forgotten;
+    }
+
+    /**
+     * Gives the right operand of the enclosing `&&` what the operands check, except those that may hold where their
+     * check fails (`!function_exists('f')`, `defined('A') === false`)
+     */
+    private static function passChecksToEnclosingAnd(
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        Context $context,
+        Context $left_context,
+        Context $right_context,
+    ): void {
+        $left_holds = self::holdsOnlyWithItsChecks($stmt->left);
+
+        if (!self::holdsOnlyWithItsChecks($stmt->right)) {
+            if ($left_holds) {
+                self::mergeSymbolAndFileChecks($context, $left_context);
+            }
+
+            return;
+        }
+
+        if (!$left_holds) {
+            $right_context->phantom_functions = array_diff_key(
+                $right_context->phantom_functions,
+                $left_context->phantom_functions,
+            );
+            $right_context->phantom_files = array_diff_key(
+                $right_context->phantom_files,
+                $left_context->phantom_files,
+            );
+            $right_context->constants = array_diff_key($right_context->constants, $left_context->constants);
+        }
+
+        self::mergeSymbolAndFileChecks($context, $right_context);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsOnlyWithItsChecks(PhpParser\Node\Expr $operand): bool
+    {
+        return $operand instanceof PhpParser\Node\Expr\FuncCall || self::isAnd($operand);
     }
 
     /**

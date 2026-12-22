@@ -70,6 +70,32 @@ final class UnresolvableIncludeTest extends TestCase
                 ',
                 'expectedExceptionLine' => 3,
             ],
+            'file_exists_in_a_negated_and_before' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : bool {
+                        return !(file_exists($s) && $flag) && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_of_a_variable_assigned_in_a_later_operand' => [
+                'code' => '<?php
+                    function requireFile(string $s) : bool {
+                        return file_exists($s) && ($s = $s . "x") !== "y" && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_of_a_variable_assigned_in_a_later_operand_of_a_condition' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : void {
+                        if (file_exists($s) && $flag && ($s = $s . "x") !== "y" && require $s) {
+                            echo "required";
+                        }
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
             'file_exists_in_an_or_condition' => [
                 'code' => '<?php
                     function requireFile(string $s, bool $flag) : void {
@@ -146,6 +172,10 @@ final class UnresolvableIncludeTest extends TestCase
 
                     function requireFileOnFlag(string $s, bool $flag) : bool {
                         return $flag && is_file($s) && (bool) require $s;
+                    }
+
+                    function requireAssignedFile(string $dir, bool $flag) : bool {
+                        return $flag && ($s = trim($dir)) !== "" && file_exists($s) && (bool) require $s;
                     }
 
                     function requireFileInACondition(?string $s) : void {
