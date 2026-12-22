@@ -582,7 +582,10 @@ final class TemplateStandinTypeReplacer
             }
 
             // nothing is left to infer the other atoms from, so keep them as they are
-            if ($has_input && !$atomic_input_type) {
+            // the receiver's binding of a bare template still applies when the other atoms took the whole argument
+            if ($has_input && !$atomic_input_type
+                && !($template_result->of_receiver && $atomic_type instanceof TTemplateParam)
+            ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
