@@ -359,7 +359,7 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $array_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
-            if (!$array_id || !$stmt->dim) {
+            if ($array_id === null || $stmt->dim === null) {
                 return null;
             }
 
@@ -476,19 +476,20 @@ final class ExpressionIdentifier
             return self::getExtendedVarId($dim, $this_class_name, $source);
         }
 
-        $is_class_name = false;
+        $is_class_name = $dim instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $dim->name instanceof PhpParser\Node\Identifier
+            && $dim->name->toLowerString() === 'class';
 
-        if ($dim instanceof PhpParser\Node\Expr\ClassConstFetch && $dim->name instanceof PhpParser\Node\Identifier) {
-            if ($dim->class instanceof PhpParser\Node\Name && $dim->class->toString() === 'static') {
-                return 'static::' . $dim->name->name;
+        $dim_type = null;
+
+        if ($source instanceof StatementsAnalyzer && !$is_class_name) {
+            $dim_type = $source->node_data->getType($dim);
+
+            // the same id before and after the offset is analysed
+            if ($dim_type === null && $dim instanceof PhpParser\Node\Expr\ConstFetch) {
+                $dim_type = ConstFetchAnalyzer::getFetchedConstType($source, $dim, null);
             }
-
-            $is_class_name = $dim->name->toLowerString() === 'class';
         }
-
-        $dim_type = $source instanceof StatementsAnalyzer && !$is_class_name
-            ? $source->node_data->getType($dim)
-            : null;
 
         if ($dim_type?->isSingleStringLiteral()) {
             return self::getLiteralOffsetId($dim_type->getSingleStringLiteral()->value);
@@ -507,7 +508,7 @@ final class ExpressionIdentifier
         }
 
         if ($dim instanceof PhpParser\Node\Expr\ClassConstFetch) {
-            return $dim_type === null ? self::getExtendedVarId($dim, $this_class_name, $source) : null;
+            return self::getExtendedVarId($dim, $this_class_name, $source);
         }
 
         return self::getArithmeticOffsetKey($dim, $source);
@@ -712,13 +713,17 @@ final class ExpressionIdentifier
             return '((int)' . $inner . ')';
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mul
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Div
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow
-        ) {
+        $operator = match (true) {
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Plus => '+',
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus => '-',
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Mul => '*',
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Div => '/',
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod => '%',
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow => '**',
+            default => null,
+        };
+
+        if ($operator !== null) {
             $left = self::getArithmeticOffsetKey($expr->left, $source);
             $right = self::getArithmeticOffsetKey($expr->right, $source);
 
@@ -726,7 +731,7 @@ final class ExpressionIdentifier
                 return null;
             }
 
-            return '(' . $left . $expr->getOperatorSigil() . $right . ')';
+            return '(' . $left . $operator . $right . ')';
         }
 
         return null;
