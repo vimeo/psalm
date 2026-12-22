@@ -2970,7 +2970,11 @@ final class ArrayAssignmentAnalyzer
                 $array_type,
                 $child_stmt_dim_type_or_int,
                 true,
-                $extended_var_id,
+                ExpressionIdentifier::getExtendedVarId(
+                    $child_stmt->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
                 $context,
                 $assign_value,
                 !$is_last ? null : $assignment_type,
@@ -4191,7 +4195,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * @return array{TLiteralInt|TLiteralString|null, string, bool}
      */
-    private static function getArrayAssignmentOffsetType(
+    public static function getArrayAssignmentOffsetType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_dim_type,

@@ -781,7 +781,6 @@
       <code><![CDATA[$array_type]]></code>
       <code><![CDATA[$array_type]]></code>
       <code><![CDATA[$array_type]]></code>
-      <code><![CDATA[$offset_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$keyed_array_var_id]]></code>
