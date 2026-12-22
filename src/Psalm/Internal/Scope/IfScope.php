@@ -99,6 +99,14 @@ final class IfScope
     public array $elseif_cond_assigned_var_ids = [];
 
     /**
+     * The variables the conditions of the elseifs changed without assigning them (a property a call writes, an
+     * argument that may be passed by reference): the else starts with the type the condition left
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_elseif_conds = [];
+
+    /**
      * @var array<string, Union>
      */
     public array $possibly_redefined_vars = [];
@@ -171,11 +179,6 @@ final class IfScope
      * @var list<Clause>
      */
     public array $reasonable_clauses = [];
-
-    /**
-     * @var string[]
-     */
-    public array $if_actions = [];
 
     /**
      * @var string[]

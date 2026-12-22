@@ -322,7 +322,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/IfElseAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->branch_point]]></code>
-      <code><![CDATA[$else_context->branch_point]]></code>
       <code><![CDATA[$if_scope->assigned_var_ids]]></code>
       <code><![CDATA[$if_scope->new_vars]]></code>
       <code><![CDATA[$if_scope->redefined_vars]]></code>
@@ -1073,7 +1072,6 @@
   <file src="src/Psalm/Internal/Codebase/Scanner.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$composer_file_path]]></code>
-      <code><![CDATA[$function_storage->cased_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Codebase/TaintFlowGraph.php">

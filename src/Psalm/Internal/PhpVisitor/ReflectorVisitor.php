@@ -356,13 +356,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {
-            $this->recordPropertyMutation($node->var);
+            $this->recordWrite($node->var);
         } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
             if ($node->keyVar !== null) {
-                $this->recordPropertyMutation($node->keyVar);
+                $this->recordWrite($node->keyVar);
             }
 
-            $this->recordPropertyMutation($node->valueVar);
+            $this->recordWrite($node->valueVar);
         } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
             foreach ($node->vars as $var) {
                 // unsetting a whole property of `$this` leaves it uninitialized: it is not assigned
@@ -370,12 +370,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     || ($var instanceof PhpParser\Node\Expr\PropertyFetch
                         && !$var->var instanceof PhpParser\Node\Expr\Variable)
                 ) {
-                    $this->recordPropertyMutation($var);
+                    $this->recordWrite($var);
                 }
             }
         }
 
-        $this->recordPropertiesWrittenByReference($node);
+        $this->recordWritesByReference($node);
         $this->recordExternalEffects($node);
         $this->recordCallbacks($node);
 
@@ -688,7 +688,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $const_type ??= Type::getMixed();
 
-            $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
+            // the imports of classes don't apply to the name of a constant
+            $fq_const_name = ($this->aliases->namespace ?? '') !== ''
+                ? $this->aliases->namespace . '\\' . $const->name->name
+                : $const->name->name;
 
             // the constants of a namespace are known in every file, like its classes
             if (($this->codebase->register_stub_files
@@ -1148,10 +1151,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records the properties that $node binds to a reference, or passes to a builtin function that writes them. Those
-     * passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are not known yet.
+     * Records the properties and the globals that $node binds to a reference, or passes to a builtin function that
+     * writes them. Those passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are
+     * not known yet.
      */
-    private function recordPropertiesWrittenByReference(PhpParser\Node $node): void
+    private function recordWritesByReference(PhpParser\Node $node): void
     {
         $targets = [];
 
@@ -1182,7 +1186,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         foreach ($targets as $target) {
-            $this->recordPropertyMutation($target);
+            $this->recordWrite($target);
         }
     }
 
@@ -1207,9 +1211,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records the property, or those of a destructuring, that the function-like being scanned writes
+     * Records the property or the global, or those of a destructuring, that the function-like being scanned writes
      */
-    private function recordPropertyMutation(PhpParser\Node\Expr $target): void
+    private function recordWrite(PhpParser\Node\Expr $target): void
     {
         $storage = $this->getFunctionLikeStorage();
 
@@ -1220,7 +1224,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {
                 if ($item !== null) {
-                    $this->recordPropertyMutation($item->value);
+                    $this->recordWrite($item->value);
                 }
             }
 
@@ -1229,6 +1233,27 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         self::recordThisPropertyMutation($target, $storage);
         self::recordStaticPropertyMutation($target, $storage);
+        self::recordGlobalWrite($target, $storage);
+    }
+
+    /**
+     * Records that the function-like being scanned writes a global through `$GLOBALS['name']`, or an item of what it
+     * holds (see FunctionLikeStorage::$global_variables)
+     */
+    private static function recordGlobalWrite(PhpParser\Node\Expr $target, FunctionLikeStorage $storage): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($target->var instanceof PhpParser\Node\Expr\Variable
+                && $target->var->name === 'GLOBALS'
+                && $target->dim instanceof PhpParser\Node\Scalar\String_
+                && $target->dim->value !== 'argv'
+                && $target->dim->value !== 'argc'
+            ) {
+                $storage->global_variables['$' . $target->dim->value] = true;
+            }
+
+            $target = $target->var;
+        }
     }
 
     /**

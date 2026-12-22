@@ -1738,6 +1738,13 @@ final class ClassTest extends TestCase
 
                     echo A_A::class;',
             ],
+            'classAliasWithAFunctionNameInUppercase' => [
+                'code' => '<?php
+                    class A {}
+                    CLASS_ALIAS("A", "B");
+
+                    function b(): B { return new B(); }',
+            ],
             'classAliasTrait' => [
                 'code' => '<?php
                     trait FeatureV1 {}
@@ -2346,6 +2353,60 @@ final class ClassTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'symbolsCheckedByAnElseIfThatReturnsExistAfterIt' => [
+                'code' => '<?php
+                    function checkedClass(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        }
+
+                        Missing\\A::run();
+                    }
+
+                    function checkedFunction(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!function_exists("missing_function")) {
+                            return;
+                        }
+
+                        missing_function();
+                    }
+
+                    function checkedInTheElse(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!function_exists("missing_function")) {
+                            echo 2;
+                        } else {
+                            missing_function();
+                        }
+                    }
+
+                    function checkedConstant(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!defined("MISSING_CONSTANT")) {
+                            echo 2;
+                        } else {
+                            print_r(MISSING_CONSTANT);
+                        }
+                    }
+
+                    function checkedConstantAfterTheIf(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!defined("OTHER_CONSTANT")) {
+                            return;
+                        }
+
+                        print_r(OTHER_CONSTANT);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
             ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php

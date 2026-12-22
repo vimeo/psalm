@@ -154,11 +154,7 @@ final class ArrayTypeComparator
         if ($container_type_part instanceof TKeyedArray
             && $container_type_part->is_list
             && !$is_empty_array
-            && (
-                ($input_type_part instanceof TKeyedArray
-                && !$input_type_part->is_list)
-                || $input_type_part instanceof TArray
-            )
+            && $input_type_part instanceof TArray
         ) {
             if ($atomic_comparison_result
                 && self::canBeList(

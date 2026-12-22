@@ -446,21 +446,15 @@ final class FunctionLikeNodeScanner
 
     private function registerFunction(string $function_id, FunctionStorage $storage): void
     {
-        // A polyfill of a native function must not replace the native signature (and its
-        // purity), whether the analysed version has the function or predates it: PHP skips the
-        // polyfill where the function exists. The polyfill is still known through this file.
-        if ($this->codebase->register_stub_files
-            || (($this->codebase->all_functions_global
-                    || ($this->codebase->register_autoload_files
-                        && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                && !InternalCallMapHandler::isNativeFunction($function_id)
-                && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
-                    $function_id,
-                    $this->file_path,
-                    $this->codebase->scanner,
-                ))
-        ) {
+        if ($this->codebase->register_stub_files) {
             $this->codebase->functions->addGlobalFunction($function_id, $storage);
+        } else {
+            $this->codebase->functions->addGlobalFunctionOfCode(
+                $function_id,
+                $storage,
+                $this->file_path,
+                $this->codebase,
+            );
         }
 
         $this->file_storage->functions[$function_id] = $storage;
@@ -1567,7 +1561,7 @@ final class FunctionLikeNodeScanner
                 if ($since_php_version_id === null
                     || $since_php_version_id > $this->codebase->analysis_php_version_id
                 ) {
-                    // see the polyfill rule where the function is first registered
+                    // see the polyfill rule of Functions::addGlobalFunctionOfCode()
                     if ($this->codebase->register_stub_files
                         || !InternalCallMapHandler::isNativeFunction($function_id)
                     ) {
