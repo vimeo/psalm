@@ -183,6 +183,16 @@ final class Scanner
     private array $files_to_scan_afresh = [];
 
     /**
+     * The global constants and the names a class_alias() gives that the scan of the current file looked up
+     *
+     * @var array<string, true>
+     */
+    private array $names_looked_up = [];
+
+    /** Whether the current file gives a constant another type if this process has the constant than if it does not */
+    private bool $depends_on_process = false;
+
+    /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
      *
      * @var array<string, true>
@@ -846,6 +856,8 @@ final class Scanner
         $from_cache = !isset($this->files_to_scan_afresh[$file_path])
             && $this->file_storage_provider->has($file_path, $file_contents);
         unset($this->files_to_scan_afresh[$file_path]);
+        $this->names_looked_up = [];
+        $this->depends_on_process = false;
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
@@ -933,7 +945,10 @@ final class Scanner
         }
 
         if (!$from_cache) {
-            if (!$file_storage->has_visitor_issues && $this->file_storage_provider->cache) {
+            if (!$file_storage->has_visitor_issues
+                && $this->file_storage_provider->cache
+                && !$this->dependsOnAnotherFile($file_storage)
+            ) {
                 $this->file_storage_provider->cache->writeToCache($file_storage, $file_contents);
             }
         } else {
@@ -979,7 +994,11 @@ final class Scanner
             $all_constants_global = $this->codebase->register_autoload_files
                 || $this->codebase->all_constants_global;
 
-            foreach ($file_storage->constants as $name => $type) {
+            // a shallow scan does not visit the functions
+            $constants = $all_constants_global && $will_analyze
+                ? $file_storage->registered_constants
+                : $file_storage->constants;
+            foreach ($constants as $name => $type) {
                 // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
                 // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
                 // defined in this process (native, or by the autoloader)
@@ -1008,6 +1027,62 @@ final class Scanner
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
+    }
+
+    /**
+     * The storage of the scanned file has what the name stands for, which another file can declare: such a storage is
+     * not cached, as the key of the cache is the contents of the file
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addNameLookedUp(string $name): void
+    {
+        $this->names_looked_up[$name] = true;
+    }
+
+    /**
+     * Keeps the type of a constant for the scans that take the file from the cache
+     *
+     * @param Union $type of the definition
+     * @param Union $registered_type also of the earlier definitions in the same scope
+     */
+    public function registerConstant(
+        FileStorage $file_storage,
+        string $name,
+        Union $type,
+        Union $registered_type,
+    ): void {
+        $earlier_type = $file_storage->registered_constants[$name] ?? null;
+
+        // a definition whose type the scan can't tell counts only if this process does not have the constant
+        if ($earlier_type !== null && $earlier_type->isMixed() !== $type->isMixed()) {
+            $this->depends_on_process = true;
+        }
+
+        $file_storage->registered_constants[$name] = $registered_type;
+    }
+
+    /**
+     * Whether what the scan found so far depends on another file, or on what this process has
+     *
+     * @psalm-capabilities read-props
+     */
+    public function dependsOnAnotherFile(FileStorage $file_storage): bool
+    {
+        if ($this->depends_on_process) {
+            return true;
+        }
+
+        foreach ($this->names_looked_up as $name => $_) {
+            // the value of a constant whose type the scan can't tell is the one it has in this process
+            if (!isset($file_storage->classlike_aliases[$name])
+                && ($file_storage->constants[$name] ?? null)?->isMixed() !== false
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
