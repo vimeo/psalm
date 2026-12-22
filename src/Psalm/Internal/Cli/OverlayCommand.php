@@ -426,7 +426,7 @@ final class OverlayCommand
      */
     public static function getAnalysisArguments(array $argv): array
     {
-        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format', '--threads'];
+        $request_options = ['--overlay', '--overlays-from', '--overlay-timeout', '--output-format'];
         $arguments = [];
         $skip_value = false;
 

@@ -576,6 +576,33 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame('config', self::decodeError($process->getOutput()), $process->getOutput());
     }
 
+    public function testTheFreshProcessUsesTheThreadsOfTheCommand(): void
+    {
+        if (!self::hasWatchdog() || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        }
+
+        $this->writeSlowProject();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            [...self::agentEnvVarsToUnset(), 'PSALM_TEST_SLOW' => 'fresh-arguments'],
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string'),
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertStringContainsString(
+            '--threads=1',
+            (string) file_get_contents($this->project . '/arguments.txt'),
+        );
+    }
+
     #[DataProvider('provideSignals')]
     public function testASignalThatStopsTheRestartedProcessIsNoAnswer(int $signal): void
     {
@@ -699,7 +726,7 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
-     * Composer loads functions.php into every Psalm process: it sleeps in those that PSALM_TEST_SLOW names
+     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
      */
     private function writeSlowProject(): void
     {
@@ -720,6 +747,9 @@ final class OverlayEndToEndTest extends TestCase
             $slow = getenv("PSALM_TEST_SLOW");
             if ($slow === "fresh-fails" && getenv("PSALM_OVERLAY_FRESH") === "1") {
                 throw new \\RuntimeException("the fresh process fails while it loads the project");
+            }
+            if ($slow === "fresh-arguments" && getenv("PSALM_OVERLAY_FRESH") === "1") {
+                file_put_contents(dirname(__DIR__) . "/arguments.txt", implode(" ", $_SERVER["argv"]));
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
             if ($slow === "restarted-exits" && $restarted) {
