@@ -891,35 +891,46 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{int, int}>
+     * @return iterable<string, array{int, string, string, int}>
+     * @psalm-pure
      */
     public static function providerNumbersOfClosures(): iterable
     {
-        yield 'as many as an argument is followed into' => [32, 32];
-        yield 'more' => [33, 0];
+        yield 'as many as an argument is followed into' => [32, 'string $data', '$data', 32];
+        yield 'more' => [33, 'string $data', '$data', 0];
+        yield 'an unpacked argument given to each parameter' => [
+            32,
+            'string $data, string $_other',
+            '...[$data, $data]',
+            32,
+        ];
     }
 
     #[DataProvider('providerNumbersOfClosures')]
-    public function testTaintPassedToAnyOfTheClosuresKeptInAProperty(int $closures, int $reported): void
-    {
+    public function testTaintPassedToAnyOfTheClosuresKeptInAProperty(
+        int $closures,
+        string $params,
+        string $arguments,
+        int $reported,
+    ): void {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
 
         $this->addFile($file_path, '<?php
             final class Handlers {
-                /** @var list<Closure(string): void> */
+                /** @var list<Closure> */
                 private array $handlers = [];
 
                 public function register(): void {'
             . str_repeat('
-                    $this->handlers[] = function (string $data): void {
+                    $this->handlers[] = function (' . $params . '): void {
                         exec($data);
                     };', $closures) . '
                 }
 
                 public function handle(string $data): void {
                     foreach ($this->handlers as $handler) {
-                        $handler($data);
+                        $handler(' . $arguments . ');
                     }
                 }
             }
@@ -47474,6 +47485,34 @@ final class TaintTest extends TestCase
                     same(function (string $data): void {
                         exec($data);
                     }, 5)((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAClosureGivenToTheCallAndKeptInAPropertyWithManyOthers' => [
+                'code' => '<?php
+                    final class Commands {
+                        /** @var list<Closure(string): void> */
+                        public static array $commands = [];
+                    }
+                    ' . str_repeat('
+                    Commands::$commands[] = function (string $_data): void {};', 40) . '
+
+                    /**
+                     * @psalm-taint-specialize
+                     * @param array{run: Closure(string): void} $commands
+                     */
+                    function run(array $commands, string $data, bool $first): void {
+                        $command = $commands["run"];
+                        if ($first) {
+                            $command = Commands::$commands[0];
+                        }
+                        $command($data);
+                    }
+
+                    $run = function (string $data): void {
+                        exec($data);
+                    };
+                    Commands::$commands[] = $run;
+                    run(["run" => $run], (string) $_GET["x"], false);',
                 'error_message' => 'TaintedShell',
             ],
             'taintPassedToAClosureThatMayBeKeptInAPropertyOrADefault' => [
