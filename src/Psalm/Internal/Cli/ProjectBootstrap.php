@@ -74,7 +74,12 @@ final class ProjectBootstrap
         return $config;
     }
 
-    public static function initProviders(array $options, Config $config, string $current_dir): Providers
+    /**
+     * The options that the caches are keyed on: call it before they are opened
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public static function writeOptionsToConfig(array $options, Config $config): void
     {
         if (self::shouldRunTaintAnalysis($options)) {
             // the storage caches are keyed on it
@@ -93,6 +98,11 @@ final class ProjectBootstrap
         if (isset($options['find-unused-psalm-suppress'])) {
             $config->find_unused_psalm_suppress = true;
         }
+    }
+
+    public static function initProviders(array $options, Config $config, string $current_dir): Providers
+    {
+        self::writeOptionsToConfig($options, $config);
 
         if ($config->cache_directory === null || isset($options['i'])) {
             // no later run reads the references of this one
