@@ -155,6 +155,7 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
 
     /**
      * @param class-string $issue_class
+     * @param non-empty-string $message
      */
     #[DataProvider('providerMalformedTag')]
     public function testMalformedTagLeavesTheOtherTags(string $tag, string $issue_class, string $message): void
@@ -185,7 +186,7 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
     }
 
     /**
-     * @return iterable<string, array{string, class-string, string}>
+     * @return iterable<string, array{string, class-string, non-empty-string}>
      * @psalm-pure
      */
     public static function providerMalformedTag(): iterable
