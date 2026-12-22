@@ -577,9 +577,11 @@ final class ExpressionIdentifier
     {
         // the characters that can directly follow a variable inside a key: the brackets
         // and operators of property/offset access, and the arithmetic operators of an
-        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
+        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey()); `A::$v[0]` is an item of a static
+        // property, not of `$v`
         return str_contains($key, $var_id)
-            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+            && $key !== $var_id
+            && preg_match('/(?<!::)' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**
