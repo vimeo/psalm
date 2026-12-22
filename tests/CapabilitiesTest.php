@@ -7123,6 +7123,52 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'staticCallOnClassesOfWhichOnlyTheLastReturnsThisIsNotThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Factory {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public static function f(Factory $other): Factory {
+                            return $other;
+                        }
+                    }
+
+                    final class Fluent {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /**
+                         * @return $this
+                         * @psalm-capabilities read-props
+                         */
+                        public function f(Factory $other): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @param class-string<Factory>|class-string<Fluent> $class
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function setOnEither(string $class, Factory $other): void {
+                            $class::f($other)->set();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnArrayObjectPassedByReferenceWritesIt' => [
                 'code' => '<?php
                     /**
