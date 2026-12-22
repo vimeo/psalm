@@ -1463,10 +1463,9 @@ final class ArrayFetchAnalyzer
                 $used_offset = 'using a ' . $offset_type->getId() . ' offset';
 
                 if ($key_values) {
-                    $used_offset = 'using offset value of ' . TLiteralString::quote(
+                    $used_offset = "using offset value of '" .
                         implode('|', array_map(static fn(Atomic $atomic_type)
-                            => $atomic_type->value, $key_values)),
-                    );
+                            => $atomic_type->value, $key_values)) . "'";
                 }
 
                 if ($has_valid_expected_offset && $has_valid_absolute_offset && $context->inside_isset) {
@@ -2904,7 +2903,7 @@ final class ArrayFetchAnalyzer
                             ', ',
                             array_map(
                                 /** @param int|string $key */
-                                static fn($key): string => is_int($key) ? "$key" : TLiteralString::quote($key),
+                                static fn($key): string => is_int($key) ? "$key" : '\'' . $key . '\'',
                                 $object_like_keys,
                             ),
                         );
@@ -2912,7 +2911,7 @@ final class ArrayFetchAnalyzer
                         $key_string = $formatted_keys . ' or ';
                     }
 
-                    $key_string .= is_int($last_key) ? $last_key : TLiteralString::quote($last_key);
+                    $key_string .= is_int($last_key) ? $last_key : '\'' . $last_key . '\'';
 
                     $expected_offset_types[] = $key_string;
 

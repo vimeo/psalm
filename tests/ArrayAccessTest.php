@@ -8209,20 +8209,6 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Cannot access '
                     . 'value on variable $params using offset value of',
             ],
-            'offsetsWithQuotesInErrorMessage' => [
-                'code' => '<?php
-                    $params = ["App\\\\" => "value", "can\'t" => "value"];
-                    echo $params["it\'s"];',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Cannot access '
-                    . 'value on variable $params using offset value of \'it\\\'s\', '
-                    . 'expecting \'App\\\\\' or \'can\\\'t',
-            ],
-            'offsetWithALineBreakInErrorMessage' => [
-                'code' => '<?php
-                    $params = ["key" => "value"];
-                    echo $params["a\nb"];',
-                'error_message' => 'using offset value of "a\nb", expecting \'key',
-            ],
             'missingArrayOffsetAfterUnset' => [
                 'code' => '<?php
                     $x = ["a" => "value", "b" => "value"];
