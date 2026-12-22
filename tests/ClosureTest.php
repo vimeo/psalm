@@ -1868,6 +1868,74 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfATemplateBoundedByClassStringsReturnsWhatEachReturns' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Ints>
+                     * @template U of class-string<Ints>|class-string<Strings>
+                     * @template V of Ints::class|Strings::class
+                     * @param T $one
+                     * @param U $two
+                     * @param V $literal
+                     */
+                    function f(string $one, string $two, string $literal): void {
+                        $a = $one::get(1);
+                        /** @psalm-check-type-exact $a = int */
+                        $b = $two::get(1);
+                        /** @psalm-check-type-exact $b = int|string */
+                        $c = $literal::get(1);
+                        /** @psalm-check-type-exact $c = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAStaticMethodOfATemplateBoundedByATemplateIsTheTemplate' => [
+                'code' => '<?php
+                    class A {
+                        final public function __construct() {}
+                        public static function make(): static { return new static(); }
+                    }
+                    class B {
+                        final public function __construct() {}
+                        public static function make(): static { return new static(); }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     * @return U
+                     */
+                    function one(A $first, A $second): A {
+                        $first::make();
+                        return $second::make();
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     * @return U
+                     */
+                    function several(A|B $first, A|B $second): A|B {
+                        $first::make();
+                        return $second::make();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToOneOfSeveralMethodsIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
                     final class Ints {
@@ -8058,6 +8126,126 @@ final class ClosureTest extends TestCase
                         return $class::onlyHere();
                     }',
                 'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOfAStaticMethodOfATemplateBoundedByAClassStringIsChecked' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Ints>
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::get("a");
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:44 - Argument 1 of Ints::get expects int, but \'a\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneOfTheClassStringsBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of class-string<Strings>|class-string<Ints>
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneOfTheLiteralClassStringsBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Strings::class|Ints::class
+                     * @param T $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodIsMissingOnOneBoundOfTheTemplateBoundingATemplate' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Strings|Ints
+                     * @template U of T
+                     * @param T $first
+                     * @param U $second
+                     */
+                    function f(object $first, object $second): int {
+                        return $second::onlyHere() + $first::class;
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method Ints::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateBoundedByANullableClass' => [
+                'code' => '<?php
+                    final class Ints {
+                        public static function get(int $i): int { return $i; }
+                    }
+                    final class Strings {
+                        public static function get(int $i): string { return (string) $i; }
+                        public static function onlyHere(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of Ints|null
+                     * @param T $object
+                     */
+                    function f(?Ints $object): int {
+                        return $object::get(1);
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32 - Type null cannot be called as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfATemplateBoundedByAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $class
+                     */
+                    function f(string $class): void {
+                        $class::get();
+                    }',
+                'error_message' => 'InvalidStringClass',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
