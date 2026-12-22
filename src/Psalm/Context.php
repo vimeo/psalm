@@ -3397,7 +3397,9 @@ final class Context
                 continue;
             }
 
-            $this->possibly_thrown_exceptions[$possibly_thrown_exception][$hash] = $codelocation;
+            $thrown_class = $codebase?->classlikes->getUnAliasedName($possibly_thrown_exception)
+                ?? $possibly_thrown_exception;
+            $this->possibly_thrown_exceptions[$thrown_class][$hash] = $codelocation;
         }
     }
 

@@ -183,6 +183,97 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testAliasDeclaredByTheCalleeIsTheClassItNames(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 24: NewError is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError */
+                function callee(): void {
+                    throw new OldError();
+                }
+                /** @throws OldError */
+                function declaresTheAlias(): void {
+                    callee();
+                }
+                /** @throws NewError */
+                function declaresTheClass(): void {
+                    callee();
+                }
+                function catchesTheClass(): void {
+                    try { callee(); } catch (NewError $_) {}
+                }
+                function catchesTheAlias(): void {
+                    try { callee(); } catch (OldError $_) {}
+                }
+                function declaresNothing(): void {
+                    callee();
+                }'),
+        );
+    }
+
+    public function testTemplateBoundByAnAliasAsThrows(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 17: ChildError is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class ChildError extends NewError {}
+                class_alias(NewError::class, OldError::class);
+
+                /**
+                 * @template E of OldError
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(OldError $e): void {
+                    throw $e;
+                }
+
+                function caller(): void {
+                    // the class the template is bound to
+                    rethrow(new ChildError());
+                }'),
+        );
+    }
+
+    public function testIgnoredExceptionNamedByItsAlias(): void
+    {
+        $config = Config::getInstance();
+        $config->ignored_exceptions['OldError'] = true;
+        $config->ignored_exceptions_and_descendants['OldParentError'] = true;
+
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class_alias(NewError::class, OldError::class);
+                class NewParentError extends Exception {}
+                class_alias(NewParentError::class, OldParentError::class);
+
+                /** @throws OldError */
+                function callee(): void {
+                    throw new NewError();
+                }
+                function throwsIgnored(): void {
+                    callee();
+                    throw new NewError();
+                }
+                function throwsIgnoredParent(): void {
+                    throw new NewParentError();
+                }'),
+        );
+    }
+
     public function testIntersectionWithSelfInATraitAsThrows(): void
     {
         $this->assertSame(
