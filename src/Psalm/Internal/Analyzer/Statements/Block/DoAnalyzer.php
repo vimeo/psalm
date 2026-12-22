@@ -42,6 +42,7 @@ final class DoAnalyzer
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
     ): void {
+        $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
@@ -232,6 +233,8 @@ final class DoAnalyzer
             $vars_possibly_in_scope_before_loop,
             $is_only_left_by_break,
         );
+
+        LoopAnalyzer::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
 
         $context->mergeVariableChecks($inner_loop_context);
 
