@@ -626,6 +626,19 @@ final class ForTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'variableAssignedByTwoForConditionsBeforeTheDecidingOneHasTheLastAssignedType' => [
+                'code' => '<?php
+                    /** @param resource $h */
+                    function f($h): string {
+                        for (; $line = fgets($h), $line = trim((string) $line), $line !== "";) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+
+                        return $line;
+                    }',
+            ],
             'variableDefinedBeforeAForAndAssignedSeveralTimesInItsConditionHasWhatTheLastConditionLeaves' => [
                 'code' => '<?php
                     $value = "a";

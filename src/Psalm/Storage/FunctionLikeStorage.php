@@ -595,7 +595,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $attributes = [];
 
     /**
-     * @var list<array{fqn: string, params: array<int>, return: bool}>|null
+     * @var list<array{fqn: non-empty-string, params: array<int>, return: bool}>|null
      */
     public ?array $proxy_calls = [];
 
