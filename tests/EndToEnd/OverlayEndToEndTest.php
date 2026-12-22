@@ -164,16 +164,27 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame([], $envelope['new_issues']);
     }
 
-    public function testAnotherLiteralInAPreExistingErrorIsNotNew(): void
+    #[DataProvider('provideLiterals')]
+    public function testAnotherLiteralInAPreExistingErrorIsNotNew(string $signature, string $old, string $new): void
     {
-        $with_error = str_replace('return 1;', 'return "1";', self::A);
-        $this->writeFiles(['A.php' => $with_error, 'B.php' => self::B]);
+        $with_error = str_replace(['foo(): int', 'return 1;'], [$signature, 'return ' . $old . ';'], self::A);
+        $this->writeFiles(['A.php' => $with_error]);
         $this->recordReferences();
 
-        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace('return "1";', 'return "2";', $with_error)]);
+        [$code, $envelope] = $this->overlay(['src/A.php' => str_replace($old, $new, $with_error)]);
 
         $this->assertSame(0, $code);
         $this->assertSame([], $envelope['new_issues']);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideLiterals(): iterable
+    {
+        yield 'another number' => ['foo(): int', '"1"', '"2"'];
+        yield 'another path' => ['foo(bool $b): string', '$b ? "/admin" : null', '$b ? "/administration" : null'];
     }
 
     public function testNoForkPathGivesTheSameAnswer(): void
