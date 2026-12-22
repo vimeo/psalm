@@ -171,13 +171,15 @@ jobs:
           key: psalm-${{ github.run_id }}
 ```
 
-The cache is only read if the project has the same absolute path, and if the PHP version, the extensions, the Psalm version, `composer.lock`, the plugins, the config and the options are the same.
-Otherwise Psalm analyses without a cache, with the same result, and says what differs:
+Psalm reuses the scan results of the cache if you keep these the same: the absolute path of the project, the PHP version and its extensions, the version of Psalm, `composer.json`, `composer.lock`, the plugins, the config and the options that change what Psalm reports.
+Otherwise it scans the project again, with the same result, and says what differs:
 
 ```console
 $ vendor/bin/psalm --read-only-cache --error-level=3
 --read-only-cache: no cache for this run in /home/runner/.cache/psalm/0ffa8751675ab69e. The closest one differs in config.level (1, this run 3)
 ```
+
+Each push adds to the saved cache: run `vendor/bin/psalm --clear-cache` before the analysis, or change the prefix of the key, to start with an empty one.
 
 `--read-only-cache` can't be combined with `--no-cache`, `--clear-cache`, `--clear-global-cache` or `--consolidate-cache`.
 
