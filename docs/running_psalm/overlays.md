@@ -155,9 +155,12 @@ enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stay
 // a method in another file than class A
 /** @return ($x is 1 ? int : string) */
 public function f(int $x = A::X)           // A::X = 2: f() still returns int
+
+// with defined('MODE') || define('MODE', 1); in a file Composer always loads, and in another such file
+const COPY = MODE;                         // define('MODE', 2): COPY stays 1
 ```
 
-Both keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
+The first two keep the value that `A::X` had when Psalm scanned them. In a method body, `A::X` has its new value.
 
 ## Several files, inline contents
 
