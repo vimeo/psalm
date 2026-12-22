@@ -24,10 +24,10 @@ use function dirname;
 use function explode;
 use function extension_loaded;
 use function fclose;
-use function feof;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function fopen;
 use function fread;
 use function function_exists;
 use function getenv;
@@ -43,6 +43,7 @@ use function mkdir;
 use function php_ini_loaded_file;
 use function php_ini_scanned_files;
 use function posix_kill;
+use function posix_mkfifo;
 use function preg_match;
 use function preg_replace;
 use function proc_close;
@@ -57,7 +58,6 @@ use function str_repeat;
 use function str_replace;
 use function stream_get_contents;
 use function stream_set_blocking;
-use function stream_socket_pair;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -73,9 +73,6 @@ use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_VERSION_ID;
-use const STREAM_IPPROTO_IP;
-use const STREAM_PF_UNIX;
-use const STREAM_SOCK_STREAM;
 
 /**
  * `psalm --overlay`, run as a process the way Infection runs it
@@ -715,26 +712,29 @@ final class OverlayEndToEndTest extends TestCase
      */
     public function testAnAnswerIsWrittenWholeToANonBlockingOutput(): void
     {
-        if (!self::hasWatchdog()) {
-            $this->markTestSkipped('Needs a socket as the output of a process');
+        if (!function_exists('posix_mkfifo')) {
+            $this->markTestSkipped('Needs a named pipe as the output of a process');
         }
 
         $this->writeLargeAnswer();
 
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        assert($pair !== false);
-        [$reader, $output] = $pair;
-        stream_set_blocking($output, false);
+        posix_mkfifo($this->project . '/answer', 0600);
+        // neither waits for the other end
+        $reader = fopen($this->project . '/answer', 'r+n');
+        $output = fopen($this->project . '/answer', 'w+n');
+        assert($reader !== false && $output !== false);
+        stream_set_blocking($reader, false);
         [$process, $pipes] = $this->open($output, ['--overlay=src/A.php=mutant.php']);
-        fclose($output);
         $answer = '';
-        while (!feof($reader)) {
+        do {
             usleep(1_000);
-            $answer .= (string) fread($reader, 8_192);
-        }
+            $status = proc_get_status($process);
+            $chunk = (string) fread($reader, 65_536);
+            $answer .= $chunk;
+        } while ($status['running'] || $chunk !== '');
         fclose($pipes[2]);
 
-        $this->assertSame(2, proc_close($process));
+        $this->assertSame(2, $status['exitcode']);
         /** @var array{new_issues: list<array<string, mixed>>} $envelope */
         $envelope = json_decode($answer, true, 512, JSON_THROW_ON_ERROR);
         $this->assertCount(400, $envelope['new_issues']);
