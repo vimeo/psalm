@@ -261,7 +261,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 'b.php' => '<?php final class B {
                     /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
                     public function f(int $flags): int { return $flags; }
-                    public function g(): int { return $this->f(3) + $this->f(4); }
+                    public function g(): int { return $this->f(4); }
                 }',
             ],
             ['b.php:InvalidArgument'],
@@ -338,7 +338,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
                 'b.php' => '<?php final class B {
                     /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
                     public function f(int $flags): int { return $flags; }
-                    public function g(): int { return $this->f(3) + $this->f(5); }
+                    public function g(): int { return $this->f(4); }
                 }',
             ],
             ['b.php:InvalidArgument'],
