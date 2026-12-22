@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Arg;
-use PhpParser\Node\ClosureUse;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Closure as ClosureNode;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
@@ -702,25 +702,17 @@ final class Functions
 
         $mutations = Capabilities::NONE;
         $writes_refs = false;
-        $last_param = end($params);
 
         foreach ($args ?? [] as $i => $arg) {
             // the callback of array_udiff() comes after any number of arrays
-            $param = $params[$i] ?? ($last_param !== false && $last_param->is_variadic ? $last_param : null);
+            $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $i);
 
             if ($param === null) {
-                break;
+                continue;
             }
 
             if ($type_provider && $statements_analyzer && $param->type?->hasCallableType()) {
-                // a closure literal: without what it writes to the variables it captured by reference, for which
-                // the call may be made
-                if ($arg->value instanceof ClosureNode
-                    && array_any($arg->value->uses, static fn(ClosureUse $use): bool => $use->byRef)
-                ) {
-                    $must_use = false;
-                }
-
+                // a closure literal: without what it does to the variables it captured by reference
                 $argument_purity = CallPurityResolver::getArgumentPurity($statements_analyzer, $arg);
 
                 if ($argument_purity !== null) {
@@ -779,6 +771,13 @@ final class Functions
                 continue;
             }
 
+            $split_types = CastAnalyzer::splitByIntersectedTemplate($atomic_type);
+
+            if ($split_types !== null) {
+                $atomic_types = [...$atomic_types, ...$split_types];
+                continue;
+            }
+
             $storage = $atomic_type instanceof TNamedObject
                 ? self::getCountMethodStorage($codebase, $atomic_type)
                 : null;
@@ -801,6 +800,8 @@ final class Functions
 
     /**
      * The count() method of an object, inherited or not: of an intersection, that of the first type that has one
+     *
+     * @psalm-capabilities read-props
      */
     private static function getCountMethodStorage(Codebase $codebase, TNamedObject $type): ?MethodStorage
     {

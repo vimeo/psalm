@@ -645,7 +645,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
-                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
+                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
                     // both types describe the same value: the remembered one keeps what conditions told about it,
@@ -3508,6 +3508,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && $codebase->find_unused_variables
                 && !$context->inside_conditional
                 && !$context->inside_unset
+                && !self::isGivenAClosureWritingByReference($stmt->getArgs())
             ) {
                 /**
                  * If a function is pure, and has the return type of 'no-return',
@@ -3539,6 +3540,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether an argument is a closure that captures a variable by reference: the call may be made for what the
+     * closure writes to it, which its purity leaves out (see CallPurityResolver::getArgumentPurity())
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-pure
+     */
+    private static function isGivenAClosureWritingByReference(array $args): bool
+    {
+        return array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->value instanceof PhpParser\Node\Expr\Closure
+                && array_any($arg->value->uses, static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef),
+        );
     }
 
     /**
@@ -3669,7 +3686,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         Union $stmt_type,
         FunctionCallInfo $function_call_info,
-        Context $context,
     ): bool {
         if ($function_call_info->function_id === null || $function_call_info->hasByReferenceParameters()) {
             return false;

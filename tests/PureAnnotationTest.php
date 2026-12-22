@@ -1737,6 +1737,27 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall',
             ],
+            'countMethodOfAnObjectIntersectedWithATemplateCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param Marker&T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'callbackAfterTwoArraysCanBeImpure' => [
                 'code' => '<?php
                     /**
