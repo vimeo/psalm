@@ -1928,6 +1928,23 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:4:29',
             ],
+            'notIdenticalToNanIsAlwaysTrue' => [
+                'code' => '<?php
+                    $x = NAN;
+                    if ($x !== NAN) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'notLooselyEqualToANumberOfAStringThatPhp7CastsToAnother' => [
+                'code' => '<?php
+                    /** @param 6|"abc" $x */
+                    function f($x): void {
+                        if ($x != 1) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'notIdenticalToALiteralOutOfTheRangeNextToAnotherLiteral' => [
                 'code' => '<?php
                     /** @param 5|int<10, 20> $x */
