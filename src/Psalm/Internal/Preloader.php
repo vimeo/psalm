@@ -37,7 +37,7 @@ final class Preloader
 
     /**
      * Loads the classes of php-parser before the plugins and the autoloader of the project run: they can register
-     * another version of it, as the autoloader of rector/rector does. A run without a worker pool needs only this.
+     * another version of it, as the autoloader of rector/rector does.
      */
     public static function preloadParser(): void
     {
