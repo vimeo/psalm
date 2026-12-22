@@ -1752,7 +1752,7 @@ final class FunctionCallTest extends TestCase
                         return $ready !== [];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UndefinedClass', 'UndefinedDocblockClass'],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'socketSelectKeepsTheKeysOfTheSockets' => [
@@ -1769,7 +1769,25 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $except = array<"a"|"b", Socket>|null */
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UndefinedClass', 'UndefinedDocblockClass'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'socketSelectKeepsAnEmptyArrayEmpty' => [
+                'code' => '<?php
+                    /** @param list<Socket> $sockets */
+                    function takesList(array $sockets): void {}
+
+                    function waitFor(Socket $peer): void {
+                        $ready = [$peer];
+                        $write = [];
+                        $except = null;
+                        socket_select($ready, $write, $except, 2);
+                        takesList($write);
+                        $write[] = $peer;
+                        takesList($write);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'socketSelectTakesResourcesBeforePhp80' => [
@@ -1798,7 +1816,7 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $except = null */
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UndefinedClass'],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'socketSelectTypesAMixedArgument' => [
@@ -1810,7 +1828,7 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $read = array<array-key, Socket>|null */
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArgument', 'UndefinedDocblockClass'],
+                'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.0',
             ],
             'socketSelectWritesAPropertyAndAnArrayItem' => [
@@ -1829,7 +1847,7 @@ final class FunctionCallTest extends TestCase
                         return $loop->read !== [] || $sets["write"] !== [];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UndefinedClass', 'UndefinedDocblockClass'],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'existenceChecksOfALowercaseOrLiteralStringKeepTheNameType' => [
@@ -10411,6 +10429,22 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
+            ],
+            'socketSelectMayNotLeaveAList' => [
+                'code' => '<?php
+                    final class Loop {
+                        /** @var list<Socket> */
+                        public array $read = [];
+
+                        public function wait(): void {
+                            $write = null;
+                            $except = null;
+                            socket_select($this->read, $write, $except, 2);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'streamSelectDoesNotTakeAContextBeforePhp86' => [
                 'code' => '<?php
