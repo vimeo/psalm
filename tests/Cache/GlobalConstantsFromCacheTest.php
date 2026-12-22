@@ -341,6 +341,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
         self::assertSame($expected, $this->analyze($config, self::createProviders($config, $files)), 'cold');
         $providers = self::createProviders($config, $files, $providers);
         self::assertSame($expected, $this->analyze($config, $providers), 'warm');
+        // now with what the last run cached, as the files may not depend on each other any more
+        self::assertSame($expected, $this->analyze($config, $providers), 'warm again');
     }
 
     /**

@@ -1036,9 +1036,11 @@ final class Scanner
     }
 
     /**
+     * Whether what the scan found so far depends on another file
+     *
      * @psalm-capabilities read-props
      */
-    private function dependsOnAnotherFile(FileStorage $file_storage): bool
+    public function dependsOnAnotherFile(FileStorage $file_storage): bool
     {
         foreach ($this->names_looked_up as $name => $_) {
             // the value of a constant whose type the scan can't tell is the one it has in this process
