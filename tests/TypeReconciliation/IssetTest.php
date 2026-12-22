@@ -3991,6 +3991,46 @@ final class IssetTest extends TestCase
                         return strlen($a[A::class]);
                     }',
             ],
+            'referenceToAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, ?string $v): int {
+                        $a[K] = &$v;
+                        $v = "x";
+
+                        return strlen($a[K]);
+                    }',
+            ],
+            'referenceUnderAnOffsetOfAConstantGivesItsValue' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, array<string, ?string>> $a */
+                    function f(array $a): int {
+                        $r = &$a[K]["z"];
+                        $r = "x";
+
+                        return strlen($a[K]["z"]);
+                    }',
+            ],
+            'offsetOfAClassConstantOfUnknownValueSetWhereItWasMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public const K = "k" . PHP_OS;
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[A::K])) {
+                            $a[A::K] = "x";
+                        }
+
+                        return strlen($a[A::K]);
+                    }',
+            ],
             'noCrashAfterTwoIsset' => [
                 'code' => '<?php
                     /** @psalm-suppress MixedArrayOffset */
@@ -7158,6 +7198,35 @@ final class IssetTest extends TestCase
                         return strlen($a[K]);
                     }',
                 'error_message' => 'NullArgument',
+            ],
+            'nullWrittenThroughAReferenceToAnOffsetOfAConstant' => [
+                'code' => '<?php
+                    const K = "k";
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $v): int {
+                        $a[K] = &$v;
+                        $v = null;
+
+                        return strlen($a[K]);
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'offsetOfSelfClassIsForgottenWhenTheOneOfStaticClassIsWritten' => [
+                'code' => '<?php
+                    class A {
+                        /** @param array<string, ?string> $a */
+                        public function f(array $a): int {
+                            if (!isset($a[self::class])) {
+                                return 0;
+                            }
+
+                            $a[static::class] = null;
+
+                            return strlen($a[self::class]);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'issetOfADynamicStaticPropertyNameReadsTheName' => [
                 'code' => '<?php

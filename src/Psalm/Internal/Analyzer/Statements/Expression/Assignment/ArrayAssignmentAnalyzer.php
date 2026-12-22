@@ -1133,16 +1133,6 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Like getLiteralKeyOfOffset(), with the class name `A::class` stands for
-     *
-     * @psalm-pure
-     */
-    private static function getKnownKeyOfOffset(string $offset): int|string|null
-    {
-        return self::getLiteralKeyOfOffset($offset) ?? self::getClassNameOfOffset($offset);
-    }
-
-    /**
      * The class an offset `A::class` names, or null for any other offset, `static::class` included
      *
      * @psalm-pure
@@ -3865,7 +3855,9 @@ final class ArrayAssignmentAnalyzer
 
                     if ($written_literal_key !== false) {
                         $literal_key = $literal_keys[$key]
-                            ??= self::getKnownKeyOfOffset(substr($key, 1, -1)) ?? false;
+                            ??= self::getLiteralKeyOfOffset(substr($key, 1, -1))
+                                ?? self::getClassNameOfOffset(substr($key, 1, -1))
+                                ?? false;
 
                         // two different literal keys never alias, which spares comparing their types
                         if ($literal_key !== false && $literal_key !== $written_literal_key) {
@@ -4006,10 +3998,16 @@ final class ArrayAssignmentAnalyzer
      */
     private static function getTypeOfOffset(Context $context, string $offset): Union
     {
-        $key = self::getKnownKeyOfOffset($offset);
+        $key = self::getLiteralKeyOfOffset($offset);
 
         if ($key !== null) {
             return is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+        }
+
+        $class_name = self::getClassNameOfOffset($offset);
+
+        if ($class_name !== null) {
+            return new Union([new TLiteralClassString($class_name)]);
         }
 
         return $context->vars_in_scope[$offset] ?? Type::getArrayKey();
