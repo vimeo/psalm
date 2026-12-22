@@ -2104,6 +2104,31 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalTemplateDefaultInARecursiveTypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @template D = (T is array<string, mixed> ? 1 : 2)
+                     */
+                    interface Box {
+                        /** @return D */
+                        public function get(): mixed;
+                    }
+                    /** @psalm-type Rec = array{b: int, box: Box<array{x: int, r?: Rec}>} */
+                    final class Boxes {
+                        /** @param Rec $a */
+                        public static function show(array $a): int {
+                            $v = $a['box']->get();
+                            /** @psalm-check-type-exact $v = 1|2 */
+                            return $v;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+                'php_version' => '8.0',
+            ],
             'selfInARecursiveTypeAlias' => [
                 'code' => <<<'PHP'
                     <?php

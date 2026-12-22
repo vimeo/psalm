@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapTemplateRenamer;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Type;
@@ -17,6 +18,8 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_key_first;
 use function assert;
 use function count;
 use function is_int;
@@ -190,13 +193,6 @@ final class ArrayTypeComparator
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
-        $keyed_input = null;
-
-        if ($input_type_part instanceof TKeyedArray) {
-            $keyed_input = $input_type_part;
-            $input_type_part = $input_type_part->getGenericArrayType();
-        }
-
         if ($input_type_part instanceof TClassStringMap) {
             $input_type_part = new TArray([
                 $input_type_part->getStandinKeyParam(),
@@ -213,18 +209,32 @@ final class ArrayTypeComparator
 
         $input_values = null;
 
-        // each value fits on its own: combined, the values may merge shapes the container keeps apart
-        if ($keyed_input !== null
-            && count($keyed_input->properties) + ($keyed_input->fallback_params === null ? 0 : 1) > 1
-            && self::containsDisjointShapes($container_type_part->type_params[1])
-        ) {
-            $input_values = [];
-            foreach ($keyed_input->properties as $property) {
-                $input_values[] = $property->setPossiblyUndefined(false);
+        if ($input_type_part instanceof TKeyedArray) {
+            $container_value = $container_type_part->type_params[1];
+            // recursive types being unfolded are only compared by their ids, even with mixed
+            $accepts_any_value = $container_value->isVanillaMixed() && !TypeExpander::isUnfoldingAny();
+
+            // each value fits on its own: combined, the values may merge shapes the container keeps apart
+            if (!$accepts_any_value
+                && count($input_type_part->properties) + ($input_type_part->fallback_params === null ? 0 : 1) > 1
+                && self::containsDisjointShapes($container_value)
+            ) {
+                $input_values = [];
+                foreach ($input_type_part->properties as $property) {
+                    $input_values[] = $property->setPossiblyUndefined(false);
+                }
+                if ($input_type_part->fallback_params !== null) {
+                    $input_values[] = $input_type_part->fallback_params[1];
+                }
             }
-            if ($keyed_input->fallback_params !== null) {
-                $input_values[] = $keyed_input->fallback_params[1];
-            }
+
+            // combining the types of the items is costly: when the combined type is only checked for `never`, the
+            // type of any item does
+            $input_type_part = ($accepts_any_value || $input_values !== null) && !self::hasNeverItem($input_type_part)
+                ? $input_type_part->getGenericArrayTypeHolding(
+                    $input_type_part->properties[array_key_first($input_type_part->properties)],
+                )
+                : $input_type_part->getGenericArrayType();
         }
 
         foreach ($input_type_part->type_params as $i => $input_param) {
@@ -288,6 +298,15 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasNeverItem(TKeyedArray $array): bool
+    {
+        return ($array->fallback_params !== null && $array->fallback_params[1]->isNever())
+            || array_any($array->properties, static fn(Union $property): bool => $property->isNever());
     }
 
     /**
