@@ -329,6 +329,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $overload,
             $intersection_method_ids,
+            $class_storage,
         );
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`

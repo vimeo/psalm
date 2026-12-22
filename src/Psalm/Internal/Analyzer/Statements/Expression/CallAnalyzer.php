@@ -719,6 +719,7 @@ abstract class CallAnalyzer
      * @param  list<PhpParser\Node\Arg>   $args
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      */
     public static function checkMethodArgs(
         ?MethodIdentifier $method_id,
@@ -730,6 +731,7 @@ abstract class CallAnalyzer
         bool $static_is_called_class = false,
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
+        ?ClassLikeStorage $called_class_storage = null,
     ): bool {
         $codebase = $statements_analyzer->codebase;
 
@@ -867,6 +869,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
+            $called_class_storage,
         );
 
         if ($template_result->template_types) {
