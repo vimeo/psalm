@@ -138,6 +138,15 @@ final class Functions
             if (isset($file_storage->functions[$function_id])) {
                 return $file_storage->functions[$function_id];
             }
+
+            // a file analysed because another one includes it sees its own functions first too
+            if ($checked_file_path !== $root_file_path) {
+                $checked_file_storage = $this->file_storage_provider->get($checked_file_path);
+
+                if (isset($checked_file_storage->functions[$function_id])) {
+                    return $checked_file_storage->functions[$function_id];
+                }
+            }
         } elseif ($root_file_path !== null) {
             $file_storage = $this->file_storage_provider->get($root_file_path);
         }
@@ -384,13 +393,20 @@ final class Functions
             }
         }
 
-        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
-
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if ($this->reflection->hasFunction($function_id)) {
             return true;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
+
+        if (isset($file_storage->declaring_function_ids[$function_id])) {
+            // PHP skips a polyfill of a function it has: findStorage() gives the native one to the files including it
+            if (InternalCallMapHandler::isNativeFunction($function_id)
+                && isset($statements_analyzer->codebase->config->getPredefinedFunctions()[$function_id])
+            ) {
+                $this->reflection->registerFunction($function_id);
+            }
+
             return true;
         }
 
