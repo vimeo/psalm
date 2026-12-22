@@ -1432,6 +1432,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $codebase,
             $storage->return_type,
             $context,
+            $this,
         );
 
         $this->verifyReturnType(

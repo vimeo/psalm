@@ -1064,6 +1064,13 @@ final class Populator
         // once every trait is in, so that a method of one trait wins over a `@method` of another
         foreach ($trait_storages as $trait_storage) {
             $this->inheritPseudoMethodsOfClassOrTrait($storage, $trait_storage);
+
+            // a __toString() of a trait makes the class Stringable, as one it declares does
+            if (isset($trait_storage->class_implements['stringable'])
+                && isset($storage->declaring_method_ids['__tostring'])
+            ) {
+                $storage->class_implements['stringable'] = 'Stringable';
+            }
         }
 
         if ($storage->parent_classes) {
