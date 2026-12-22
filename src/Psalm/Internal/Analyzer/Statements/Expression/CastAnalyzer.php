@@ -434,6 +434,58 @@ final class CastAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function isArray(Atomic $atomic_type): bool
+    {
+        return $atomic_type instanceof TArray
+            || $atomic_type instanceof TKeyedArray
+            || $atomic_type instanceof TClassStringMap;
+    }
+
+    /**
+     * The types of an object intersected with a template (`Countable&T`), one for each type of the bound of the
+     * template, or null if it is intersected with none
+     *
+     * @return list<Atomic>|null
+     * @psalm-pure
+     */
+    private static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
+    {
+        if (!$atomic_type instanceof TNamedObject
+            && !$atomic_type instanceof TObjectWithProperties
+            && !$atomic_type instanceof TCallableObject
+        ) {
+            return null;
+        }
+
+        foreach ($atomic_type->extra_types as $key => $extra_type) {
+            if (!$extra_type instanceof TTemplateParam) {
+                continue;
+            }
+
+            $other_types = $atomic_type->extra_types;
+            unset($other_types[$key]);
+            $split_types = [];
+
+            foreach (self::getTemplateBoundAtomics($extra_type) as $bound_type) {
+                $split_types[] = $atomic_type->setIntersectionTypes(
+                    $bound_type instanceof TNamedObject
+                        || $bound_type instanceof TObjectWithProperties
+                        || $bound_type instanceof TCallableObject
+                        || $bound_type instanceof TTemplateParam
+                        ? [...$other_types, $bound_type->setIntersectionTypes([]), ...$bound_type->extra_types]
+                        : $other_types,
+                );
+            }
+
+            return $split_types;
+        }
+
+        return null;
+    }
+
+    /**
      * Whether every value of the type is an object: Atomic::isObjectType() also accepts a template that may be one
      *
      * @psalm-pure
@@ -523,10 +575,7 @@ final class CastAnalyzer
                 continue;
             }
 
-            if ($atomic_type instanceof TArray
-                || $atomic_type instanceof TKeyedArray
-                || $atomic_type instanceof TClassStringMap
-            ) {
+            if (self::isArray($atomic_type)) {
                 $risky_cast[] = $atomic_type->getId();
 
                 // an array is cast to 0 when it is empty, and to 1 otherwise
@@ -903,10 +952,7 @@ final class CastAnalyzer
 
             $invalid_casts[] = $atomic_type->getId();
 
-            if ($atomic_type instanceof TArray
-                || $atomic_type instanceof TKeyedArray
-                || $atomic_type instanceof TClassStringMap
-            ) {
+            if (self::isArray($atomic_type)) {
                 $array_strings[] = Type::getAtomicStringFromLiteral('Array');
             }
         }
@@ -1071,6 +1117,14 @@ final class CastAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = [...$atomic_types, ...self::getTemplateBoundAtomics($atomic_type)];
+
+                continue;
+            }
+
+            $split_types = self::splitByIntersectedTemplate($atomic_type);
+
+            if ($split_types !== null) {
+                $atomic_types = [...$atomic_types, ...$split_types];
 
                 continue;
             }
@@ -1302,18 +1356,32 @@ final class CastAnalyzer
     ): Union {
         $permissible_atomic_types = [];
 
-        foreach (self::readTemplateBounds($operand_type?->getAtomicTypes() ?? []) as $type) {
-            if ($type instanceof Scalar
+        $types = [];
+
+        foreach ($operand_type?->getAtomicTypes() ?? [] as $type) {
+            $bound_types = self::readTemplateBounds([$type]);
+
+            // the cast keeps a template that is always an array, and puts one that is always a scalar in a list
+            if (array_all($bound_types, self::isArray(...))
+                || array_all($bound_types, static fn(Atomic $bound_type): bool => $bound_type instanceof Scalar)
+            ) {
+                $types[] = [$type, $bound_types[0]];
+            } else {
+                foreach ($bound_types as $bound_type) {
+                    $types[] = [$bound_type, $bound_type];
+                }
+            }
+        }
+
+        foreach ($types as [$type, $bound_type]) {
+            if ($bound_type instanceof Scalar
                 // a closure has no properties: it becomes the only element
                 || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
             ) {
                 $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
             } elseif ($type instanceof TNull) {
                 $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
-            } elseif ($type instanceof TArray
-                || $type instanceof TKeyedArray
-                || $type instanceof TClassStringMap
-            ) {
+            } elseif (self::isArray($bound_type)) {
                 $permissible_atomic_types[] = $type;
             } elseif ($type instanceof TObjectWithProperties) {
                 $permissible_atomic_types[] = $type->properties === []
@@ -1423,7 +1491,7 @@ final class CastAnalyzer
                 $object_types[] = new TObjectWithProperties(['scalar' => new Union([$type])], [], $std_class);
             } elseif ($type instanceof TKeyedArray) {
                 $object_types[] = new TObjectWithProperties($type->properties, [], $std_class);
-            } elseif ($type instanceof TArray || $type instanceof TNull) {
+            } elseif (self::isArray($type) || $type instanceof TNull) {
                 $object_types[] = new TNamedObject('stdClass');
             } else {
                 return Type::getObject();
@@ -1449,8 +1517,7 @@ final class CastAnalyzer
         }
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TArray
-                || $atomic instanceof TKeyedArray
+            if (self::isArray($atomic)
                 || $atomic instanceof TMixed
                 || $atomic instanceof TIterable
                 || ($atomic instanceof TTemplateParam && self::getArrayConversionSuffix($atomic->as) !== '')

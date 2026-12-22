@@ -1174,17 +1174,15 @@ final class AtomicTypeComparator
                     return Type::getString();
                 }
 
-                $return_type = TypeExpander::expandUnion(
+                return TypeExpander::expandUnion(
                     $codebase,
-                    $return_type,
+                    CallableTypeComparator::bindReceiverTemplates($codebase, $return_type, $object, $method_id),
                     $self_class,
                     $object,
                     $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($self_class ?? $object->value),
                     )->parent_class,
                 );
-
-                return CallableTypeComparator::bindReceiverTemplates($codebase, $return_type, $object, $method_id);
             }
 
             if ($codebase->analysis_php_version_id >= 8_00_00
