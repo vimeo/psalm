@@ -2605,11 +2605,18 @@ final class ReferenceTest extends TestCase
                     foreach ($list as &$s) {
                         $s = 3;
                     }
-                    unset($s);',
+                    unset($s);
+
+                    $t = "t";
+                    $c = &$t;
+                    foreach ([1, 2] as &$t) {
+                        $t = 3;
+                    }',
                 'assertions' => [
                     '$a===' => "'a'",
                     '$in_the_loop===' => "'a'",
                     '$b===' => "'b'",
+                    '$c===' => "'t'",
                 ],
             ],
             'referenceBoundToADestructuredItemWritesToTheVariableItWasBoundTo' => [

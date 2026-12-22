@@ -310,7 +310,10 @@ final class ForeachAnalyzer
 
         $foreach_context = clone $context;
 
-        if ($var_id && $foreach_context->hasVariable($var_id)) {
+        if ($var_id !== null
+            && !$stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $foreach_context->hasVariable($var_id)
+        ) {
             // refine the type of the array variable we iterate over
             // if we entered loop body, the array cannot be empty
             $foreach_context->vars_in_scope[$var_id] = AssertionReconciler::reconcile(
@@ -357,7 +360,11 @@ final class ForeachAnalyzer
                 $value_type,
             );
             // before the loop is merged into it, which writes to what its references are bound to
-            $context->detachReferencesReboundIn($foreach_context, $statements_analyzer, [$stmt]);
+            $context->detachReferencesReboundWhere(
+                [$by_ref_var_id => 'an item'] + $foreach_context->references_in_scope,
+                $statements_analyzer,
+                [$stmt],
+            );
         }
 
         self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
@@ -381,29 +388,7 @@ final class ForeachAnalyzer
         }
 
         if ($by_ref_var_id !== null) {
-            $foreach_context->references_to_external_scope[$by_ref_var_id]
-                = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
-                // an item of the local array is bound to an external reference
-                || ($var_id !== null && array_any(
-                    $context->references_to_external_scope,
-                    static fn(bool $is_external, string $reference_id): bool => $is_external
-                        && str_starts_with($reference_id, $var_id . '['),
-                ));
-            $foreach_context->forgetReferencesPossiblyBound($by_ref_var_id);
-
-            // what is written to the value is written to an item of the property
-            $item_type = $var_id !== null
-                ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
-                : null;
-
-            if ($item_type !== null && !$item_type->hasMixed()) {
-                $foreach_context->byref_constraints[$by_ref_var_id] = new ReferenceConstraint(
-                    $item_type,
-                    false,
-                    ['an item of ' . $var_id],
-                    $item_type,
-                );
-            }
+            self::bindToAnItem($statements_analyzer, $stmt->expr, $var_id, $by_ref_var_id, $context, $foreach_context);
         }
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
@@ -421,34 +406,7 @@ final class ForeachAnalyzer
             );
         }
 
-        foreach ($var_comments as $var_comment) {
-            if (!$var_comment->var_id || !$var_comment->type) {
-                continue;
-            }
-
-            $comment_type = TypeExpander::expandUnion(
-                $codebase,
-                $var_comment->type,
-                $context->self,
-                $context->self,
-                $statements_analyzer->getParentFQCLN(),
-            );
-            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
-
-            if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
-                $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
-                $comment_type = $comment_type->setProperties([
-                    'parent_nodes' => $existing_var_type->parent_nodes,
-                    'by_ref' => $existing_var_type->by_ref,
-                ]);
-            }
-
-            $foreach_context->vars_in_scope[$var_comment->var_id] = $comment_type;
-
-            if ($var_comment->var_id === '$this') {
-                AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
-            }
-        }
+        self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
         self::trackKeyAndValueNodes(
             $key_var_id,
@@ -588,6 +546,82 @@ final class ForeachAnalyzer
         }
 
         return $var_ids;
+    }
+
+    /**
+     * @param array<VarDocblockComment> $var_comments
+     */
+    private static function applyVarCommentsOfAssignedVars(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        Context $foreach_context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->var_id || !$var_comment->type) {
+                continue;
+            }
+
+            $comment_type = TypeExpander::expandUnion(
+                $codebase,
+                $var_comment->type,
+                $foreach_context->self,
+                $foreach_context->self,
+                $statements_analyzer->getParentFQCLN(),
+            );
+            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
+
+            if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
+                $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
+                $comment_type = $comment_type->setProperties([
+                    'parent_nodes' => $existing_var_type->parent_nodes,
+                    'by_ref' => $existing_var_type->by_ref,
+                ]);
+            }
+
+            $foreach_context->vars_in_scope[$var_comment->var_id] = $comment_type;
+
+            if ($var_comment->var_id === '$this') {
+                AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
+            }
+        }
+    }
+
+    /**
+     * What is written to the value variable of a foreach by reference is written to an item of the array
+     */
+    private static function bindToAnItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        ?string $array_var_id,
+        string $value_var_id,
+        Context $context,
+        Context $foreach_context,
+    ): void {
+        $foreach_context->references_to_external_scope[$value_var_id]
+            = AssignmentAnalyzer::isItemExternal($statements_analyzer, $expr, $context)
+            // an item of the local array is bound to an external reference
+            || ($array_var_id !== null && array_any(
+                $context->references_to_external_scope,
+                static fn(bool $is_external, string $reference_id): bool => $is_external
+                    && str_starts_with($reference_id, $array_var_id . '['),
+            ));
+        $foreach_context->forgetReferencesPossiblyBound($value_var_id);
+
+        // what is written to the value is written to an item of the property
+        $item_type = $array_var_id !== null
+            ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $expr, $foreach_context)
+            : null;
+
+        if ($item_type !== null && !$item_type->hasMixed()) {
+            $foreach_context->byref_constraints[$value_var_id] = new ReferenceConstraint(
+                $item_type,
+                false,
+                ['an item of ' . $array_var_id],
+                $item_type,
+            );
+        }
     }
 
     /**
@@ -1581,6 +1615,16 @@ final class ForeachAnalyzer
                 continue;
             }
 
+            // and so does an object that is also one
+            if ($iterator_atomic_type instanceof TNamedObject) {
+                $objects = self::expandIntersectedTemplates($iterator_atomic_type);
+
+                if ($objects !== [$iterator_atomic_type]) {
+                    array_unshift($remaining_atomic_types, ...$objects);
+                    continue;
+                }
+            }
+
             // an empty array has no item to iterate over: what the loop body sees of one is never
             if ($iterator_atomic_type instanceof TArray && $iterator_atomic_type->isEmptyArray()) {
                 $always_non_empty_array = false;
@@ -1910,7 +1954,7 @@ final class ForeachAnalyzer
                                 // a getIterator() may return its own class
                                 if ($depth < 3
                                     && $array_atomic_type instanceof TNamedObject
-                                    && $codebase->classOrInterfaceExists($array_atomic_type->value, null, $context)
+                                    && strtolower($array_atomic_type->value) !== 'traversable'
                                     && self::classLikeIs(
                                         $codebase,
                                         $context,
@@ -1941,19 +1985,30 @@ final class ForeachAnalyzer
                                             new Union([$array_atomic_type]),
                                         );
 
+                                        $key_type_part = null;
+                                        $value_type_part = null;
+
                                         self::handleIterable(
                                             $statements_analyzer,
                                             $array_atomic_type,
                                             $get_iterator_call,
                                             $codebase,
                                             $context,
-                                            $key_type,
-                                            $value_type,
+                                            $key_type_part,
+                                            $value_type_part,
                                             $has_valid_iterator,
                                             $invalid_iterator_messages,
                                             $forwards_send,
                                             $depth + 1,
                                         );
+
+                                        if ($key_type_part) {
+                                            $key_type = Type::combineUnionTypes($key_type, $key_type_part);
+                                        }
+
+                                        if ($value_type_part) {
+                                            $value_type = Type::combineUnionTypes($value_type, $value_type_part);
+                                        }
 
                                         continue;
                                     }
@@ -2074,6 +2129,8 @@ final class ForeachAnalyzer
 
                         $key_type = Type::combineUnionTypes($key_type, $iterator_key_type);
                     }
+                } else {
+                    $has_valid_iterator = true;
                 }
 
                 if (!$key_type && !$value_type) {
@@ -2090,6 +2147,51 @@ final class ForeachAnalyzer
                 return;
             }
         }
+    }
+
+    /**
+     * What an object intersected with templates may be: it is one of the types of the bound of each of them
+     *
+     * @return non-empty-list<TNamedObject>
+     * @psalm-pure
+     */
+    private static function expandIntersectedTemplates(TNamedObject $type): array
+    {
+        foreach ($type->extra_types as $key => $template) {
+            if (!$template instanceof TTemplateParam) {
+                continue;
+            }
+
+            $other_types = $type->extra_types;
+            unset($other_types[$key]);
+            $type_without_template = $type->setIntersectionTypes($other_types);
+            $objects = [];
+
+            foreach (CastAnalyzer::getTemplateBoundAtomics($template) as $bound_atomic) {
+                if ($bound_atomic instanceof TNamedObject
+                    || $bound_atomic instanceof TTemplateParam
+                    || $bound_atomic instanceof TIterable
+                ) {
+                    $bound_extra_types = $bound_atomic->extra_types;
+                    $object = $type->setIntersectionTypes([
+                        ...array_values($other_types),
+                        $bound_atomic->setIntersectionTypes([]),
+                        ...array_values($bound_extra_types),
+                    ]);
+                } elseif ($bound_atomic instanceof TObject || $bound_atomic instanceof TMixed) {
+                    $object = $type_without_template;
+                } else {
+                    // no object is one
+                    continue;
+                }
+
+                $objects = [...$objects, ...self::expandIntersectedTemplates($object)];
+            }
+
+            return $objects ?: self::expandIntersectedTemplates($type_without_template);
+        }
+
+        return [$type];
     }
 
     /**

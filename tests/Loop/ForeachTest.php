@@ -3790,24 +3790,6 @@ final class ForeachTest extends TestCase
                     }
                     foreach (new Loop() as $_) {}',
             ],
-            'itemOfAnArrayIteratedByForeachIsNonEmptyInTheBody' => [
-                'code' => '<?php
-                    /** @param non-empty-list<int> $list */
-                    function first(array $list): int { return $list[0]; }
-
-                    /**
-                     * @param array{ids: list<int>} $row
-                     * @param array<string, list<int>> $rows
-                     */
-                    function f(array $row, array $rows, string $key): void {
-                        foreach ($row["ids"] as $_) {
-                            first($row["ids"]);
-                        }
-                        foreach ($rows[$key] as $_) {
-                            first($rows[$key]);
-                        }
-                    }',
-            ],
             'rawIteratorIteration' => [
                 'code' => '<?php
                     class Item {
@@ -5261,6 +5243,45 @@ final class ForeachTest extends TestCase
                     function f($a): void {
                         foreach ($a as $v) {
                             /** @psalm-check-type-exact $v = int|string */
+                        }
+                    }
+                    PHP,
+            ],
+            'foreachOverAnArrayOrAnAggregateTakesTheValuesOfBoth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Names implements IteratorAggregate {
+                        public function getIterator(): Traversable { return new ArrayIterator(['a']); }
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    final class Data implements IteratorAggregate {
+                        public function getIterator(): Traversable { return new ArrayIterator(['a']); }
+                    }
+                    /** @psalm-suppress MissingTemplateParam */
+                    abstract class Letters implements IteratorAggregate {
+                        /** @return SeekableIterator<int, string> */
+                        abstract public function getIterator(): SeekableIterator;
+                    }
+
+                    /**
+                     * @param list<int>|IteratorAggregate<int, string> $a
+                     * @param list<int>|Names $b
+                     * @param list<int>|Letters $c
+                     */
+                    function f($a, $b, $c, ?Data $data): void {
+                        foreach ($a as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        foreach ($b as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        foreach ($c as $v) {
+                            /** @psalm-check-type-exact $v = int|string */
+                        }
+                        /** @psalm-suppress MixedAssignment */
+                        foreach ($data ?? [] as $v) {
+                            /** @psalm-check-type-exact $v = mixed */
                         }
                     }
                     PHP,
@@ -6940,19 +6961,52 @@ final class ForeachTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidIterator',
             ],
-            'itemOfAnArrayTheBodyEmptiesIsNotNonEmpty' => [
+            'possiblyInvalidIteratorInAUnionWithATraversable' => [
                 'code' => '<?php
-                    /** @param non-empty-list<int> $list */
-                    function first(array $list): int { return $list[0]; }
-
-                    /** @param array{ids: list<int>} $row */
-                    function f(array $row): void {
-                        foreach ($row["ids"] as $_) {
-                            $row["ids"] = [];
-                            first($row["ids"]);
-                        }
+                    /** @param Traversable<int, string>|int $a */
+                    function f($a): void {
+                        foreach ($a as $_) {}
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'PossiblyInvalidIterator',
+            ],
+            'intersectionWithATemplateMayBeAnyTypeOfItsBound' => [
+                'code' => '<?php
+                    interface Named {}
+                    /** @implements Iterator<int, int> */
+                    abstract class Ints implements Iterator {
+                        /** @psalm-mutation-free */
+                        abstract public function current(): int;
+                        /** @psalm-mutation-free */
+                        abstract public function key(): int;
+                        /** @psalm-mutation-free */
+                        abstract public function valid(): bool;
+                        /** @psalm-mutation-free */
+                        abstract public function next(): void;
+                        /** @psalm-mutation-free */
+                        abstract public function rewind(): void;
+                    }
+                    /** @implements Iterator<int, int> */
+                    abstract class Printed implements Iterator {
+                        public function current(): int { echo 1; return 1; }
+                        public function key(): int { echo 1; return 1; }
+                        public function valid(): bool { echo 1; return false; }
+                        public function next(): void { echo 1; }
+                        public function rewind(): void { echo 1; }
+                    }
+
+                    /**
+                     * @template T of Ints|Printed
+                     * @param Named&T $a
+                     * @psalm-pure
+                     */
+                    function sum($a): int {
+                        $sum = 0;
+                        foreach ($a as $v) {
+                            $sum += $v;
+                        }
+                        return $sum;
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'possibleRawObjectIterationFromIsset' => [
                 'code' => '<?php
