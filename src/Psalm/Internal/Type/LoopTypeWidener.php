@@ -286,9 +286,14 @@ final class LoopTypeWidener
 
             $type = $widened_var_types[$var_id] ?? $end_type;
             $start_depth = self::getArrayDepth($vars_at_start[$var_id]);
+
+            if ($start_depth === null) {
+                continue;
+            }
+
             $end_depth = self::getArrayDepth($type);
 
-            if ($start_depth === null || $end_depth === null || $end_depth <= $start_depth) {
+            if ($end_depth === null || $end_depth <= $start_depth) {
                 continue;
             }
 
