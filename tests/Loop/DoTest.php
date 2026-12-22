@@ -1683,7 +1683,7 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
@@ -1735,7 +1735,7 @@ final class DoTest extends TestCase
                 [
                     22,
                     'InvalidArrayOffset',
-                    'Cannot access value on variable $l using a stdClass offset, expecting array-key',
+                    'Cannot access value on variable $l using a stdClass offset $i, expecting array-key',
                 ],
                 [31, 'InvalidCast', 'stdClass cannot be cast to string'],
                 [41, 'InvalidCast', 'stdClass cannot be cast to string'],
