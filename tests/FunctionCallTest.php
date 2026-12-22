@@ -8057,6 +8057,84 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'argumentSplitBetweenTheSignaturesOfABuiltinReturnsWhatAnyOfThemDoes' => [
+                'code' => '<?php
+                    /** @param 0|3 $mode */
+                    function literals(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }
+
+                    /** @psalm-suppress ArgumentTypeCoercion */
+                    function anyInt(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                        if (is_array($chars)) {
+                            echo count($chars);
+                        }
+                    }
+
+                    /** @param 3|4 $mode */
+                    function oneSignature(int $mode): void {
+                        $chars = count_chars("foo", $mode);
+                        /** @psalm-check-type-exact $chars = string */
+                    }
+
+                    /** @param list{0: string, 1?: 0|3} $args */
+                    function unpacked(array $args): void {
+                        $chars = count_chars(...$args);
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentSplitBetweenTheSignaturesOfABuiltinIsAccepted' => [
+                'code' => '<?php
+                    function time_(bool $as_number): void {
+                        hrtime($as_number);
+                    }
+
+                    function cookie(bool $session): void {
+                        setcookie("name", "value", $session ? 0 : ["expires" => 3, "secure" => true]);
+                        setcookie("name", "value", expires_or_options: $session ? 0 : 3);
+                    }
+
+                    /** @param "C"|list<string> $locales */
+                    function locale(string|array $locales): void {
+                        setlocale(LC_ALL, $locales);
+                    }
+
+                    /** @param mysqli_result<array<string, string>> $result */
+                    function rows(mysqli_result $result, bool $assoc): void {
+                        $result->fetch_all($assoc ? MYSQLI_ASSOC : MYSQLI_NUM);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InsecureCookie'],
+                'php_version' => '8.1',
+            ],
+            'unpackedArgumentOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    /** @param class-string-map<T, T> $map */
+                    function classStringMap(array $map): void {
+                        /** @psalm-suppress MixedArgument */
+                        count_chars("foo", ...$map);
+                    }
+
+                    /** @param Traversable<int, 1|2> $modes */
+                    function traversable(Traversable $modes): void {
+                        $chars = count_chars("foo", ...$modes);
+                        /** @psalm-check-type-exact $chars = array<int, int> */
+                    }
+
+                    /** @param non-empty-list<int> $ints */
+                    function ints(array $ints): int {
+                        return max(...$ints);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'functionsThatNeverReturnAnEmptyString' => [
                 'code' => '<?php
                     /**
@@ -12157,6 +12235,19 @@ final class FunctionCallTest extends TestCase
                         $a = count_chars("foo", $mode);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'argumentOfNoSignatureOfABuiltin' => [
+                'code' => '<?php
+                    /** @param 0|3|7 $mode */
+                    function scope(int $mode): void {
+                        count_chars("foo", $mode);
+                    }',
+                'error_message' => 'Argument 2 of count_chars expects 0|1|2|3|4, but possibly different type 0|3|7',
+            ],
+            'maxOfASingleValue' => [
+                'code' => '<?php
+                    echo max("a");',
+                'error_message' => 'InvalidArgument',
             ],
             'getObjectVarsOfAStdClassIsAMixedCoercion' => [
                 'code' => '<?php
