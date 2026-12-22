@@ -699,11 +699,10 @@ final class ExpressionResolver
         string $file_path,
         string $kind,
     ): bool {
-        if (match ($kind) {
-            'class' => class_exists($name, false),
-            'interface' => interface_exists($name, false),
-            'enum' => enum_exists($name, false),
-        }) {
+        if ($kind === 'interface'
+            ? interface_exists($name, false)
+            : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
+        ) {
             $defining_file = (new ReflectionClass($name))->getFileName();
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);
