@@ -146,6 +146,17 @@ final class AtomicTypeComparator
                 && $container_type_part->defining_class === $input_type_part->defining_class;
         }
 
+        if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
+            return ScalarTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if (($container_type_part instanceof TTemplateParam
                 || ($container_type_part instanceof TNamedObject
                     && $container_type_part->extra_types))
@@ -365,17 +376,6 @@ final class AtomicTypeComparator
 
         if ($container_type_part instanceof TNull) {
             return false;
-        }
-
-        if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
-            return ScalarTypeComparator::isContainedBy(
-                $codebase,
-                $input_type_part,
-                $container_type_part,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-                $atomic_comparison_result,
-            );
         }
 
         if (($container_type_part instanceof TCallable

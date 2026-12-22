@@ -1551,8 +1551,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * array property declares for it can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write
      * of the element, a flow of a method setting properties by name, a copy of all the properties of another object...
      * With `@var array{id: int|string|null, ...<string, mixed>}` on the property bag, the property `id` doesn't carry
-     * what only an array or an object can. Only the paths into that property lose them: the other properties of the
-     * class, and the node of any of its properties (`Class::$*`), keep theirs.
+     * what only an array or an object can. Only the paths into that property lose them, and those under its name into
+     * the node of any of the properties of the class (`Class::$*`): the other properties keep theirs.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -1563,8 +1563,15 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             foreach ($destinations as $to_id => $path) {
-                $removed_taints = $removed_taints_by_node[$to_id]
-                    ??= self::getTaintsPropertyTypeCantHold($codebase, $to_id, $input_taints);
+                $property_id = $to_id;
+                if (str_ends_with($to_id, '::$*')
+                    && preg_match('/^arrayvalue-assignment-\'(\w+)\'$/', $path->type, $matches) === 1
+                ) {
+                    $property_id = substr($to_id, 0, -1) . $matches[1];
+                }
+
+                $removed_taints = $removed_taints_by_node[$property_id]
+                    ??= self::getTaintsPropertyTypeCantHold($codebase, $property_id, $input_taints);
                 if ($removed_taints !== 0 && ($path->removed_taints & $removed_taints) !== $removed_taints) {
                     $this->forward_edges[$from_id][$to_id] = $this->getPath(
                         $path->type,
