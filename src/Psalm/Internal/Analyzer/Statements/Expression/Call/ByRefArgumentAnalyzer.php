@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 
-use function array_key_last;
 use function is_string;
 
 /**
@@ -66,7 +65,7 @@ final class ByRefArgumentAnalyzer
                 continue;
             }
 
-            $param = self::getParam($params, $arg, $index);
+            $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $index);
 
             if ($param === null || !$param->by_ref) {
                 continue;
@@ -119,37 +118,6 @@ final class ByRefArgumentAnalyzer
         }
 
         return $capabilities;
-    }
-
-    /**
-     * @param array<int, FunctionLikeParameter> $params
-     * @psalm-mutation-free
-     */
-    public static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
-    {
-        if ($arg->name !== null) {
-            $name = $arg->name->toString();
-
-            foreach ($params as $param) {
-                if ($param->name === $name) {
-                    return $param;
-                }
-            }
-
-            return null;
-        }
-
-        if (isset($params[$index])) {
-            return $params[$index];
-        }
-
-        if ($params === []) {
-            return null;
-        }
-
-        $last = $params[array_key_last($params)];
-
-        return $last->is_variadic ? $last : null;
     }
 
     /**

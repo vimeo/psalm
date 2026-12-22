@@ -68,7 +68,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $function_id   = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
-        $codebase      = $statements_analyzer->getCodebase();
+        $codebase      = $statements_analyzer->codebase;
 
         if (! isset($call_args[0]) || ! isset($call_args[1])) {
             return FilterUtils::missingFirstArg($codebase);
@@ -277,7 +277,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $min_range,
             $max_range,
             $regexp,
-            false,
+            0,
             $decimal,
         );
     }

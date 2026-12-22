@@ -91,7 +91,7 @@ class TLiteralString extends TString
             return 'string';
         }
 
-        if (mb_strlen($this->value) > 80) {
+        if (strlen($this->value) > 80 && mb_strlen($this->value) > 80) {
             return self::quote(mb_substr($this->value, 0, 80) . '...');
         }
 

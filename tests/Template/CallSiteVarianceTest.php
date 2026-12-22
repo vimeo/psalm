@@ -1486,6 +1486,41 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:58:25 - Type Node should be a subtype of LeafNode',
             ],
+            'namedClosureOfAVariadicLimitsTheTemplateOfTheReturnedObject' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+                    final class Puppy extends Dog {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param Closure(T): void ...$listeners
+                     * @return Box<T>
+                     */
+                    function box(mixed $value, Closure ...$listeners): Box {
+                        foreach ($listeners as $listener) {
+                            $listener($value);
+                        }
+
+                        return new Box($value);
+                    }
+
+                    $box = box(new Puppy, listener: function (Dog $_dog): void {});
+                    $box->set(new Animal);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:31 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'covariantArgumentRejectsAnotherArgument' => [
                 'code' => self::BOX . '
                     /** @param Box<covariant LeafNode> $box */

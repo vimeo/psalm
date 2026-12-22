@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
+use Psalm\Storage\FunctionLikeStorage;
 use UnexpectedValueException;
 
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -19,6 +23,8 @@ use function array_keys;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function explode;
+use function ltrim;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -229,6 +235,11 @@ final class FileReferenceProvider
                     );
                 }
 
+                $changed_classlikes += array_fill_keys(
+                    array_keys(array_diff_key($classlikes, $file_previous_classlikes)),
+                    true,
+                );
+
                 foreach (array_diff_key($file_previous_classlikes, $classlikes) as $fq_class_name_lc => $_) {
                     $changed_classlikes[$fq_class_name_lc] = true;
                 }
@@ -253,12 +264,48 @@ final class FileReferenceProvider
             }
         }
 
+        return $nodes + $this->getNodesReferencingChangedClassLikes($codebase, $changed_classlikes);
+    }
+
+    /**
+     * The code that references any of the class-likes, or a class-like that inherits from one of them or whose
+     * class-level code references one of them, and the methods of all these class-likes
+     *
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|write-refs|io|time
+     */
+    public function getNodesReferencingChangedClassLikes(Codebase $codebase, array $changed_classlikes): array
+    {
+        $nodes = [];
         $done = [];
 
         while ($changed_classlikes) {
             $fq_class_name_lc = array_key_first($changed_classlikes);
             unset($changed_classlikes[$fq_class_name_lc]);
             $done[$fq_class_name_lc] = true;
+
+            if ($codebase->classlike_storage_provider->has($fq_class_name_lc)) {
+                $storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+
+                // those of the traits it uses are analysed as its own, those of its parents are not
+                foreach ($storage->appearing_method_ids as $appearing_method_id) {
+                    if (strtolower($appearing_method_id->fq_class_name) === $fq_class_name_lc) {
+                        $nodes[CodeUseGraph::functionLikeNode(strtolower((string) $appearing_method_id))] = true;
+                    }
+                }
+            }
+
+            // the graph has no class-level code of a file that was not analysed
+            foreach (self::$files_inheriting_classes[$fq_class_name_lc] ?? [] as $file => $_) {
+                if ($codebase->file_storage_provider->has($file)) {
+                    $inheriting_classlikes = $codebase->file_storage_provider->get($file)->classlikes_in_file;
+                    $changed_classlikes += array_fill_keys(
+                        array_keys(array_diff_key($inheriting_classlikes, $done)),
+                        true,
+                    );
+                }
+            }
 
             foreach ($this->code_use_graph->getNodesReferencingClass($fq_class_name_lc) as $node_id => $_) {
                 $nodes[$node_id] = true;
@@ -271,7 +318,168 @@ final class FileReferenceProvider
             }
         }
 
+        if ($done !== []) {
+            $nodes += $this->getNodesReferencingMembersWithClassLikeTypes($codebase, $done);
+        }
+
         return $nodes;
+    }
+
+    /**
+     * The code that references a member (method, property, constant or function) whose declared type mentions one of
+     * the given class-likes.
+     *
+     * @param array<lowercase-string, true> $changed_classlikes
+     * @return array<string, true> node ids of the code use graph
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getNodesReferencingMembersWithClassLikeTypes(
+        Codebase $codebase,
+        array $changed_classlikes,
+    ): array {
+        $nodes = [];
+        $finder = new ContainsClassLikeVisitor($changed_classlikes);
+
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $fq_class_name_lc = strtolower($fq_class_name_lc);
+
+            if ($this->code_use_graph->getNodesReferencingClass($fq_class_name_lc) === []) {
+                continue;
+            }
+
+            foreach ($storage->methods as $method_name_lc => $method_storage) {
+                $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($method_id),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($method_id),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($method_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ([
+                [$storage->pseudo_methods, $storage->pseudo_method_overloads],
+                [$storage->pseudo_static_methods, $storage->pseudo_static_method_overloads],
+            ] as [$pseudo_methods, $pseudo_method_overloads]) {
+                foreach ($pseudo_methods as $method_name_lc => $method_storage) {
+                    $method_id = $fq_class_name_lc . '::' . $method_name_lc;
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::functionLikeReturnNode($method_id),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingMethodNode($method_id),
+                    );
+
+                    if ($referencing === []) {
+                        continue;
+                    }
+
+                    foreach ($pseudo_method_overloads[$method_name_lc] ?? [$method_storage] as $overload_storage) {
+                        if (self::functionLikeMentionsClassLike($overload_storage, $finder)) {
+                            $nodes += $referencing;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            foreach ($storage->properties as $prop_name => $prop_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::propertyNode($fq_class_name_lc, $prop_name),
+                );
+
+                if ($referencing !== []
+                    && (($prop_storage->type !== null && $finder->isIn($prop_storage->type))
+                        || ($prop_storage->signature_type !== null && $finder->isIn($prop_storage->signature_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+
+            foreach ([$storage->pseudo_property_get_types, $storage->pseudo_property_set_types] as $pseudo_properties) {
+                foreach ($pseudo_properties as $prop_name => $type) {
+                    $clean_prop_name = ltrim($prop_name, '$');
+                    $referencing = $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::propertyNode($fq_class_name_lc, $clean_prop_name),
+                    ) + $this->code_use_graph->getReferencingNodes(
+                        CodeUseGraph::missingPropertyNode($fq_class_name_lc, $clean_prop_name),
+                    );
+
+                    if ($referencing !== [] && $finder->isIn($type)) {
+                        $nodes += $referencing;
+                    }
+                }
+            }
+
+            foreach ($storage->constants as $const_name => $const_storage) {
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::classConstantNode($fq_class_name_lc, $const_name),
+                );
+
+                if ($referencing !== []
+                    && (($const_storage->type !== null && $finder->isIn($const_storage->type))
+                        || ($const_storage->signature_type !== null && $finder->isIn($const_storage->signature_type))
+                        || ($const_storage->inferred_type !== null && $finder->isIn($const_storage->inferred_type)))
+                ) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        foreach ($codebase->file_storage_provider::getAll() as $file_storage) {
+            foreach ($file_storage->functions as $function_id => $function_storage) {
+                $function_id_lc = strtolower($function_id);
+                $referencing = $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeNode($function_id_lc),
+                ) + $this->code_use_graph->getReferencingNodes(
+                    CodeUseGraph::functionLikeReturnNode($function_id_lc),
+                );
+
+                if ($referencing !== [] && self::functionLikeMentionsClassLike($function_storage, $finder)) {
+                    $nodes += $referencing;
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function functionLikeMentionsClassLike(
+        FunctionLikeStorage $storage,
+        ContainsClassLikeVisitor $finder,
+    ): bool {
+        if ($storage->return_type !== null && $finder->isIn($storage->return_type)) {
+            return true;
+        }
+
+        if ($storage->signature_return_type !== null && $finder->isIn($storage->signature_return_type)) {
+            return true;
+        }
+
+        foreach ($storage->params as $param) {
+            if (($param->type !== null && $finder->isIn($param->type))
+                || ($param->signature_type !== null && $finder->isIn($param->signature_type))
+            ) {
+                return true;
+            }
+        }
+
+        foreach ($storage->template_types ?? [] as $template_map) {
+            foreach ($template_map as $template_type) {
+                if ($finder->isIn($template_type)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -380,7 +588,20 @@ final class FileReferenceProvider
     {
         $referenced_files = [];
 
-        $file_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $file);
+        try {
+            $file_storage = $codebase->file_storage_provider->get($file);
+        } catch (InvalidArgumentException) {
+            return [];
+        }
+
+        $file_classes = $file_storage->classlikes_in_file;
+
+        // a class extending or using the name a class_alias() of the file gives inherits from the file too, whether
+        // it is known by that name or by the name of the aliased class
+        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+            $file_classes[strtolower($alias_name)] = $alias_name;
+            $file_classes[strtolower($fq_classlike_name)] = $fq_classlike_name;
+        }
 
         foreach ($file_classes as $file_class_lc => $_) {
             if (isset(self::$files_inheriting_classes[$file_class_lc])) {
@@ -417,6 +638,64 @@ final class FileReferenceProvider
     public function getScannedFileHash(string $file): ?string
     {
         return self::$file_references[$file]['h'] ?? null;
+    }
+
+    /**
+     * Forgets the references made by a file deleted, or created again, while a server runs.
+     */
+    public function forgetReferencesFromFile(string $file): void
+    {
+        $this->code_use_graph->removeReferencesFromFile($file);
+
+        if (self::$deleted_files !== null) {
+            self::$deleted_files = array_diff(self::$deleted_files, [$file]);
+        }
+    }
+
+    /**
+     * Forgets every analysed method, and looks for the deleted files again. The references stay: they tell which code
+     * a later change affects.
+     *
+     * @psalm-capabilities write-globals
+     */
+    public function forgetAnalysis(): void
+    {
+        self::$analyzed_methods = [];
+        self::$deleted_files = null;
+    }
+
+    /**
+     * Forgets the analysed methods of files whose classes inherit other members than when they were analysed.
+     *
+     * @param array<string> $files
+     */
+    public function forgetAnalysisOfFiles(array $files): void
+    {
+        foreach ($files as $file) {
+            unset(self::$analyzed_methods[$file]);
+        }
+    }
+
+    /**
+     * Forgets the analysis of the methods and functions among the nodes of the code use graph.
+     *
+     * @param array<string, true> $nodes
+     */
+    public function forgetAnalysisOfNodes(array $nodes): void
+    {
+        if ($nodes === []) {
+            return;
+        }
+
+        foreach (self::$analyzed_methods as $file => $methods) {
+            foreach ($methods as $trait_safe_method_id => $_) {
+                $method_id = strtolower(explode('&', $trait_safe_method_id)[0]);
+
+                if (isset($nodes[CodeUseGraph::functionLikeNode($method_id)])) {
+                    unset(self::$analyzed_methods[$file][$trait_safe_method_id]);
+                }
+            }
+        }
     }
 
     /**
@@ -481,59 +760,36 @@ final class FileReferenceProvider
                 return false;
             }
 
+            // nothing is kept unless every item is there, so that a missing one doesn't leave the others half loaded
             $file_references = $this->cache->getCachedFileReferences();
+            $method_dependencies = $this->cache->getCachedMethodDependencies();
+            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
+            $analyzed_methods = $this->cache->getAnalyzedMethodCache();
+            $issues = $this->cache->getCachedIssues();
+            $method_param_uses = $this->cache->getCachedMethodParamUses();
+            $mixed_counts = $this->cache->getTypeCoverage();
+            $classlike_files = $this->cache->getCachedClassLikeFiles();
+            $classlike_aliases = $this->cache->getCachedClassLikeAliases();
 
-            if ($file_references === null) {
+            if ($file_references === null
+                || $method_dependencies === null
+                || $references_to_mixed_member_names === null
+                || $analyzed_methods === false
+                || $issues === null
+                || $method_param_uses === null
+                || $mixed_counts === false
+                || $classlike_files === null
+                || $classlike_aliases === null
+            ) {
                 return false;
             }
 
             self::$file_references = $file_references;
-
-            $method_dependencies = $this->cache->getCachedMethodDependencies();
-
-            if ($method_dependencies === null) {
-                return false;
-            }
-
             self::$method_dependencies = $method_dependencies;
-
-            $references_to_mixed_member_names = $this->cache->getCachedMixedMemberNameReferences();
-
-            if ($references_to_mixed_member_names === null) {
-                return false;
-            }
-
             self::$references_to_mixed_member_names = $references_to_mixed_member_names;
-
-            $analyzed_methods = $this->cache->getAnalyzedMethodCache();
-
-            if ($analyzed_methods === false) {
-                return false;
-            }
-
             self::$analyzed_methods = $analyzed_methods;
-
-            $issues = $this->cache->getCachedIssues();
-
-            if ($issues === null) {
-                return false;
-            }
-
             self::$issues = $issues;
-
-            $method_param_uses = $this->cache->getCachedMethodParamUses();
-
-            if ($method_param_uses === null) {
-                return false;
-            }
-
             self::$method_param_uses = $method_param_uses;
-
-            $mixed_counts = $this->cache->getTypeCoverage();
-
-            if ($mixed_counts === false) {
-                return false;
-            }
 
             // the counts of a file deleted or renamed since the cache was written are never replaced
             self::$mixed_counts = array_filter(
@@ -542,20 +798,7 @@ final class FileReferenceProvider
                 ARRAY_FILTER_USE_KEY,
             );
 
-            $classlike_files = $this->cache->getCachedClassLikeFiles();
-
-            if ($classlike_files === null) {
-                return false;
-            }
-
             self::$classlike_files = $classlike_files;
-
-            $classlike_aliases = $this->cache->getCachedClassLikeAliases();
-
-            if ($classlike_aliases === null) {
-                return false;
-            }
-
             /** @var array<string, array<lowercase-string, lowercase-string>> $classlike_aliases */
             self::$classlike_aliases = $classlike_aliases;
 
@@ -787,6 +1030,14 @@ final class FileReferenceProvider
     public function setTypeCoverage(array $mixed_counts): void
     {
         self::$mixed_counts = [...self::$mixed_counts, ...$mixed_counts];
+    }
+
+    /**
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function clearTypeCoverageForFile(string $file_path): void
+    {
+        unset(self::$mixed_counts[$file_path]);
     }
 
     /**

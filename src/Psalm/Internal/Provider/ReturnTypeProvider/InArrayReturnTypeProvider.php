@@ -6,12 +6,11 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
 /**
@@ -60,21 +59,12 @@ final class InArrayReturnTypeProvider implements FunctionReturnTypeProviderInter
             return $bool;
         }
 
-        $types = $haystack_type->getAtomicTypes();
-        /**
-         * @var TKeyedArray|TArray|null
-         */
-        $array_arg_type = $types['array'] ?? null;
+        $haystack_array = ArrayType::getOnlyArray($haystack_type);
+        $haystack_item_type = $haystack_array ? ArrayType::infer($haystack_array)?->value : null;
 
-        if ($array_arg_type instanceof TKeyedArray) {
-            $array_arg_type = $array_arg_type->getGenericArrayType();
-        }
-
-        if (!$array_arg_type instanceof TArray) {
+        if (!$haystack_item_type) {
             return $bool;
         }
-
-        $haystack_item_type = $array_arg_type->type_params[1];
 
         if (UnionTypeComparator::canExpressionTypesBeIdentical(
             $event->getStatementsSource()->getCodebase(),

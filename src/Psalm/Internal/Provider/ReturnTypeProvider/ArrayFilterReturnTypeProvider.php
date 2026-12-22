@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
@@ -77,30 +78,18 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             return Type::getMixed();
         }
 
-        $fallback = Type::getArrayAtomic();
-        $array_arg = $call_args[0]->value ?? null;
-        if (!$array_arg) {
-            $first_arg_array = $fallback;
-        } else {
-            $first_arg_type = $statements_source->node_data->getType($array_arg);
-            if (!$first_arg_type || $first_arg_type->hasMixed()) {
-                $first_arg_array = $fallback;
-            } else {
-                $first_arg_array = $first_arg_type->hasType('array')
-                                   && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
-                                       || $array_atomic_type instanceof TKeyedArray)
-                    ? $array_atomic_type
-                    : $fallback;
-            }
+        $array_arg = $call_args[0]->value;
+        $first_arg_type = $statements_source->node_data->getType($array_arg);
+        $first_arg_array = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
+        if (!$first_arg_array instanceof TArray && !$first_arg_array instanceof TKeyedArray) {
+            $first_arg_array = Type::getArrayAtomic();
         }
 
-        if ($first_arg_array instanceof TArray) {
-            $inner_type = $first_arg_array->type_params[1];
-            $key_type = $first_arg_array->type_params[0];
-        } else {
-            $inner_type = $first_arg_array->getGenericValueType();
-            $key_type = $first_arg_array->getGenericKeyType();
+        $array = ArrayType::infer($first_arg_array);
+        $inner_type = $array->value;
+        $key_type = $array->key;
 
+        if ($first_arg_array instanceof TKeyedArray) {
             if (!isset($call_args[1]) && $first_arg_array->fallback_params === null) {
                 $filtered_shapes = [];
 
@@ -191,7 +180,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $mapping_function_ids = self::getPredicateFunctionIds($statements_source, $context, $function_call_arg);
 
             if ($mapping_function_ids !== null) {
-                if ($array_arg && $mapping_function_ids) {
+                if ($mapping_function_ids) {
                     $assertions = [];
 
                     // Deterministic discriminator (see ArrayMapReturnTypeProvider) so the synthetic offset
@@ -598,7 +587,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         } elseif ($function_call_arg->value instanceof PhpParser\Node\Expr\Closure
             || $function_call_arg->value instanceof PhpParser\Node\Expr\ArrowFunction
         ) {
-            /** @var list<PhpParser\Node\Stmt> */
             $function_call_stmts = $function_call_arg->value->getStmts();
             $param = $function_call_arg->value->params[$param_offset] ?? null;
             $stmt = $function_call_stmts[0] ?? null;

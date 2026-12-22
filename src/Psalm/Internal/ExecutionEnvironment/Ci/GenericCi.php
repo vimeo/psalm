@@ -11,7 +11,6 @@ use Psalm\Internal\ExecutionEnvironment\PullRequest;
 use Psalm\Internal\ExecutionEnvironment\Repository;
 use Psalm\SourceControl\Git\GitInfo;
 
-use function array_unshift;
 use function preg_match;
 
 /**
@@ -45,6 +44,8 @@ final class GenericCi implements CiProvider
         'CI_COMMIT_PULL_REQUEST',
         'DRONE_PULL_REQUEST',
     ];
+    private const GITHUB_URL = '#^(?:(?:https?|ssh|git)://(?:[^/]*@)?github\.com(?::\d+)?/|(?:[^@/:]+@)?github\.com:)'
+        . '([\w.-]+)/([\w.-]+?)(?:\.git)?/?$#i';
 
     #[Override]
     public function collect(Env $env, ?GitInfo $git_info): ?BuildInfo
@@ -79,32 +80,22 @@ final class GenericCi implements CiProvider
      */
     private static function getGithubRepository(GitInfo $git_info): ?Repository
     {
-        $urls = [];
-        foreach ($git_info->getRemotes() as $remote) {
-            $url = $remote->getUrl();
+        $first = null;
 
-            if ($url === null) {
+        foreach ($git_info->getRemotes() as $remote) {
+            if (preg_match(self::GITHUB_URL, $remote->getUrl() ?? '', $matches) !== 1) {
                 continue;
             }
 
+            $repository = new Repository($matches[1], $matches[2]);
+
             if ($remote->getName() === 'origin') {
-                array_unshift($urls, $url);
-            } else {
-                $urls[] = $url;
+                return $repository;
             }
+
+            $first ??= $repository;
         }
 
-        foreach ($urls as $url) {
-            if (preg_match(
-                '#^(?:(?:https?|ssh|git)://(?:[^/]*@)?github\.com(?::\d+)?/|(?:[^@/:]+@)?github\.com:)'
-                . '([\w.-]+)/([\w.-]+?)(?:\.git)?/?$#i',
-                $url,
-                $matches,
-            ) === 1) {
-                return new Repository($matches[1], $matches[2]);
-            }
-        }
-
-        return null;
+        return $first;
     }
 }

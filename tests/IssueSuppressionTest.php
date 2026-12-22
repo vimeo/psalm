@@ -82,6 +82,22 @@ final class IssueSuppressionTest extends TestCase
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
     }
 
+    public function testUnusedSuppressionAfterTwoOthersIsReportedWhereItsNameIs(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('somefile.php:2:73 - This suppression is never used');
+
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',
+            '<?php
+                /** @psalm-suppress UndefinedFunction, MixedAssignment, InvalidArgument */
+                $a = undefined_function();
+                echo (string) $a;',
+        );
+
+        $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
+    }
+
     public function testUnusedSuppressAllOnFunction(): void
     {
         $this->expectException(CodeException::class);
@@ -559,6 +575,22 @@ final class IssueSuppressionTest extends TestCase
         ]));
     }
 
+    public function testSuppressionOfAMethodDoesNotApplyToAPropertyBecauseOfAClosure(): void
+    {
+        $this->assertSame(['UndefinedDocblockClass', 'UnusedPsalmSuppress'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                final class A {
+                    /** @var list<Missing> */
+                    public array $items = [];
+
+                    /** @psalm-suppress UndefinedDocblockClass */
+                    public function one(): int {
+                        return (fn(): int => 1)();
+                    }
+                }',
+        ]));
+    }
+
     public function testPluginAppendedClassSuppressionIsNotReportedAsUnused(): void
     {
         $this->analyzeWithPluginSuppression(
@@ -780,6 +812,42 @@ final class IssueSuppressionTest extends TestCase
                         }
                     }',
             ],
+            'arrayOffsetBeyondTheMaximumAtStatementLevel' => [
+                'code' => '<?php
+                    function f(): void {
+                        /** @psalm-suppress InvalidArrayOffset */
+                        $_a = [9223372036854775807 => 1, 2];
+                    }',
+            ],
+            'staticVariableDefaultAtStatementLevel' => [
+                'code' => '<?php
+                    function f(): void {
+                        /**
+                         * @var int $a
+                         * @psalm-suppress ReferenceConstraintViolation
+                         */
+                        static $a = "a";
+                    }',
+            ],
+            'continueOutsideOfALoopInASwitchAtFunctionLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress ContinueOutsideLoop */
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 2:
+                                echo "two";
+                                continue 2;
+                        }
+                    }',
+            ],
+            'undefinedScopeThisClassAtStatementLevel' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-scope-this Missing
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    echo "a";',
+            ],
             'undefinedClassOneLineInFile' => [
                 'code' => '<?php
                     /**
@@ -851,6 +919,363 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
             ],
+            'namedArgumentsMismatchAtMethodLevel' => [
+                'code' => '<?php
+                    interface A {
+                        public function f(int $x): void;
+                    }
+
+                    final class B implements A {
+                        /**
+                         * @no-named-arguments
+                         * @psalm-suppress MethodSignatureMismatch
+                         */
+                        public function f(int $x): void {}
+                    }',
+            ],
+            'returnTypeOfAConstructorAtMethodLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress MethodSignatureMustOmitReturnType */
+                        public function __construct(): void {}
+                    }',
+            ],
+            'docblockIssuesAtFunctionLevel' => [
+                'code' => '<?php
+                    /**
+                     * @param string[] $bar
+                     * @psalm-suppress InvalidDocblockParamName
+                     */
+                    function f(array $barb): void {}
+
+                    /**
+                     * @return array<
+                     * @psalm-suppress InvalidDocblock
+                     */
+                    function g(): array { return []; }
+
+                    /** @psalm-suppress InvalidDocblock */
+                    final class A {
+                        /** @var array< */
+                        public array $a = [];
+                    }
+
+                    trait T {
+                        /**
+                         * @return array<
+                         * @psalm-suppress InvalidDocblock
+                         */
+                        abstract public function h(): array;
+                    }
+
+                    final class B {
+                        use T;
+
+                        public function h(): array { return []; }
+                    }
+
+                    trait U {
+                        /** @return array< */
+                        abstract public function h(): array;
+                    }
+
+                    /** @psalm-suppress InvalidDocblock */
+                    final class C {
+                        use U;
+
+                        public function h(): array { return []; }
+                    }',
+            ],
+            'invalidOverrideAtMethodAndClassLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress InvalidOverride */
+                        #[Override]
+                        public function f(): void {}
+                    }
+
+                    /** @psalm-suppress InvalidOverride */
+                    final class B {
+                        #[Override]
+                        public function f(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'interfaceImplementationsAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidTraversableImplementation, MissingTemplateParam */
+                    final class A implements Traversable {}
+
+                    /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
+                    final class B implements Throwable {}',
+            ],
+            'undefinedInterfaceAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    class A implements Missing {}',
+            ],
+            'forbiddenInheritorAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-inheritors Allowed */
+                    class Base {}
+
+                    class Allowed extends Base {}
+
+                    /** @psalm-suppress InheritorViolation */
+                    class Other extends Base {}',
+            ],
+            'forbiddenInheritorAtInterfaceLevel' => [
+                'code' => '<?php
+                    /** @psalm-inheritors Allowed */
+                    interface Base {}
+
+                    interface Allowed extends Base {}
+
+                    /** @psalm-suppress InheritorViolation */
+                    interface Other extends Base {}',
+            ],
+            'extendingAClassAtInterfaceLevel' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @psalm-suppress UndefinedInterface */
+                    interface B extends A {}',
+            ],
+            'undefinedMixinAtClassLevel' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress UndefinedDocblockClass
+                     * @mixin Missing
+                     */
+                    class A {}',
+            ],
+            'enumInterfaceImplementedByAClassAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidInterfaceImplementation, UnimplementedInterfaceMethod */
+                    final class A implements UnitEnum {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'constantNamedClassAtClassAndConstantLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress ReservedWord */
+                    final class A {
+                        public const CLASS = 1;
+                    }
+
+                    final class B {
+                        /** @psalm-suppress ReservedWord */
+                        public const CLASS = 1;
+                    }',
+            ],
+            'enumIssuesAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum NotBacked {
+                        case A = 1;
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WithoutValue: int {
+                        case A;
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WrongType: int {
+                        case A = "a";
+                    }
+
+                    /** @psalm-suppress InvalidEnumCaseValue */
+                    enum WrongUnknownType: string {
+                        case A = PHP_VERSION_ID;
+                    }
+
+                    /** @psalm-suppress DuplicateEnumCaseValue */
+                    enum Duplicated: int {
+                        case A = 1;
+                        case B = 1;
+                    }
+
+                    /** @psalm-suppress CircularReference */
+                    enum Circular: int {
+                        case A = Limits::MIN + 1;
+                    }
+
+                    final class Limits {
+                        public const MIN = Circular::A->value;
+                    }
+
+                    /** @psalm-suppress NoEnumProperties */
+                    enum WithProperty {
+                        case A;
+                        public int $a = 1;
+                    }
+
+                    enum WithSuppressedProperty {
+                        case A;
+                        /** @psalm-suppress NoEnumProperties */
+                        public int $a = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'forbiddenEnumMethodsAtMethodLevel' => [
+                'code' => '<?php
+                    enum A: int {
+                        case One = 1;
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public function __get(string $_name): void {}
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public static function cases(): array { return []; }
+
+                        /** @psalm-suppress InvalidEnumMethod */
+                        public static function from(int $_value): self { return self::One; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyOverridesAtPropertyAndClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public int $access = 1;
+                        public int $set = 1;
+                        final public int $final = 1;
+                    }
+
+                    final class OnProperties extends A {
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        protected int $access = 1;
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        public protected(set) int $set = 1;
+                        /** @psalm-suppress OverriddenFinalProperty */
+                        public int $final = 1;
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess, OverriddenFinalProperty */
+                    final class OnClass extends A {
+                        protected int $access = 1;
+                        public protected(set) int $set = 1;
+                        public int $final = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyTypesNotInvariantAtClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public int $native = 1;
+                        /** @var int */
+                        public $docblock = 1;
+                    }
+
+                    /** @psalm-suppress NonInvariantPropertyType, NonInvariantDocblockPropertyType */
+                    final class B extends A {
+                        public int|string $native = 1;
+                        /** @var int|string */
+                        public $docblock = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractPropertyWithoutItsSetHookAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $x { get; set; }
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess */
+                    trait T {
+                        public int $x { get => 1; }
+                    }
+
+                    final class B extends A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'overrideOfAMissingPropertyAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOverride */
+                    trait T {
+                        #[Override]
+                        public int $x = 1;
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'readonlyPropertyRedeclaredAtClassLevel' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    /** @psalm-suppress OverriddenPropertyAccess */
+                    final class B extends A {
+                        public int $x = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithoutNativeTypeAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    final class A {
+                        /** @var int */
+                        public readonly $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'implicitSetVisibilityOfAReadonlyPropertyAtPropertyLevel' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public public(set) readonly int $x) {}
+                    }
+
+                    final class B extends A {
+                        /** @psalm-suppress OverriddenPropertyAccess */
+                        public readonly int $x;
+
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readonlyPropertyDefaultAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress InvalidPropertyAssignment */
+                        public readonly int $x = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'missingPropertyTypeAtPropertyLevel' => [
                 'code' => '<?php
                     class Foo {
@@ -860,6 +1285,74 @@ final class IssueSuppressionTest extends TestCase
                         public $bar = "baz";
                     }
                 ',
+            ],
+            'missingPropertyTypeAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    final class A {
+                        public $first = 1;
+                        public $second = 2, $third = 3;
+                    }',
+            ],
+            'valuesOfTheMembersAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedConstant, InvalidPropertyAssignmentValue */
+                    final class A {
+                        const FIRST = MISSING;
+                        public int $second = "two";
+                    }',
+            ],
+            'valueOfAConstantAtInterfaceLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedConstant */
+                    interface A {
+                        const FIRST = MISSING;
+                    }',
+            ],
+            'propertyHooksAtClassLevel' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType, InvalidReturnStatement */
+                    final class A {
+                        public int $foo {
+                            get => "five";
+                        }
+
+                        public function __construct(
+                            public int $bar {
+                                get => "six";
+                            },
+                        ) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHooksAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType, InvalidReturnStatement */
+                    trait T {
+                        public int $foo {
+                            get => "five";
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'missingPropertyTypeAtClassLevelOfATrait' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingPropertyType */
+                    trait T {
+                        public $first = 1;
+                    }
+
+                    final class A {
+                        use T;
+                    }',
             ],
             'undefinedDocblockClassAtPropertyLevelOfAClassWithAClosure' => [
                 'code' => '<?php
@@ -1108,6 +1601,26 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress MissingParamType */
                     function foo($s = Foo::BAR) : void {}',
                 'error_message' => 'UndefinedClass',
+            ],
+            'suppressionOfAClassEndsWithItsMembers' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class A {
+                        const FIRST = 1;
+                        public int $second = 2;
+                        public int $third {
+                            get => 3;
+                        }
+                    }
+
+                    final class B {
+                        public function get(): object {
+                            return new Missing();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'suppressUnusedSuppressionByItselfIsNotSuppressed' => [
                 'code' => '<?php
