@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -2709,7 +2710,7 @@ final class ForeachAnalyzer
             $capabilities,
             null,
             $class_template_params,
-            MethodCallPurityAnalyzer::isReceiverThis($expr),
+            ReturnsThisAnalyzer::isReceiverThis($expr),
             MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $expr),
         );
     }
