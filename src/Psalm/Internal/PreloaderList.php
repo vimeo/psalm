@@ -1266,6 +1266,7 @@ final class PreloaderList {
         \Psalm\Internal\Type\Comparator\MismatchReason::class,
         \Psalm\Internal\Type\Comparator\ObjectComparator::class,
         \Psalm\Internal\Type\Comparator\ScalarTypeComparator::class,
+        \Psalm\Internal\Type\Comparator\StringTypeComparator::class,
         \Psalm\Internal\Type\Comparator\TypeComparisonResult::class,
         \Psalm\Internal\Type\Comparator\UnionTypeComparator::class,
         \Psalm\Internal\Type\IntBoundReconciler::class,
