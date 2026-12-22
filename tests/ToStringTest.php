@@ -417,6 +417,37 @@ final class ToStringTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'implicitStringableThroughATrait' => [
+                'code' => '<?php
+                    function foo(Stringable $s): void {}
+
+                    trait ToString {
+                        public function __toString(): string {
+                            return "foo";
+                        }
+                    }
+
+                    trait UsesToString {
+                        use ToString;
+                    }
+
+                    class Bar {
+                        use ToString;
+                    }
+
+                    final class Baz {
+                        use UsesToString;
+                    }
+
+                    final class BarChild extends Bar {}
+
+                    foo(new Bar());
+                    foo(new Baz());
+                    foo(new BarChild());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringNever' => [
                 'code' => '<?php
                     class B{
@@ -649,6 +680,29 @@ final class ToStringTest extends TestCase
                         public function __toString() {
                             return "foo";
                         }
+                    }
+
+                    foo(new Bar());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'implicitStringableThroughATraitDisallowed' => [
+                'code' => '<?php
+                    interface Stringable {
+                        function __toString() {}
+                    }
+                    /** @psalm-mutation-free */
+                    function foo(Stringable $s): void {}
+
+                    trait ToString {
+                        public function __toString() {
+                            return "foo";
+                        }
+                    }
+
+                    class Bar {
+                        use ToString;
                     }
 
                     foo(new Bar());',

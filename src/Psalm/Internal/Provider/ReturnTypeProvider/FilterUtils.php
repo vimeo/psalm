@@ -133,6 +133,9 @@ final class FilterUtils
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
 
+    /** How many arrays of a recursive type are filtered, those they hold are mixed */
+    private const MAX_RECURSIVE_DEPTH = 2;
+
     /** The superglobals filter_input() and filter_input_array() read, by their type argument */
     public const INPUT_GLOBALS = [
         INPUT_GET => '$_GET',
@@ -983,7 +986,7 @@ final class FilterUtils
             $min_range,
             $max_range,
             $regexp,
-            false,
+            0,
             $decimal,
         );
     }
@@ -1011,13 +1014,20 @@ final class FilterUtils
         float|int|null $min_range,
         float|int|null $max_range,
         string|bool|null $regexp,
-        bool $in_array_recursion = false,
+        int $array_depth = 0,
         string|bool|null $decimal = null,
     ): Union {
+        $in_array_recursion = $array_depth > 0;
+
         // if we are inside a recursion of e.g. array<never, never>
         // it will never fail or change the type, so we can immediately return
         if ($in_array_recursion && $input_type->isNever()) {
             return $input_type;
+        }
+
+        // filtering what is below a recursive alias gives another recursive type, which no alias names
+        if ($array_depth > self::MAX_RECURSIVE_DEPTH && $input_type->getRecursiveParts() !== null) {
+            return Type::getMixed();
         }
 
         $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
@@ -1056,7 +1066,7 @@ final class FilterUtils
                             $min_range,
                             $max_range,
                             $regexp,
-                            true,
+                            $array_depth + 1,
                             $decimal,
                         );
                     }
@@ -1084,7 +1094,7 @@ final class FilterUtils
                             $min_range,
                             $max_range,
                             $regexp,
-                            true,
+                            $array_depth + 1,
                             $decimal,
                         );
                         $fallback_params = [$keys_union, $values_union];
@@ -1121,7 +1131,7 @@ final class FilterUtils
                         $min_range,
                         $max_range,
                         $regexp,
-                        true,
+                        $array_depth + 1,
                         $decimal,
                     );
 
