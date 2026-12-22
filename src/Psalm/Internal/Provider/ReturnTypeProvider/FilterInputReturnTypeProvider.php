@@ -277,7 +277,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $min_range,
             $max_range,
             $regexp,
-            false,
+            0,
             $decimal,
         );
     }

@@ -157,6 +157,11 @@ final class ArrayFunctionArgumentsAnalyzer
         bool $recursive,
         bool $is_value = false,
     ): ?Union {
+        // the arrays of a recursive type hold the new values at every depth, which no alias names
+        if ($recursive && $type->getRecursiveParts() !== null) {
+            return null;
+        }
+
         if ($type->isNever()) {
             return $type;
         }
@@ -1848,8 +1853,11 @@ final class ArrayFunctionArgumentsAnalyzer
     /**
      * @return array{list<Atomic>, list<Atomic>}|null
      */
-    private static function collectArrayWalkElementTypes(Union $array_type, bool $recursive): ?array
-    {
+    private static function collectArrayWalkElementTypes(
+        Union $array_type,
+        bool $recursive,
+        array &$seen = [],
+    ): ?array {
         $key_types = [];
         $value_types = [];
 
@@ -1886,13 +1894,27 @@ final class ArrayFunctionArgumentsAnalyzer
             foreach ($entries as [$entry_key_type, $entry_value_type]) {
                 $passes_key = !$recursive;
 
+                if ($recursive && $entry_value_type->getRecursiveParts() !== null) {
+                    $entry_id = $entry_key_type->getId() . ' ' . $entry_value_type->getId();
+
+                    if (isset($seen[$entry_id])) {
+                        continue;
+                    }
+
+                    $seen[$entry_id] = true;
+                }
+
                 foreach ($entry_value_type->getAtomicTypes() as $value_atomic) {
                     if (!$recursive) {
                         $value_types[] = $value_atomic;
                     } elseif ($value_atomic instanceof TNever) {
                         continue;
                     } elseif ($value_atomic instanceof TArray || $value_atomic instanceof TKeyedArray) {
-                        $nested_types = self::collectArrayWalkElementTypes(new Union([$value_atomic]), true);
+                        $nested_types = self::collectArrayWalkElementTypes(
+                            new Union([$value_atomic]),
+                            true,
+                            $seen,
+                        );
 
                         if ($nested_types === null) {
                             return null;

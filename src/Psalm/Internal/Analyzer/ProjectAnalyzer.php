@@ -52,6 +52,7 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\UnnecessaryVarAnnotation;
 use Psalm\Issue\UnusedMethod;
 use Psalm\Issue\UnusedProperty;
+use Psalm\Issue\UnusedPsalmSuppress;
 use Psalm\Issue\UnusedVariable;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Progress\Phase;
@@ -199,6 +200,7 @@ final class ProjectAnalyzer
         RedundantCastGivenDocblockType::class,
         UnusedMethod::class,
         UnusedProperty::class,
+        UnusedPsalmSuppress::class,
         UnusedVariable::class,
         UnnecessaryVarAnnotation::class,
     ];

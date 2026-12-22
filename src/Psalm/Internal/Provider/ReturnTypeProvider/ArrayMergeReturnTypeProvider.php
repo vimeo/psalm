@@ -219,7 +219,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $args = [];
 
         foreach ($values as $i => $value) {
-            if ($value->possibly_undefined) {
+            // merging what a recursive alias names may merge the same types again
+            if ($value->possibly_undefined || $value->getRecursiveParts() !== null) {
                 return null;
             }
 
