@@ -465,6 +465,10 @@ final class OverlayOracleTest extends TestCase
             'boot', ['src/helpers.php', 'trim($s)', '[trim($s)]'], 'S0',
             ['InvalidReturnStatement src/helpers.php:7', 'InvalidReturnType src/helpers.php:7'],
         ];
+        yield 'builtin called in a body beside constants only running the file tells' => [
+            'boot', ['src/helpers.php', 'trim($s)', 'strlen($s)'], 'S0',
+            ['InvalidReturnStatement src/helpers.php:7', 'InvalidReturnType src/helpers.php:7'],
+        ];
         yield 'method body beside constants only running the file tells' => [
             'boot', ['src/helpers.php', "shorten(' a')", "[shorten(' a')]"], 'S0',
             ['InvalidReturnStatement src/helpers.php:9', 'InvalidReturnType src/helpers.php:9'],
