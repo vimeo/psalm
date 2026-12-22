@@ -284,6 +284,11 @@ final class ExpressionAnalyzer
                 }
 
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
+
+                // what comes before can only complete the name of the method, or the `::`
+                if (preg_match('/^:?[a-zA-Z0-9_\x80-\xff]*$/D', $suffix) !== 1) {
+                    break;
+                }
             }
 
             if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
