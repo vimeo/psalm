@@ -248,24 +248,32 @@ class FileScanner implements FileSource
                 continue;
             }
 
-            if ($alias instanceof PhpParser\Node\Scalar\String_) {
-                $alias_name = $alias->value;
-            } elseif ($alias instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $alias->class instanceof PhpParser\Node\Name
-                && $alias->name instanceof PhpParser\Node\Identifier
-                && strtolower($alias->name->name) === 'class'
-            ) {
-                $alias_name = (string) $alias->class->getAttribute('resolvedName');
-            } else {
-                $alias_name = '';
-            }
+            $alias_name = strtolower(self::getClassName($alias));
 
             if ($alias_name !== '') {
-                $file_storage->possible_class_aliases[strtolower(ltrim($alias_name, '\\'))] = true;
+                $class = self::getArgument($node, 0, 'class');
+                $file_storage->possible_class_aliases[$alias_name][] = $class ? self::getClassName($class) : '';
             } else {
                 $file_storage->has_dynamic_class_alias = true;
             }
         }
+    }
+
+    /**
+     * @return string empty if the expression isn't a literal
+     */
+    private static function getClassName(PhpParser\Node\Expr $expr): string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return ltrim($expr->value, '\\');
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class'
+            ? ltrim((string) $expr->class->getAttribute('resolvedName'), '\\')
+            : '';
     }
 
     /**

@@ -78,32 +78,33 @@ final class RuntimeDeclarations
     }
 
     /**
-     * The class_alias() calls the scan of a file finds
+     * The class_alias() calls of the files. The scan skips one behind `!class_exists()` if this process ran it.
      *
      * @param list<string> $paths
-     * @return array<string, array<string, string>> path => alias => class-like
+     * @return array<string, array{array<string, string>, array<string, list<string>>}> path => those the scan ran, all
      */
     public static function getClassAliases(Codebase $codebase, array $paths): array
     {
         $aliases = [];
         foreach ($paths as $path) {
-            $aliases[$path] = $codebase->file_storage_provider->has($path)
-                ? $codebase->file_storage_provider->get($path)->classlike_aliases
-                : [];
+            if ($codebase->file_storage_provider->has($path)) {
+                $file_storage = $codebase->file_storage_provider->get($path);
+                $aliases[$path] = [$file_storage->classlike_aliases, $file_storage->possible_class_aliases];
+            }
         }
 
         return $aliases;
     }
 
     /**
-     * @param array<string, array<string, string>> $before see getClassAliases()
-     * @param array<string, array<string, string>> $after
+     * @param array<string, array{array<string, string>, array<string, list<string>>}> $before see getClassAliases()
+     * @param array<string, array{array<string, string>, array<string, list<string>>}> $after
      * @throws OverlayFailure if this process ran a class_alias() that changes: PHP finds the class under that name
      */
     public static function requireSameClassAliases(array $before, array $after): void
     {
         foreach (array_intersect_key($before, array_flip(get_included_files())) as $path => $aliases) {
-            if ($aliases !== $after[$path]) {
+            if ($aliases !== ($after[$path] ?? null)) {
                 throw new OverlayFailure(
                     OverlayFailure::UNSUPPORTED,
                     'The process loaded ' . $path . ', and a class_alias() in it cannot be undone',

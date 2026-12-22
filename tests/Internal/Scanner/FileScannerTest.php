@@ -131,7 +131,10 @@ final class FileScannerTest extends TestCase
         $file_storage = new FileStorage('/dir/file.php');
         $file_scanner->scan($codebase, $file_storage);
 
-        self::assertSame(['foo\\b' => true, 'foo\\c' => true], $file_storage->possible_class_aliases);
+        self::assertSame(
+            ['foo\\b' => ['Foo\A'], 'foo\\c' => ['Foo\A']],
+            $file_storage->possible_class_aliases,
+        );
         self::assertFalse($file_storage->has_dynamic_class_alias);
         self::assertSame(['FIRST' => 1, 'SECOND' => 1, 'THIRD' => 1], $file_storage->declared_constants);
         self::assertFalse($file_storage->has_dynamic_define);

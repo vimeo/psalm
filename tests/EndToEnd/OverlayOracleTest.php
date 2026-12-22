@@ -60,6 +60,9 @@ final class OverlayOracleTest extends TestCase
                         define('BOOTED', true);
                     }
                     start();
+                    if (!class_exists('App\Glyphs')) {
+                        class_alias(\App\Letters::class, 'App\Glyphs');
+                    }
                     PHP,
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
@@ -392,6 +395,10 @@ final class OverlayOracleTest extends TestCase
         yield 'removed class_alias of an autoload file' => [
             'shop', ['lib/aliases.php', "class_alias(Shop\Price::class, 'Shop\Money');", ''],
             'lib/aliases.php, and a class_alias() in it cannot be undone',
+        ];
+        yield 'conditional class_alias of another class' => [
+            'boot', ['src/functions.php', 'Letters::class', 'Reader::class'],
+            'src/functions.php, and a class_alias() in it cannot be undone',
         ];
         yield 'constant another autoload file is made of' => [
             'shop', ['lib/config.php', 'SHOP_MAX_ITEMS = 10', 'SHOP_MAX_ITEMS = 11'],

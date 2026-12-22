@@ -151,9 +151,10 @@ final class FileStorage
     public array $never_declared_classlikes = [];
 
     /**
-     * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips
+     * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips,
+     * with the classes, '' for one that isn't a literal
      *
-     * @var array<lowercase-string, true>
+     * @var array<lowercase-string, list<string>>
      */
     public array $possible_class_aliases = [];
 

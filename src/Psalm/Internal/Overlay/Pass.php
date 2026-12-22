@@ -141,7 +141,7 @@ final class Pass
 
         // the class-likes extending an alias have the name it stands for since they were scanned, and the index doesn't
         // know what uses a name that another file declares the class-like of
-        if (str_starts_with($leaf, '/file/classlike_aliases/')) {
+        if (preg_match('#^/file/(classlike|possible_class)_aliases/#', $leaf)) {
             return Strategy::FRESH;
         }
 
