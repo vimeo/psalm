@@ -7390,6 +7390,15 @@ final class FunctionCallTest extends TestCase
                         if ($type === "int") {
                             echo "int";
                         }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return non-falsy-string
+                     */
+                    function nonFalsy(mixed $x): string {
+                        return get_debug_type(id($x));
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

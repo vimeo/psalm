@@ -18,7 +18,6 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
-use function array_values;
 use function dirname;
 use function getcwd;
 use function implode;
@@ -277,7 +276,7 @@ final class ForbiddenCodeTest extends TestCase
 
         return array_map(
             static fn(IssueData $issue): string => $issue->message,
-            array_values(IssueBuffer::getIssuesDataForFile($file_path)),
+            IssueBuffer::getIssuesDataForFile($file_path),
         );
     }
 
