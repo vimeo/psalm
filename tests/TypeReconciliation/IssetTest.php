@@ -6195,38 +6195,44 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
             ],
-            'issetOfAnOffsetOfAMixedOrNullValueRemovesNull' => [
+            'issetOfAnOffsetOfAnArrayOrNullValueRemovesNull' => [
                 'code' => '<?php
-                    final class Y {
-                        /** @param non-empty-string $pattern */
-                        public static function match(string $pattern, string $subject, ?array &$matches = null): int {
-                            return (int) preg_match($pattern, $subject, $matches);
+                    function f(?array $values): array {
+                        if (!isset($values["value"][0])) {
+                            return [];
                         }
 
-                        public function trim(string $s): string {
-                            return $s;
-                        }
-
-                        public function parse(string $line, bool $isMergeKey): void {
-                            if (!self::match("#^(?P<key>x)$#", $line, $values)) {
-                                return;
-                            }
-                            if (isset($values["value"][0]) && "!" === $values["value"][0]) {
-                                $values["value"] = $this->trim($values["value"]);
-                            }
-                            if ($isMergeKey
-                                && (!isset($values["value"])
-                                    || "&" !== $values["value"][0]
-                                    || !self::match("#^&#", $values["value"]))
-                            ) {
-                                if (isset($values["value"][0]) && "*" === $values["value"][0]) {
-                                    echo rtrim($values["value"]);
-                                }
-                            }
-                        }
+                        return $values;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArgument', 'MixedArrayAccess'],
+            ],
+            'failedIssetOfAnOffsetOfAMixedValueLeavesTheOffsetUntracked' => [
+                'code' => '<?php
+                    function f(mixed $v): void {
+                        if (isset($v["x"])) {
+                            return;
+                        }
+
+                        $r = $v["x"];
+                        /** @psalm-check-type-exact $r = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'failedKeyExistsOfAnOffsetOfAMixedValueLeavesTheOffsetUntracked' => [
+                'code' => '<?php
+                    function f(mixed $v): void {
+                        if (array_key_exists("x", $v)) {
+                            return;
+                        }
+
+                        $r = $v["x"];
+                        /** @psalm-check-type-exact $r = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment', 'MixedArgument'],
+                'php_version' => '8.0',
             ],
             'emptyOffsetOfSetMixedItemThenContinueKeepsTheArrayType' => [
                 'code' => '<?php

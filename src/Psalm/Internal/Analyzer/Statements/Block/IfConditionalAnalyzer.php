@@ -575,7 +575,7 @@ final class IfConditionalAnalyzer
 
         $get_negated_clauses = static fn(): array => [
             ...FormulaGenerator::getNegatedFormula(
-                Algebra::simplifyCNF($cond_clauses),
+                $if_clauses === $cond_clauses ? $simplified_if_clauses : Algebra::simplifyCNF($cond_clauses),
                 $cond,
                 $cond_object_id,
                 $context->self,
