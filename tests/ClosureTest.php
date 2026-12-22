@@ -1958,6 +1958,69 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfATemplateOfStringsNarrowedToTheClassOfATemplate' => [
+                'code' => '<?php
+                    class A {
+                        public static function get(int $i): int { return $i; }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @template O of A
+                     * @param T $class
+                     * @param class-string<O> $parent
+                     */
+                    function f(string $class, string $parent): int {
+                        return is_a($class, $parent, true) ? $class::get(1) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOfStringsNextToWhatMayBeAnObjectCheckedWithIsA' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of string
+                     * @template U
+                     * @param T|U $value
+                     */
+                    function besideAnything(mixed $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T|iterable<int> $value
+                     */
+                    function orIterable(string|iterable $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }
+
+                    /**
+                     * @template T of string|iterable<int>
+                     * @param T $value
+                     */
+                    function boundedByIterable(string|iterable $value): string {
+                        if (is_a($value, A::class, true)) {
+                            return is_object($value) ? "object" : "string";
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfAStaticMethodOfATemplateBoundedByATemplateIsTheTemplate' => [
                 'code' => '<?php
                     class A {
