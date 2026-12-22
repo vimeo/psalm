@@ -59,6 +59,16 @@ final class ExpressionIdentifier
     private const CONTAINED_PREFIX = '#contained (';
 
     /**
+     * Whether the id is that of a variable, not of an offset, a property or a call
+     *
+     * @psalm-pure
+     */
+    public static function isPlainVarId(string $var_id): bool
+    {
+        return preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $var_id) === 1;
+    }
+
+    /**
      * The string offset of an array variable id, escaped so that a key containing quotes can't be
      * mistaken for the end of the offset
      *

@@ -167,7 +167,8 @@ final class IfElseAnalyzer
             $if_conditional_scope,
         );
 
-        $if_scope->reasonable_clauses = $if_context->clauses;
+        // without an else, they don't hold after the if
+        $if_scope->reasonable_clauses = $stmt->else || $stmt->elseifs ? $if_context->clauses : [];
         $if_negated_clauses = $if_scope->negated_clauses;
 
         $pre_assignment_else_redefined_vars = self::getVarsRedefinedByTheElse(
@@ -392,11 +393,12 @@ final class IfElseAnalyzer
                         $updated_type = $context->vars_in_scope[$var_id]->addParentNodes($type->parent_nodes);
 
                         // what a later branch writes (`elseif`, `else`) is not in the type the first branch's
-                        // update left
+                        // update left, nor that a branch unset the variable
                         if (!$type->failed_reconciliation
                             && !$type->hasMixed()
                             && isset($if_scope->possibly_assigned_var_ids[$var_id])
-                            && !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type)
+                            && (($type->possibly_undefined && !$updated_type->possibly_undefined)
+                                || !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type))
                         ) {
                             $updated_type = Type::combineUnionTypes($updated_type, $type, $codebase);
 

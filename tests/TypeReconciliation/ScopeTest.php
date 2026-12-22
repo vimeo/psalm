@@ -844,6 +844,91 @@ final class ScopeTest extends TestCase
                         takesA($a);
                     }',
             ],
+            'variableUnsetInABranchOfAConditionNarrowingItMayBeUnset' => [
+                'code' => '<?php
+                    function f(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                        }
+
+                        return isset($a) ? $a : "";
+                    }
+
+                    function g(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                        } else {
+                            echo $a;
+                        }
+
+                        $a ??= "";
+
+                        return $a;
+                    }
+
+                    function h(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                            $a = "";
+                        }
+
+                        return $a;
+                    }
+
+                    function i(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                            return "";
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'elseAssigningTheTypeFromBeforeTheIfKeepsAllOfIt' => [
+                'code' => '<?php
+                    /** @return ?string */
+                    function maybe() {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    $a = maybe();
+                    if ($a === null) {
+                        $a = 1;
+                    } else {
+                        $a = maybe();
+                    }
+
+                    $b = maybe();
+                    if ($b === null) {
+                        $b = 1;
+                    } elseif (rand(0, 1)) {
+                        echo 1;
+                    } else {
+                        $b = maybe();
+                    }
+
+                    $c = maybe();
+                    if ($c === null) {
+                        $c = 1;
+                    } else {
+                        if (rand(0, 1)) {
+                            $c = maybe();
+                        }
+                    }
+
+                    $d = maybe();
+                    if ($d === null) {
+                        $d = 1;
+                    } else {
+                        $d = $d . "b";
+                    }',
+                'assertions' => [
+                    '$a===' => '1|null|string',
+                    '$b===' => '1|null|string',
+                    '$c===' => '1|null|string',
+                    '$d===' => '1|non-falsy-string',
+                ],
+            ],
             'propertyUnsetInABranchKeepsItsDeclaredType' => [
                 'code' => '<?php
                     final class A {
@@ -1017,6 +1102,62 @@ final class ScopeTest extends TestCase
                             unset($x);
                         }
                         echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheConditionNarrowsUnsetInTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheConditionNarrowsUnsetInTheIfIsPossiblyUndefinedAfterTheElse' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            unset($x);
+                        } else {
+                            echo $x;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheIfAssignsUnsetInTheElseifIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            $x = "a";
+                        } elseif (random_int(0, 1)) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableWithANonAsciiNameUnsetInTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(string $été): void {
+                        if (random_int(0, 1)) {
+                            unset($été);
+                        }
+                        echo $été;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableWithANonAsciiNameUnsetInASwitchCaseIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(string $été): void {
+                        switch (random_int(0, 1)) {
+                            case 1:
+                                unset($été);
+                                break;
+                        }
+                        echo $été;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
