@@ -174,7 +174,7 @@ final class OverlayServer
                     // the client is gone
                     $this->stopSnapshot();
                     stream_set_blocking(STDIN, true);
-                    OverlayExitGuard::answered();
+                    OverlayExitGuard::answered(0);
                     exit(0);
                 }
                 $this->output = substr($this->output, $written);
@@ -498,7 +498,7 @@ final class OverlayServer
         stream_set_blocking(STDOUT, true);
         @fwrite(STDOUT, $this->output);
 
-        OverlayExitGuard::answered();
+        OverlayExitGuard::answered(0);
         exit(0);
     }
 
@@ -514,7 +514,7 @@ final class OverlayServer
 
             if (is_array($message) && ($message['method'] ?? null) === 'shutdown') {
                 fwrite(STDOUT, self::encode(['jsonrpc' => '2.0', 'id' => $id, 'result' => (object) []]));
-                OverlayExitGuard::answered();
+                OverlayExitGuard::answered(0);
                 exit(0);
             }
 

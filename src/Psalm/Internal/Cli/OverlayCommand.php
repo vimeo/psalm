@@ -169,7 +169,7 @@ final class OverlayCommand
 
         OverlayExitGuard::disarm();
         Worker::send(STDOUT, ['issues' => $issues]);
-        OverlayExitGuard::answered();
+        OverlayExitGuard::answered(0);
 
         exit(0);
     }
@@ -224,7 +224,7 @@ final class OverlayCommand
             self::getSpawner($argv, $cwd),
         ))->run();
 
-        OverlayExitGuard::answered();
+        OverlayExitGuard::answered(0);
 
         exit(0);
     }
