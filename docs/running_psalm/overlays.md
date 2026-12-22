@@ -1,6 +1,6 @@
 # Overlay analysis
 
-Overlay analysis is experimental: the options, the exit statuses and the JSON output may change in any release.
+Overlay analysis is experimental: the options and the JSON output may change in any release. The [exit statuses](#what-counts-as-new) `0`, `2` and `255` keep their meaning.
 
 Overlay analysis answers one question: which issues would this project have if some files had other contents, that it does not have now? Mutation testing (a mutant either breaks the types or not), editors and coding agents ask it. The project files and what Psalm reads from the cache are never changed.
 
@@ -149,6 +149,8 @@ echo '{"overlays": [{"path": "src/A.php", "contents": "<?php ..."}, {"path": "sr
 ```
 
 Relative paths are relative to the directory Psalm runs in.
+
+`ORIGINAL` in `--overlay=ORIGINAL=REPLACEMENT` ends at the first equals sign with an existing file before it, so both paths can contain equals signs.
 
 Overlays of files that do not exist yet, and `{"path": "...", "deleted": true}`, answer `unsupported` for now. So does an overlay that removes a class of an autoload file next to a change that needs a separate process: that process would load the class again. Overlays of the config, the baseline, `composer.json`, `composer.lock`, the `autoloader` file, plugin files and stub files (preloaded or not) are `invalid_overlay`.
 
