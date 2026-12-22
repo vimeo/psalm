@@ -779,7 +779,7 @@ final class InstancePropertyAssignmentAnalyzer
      * @param bool $assigns_property false when only an item of the property is written: ArrayAssignmentAnalyzer
      *                               forgets the items
      */
-    private static function addAssignedTypeToPossibleAliases(
+    public static function addAssignedTypeToPossibleAliases(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $assigned_var_id,
@@ -875,8 +875,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * The properties in scope, or with something under them in scope, that may be the one written, of another
-     * variable that may hold the same object
+     * The properties in scope or in a clause, or with something under them there, that may be the one written, of
+     * another variable that may hold the same object
      *
      * @return array<string, string> the id of the object of each of them
      */
@@ -894,7 +894,7 @@ final class InstancePropertyAssignmentAnalyzer
         $suffix_length = strlen($suffix);
         $alias_ids = [];
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($context->getKnownVarIds() as $var_id) {
             // `#found $this->p` tells what a check found, not what the property holds
             if (str_starts_with($var_id, '#')) {
                 continue;
@@ -933,7 +933,7 @@ final class InstancePropertyAssignmentAnalyzer
      *                                property can be one of several (`$o->{$name}`)
      * @psalm-pure
      */
-    public static function splitPropertyVarId(string $property_var_id): array
+    private static function splitPropertyVarId(string $property_var_id): array
     {
         $divider = (int) strrpos($property_var_id, '->');
         $suffix = substr($property_var_id, $divider);
@@ -945,7 +945,7 @@ final class InstancePropertyAssignmentAnalyzer
      * Whether two variables or properties may hold the same object, as far as their types and what the function-like
      * assigns to them tell
      */
-    public static function mayBeTheSameObject(
+    private static function mayBeTheSameObject(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $first_id,
