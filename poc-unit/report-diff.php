@@ -1,4 +1,5 @@
 <?php
+ini_set("memory_limit", "-1");
 
 // Compares two JSON reports: byte for byte, then as multisets of issues (every field, taint traces included).
 // usage: php report-diff.php <report.json> <report.json> [<shown>]

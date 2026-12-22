@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<psalm errorLevel="1" resolveFromConfigFile="true" findUnusedCode="true" runTaintAnalysis="true" loadLibraryPlugins="false" phpVersion="8.1">
+    <projectFiles><directory name="src" /></projectFiles>
+</psalm>

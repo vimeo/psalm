@@ -1,4 +1,5 @@
-<?php // which reads does an isolated unit make that the forward run does not, and in which units
+<?php
+ini_set("memory_limit", "-1"); // which reads does an isolated unit make that the forward run does not, and in which units
 [$a,$b]=[$argv[1],$argv[2]]; $kind=$argv[3]??'reads'; $by=[];
 foreach (file("$a/units.jsonl") as $l) { [$u]=json_decode($l,true); $f=md5($u).'.gz'; if(!is_file("$b/$f")) continue;
  $x=json_decode(gzuncompress(file_get_contents("$a/$f")),true)[$kind]??[]; $y=json_decode(gzuncompress(file_get_contents("$b/$f")),true)[$kind]??[];

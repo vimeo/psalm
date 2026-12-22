@@ -1,4 +1,5 @@
 <?php
+ini_set("memory_limit", "-1");
 
 // Compares what each unit left behind in several runs, by kind.
 // usage: php compare.php [--show=<kind>[:<n>]] [--unit=<path>] <reference dir> <other dir>...
@@ -45,6 +46,11 @@ foreach ($dirs as $dir) {
     $other = $load($dir);
     $common = array_intersect_key($reference, $other);
     printf("\n%s against %s: %d units in both, of %d and %d\n", $dir, $reference_dir, count($common), count($reference), count($other));
+
+    if ($common === []) {
+        fwrite(STDERR, "no unit in both: the runs prove nothing\n");
+        exit(2);
+    }
 
     $kinds = [];
     foreach ([...$reference, ...$other] as $unit_kinds) {
