@@ -69,8 +69,8 @@ final class IssueDiff
         // A quote the message puts before a type is not the start of a literal. It is one if a type with literals and
         // a closing quote follow, as in ''/a'|App\S' and 'array{a: 'b'}', whatever the words before it. For a type
         // without literals only the words tell: 'string' after others than the ones listed is read as a literal.
-        // ','|':' could be read that way too. If the rest of the message is words and whole literals, they are literals,
-        // except where the first is empty or looks like the start of a type, as in '', '' and 'array{a: ', '}'.
+        // ','|':' could be read that way too. If words and whole literals are the rest of the message, they are
+        // literals, except where the first is empty or looks like the start of a type: '', '' and 'array{a: ', '}'.
         '~(?(DEFINE)(?<literal>\'[^\'\\\\]*+(?:\\\\[\'\\\\][^\'\\\\]*+)*+\''
             . '|"[^"\\\\]*+(?:\\\\(?:[nrtvf"\\\\]|[0-7]{3})[^"\\\\]*+)++")'
             . '(?<plain>(?:[^\'"\n]++|(?<![\w$\\\\>}\])*\'])(?&literal)(?=[|&,:>})\].;\s]|\z)|"[^"\n]*+")++(?=\n|\z)))'

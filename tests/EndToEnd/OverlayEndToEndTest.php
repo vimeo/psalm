@@ -1604,6 +1604,16 @@ final class OverlayEndToEndTest extends TestCase
             [],
         ];
 
+        yield 'removed class of an autoloaded file' => [
+            [
+                'functions.php' => '<?php namespace App; function helper(int $i): int { return $i; } ' . $x,
+                'C.php' => '<?php namespace App;
+                    final class C { public function g(): bool { return new \stdClass() instanceof X; } }',
+            ],
+            ['src/functions.php' => '<?php namespace App; function helper(int $i): int { return $i; }'],
+            [['UndefinedClass', 'src/C.php', 'error']],
+        ];
+
         yield 'constant expression of another class' => [
             [
                 'A.php' => $a,
