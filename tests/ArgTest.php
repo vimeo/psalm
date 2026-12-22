@@ -1404,7 +1404,7 @@ final class ArgTest extends TestCase
                     array_push($b, (bool)rand(0, 1));
                 ',
                 'assertions' => [
-                    '$a' => 'non-empty-array<int|string, bool|int>',
+                    '$a' => 'array{a: int, b: int, ...<int<0, max>, bool>}',
                     '$b' => 'array{a: int, b: int, ...<int<0, max>, bool>}',
                 ],
             ],

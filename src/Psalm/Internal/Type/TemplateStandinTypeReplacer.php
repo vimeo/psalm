@@ -69,6 +69,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function max;
 use function reset;
 use function str_starts_with;
 use function strcspn;
@@ -191,6 +192,51 @@ final class TemplateStandinTypeReplacer
                             $source_input,
                         ];
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * `Box<int>|string` binds `int|string` for `T|Box<T>`: the bounds recorded at the depth $depth of the union take
+     * the depth of the one `Box<T>` gives, which would hide them. They stay hidden when `Box` is invariant, as it pins
+     * the template, and when the bare template also takes what another atom does (`iterable<T>`, `Closure(): T`)
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     */
+    private static function keepBoundsBesideGenericObjects(
+        TemplateResult $template_result,
+        array $bound_sources,
+        int $depth,
+    ): void {
+        foreach ($bound_sources as $template_name => $sources_by_class) {
+            foreach ($sources_by_class as $defining_class => $sources_by_offset) {
+                $object_depth = $depth;
+                $shallow_bounds = [];
+
+                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                    $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
+
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    if ($source_atomic instanceof TGenericObject && $bound->equality_bound_classlike === null) {
+                        $object_depth = max($object_depth, $bound->appearance_depth);
+                    } elseif ($bound->appearance_depth === $depth
+                        && ($source_atomic instanceof TTemplateParam
+                            || $source_atomic instanceof TTemplateParamClass
+                            || $source_atomic instanceof TArray
+                            || $source_atomic instanceof TKeyedArray)
+                    ) {
+                        $shallow_bounds[] = $bound;
+                    } else {
+                        continue 2;
+                    }
+                }
+
+                foreach ($shallow_bounds as $bound) {
+                    $bound->appearance_depth = $object_depth;
                 }
             }
         }
@@ -545,6 +591,10 @@ final class TemplateStandinTypeReplacer
             );
         }
 
+        if ($matched_input_type !== null) {
+            self::keepBoundsBesideGenericObjects($template_result, $bound_sources, $depth);
+        }
+
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
 
         // the result keeps the parent nodes: this also runs on argument types, whose data flow must survive
@@ -661,7 +711,7 @@ final class TemplateStandinTypeReplacer
         ];
 
         if (count($atomic_types) > 1) {
-            return TypeCombiner::combineKeepingNeverBoundVariables($atomic_types, $codebase)
+            return TypeCombiner::combineDeclared($atomic_types, $codebase)
                 ->setProperties($properties);
         }
 
@@ -1058,6 +1108,9 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($template_type) {
+                // a bound that is a class constant, an alias or properties-of is the array it stands for
+                $template_type = self::expandBound($codebase, $template_type, $template_result, $calling_class);
+
                 foreach ($template_type->getAtomicTypes() as $template_atomic) {
                     if (!$template_atomic instanceof TKeyedArray
                         && !$template_atomic instanceof TArray
@@ -1104,11 +1157,15 @@ final class TemplateStandinTypeReplacer
             $declared_bound = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class]
                 ?? null;
 
-            // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound
-            return self::getPropertiesOfClasses(
-                $atomic_type,
-                $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null,
-            ) ?? self::getPropertiesOfClasses($atomic_type, $declared_bound) ?? [$atomic_type];
+            $argument_type = $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null;
+
+            // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound, or
+            // what properties-of gives for it where the bound has none
+            return self::getPropertiesOfClasses($atomic_type, $argument_type)
+                ?? self::getPropertiesOfClasses($atomic_type, $declared_bound)
+                ?? (($argument_type
+                    ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $argument_type)
+                    : []) ?: [$atomic_type]);
         }
 
         if ($atomic_type instanceof TIntersection) {
@@ -1422,8 +1479,13 @@ final class TemplateStandinTypeReplacer
                 continue;
             }
 
+            // in a param of a callable, the type behind a type variable would bind the variable of a wider closure
+            $read_extra_union = $add_lower_bound
+                ? $replaced_extra_union
+                : TypeVariableResolver::resolveTopLevel($replaced_extra_union, $codebase);
+
             $branches = [];
-            foreach ($replaced_extra_union->getAtomicTypes() as $extra_atomic) {
+            foreach ($read_extra_union->getAtomicTypes() as $extra_atomic) {
                 if ($extra_atomic !== $extra_type) {
                     $changed = true;
                 }

@@ -34,6 +34,36 @@ final class AttributeResolver
             || $fq_class_name === 'JetBrains\\PhpStorm\\Deprecated';
     }
 
+    /**
+     * @param array<PhpParser\Node\AttributeGroup> $attr_groups
+     * @return list<AttributeStorage>
+     */
+    public static function resolveGroups(
+        Codebase $codebase,
+        FileScanner $file_scanner,
+        FileStorage $file_storage,
+        Aliases $aliases,
+        array $attr_groups,
+        ?string $fq_classlike_name,
+    ): array {
+        $attributes = [];
+
+        foreach ($attr_groups as $attr_group) {
+            foreach ($attr_group->attrs as $attr) {
+                $attributes[] = self::resolve(
+                    $codebase,
+                    $file_scanner,
+                    $file_storage,
+                    $aliases,
+                    $attr,
+                    $fq_classlike_name,
+                );
+            }
+        }
+
+        return $attributes;
+    }
+
     public static function resolve(
         Codebase $codebase,
         FileScanner $file_scanner,

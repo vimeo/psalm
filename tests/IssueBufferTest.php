@@ -455,6 +455,70 @@ final class IssueBufferTest extends TestCase
         self::assertSame(['/path/b.php' => ['b 1:1']], self::labels(IssueBuffer::getIssuesData()));
     }
 
+    public function testClearCacheEndsTheRecordingsLeftOpen(): void
+    {
+        IssueBuffer::startUnrepeatedRecording();
+        IssueBuffer::startRecording();
+
+        IssueBuffer::clearCache();
+
+        self::assertFalse(IssueBuffer::isRecording());
+
+        IssueBuffer::startRecording();
+        $is_repeated = IssueBuffer::isRecordingRepeatedAnalysis();
+        IssueBuffer::stopRecording();
+
+        self::assertTrue($is_repeated);
+    }
+
+    public function testAFixableIssueAPluginCountsItselfIsAddedToThoseOfTheIssues(): void
+    {
+        IssueBuffer::clearCache();
+        $issue = self::issue('a.php', 3, 1, 'fixable', group_key: null, type: 'MissingReturnType');
+        $issue->is_fixable = true;
+        IssueBuffer::addIssues(['/path/a.php' => [$issue]]);
+        IssueBuffer::addFixableIssue('MissingReturnType');
+        IssueBuffer::addFixableIssues(['APluginIssue' => 2]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::clearCache();
+
+        self::assertSame(['APluginIssue' => 2, 'MissingReturnType' => 2], $counts);
+    }
+
+    public function testFixableIssuesAreCountedOnceFromTheIssuesOfTheWorkers(): void
+    {
+        $fixable = static function (string $type, int $line): IssueData {
+            $issue = self::issue('a.php', $line, 1, $type, group_key: null, type: $type);
+            $issue->is_fixable = true;
+
+            return $issue;
+        };
+        $not_fixable = self::issue('a.php', 9, 1, 'not fixable', group_key: null, type: 'MissingReturnType');
+
+        $info = $fixable('MissingParamType', 5);
+        $info->severity = IssueData::SEVERITY_INFO;
+
+        IssueBuffer::clear();
+
+        // a trait method the classes of two workers use is analysed by both
+        IssueBuffer::addIssues(['/path/a.php' => [$fixable('MissingReturnType', 3), $not_fixable]]);
+        IssueBuffer::addIssues(['/path/a.php' => [
+            $fixable('MissingReturnType', 3),
+            $fixable('MissingReturnType', 5),
+            $info,
+        ]]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::remove('/path/a.php', 'MissingParamType', 0);
+        $counts_after_removal = IssueBuffer::getFixableIssues();
+        IssueBuffer::clear();
+
+        self::assertSame(['MissingParamType' => 1, 'MissingReturnType' => 2], $counts);
+        self::assertSame(['MissingReturnType' => 2], $counts_after_removal);
+        self::assertSame([], IssueBuffer::getFixableIssues());
+    }
+
     /**
      * @return iterable<string, array{bool}>
      * @psalm-pure

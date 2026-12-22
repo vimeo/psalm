@@ -127,6 +127,7 @@ use function key;
 use function ksort;
 use function min;
 use function preg_match;
+use function preg_quote;
 use function reset;
 use function sort;
 use function str_contains;
@@ -482,6 +483,10 @@ class Reconciler
                 && str_starts_with($key, '$')
                 && !array_intersect(self::breakUpPathIntoParts($key), ['->', '::$']);
 
+            // a variable bound by reference to an item keeps the placeholder of the item when an offset of it is
+            // asserted, as the item does (see SimpleAssertionReconciler::reconcileStringArrayAccess())
+            $is_bound_to_an_item = $inside_loop && str_contains($existing_references[$key] ?? '', '[');
+
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
                 $may_stay_unset = false;
@@ -621,10 +626,11 @@ class Reconciler
                     $result_type_candidate = ($not_set_reads_through_magic_getter
                             && $result_type
                             && $new_type_part_part instanceof IsNotIsset)
-                        || ($keeps_loop_placeholder
+                        || ((($keeps_loop_placeholder
+                                    && !$new_type_part_part->isNegation()
+                                    && $new_type_part_part->getAtomicType() !== null)
+                                || ($is_bound_to_an_item && $new_type_part_part instanceof HasStringArrayAccess))
                             && $result_type
-                            && !$new_type_part_part->isNegation()
-                            && $new_type_part_part->getAtomicType() !== null
                             && $result_type->isSingleAtomic()
                             && ($placeholder = $result_type->getSingleAtomic()) instanceof TMixed
                             && $placeholder->from_loop_isset)
@@ -1159,7 +1165,14 @@ class Reconciler
                     && $object_offset_type !== null
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
-                    && !$object_offset_type->hasTemplate()
+                    // a template of offsetGet() itself takes its type from the offset of each read
+                    && !array_any(
+                        $object_offset_type->getTemplateTypes(),
+                        static fn(TTemplateParam $template): bool => str_ends_with(
+                            $template->defining_class,
+                            '::offsetget',
+                        ),
+                    )
                 ) {
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
@@ -1689,10 +1702,10 @@ class Reconciler
 
         $other_uses = str_replace($index, '[]', $var_id);
 
-        if (str_contains($other_uses, $narrowed_var_id . '[')
-            || str_contains($other_uses, $narrowed_var_id . ']')
-            || str_contains($other_uses, $narrowed_var_id . '-')
-        ) {
+        if (preg_match(
+            '/' . ExpressionIdentifier::ID_START_PATTERN . preg_quote($narrowed_var_id, '/') . '[\[\]\-]/',
+            $other_uses,
+        ) === 1) {
             return true;
         }
 

@@ -566,8 +566,9 @@ final class TemplateDefaults
     }
 
     /**
-     * Whether the arguments of a call or `new` leave a template to its default: no upper bound, and no lower bound but
-     * stand-ins for arguments saying nothing about it ({@see TemplateBound::$from_template_free_argument}).
+     * Whether the arguments of a call or `new` leave a template unbound, or to its default: no upper bound, and no
+     * lower bound but stand-ins for arguments saying nothing about it
+     * ({@see TemplateBound::$from_template_free_argument}).
      *
      * @psalm-mutation-free
      */

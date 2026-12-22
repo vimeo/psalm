@@ -1094,6 +1094,19 @@ final class DoTest extends TestCase
                     '$b===' => '5',
                 ],
             ],
+            'doWhileConditionAfterAContinueIsNotSettledByWhatTheEndOfTheBodySays' => [
+                'code' => '<?php
+                    function f(?string $a, ?string $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if ($a === null && $b === null) {
+                                throw new Exception();
+                            }
+                        } while ($a === null && $b === null);
+                    }',
+            ],
             'doWhileVarAssignedBeforeContinueIsDefinedAfterTheLoop' => [
                 'code' => '<?php
                     function f(): void {
@@ -2085,6 +2098,24 @@ final class DoTest extends TestCase
                                 return;
                             }
                         } while (strlen($a->s) > $i);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'doWhileConditionAfterAContinueThatSkippedAClauseOfSeveralVarsIsPossiblyNull' => [
+                'code' => '<?php
+                    function takesObject(stdClass $o): bool {
+                        return $o === new stdClass();
+                    }
+
+                    function f(?stdClass $a, ?stdClass $b): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (!$a && !$b) {
+                                return;
+                            }
+                        } while (!$a && takesObject($b));
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],

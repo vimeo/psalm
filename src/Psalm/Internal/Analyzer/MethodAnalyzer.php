@@ -485,7 +485,9 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
      */
     public function getMethodId(?string $context_self = null): MethodIdentifier
     {
-        $function_name = (string)$this->function->name;
+        $function_name = $context_self !== null && $this->name_in_class !== null
+            ? $this->name_in_class
+            : (string)$this->function->name;
 
         return new MethodIdentifier(
             $context_self ?: (string) $this->source->getFQCLN(),
@@ -510,13 +512,11 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             || $storage->taint_source_types !== 0
             || $storage->taint_source_keys !== []
             || $storage->conditional_taint_sources !== []
-            // `@psalm-taint-source none` hides the sources of the overridden methods, which the escape would apply to
-            || (!$storage->no_taint_source
-                && (MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
-                    || MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources(
-                        $this->codebase,
-                        $this->getMethodId(),
-                    ) !== []))
+            || MethodCallReturnTypeFetcher::getInheritedSources(
+                $this->codebase,
+                $this->getMethodId(),
+                $storage,
+            ) !== []
         ) {
             return;
         }
