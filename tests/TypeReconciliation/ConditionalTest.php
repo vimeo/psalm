@@ -10153,6 +10153,181 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'elseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            echo "no";
+                        } else {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                    }',
+            ],
+            'codeAfterAnIfThatLeavesKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && $a !== 3 and ok($b = next_id($a)))) {
+                            return 0;
+                        }
+                        return $b;
+                    }',
+            ],
+            'elseifOwnElseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif (!($a !== null && ok($b = next_id($a)))) {
+                            return 2;
+                        } else {
+                            return $b;
+                        }
+                    }',
+            ],
+            'ternaryElseKnowsVarAssignedInNegatedAndCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        return !($a !== null && ok($b = next_id($a))) ? 0 : $b;
+                    }',
+            ],
+            'rightOfAnOrKnowsVarAssignedInTheNegatedAndOnItsLeft' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): bool {
+                        return !($a !== null && ok($b = next_id($a))) || $b === 9;
+                    }',
+            ],
+            'elseKnowsVarAssignedInANegatedAndInsideAnOr' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && ok($b = next_id($a))) || $a === 9) {
+                            return 0;
+                        } else {
+                            return $b;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'ifBodyKnowsVarAssignedInANegatedOrInsideAnAnd' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a))) && $a !== 9) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'elseifBodyKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a, bool $c): int {
+                        if ($c) {
+                            return 1;
+                        } elseif (!($a === null || !ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+            ],
+            'ternaryIfKnowsVarAssignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        return !($a === null || !ok($b = next_id($a))) ? $b : 0;
+                    }',
+            ],
+            'ifBodyKnowsTheNewValueOfAVarReassignedInNegatedOrCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        $b = "old";
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                        /** @psalm-check-type-exact $b = int|"old" */
+                        echo $b;
+                    }',
+            ],
+            'ifBodyKnowsAVarReassignedInNegatedAndConditionMayHaveBeen' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): void {
+                        $b = null;
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            /** @psalm-check-type-exact $b = int|null */
+                            echo $b === null ? "skipped" : "too small";
+                        } else {
+                            /** @psalm-check-type-exact $b = int */
+                            echo $b;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarReassignedInNegatedAndConditionMayBeWrittenByReference' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    /**
+                     * @param mixed $x
+                     * @param-out string $x
+                     */
+                    function blank(&$x): bool { $x = ""; return true; }
+                    function run(bool $c): void {
+                        $b = null;
+                        if (!($c && ok($b = next_id(1)) && blank($b))) {
+                            if (is_string($b)) {
+                                echo "blank";
+                            }
+                        }
+                    }',
+            ],
+            'ifBodyKnowsACallMayWriteAVarAfterTheConditionAssignsIt' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    /**
+                     * @param mixed $x
+                     * @param-out int|string $x
+                     */
+                    function change(&$x): bool { $x = rand(0, 1) ? 1 : "z"; return true; }
+                    function name(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $c): void {
+                        $a = null;
+                        if ($c || (($a = name()) !== null && change($a))) {
+                            if (is_int($a)) {
+                                echo "int";
+                            }
+                        }
+                    }',
+            ],
             'ternaryElseKnowsPropertyAssignedInOrCondition' => [
                 'code' => '<?php
                     /** @return string[] */
@@ -13867,6 +14042,31 @@ final class ConditionalTest extends TestCase
                     $r = (check() && ($data = getData()) !== null) ? 1 : $data;',
                 // assigned only when check() is true, so possibly undefined
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowVarAssignedInCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a !== null && ok($b = next_id($a)))) {
+                            return $b;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
+            'elseOfNegatedOrDoesNotKnowVarAssignedInCondition' => [
+                'code' => '<?php
+                    function next_id(int $id): int { return $id + 1; }
+                    function ok(int $id): bool { return $id > 5; }
+                    function run(?int $a): int {
+                        if (!($a === null || !ok($b = next_id($a)))) {
+                            return 0;
+                        } else {
+                            return $b;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'orWhoseLeftSideIsAConjunctionAndRightSideReassignsAVariableKeepsTheLeftNullable' => [
                 'code' => '<?php
