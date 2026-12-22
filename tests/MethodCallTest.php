@@ -5246,6 +5246,84 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticWithTypeArgumentsOfAParentIsMappedInAClosureOfTheMethodAndInItsThisOut' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     */
+                    class Coll {
+                        /** @param array<K, V> $items */
+                        final public function __construct(public array $items) {}
+
+                        /** @return static<int, string> */
+                        public static function strings(): static { throw new Exception(); }
+
+                        /** @psalm-this-out static<int, string> */
+                        public function become(): void { throw new Exception(); }
+
+                        /** @param callable(static<int, string>): void $_cb */
+                        public function with(callable $_cb): void {}
+                    }
+
+                    /**
+                     * @template V
+                     * @extends Coll<int, V>
+                     */
+                    final class Listed extends Coll {}
+
+                    /**
+                     * @param Listed<*> $raw
+                     * @param Listed<float> $typed
+                     */
+                    function f(Listed $raw, Listed $typed): void {
+                        $a = $raw::strings(...);
+                        /** @psalm-check-type-exact $a = Closure():Listed<string> */
+                        $b = $raw->strings(...);
+                        /** @psalm-check-type-exact $b = Closure():Listed<string> */
+                        $typed->with(static function (Listed $l): void {
+                            /** @psalm-check-type-exact $l = Listed<string> */
+                        });
+                        $raw->become();
+                        /** @psalm-check-type-exact $raw = Listed<string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticWithTypeArgumentsOfAParentWithAPurityTemplateIsMappedToTheTemplatesOfTheCalledClass' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @psalm-purity-template P
+                     */
+                    class Lazy {
+                        /** @param V $v */
+                        final public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $_v
+                         * @return static<U>
+                         */
+                        public static function make(mixed $_v): static { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template V
+                     * @psalm-purity-template P
+                     * @extends Lazy[P]<V>
+                     */
+                    final class SubLazy extends Lazy {}
+
+                    /** @return SubLazy<string> */
+                    function named(): SubLazy {
+                        return SubLazy::make("a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticInTheParamsOfAStaticMethodCalledThroughAnObjectHasNoTypeArgumentsOfTheObject' => [
                 'code' => '<?php
                     /** @template T of object */

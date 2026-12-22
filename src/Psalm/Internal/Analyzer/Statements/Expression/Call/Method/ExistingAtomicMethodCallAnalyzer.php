@@ -463,12 +463,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             if ($method_storage->self_out_type && ($lhs_var_id !== null || $method_storage->returns_this)) {
                 $self_out_candidate = $method_storage->self_out_type;
+                // `self`, and the class whose templates the arguments of `static<...>` are, is where the method appears
+                $declaring_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
+                    ?? $fq_class_name;
 
                 if ($template_result->lower_bounds) {
                     $self_out_candidate = TypeExpander::expandUnion(
                         $codebase,
                         $self_out_candidate,
-                        $fq_class_name,
+                        $declaring_class,
                         null,
                         $class_storage->parent_class,
                         true,
@@ -489,7 +492,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $self_out_candidate = TypeExpander::expandUnion(
                     $codebase,
                     $self_out_candidate,
-                    $fq_class_name,
+                    $declaring_class,
                     $static_type,
                     $class_storage->parent_class,
                     true,

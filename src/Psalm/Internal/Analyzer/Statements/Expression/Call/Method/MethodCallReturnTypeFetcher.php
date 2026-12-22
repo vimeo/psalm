@@ -239,7 +239,7 @@ final class MethodCallReturnTypeFetcher
                     $closure,
                     $template_result,
                     $method_template_types,
-                    $fq_class_name,
+                    $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $fq_class_name,
                     $static_type,
                     $parent_class,
                     $final_receiver,
