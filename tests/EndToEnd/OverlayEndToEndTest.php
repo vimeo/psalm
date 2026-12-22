@@ -1194,40 +1194,145 @@ final class OverlayEndToEndTest extends TestCase
     public function testAConfigEditedWhileTheServerWaitsForTheCacheIsAChange(): void
     {
         $this->skipWithoutServer();
+        $functions = $this->writeProjectThatSaysItLoads();
+        $this->recordReferences();
+
+        $lock = $this->lockParserCache();
+        [$server, $input] = $this->startServerThatLoadsTheProject();
+        file_put_contents($this->project . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG));
+        self::unlock($lock);
+
+        $fresh = ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', $functions)];
+        $this->assertProjectChanged($server, $input, 'psalm.xml changed', ['src/UseFn.php' => self::USE_FN], $fresh);
+        $this->stopServer($server, $input);
+    }
+
+    public function testAConfigEditedWhileItLoadsIsAChange(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
+        // Psalm has read the config when it looks for this class
+        $this->writeFiles(['SlowIssue.php' => '<?php namespace App;
+            if (getenv("PSALM_TEST_SLOW") === "config") {
+                touch(dirname(__DIR__) . "/loaded.txt");
+                usleep(2_000_000);
+            }
+            final class SlowIssue extends \Psalm\Issue\PluginIssue {}']);
+        $config = str_replace(
+            '</psalm>',
+            '<unsuppressibleIssues><issue name="App\SlowIssue" /></unsuppressibleIssues></psalm>',
+            self::CONFIG,
+        );
+        file_put_contents($this->project . '/psalm.xml', $config);
+        $this->recordReferences();
+
+        [$server, $input] = $this->startServerThatLoadsTheProject('config', 0);
+        file_put_contents($this->project . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', $config));
+
+        $this->assertProjectChanged($server, $input, 'psalm.xml changed', ['src/A.php' => self::A]);
+        $this->stopServer($server, $input);
+    }
+
+    public function testABaselineEditedAndRecordedWhileTheServerStartsIsAChange(): void
+    {
+        $this->skipWithoutServer();
+        $this->writeProjectThatSaysItLoads();
+        file_put_contents(
+            $this->project . '/psalm.xml',
+            str_replace('cacheDirectory=', 'errorBaseline="baseline.xml" cacheDirectory=', self::CONFIG),
+        );
+        $baseline = '<?xml version="1.0" encoding="UTF-8"?><files psalm-version="dev"></files>';
+        file_put_contents($this->project . '/baseline.xml', $baseline);
+        $this->recordReferences();
+
+        $lock = $this->lockParserCache();
+        [$server, $input] = $this->startServerThatLoadsTheProject();
+        file_put_contents($this->project . '/baseline.xml', $baseline . "\n");
+        // what the server then finds recorded is about the new baseline
+        $this->recordReferences(['--no-file-cache']);
+        self::unlock($lock);
+
+        $this->assertProjectChanged($server, $input, 'baseline.xml changed', ['src/UseFn.php' => self::USE_FN]);
+        $this->stopServer($server, $input);
+    }
+
+    /**
+     * @return string the contents of src/functions.php, which Composer loads into every process
+     */
+    private function writeProjectThatSaysItLoads(): string
+    {
         $this->writeSlowProject();
         $functions = self::slowFunctions('int') . ' touch(dirname(__DIR__) . "/loaded.txt");';
         $this->writeFiles(['functions.php' => $functions]);
-        $this->recordReferences();
-        unlink($this->project . '/loaded.txt');
 
+        return $functions;
+    }
+
+    /**
+     * A server whose snapshot has begun to load the project
+     *
+     * @param int $microseconds to wait after that: the config comes right after the project
+     * @return array{Process, InputStream}
+     */
+    private function startServerThatLoadsTheProject(?string $slow = null, int $microseconds = 1_000_000): array
+    {
+        $loaded = $this->project . '/loaded.txt';
+        if (is_file($loaded)) {
+            unlink($loaded);
+        }
+
+        // without a restart, so that the project loads once
+        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server'], $slow, '1');
+        $deadline = microtime(true) + 30.0;
+        while (!is_file($loaded) && microtime(true) < $deadline) {
+            $server->getIncrementalOutput();
+            usleep(10_000);
+        }
+        $this->assertFileExists($loaded);
+        usleep($microseconds);
+
+        return [$server, $input];
+    }
+
+    /**
+     * @return resource for unlock(): a server waits for it once it has read the config and the baseline
+     */
+    private function lockParserCache(): mixed
+    {
         $locks = glob($this->project . '/cache/*/php-parser/*/lock');
         $this->assertNotFalse($locks);
         $this->assertCount(1, $locks);
         $lock = fopen($locks[0], 'r');
         $this->assertNotFalse($lock);
-        flock($lock, LOCK_EX);
+        $this->assertTrue(flock($lock, LOCK_EX));
 
-        // without a restart, so that the project loads once
-        [$server, $input] = $this->startServer([PHP_BINARY, $this->psalm, '--overlay-server'], null, '1');
-        $deadline = microtime(true) + 30.0;
-        while (!is_file($this->project . '/loaded.txt') && microtime(true) < $deadline) {
-            $server->getIncrementalOutput();
-            usleep(10_000);
-        }
-        // the config comes right after the project's code: an edit before that would give another failure
-        usleep(1_000_000);
-        file_put_contents($this->project . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="2"', self::CONFIG));
-        // the server has a copy of the descriptor: closing this one would leave the lock
+        return $lock;
+    }
+
+    /**
+     * @param resource $lock
+     */
+    private static function unlock(mixed $lock): void
+    {
+        // the processes started meanwhile have a copy of the descriptor: closing this one would leave the lock
         flock($lock, LOCK_UN);
         fclose($lock);
+    }
 
-        $body = self::analyzeMessage(1, ['src/UseFn.php' => self::USE_FN]);
-        $fresh = self::analyzeMessage(2, ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', $functions)]);
-        foreach ([$body, $fresh] as $message) {
-            $answer = $this->ask($server, $input, $message);
+    /**
+     * @param array<string, string> ...$requests
+     */
+    private function assertProjectChanged(
+        Process $server,
+        InputStream $input,
+        string $change,
+        array ...$requests,
+    ): void {
+        foreach ($requests as $i => $overlays) {
+            $answer = $this->ask($server, $input, self::analyzeMessage((int) $i + 1, $overlays));
             $this->assertSame('project_changed', $answer['error']['data']['kind'] ?? $answer);
+            $this->assertStringContainsString($change, json_encode($answer, JSON_THROW_ON_ERROR));
         }
-        $this->stopServer($server, $input);
     }
 
     public function testNotCheckedListsWhatTheConfigRuns(): void

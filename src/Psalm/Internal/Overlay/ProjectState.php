@@ -30,7 +30,7 @@ final class ProjectState
      * @param array<string, ?string> $stamps see ReferenceIndex
      * @param array<string, int> $change_times of the files that changed last before they were verified
      * @param array<string, string> $project_files
-     * @param list<string> $loaded_files the config and composer.lock
+     * @param list<string> $loaded_files the config, the baseline and composer.lock
      */
     private function __construct(
         public readonly string $identity,
@@ -45,7 +45,8 @@ final class ProjectState
      * @param ReferenceIndex $index verified to describe the project as it is
      * @param array<string, string> $project_files
      * @param int $verified_at when the verification started
-     * @param array<string, ?string> $loaded_stamps of the config and composer.lock as Psalm loaded them
+     * @param array<string, ?string> $loaded_stamps of the config, the baseline and composer.lock, taken before Psalm
+     *      read them: older than what it read is a change, newer would be a stale answer
      */
     public static function take(
         Config $config,
@@ -54,13 +55,13 @@ final class ProjectState
         int $verified_at,
         array $loaded_stamps,
     ): self {
-        $stamps = $index->stamps + $loaded_stamps;
+        $stamps = $loaded_stamps + $index->stamps;
         ksort($stamps);
         ksort($project_files);
 
         $change_times = [];
         // Windows has the time the file was created. What was loaded before the verification can have changed since.
-        foreach (DIRECTORY_SEPARATOR === '/' ? $index->stamps : [] as $file => $_) {
+        foreach (DIRECTORY_SEPARATOR === '/' ? array_diff_key($index->stamps, $loaded_stamps) : [] as $file => $_) {
             $change_time = @filectime($file);
             // times are whole seconds: another change within this one would not show
             if ($change_time !== false && $change_time < $verified_at) {

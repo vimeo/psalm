@@ -309,6 +309,13 @@ final class Psalm
 
         Perf\Collector::step('config');
 
+        $loaded_stamps = [];
+        if ($overlay_mode) {
+            // before it is read: an edit while it loads, or while this process waits for a cache, is a change
+            $config_file = $path_to_config ?? Config::locateConfigFile($current_dir);
+            $loaded_stamps = $config_file !== null ? ReferenceIndex::stampFiles([$config_file]) : [];
+        }
+
         [$config, $init_source_dir] = self::initConfig(
             $current_dir,
             $args,
@@ -319,11 +326,6 @@ final class Psalm
             $run_taint_analysis,
             $options,
         );
-
-        // now: an edit while this process waits for a cache is a change
-        $loaded_stamps = $overlay_mode && $config->source_filename !== null
-            ? ReferenceIndex::stampFiles([$config->source_filename])
-            : [];
 
         if (isset($options['no-cache'])) {
             $config->cache_directory = null;
@@ -445,6 +447,14 @@ final class Psalm
         }
 
         if ($overlay_mode) {
+            $baseline_file = $options['use-baseline'] ?? $config->error_baseline;
+            if (is_string($baseline_file) && $baseline_file !== '') {
+                // the path the reference index has it under
+                $loaded_stamps += ReferenceIndex::stampFiles([
+                    Path::makeAbsolute($baseline_file, $config->base_dir),
+                ]);
+            }
+
             try {
                 $issue_baseline = ProjectBootstrap::readBaseline($options, $config);
             } catch (ProjectBootstrapException $exception) {
