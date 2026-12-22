@@ -80,7 +80,6 @@ final class AtomicStaticCallAnalyzer
         Atomic $lhs_type_part,
         bool $ignore_nullable_issues,
         bool &$moved_call,
-        bool &$has_mock,
         bool &$has_existing_method,
         bool &$args_analyzed,
         ?TemplateResult $inferred_template_result = null,
@@ -264,8 +263,6 @@ final class AtomicStaticCallAnalyzer
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         $is_mock = ExpressionAnalyzer::isMock($fq_class_name);
-
-        $has_mock = $has_mock || $is_mock;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier && !$is_mock) {
             $had_existing_method = $has_existing_method;
