@@ -40541,6 +40541,36 @@ final class TaintTest extends TestCase
                     f(["address" => ["zip" => (string) $_GET["zip"]]]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheOtherValuesOfAnItemOfAnArrayPassedByReferenceAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function clean(array &$data): void {
+                        if (!isset($data["address"])) {
+                            return;
+                        }
+                        unset($data["address"]["city"]);
+                    }
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array $data): void {
+                        clean($data);
+                        echo implode(",", $data["address"]);
+                    }
+                    f(["address" => ["zip" => (string) $_GET["zip"]]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOtherValuesOfACheckedItemOfAnArrayPassedByReferenceAfterAKeyIsUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $data */
+                    function f(array &$data): void {
+                        if (isset($data["address"]["city"])) {
+                            unset($data["address"]["city"]);
+                        }
+                        echo implode(",", $data["address"]);
+                    }
+                    $data = ["address" => ["zip" => (string) $_GET["zip"]]];
+                    f($data);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheOtherValuesOfAnItemOfADeclaredArrayAfterAKeyIsAssigned' => [
                 'code' => '<?php
                     /** @param array<string, array<string, string>> $data */

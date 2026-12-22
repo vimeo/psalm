@@ -9729,6 +9729,19 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType',
             ],
+            'unsetFromADocblockListKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param list{int, int} $x */
+                    function f(array $x): void {
+                        unset($x[1]);
+                        if (array_is_list($x)) {
+                            echo $x[0];
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'unsetOfANestedOffsetForgetsTheResultsOfCallsGivenTheArray' => [
                 'code' => '<?php
                     /**

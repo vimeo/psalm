@@ -1397,6 +1397,49 @@ final class ReferenceTest extends TestCase
                     '$b===' => 'array{k: array{x?: 1, y: 2}}',
                 ],
             ],
+            'unsetThroughAPossibleReferenceGivesTheArrayNoItemOfTheOther' => [
+                'code' => '<?php
+                    $a = ["x" => 1, "y" => 2];
+                    $b = ["k" => ["x" => 1, "y" => 2]];
+                    $r = ["x" => "s", "z" => "q"];
+                    $s = ["x" => "s", "z" => "q"];
+                    if (rand(0, 1)) {
+                        $r = &$a;
+                        $s = &$b["k"];
+                    }
+                    unset($r["x"], $s["x"]);
+                    echo $a["y"], $b["k"]["y"];',
+                'assertions' => [
+                    '$a===' => 'array{x?: 1, y: 2}',
+                    '$b===' => 'array{k: array{x?: 1, y: 2}}',
+                ],
+            ],
+            'unsetThroughAReferenceToAListItemKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, string>> $data
+                     * @return list<array<string, string>>
+                     */
+                    function f(array $data): array {
+                        foreach ($data as $k => $_) {
+                            $row = &$data[$k];
+                            unset($row["city"]);
+                            unset($row);
+                        }
+                        return $data;
+                    }
+                    /** @var list<array{x: int, y: int}> $rows */
+                    $rows = [];
+                    /** @var int<0, max> $i */
+                    $i = 0;
+                    if (isset($rows[$i])) {
+                        $row = &$rows[$i];
+                        unset($row["x"]);
+                    }',
+                'assertions' => [
+                    '$rows===' => 'list<array{x?: int, y: int}>',
+                ],
+            ],
             'catchIntoReferenceToOffsetChangesArrayType' => [
                 'code' => '<?php
                     $a = ["x" => 1];
