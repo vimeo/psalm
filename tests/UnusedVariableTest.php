@@ -356,6 +356,24 @@ final class UnusedVariableTest extends TestCase
 
                     echo Repository::load("a");',
             ],
+            'argumentsOfCloneWithAreUsed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $x = 0;
+                    }
+                    function withX(Foo $foo, string $name): Foo {
+                        $x = 5;
+                        $copy = clone($foo, ["x" => $x]);
+                        $y = 6;
+                        $copy = clone($copy, [$name => $y]);
+                        $properties = ["x" => 7];
+                        $copy = clone($copy, $properties);
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
