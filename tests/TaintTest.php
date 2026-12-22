@@ -8343,6 +8343,17 @@ final class TaintTest extends TestCase
                 shell_exec($invoke()); // TaintedShell
                 $safe = Closure::fromCallable([new Holder("a"), "get"]);
                 shell_exec($safe());',
+            // a callable array keeps its own type after it is passed to a callable param, so calling it stays a sink
+            'callableArrayKeepsItsTypeThroughCallableParam' => '<?php
+                function takesCallable(callable $c): void {}
+                function run(): void {
+                    $arr = [(string) $_GET["a"], "trim"];
+                    takesCallable($arr);
+                    call_user_func($arr); // TaintedCallable
+                    $s = (string) $_GET["b"];
+                    takesCallable($s);
+                    call_user_func($s); // TaintedCallable
+                }',
             'closuresOfSinks' => '<?php
                 /** @return list<string> */
                 function strings(): array { return $_GET["a"]; }
