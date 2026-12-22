@@ -303,6 +303,55 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'returnTypeOfAGenericHoldingItselfShortensItsLiterals' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    /** @param 1|2|3|4 $level */
+                    function a(int $level) {
+                        $b = new Box($level);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    /**
+                     * @param 1|2|3|4 $level
+                     *
+                     * @psalm-return Box<Box<mixed>|int>
+                     */
+                    function a(int $level): Box {
+                        $b = new Box($level);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingVoidReturnType56' => [
                 'input' => '<?php
                     function foo() { }',
