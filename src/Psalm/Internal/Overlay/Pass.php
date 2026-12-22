@@ -11,6 +11,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 
+use function array_combine;
 use function array_fill_keys;
 use function array_intersect_key;
 use function array_keys;
@@ -288,7 +289,7 @@ final class Pass
         $config->visitStubFiles($codebase, $project_analyzer->progress);
         $config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
 
-        $codebase->analyzer->addFilesToAnalyze(self::combine($files));
+        $codebase->analyzer->addFilesToAnalyze(array_combine($files, $files));
         $codebase->analyzer->analyzeFiles($project_analyzer, 1, false, $whole_project);
 
         $issues = [];
@@ -309,20 +310,5 @@ final class Pass
 
         /** @var list<IssueArray> plain data, taint traces included */
         return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-    }
-
-    /**
-     * @param list<string> $files
-     * @return array<string, string>
-     * @psalm-pure
-     */
-    private static function combine(array $files): array
-    {
-        $combined = [];
-        foreach ($files as $file) {
-            $combined[$file] = $file;
-        }
-
-        return $combined;
     }
 }

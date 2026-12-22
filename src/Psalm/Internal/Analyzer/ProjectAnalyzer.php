@@ -415,10 +415,10 @@ final class ProjectAnalyzer
     /**
      * Loads what every run needs before it scans the files to analyse, which may use what this declares
      */
-    private function loadSetup(): void
+    private function loadSetup(bool $populate = true): void
     {
         Perf\Collector::step('stubs.preloaded');
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, $populate);
         Perf\Collector::step('plugins.init');
         $this->config->initializePlugins($this);
         Perf\Collector::step('autoload');
@@ -706,11 +706,7 @@ final class ProjectAnalyzer
         $this->initExtraFiles();
         $this->full_run = true;
 
-        $this->config->visitPreloadedStubFiles($this->codebase, $this->progress, false);
-        $this->config->initializePlugins($this);
-        $this->visitAutoloadFiles();
-
-        $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
+        $this->loadSetup(false);
         $this->codebase->scanner->addFilesToDeepScan($project_files);
         $this->codebase->scanFilesWithoutPopulating($this->scanThreads, 'scan.project');
 
