@@ -53,6 +53,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_filter;
 use function count;
+use function is_nan;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -229,6 +230,8 @@ final class NegatedAssertionReconciler extends Reconciler
                 $existing_var_type->addType(new TNamedObject(
                     $assertion_type->value === 'DateTime' ? 'DateTimeImmutable' : 'DateTime',
                 ));
+
+                return $existing_var_type->freeze();
             }
 
             // the cases of an enum are of its late static class too, which the comparison below can't tell
@@ -538,13 +541,10 @@ final class NegatedAssertionReconciler extends Reconciler
         $existing_types = $existing_var_type->getAtomicTypes();
         $is_loose = $assertion instanceof IsNotLooselyEqual;
 
-        // whether the value may be the literal, or loosely equal to it
-        $may_be_equal = false;
-
         if ($assertion_type instanceof TLiteralInt) {
             $has_kind_of_literal = $existing_var_type->hasInt();
             $has_literals = $existing_var_type->getLiteralInts() !== [];
-            $types = self::removeInt($existing_types, $assertion_type, $may_be_equal);
+            $types = self::removeInt($existing_types, $assertion_type);
         } elseif ($assertion_type instanceof TLiteralString) {
             $has_kind_of_literal = $existing_var_type->hasString() || $assertion_type::class !== TLiteralString::class;
             $has_literals = $existing_var_type->getLiteralStrings() !== [];
@@ -553,12 +553,11 @@ final class NegatedAssertionReconciler extends Reconciler
                 $assertion_type,
                 $is_loose,
                 $codebase->analysis_php_version_id,
-                $may_be_equal,
             );
         } elseif ($assertion_type instanceof TLiteralFloat) {
             $has_kind_of_literal = $existing_var_type->hasFloat();
             $has_literals = $existing_var_type->getLiteralFloats() !== [];
-            $types = self::removeFloat($existing_types, $assertion_type, $may_be_equal);
+            $types = self::removeFloat($existing_types, $assertion_type);
         } else {
             $has_kind_of_literal = true;
             $has_literals = array_any(
@@ -567,9 +566,11 @@ final class NegatedAssertionReconciler extends Reconciler
                     && $type->value === $assertion_type->value
                     && $type->case_name !== $assertion_type->case_name,
             );
-            $types = self::removeEnumCase($existing_types, $assertion_type, $codebase, $may_be_equal);
+            $types = self::removeEnumCase($existing_types, $assertion_type, $codebase);
         }
 
+        // whether the value may be the literal, or loosely equal to it
+        $may_be_equal = $types !== $existing_types;
         $always_equal = false;
 
         if ($is_loose && !$assertion_type instanceof TEnumCase) {
@@ -589,7 +590,12 @@ final class NegatedAssertionReconciler extends Reconciler
             $narrowed_type = $builder->freeze();
         }
 
-        if ($has_literals && $key && $code_location) {
+        if ($has_literals
+            && $key
+            && $code_location
+            // `NAN` is not identical to itself
+            && !($assertion_type instanceof TLiteralFloat && is_nan($assertion_type->value))
+        ) {
             // the literals may not be the only types that hold the value (`1|T`)
             $may_be_equal = $may_be_equal || UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
@@ -630,18 +636,17 @@ final class NegatedAssertionReconciler extends Reconciler
     /**
      * @param array<string, Atomic> $types
      * @return array<string, Atomic>
+     * @psalm-pure
      */
-    private static function removeInt(array $types, TLiteralInt $int, bool &$removed): array
+    private static function removeInt(array $types, TLiteralInt $int): array
     {
         $value = $int->value;
 
         foreach ($types as $key => $type) {
             if ($type instanceof TLiteralInt && $type->value === $value) {
                 unset($types[$key]);
-                $removed = true;
             } elseif ($type instanceof TIntRange && $type->contains($value)) {
                 unset($types[$key]);
-                $removed = true;
 
                 if ($type->min_bound !== $value && $value !== PHP_INT_MIN) {
                     $below = new TIntRange(
@@ -669,13 +674,13 @@ final class NegatedAssertionReconciler extends Reconciler
     /**
      * @param array<string, Atomic> $types
      * @return array<string, Atomic>
+     * @psalm-pure
      */
     private static function removeString(
         array $types,
         TLiteralString $string,
         bool $is_loose,
         int $analysis_php_version_id,
-        bool &$removed,
     ): array {
         // a string that is not "" is non-empty, and a non-empty string that is not "0" is not falsy
         $refinement = match ($string->value) {
@@ -694,7 +699,6 @@ final class NegatedAssertionReconciler extends Reconciler
                     ))
                 ) {
                     unset($types[$key]);
-                    $removed = true;
                 }
 
                 continue;
@@ -723,14 +727,14 @@ final class NegatedAssertionReconciler extends Reconciler
     /**
      * @param array<string, Atomic> $types
      * @return array<string, Atomic>
+     * @psalm-pure
      */
-    private static function removeFloat(array $types, TLiteralFloat $float, bool &$removed): array
+    private static function removeFloat(array $types, TLiteralFloat $float): array
     {
         foreach ($types as $key => $type) {
             // -0.0 is identical to 0.0, and `NAN` to no value, itself included
             if ($type instanceof TLiteralFloat && $type->value === $float->value) {
                 unset($types[$key]);
-                $removed = true;
             }
         }
 
@@ -740,17 +744,16 @@ final class NegatedAssertionReconciler extends Reconciler
     /**
      * @param array<string, Atomic> $types
      * @return array<string, Atomic>
+     * @psalm-mutation-free
      */
     private static function removeEnumCase(
         array $types,
         TEnumCase $enum_case,
         Codebase $codebase,
-        bool &$removed,
     ): array {
         foreach ($types as $key => $type) {
             if ($key === $enum_case->getKey()) {
                 unset($types[$key]);
-                $removed = true;
             } elseif ($type::class === TNamedObject::class && $type->value === $enum_case->value) {
                 $enum_storage = $codebase->classlike_storage_provider->get($enum_case->value);
 
@@ -759,7 +762,6 @@ final class NegatedAssertionReconciler extends Reconciler
                 }
 
                 unset($types[$key]);
-                $removed = true;
 
                 foreach ($enum_storage->enum_cases as $case_name => $_) {
                     if ($case_name !== $enum_case->case_name) {
@@ -845,7 +847,7 @@ final class NegatedAssertionReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if ($key
+        if ($key !== null
             && $code_location
             && ($key !== '$this' || !($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer))
             && !UnionTypeComparator::canExpressionTypesBeIdentical(

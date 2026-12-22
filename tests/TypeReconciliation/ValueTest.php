@@ -2367,7 +2367,7 @@ final class ValueTest extends TestCase
                             /** @psalm-check-type-exact $c = callable */
                         }
                         if (!is_countable($i)) { // a Generator
-                            /** @psalm-check-type-exact $i = iterable<mixed, mixed> */
+                            /** @psalm-check-type-exact $i = Traversable */
                         }
                     }
                     PHP,
