@@ -5524,7 +5524,20 @@ final class TypeVariableTest extends TestCase
                     }
 
                     $filled = (new Coll(1))->filled();
-                    $filled->add("a");',
+                    $filled->add("a");
+
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is null ? never : self<T>) */
+                        public function filled(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @return Box<int> */
+                    function ints(): Box {
+                        return (new Box())->filled();
+                    }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
                 'php_version' => '8.0',

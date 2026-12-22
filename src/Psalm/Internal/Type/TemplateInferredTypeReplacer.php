@@ -1725,11 +1725,15 @@ final class TemplateInferredTypeReplacer
             return [$as_type, null, null, $from_type_variable];
         }
 
-        // a branch all of the values take keeps the variable of the new object, which later code may still widen
-        if ($live_type !== null && $subject_type === null) {
-            if ($if_candidate_type && !$else_candidate_type) {
+        // a branch all of the values may take keeps the variable of the new object, which later code may still widen
+        if ($live_type !== null && $template_type !== null && $subject_type === null) {
+            $resolved_id = $template_type->getId();
+
+            if ($if_candidate_type?->getId() === $resolved_id) {
                 $if_candidate_type = $live_type;
-            } elseif ($else_branch_candidate_type && !$if_candidate_type) {
+            }
+
+            if ($else_branch_candidate_type?->getId() === $resolved_id) {
                 $else_branch_candidate_type = $live_type;
             }
         }
