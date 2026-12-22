@@ -353,7 +353,8 @@ the trait get the source too, unless the plugin gives them their own. The taints
 add to those, unless the class chain has `0` for the property or the plugin gives the class or one of its traits its
 own. `0` makes the reads no source in a class and the classes extending it, but keeps a `@psalm-taint-source` of the
 property. For the classes implementing an interface, its `0` only stops the taints of the interfaces it extends, not
-those of their parents, traits or other interfaces.
+those of their parents, traits or other interfaces. A read whose name Psalm does not know (`$user->$name`) does not get
+these sources.
 
 ```php
 <?php
@@ -404,5 +405,9 @@ function show(User $user, Admin $admin, Bot $bot): void {
     error_log($bot->email);   // no issue
     $user->email = 'x';       // no issue
     echo $bot->name;          // TaintedHtml, TaintedTextWithQuotes
+}
+
+function showProperty(User $user, string $name): void {
+    error_log((string) $user->$name); // no issue
 }
 ```
