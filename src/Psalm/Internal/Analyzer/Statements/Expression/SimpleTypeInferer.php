@@ -77,20 +77,10 @@ final class SimpleTypeInferer
         );
 
         if ($type === null && $stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $type = self::getFetchedConstType($statements_analyzer, $stmt, $context);
+            $type = ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $stmt, $context);
         }
 
         return $type;
-    }
-
-    private static function getFetchedConstType(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\ConstFetch $stmt,
-        ?Context $context,
-    ): ?Union {
-        [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName($statements_analyzer, $stmt);
-
-        return ConstFetchAnalyzer::getConstType($statements_analyzer, $const_name, $is_fully_qualified, $context);
     }
 
     /**
@@ -219,7 +209,7 @@ final class SimpleTypeInferer
             if (!$stmt_left_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->left instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_left_type = self::getFetchedConstType($file_source, $stmt->left, null);
+                $stmt_left_type = ConstFetchAnalyzer::getFetchedConstType($file_source, $stmt->left, null);
             }
 
             $stmt_right_type = self::infer(
@@ -235,7 +225,7 @@ final class SimpleTypeInferer
             if (!$stmt_right_type
                 && $file_source instanceof StatementsAnalyzer
                 && $stmt->right instanceof PhpParser\Node\Expr\ConstFetch) {
-                $stmt_right_type = self::getFetchedConstType($file_source, $stmt->right, null);
+                $stmt_right_type = ConstFetchAnalyzer::getFetchedConstType($file_source, $stmt->right, null);
             }
 
             if (!$stmt_left_type || !$stmt_right_type) {
@@ -422,19 +412,21 @@ final class SimpleTypeInferer
                 && ($aliases->namespace ?? '') !== ''
                 && self::isNamespaceConstantDeclared($aliases->namespace . '\\' . $name)
             ) {
+                $codebase->scanner->addConstantRead($aliases->namespace . '\\' . $name, null);
+
                 return null;
             }
 
             // a constant depending on classes, e.g. an enum case, is known once they are, see ReflectorVisitor
-            if ($codebase->getUnresolvedGlobalConstant($name) !== null) {
-                return null;
+            $type = $codebase->getUnresolvedGlobalConstant($name) === null
+                ? ConstFetchAnalyzer::getGlobalConstType($codebase, $name)
+                : null;
+
+            if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {
+                $codebase->scanner->addConstantRead($name, $type);
             }
 
-            if ($type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name, $name)) {
-                return $type;
-            }
-
-            return null;
+            return $type;
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir
@@ -954,9 +946,14 @@ final class SimpleTypeInferer
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
-                        $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
                         $array_creation_info->addItemValueTypes($property_value);
+                        if (isset($unpacked_atomic_type->class_strings[$key])) {
+                            $array_creation_info->class_strings[$key] = true;
+                            $array_creation_info->item_key_atomic_types[] = new TLiteralClassString($key);
+                        } else {
+                            $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($key);
+                        }
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;

@@ -83,7 +83,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -174,7 +173,6 @@ final class ArgumentsAnalyzer
         'extract' => self::BY_REF_ARRAY_FUNCTION,
         'array_push' => self::BY_REF_OWN_OUT_TYPE,
         'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
-        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
         'array_splice' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
         'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
@@ -1494,12 +1492,7 @@ final class ArgumentsAnalyzer
         );
 
         if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
-            return ConstFetchAnalyzer::getConstType(
-                $statements_analyzer,
-                $expr->name->toString(),
-                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
-                $context,
-            );
+            return ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $expr, $context);
         }
 
         return $type;
@@ -2131,7 +2124,7 @@ final class ArgumentsAnalyzer
         );
 
         // the callable of an imported type alias is what types the closure's params
-        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+        if ($replaced_type->hasTypeAlias()) {
             $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
         }
 
@@ -2350,7 +2343,7 @@ final class ArgumentsAnalyzer
      * @param Union $untyped_replaced_type the type expected, for the parameters that declare no type
      * @param Union $typed_replaced_type the type expected, for those that declare one
      */
-    private static function typeClosureParams(
+    public static function typeClosureParams(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?string $method_id,
@@ -2412,9 +2405,14 @@ final class ArgumentsAnalyzer
                             || $replaced_type_part instanceof TClosure)
                         && $replaced_type_part->templates === null
                     ) {
-                        if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
-                            $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
+                        $replaced_param_type = self::getTypePassedToParam(
+                            $codebase,
+                            $replaced_type_part->params ?? [],
+                            $closure_param_offset,
+                            $param_storage->is_variadic,
+                        );
 
+                        if ($replaced_param_type !== null) {
                             // A class template inferred at a construction site is
                             // carried as a type variable (e.g. `` `_0 ``). When it
                             // reaches an untyped closure parameter, resolve it to
@@ -2567,6 +2565,36 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * What a callable called with arguments of `$params` passes to its parameter at `$offset`: a variadic one takes
+     * all the arguments left
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getTypePassedToParam(
+        Codebase $codebase,
+        array $params,
+        int $offset,
+        bool $is_variadic,
+    ): ?Union {
+        $type = CallableTemplates::getParamAt($params, $offset)?->type;
+
+        if ($type === null || !$is_variadic) {
+            return $type;
+        }
+
+        foreach (array_slice($params, $offset + 1) as $param) {
+            if ($param->type === null) {
+                return null;
+            }
+
+            $type = Type::combineUnionTypes($type, $param->type, $codebase);
+        }
+
+        return $type;
+    }
+
+    /**
      * The closure is in the caller's scope: a template of the caller stays, one of the callee is read as its bound
      *
      * @param array<string, array<string, Union>> $caller_template_types
@@ -2680,8 +2708,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
     ): void {
-        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
-
         foreach ($args as $i => $arg) {
             if ($i === 0) {
                 continue;
@@ -2719,7 +2745,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer,
                     $arg->value,
                     $param_storage,
-                    $element_marker,
+                    ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args),
                 );
             }
         }
@@ -3721,7 +3747,6 @@ final class ArgumentsAnalyzer
                 $context,
                 $args,
                 $method_id,
-                $context->check_functions,
             );
 
             return;
@@ -5068,16 +5093,6 @@ final class ArgumentsAnalyzer
                     );
 
                     return null;
-                }
-            }
-
-            if ($method_id === 'socket_select') {
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                ) === false) {
-                    return false;
                 }
             }
 

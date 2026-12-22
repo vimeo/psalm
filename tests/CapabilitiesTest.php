@@ -779,6 +779,70 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callOfATraitMethodReturnsThisWhateverItReturnsInAnotherClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Other {
+                        /** @psalm-pure */
+                        public function set(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param callable[read-props](): R $callback
+                     * @return R
+                     * @psalm-capabilities read-props
+                     */
+                    function call(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    trait SetsWhatFReturns {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callF(): void {
+                            $this->f()->set();
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callFAsACallable(): void {
+                            call($this->f(...))->set();
+                        }
+                    }
+
+                    final class First {
+                        use SetsWhatFReturns;
+
+                        /** @psalm-pure */
+                        public function f(): Other {
+                            return new Other();
+                        }
+                    }
+
+                    final class Second {
+                        use SetsWhatFReturns;
+
+                        /**
+                         * @return $this
+                         * @psalm-capabilities read-props
+                         */
+                        public function f(): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'parentSelfAndStaticCallsOfMethodReturningThisReturnThis' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7059,6 +7123,52 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'staticCallOnClassesOfWhichOnlyTheLastReturnsThisIsNotThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Factory {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public static function f(Factory $other): Factory {
+                            return $other;
+                        }
+                    }
+
+                    final class Fluent {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+
+                        /**
+                         * @return $this
+                         * @psalm-capabilities read-props
+                         */
+                        public function f(Factory $other): static {
+                            return $this;
+                        }
+
+                        /**
+                         * @param class-string<Factory>|class-string<Fluent> $class
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function setOnEither(string $class, Factory $other): void {
+                            $class::f($other)->set();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnArrayObjectPassedByReferenceWritesIt' => [
                 'code' => '<?php
                     /**
@@ -11009,6 +11119,23 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'eitherOfTwoGlobalsOfUnknownTypeIsGlobal' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-capabilities read-globals|write-props */
+                    function reset_counter(bool $first): void {
+                        global $a, $b;
+                        $counter = $first ? $a : $b;
+                        if ($counter instanceof Counter) {
+                            $counter->count = 0;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'varDocblockOnAssignmentKeepsAGlobalObjectGlobal' => [
                 'code' => '<?php
                     final class Box {
@@ -13958,6 +14085,24 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'constructorAssigningAnInterpolatedStringIsNotTrivial' => [
+                'code' => '<?php
+                    final class A {
+                        public string $label;
+
+                        public function __construct(Stringable $value) {
+                            $this->label = "{$value}";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function makeA(Stringable $value): A {
+                        return new A($value);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'newStaticOfAnExtendableClassIsNotFresh' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -14318,6 +14463,23 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
                 'error_levels' => ['InaccessibleProperty'],
+                'php_version' => '8.0',
+            ],
+            'externalMutationFreeAttributeOfAFunction' => [
+                'code' => '<?php
+                    namespace Psalm {
+                        #[\\Attribute]
+                        final class ExternalMutationFree {}
+                    }
+
+                    namespace {
+                        #[\\Psalm\\ExternalMutationFree]
+                        function run(): void {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'psalmAttributeBeforePhpStormPureStillNarrows' => [

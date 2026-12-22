@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -558,7 +559,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // after the arguments, which may themselves give back `$this`
-        MethodCallPurityAnalyzer::markFuncCallReturningThis(
+        ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
             $real_stmt,
             $function_call_info->function_storage,
@@ -702,6 +703,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info,
                     $code_location,
                     $context,
+                );
+
+                NamedFunctionCallHandler::checkForbiddenFunction(
+                    $statements_analyzer,
+                    $stmt,
+                    strtolower($function_call_info->function_id),
                 );
 
                 return true;
@@ -856,16 +863,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
-        self::checkFunctionCallPurity(
-            $statements_analyzer,
-            $codebase,
-            $stmt,
-            $function_name,
-            $function_call_info,
-            $context,
-            $template_result,
-            $other_callees_type !== null,
-        );
+        // the calls a switch case is compared with aren't in the code
+        if (!$stmt->getAttribute('switchCaseCondition')) {
+            self::checkFunctionCallPurity(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $function_name,
+                $function_call_info,
+                $context,
+                $template_result,
+                $other_callees_type !== null,
+            );
+        }
 
         if ($function_call_info->function_storage !== null) {
             // the list says what a builtin does, its stub doesn't
@@ -3709,6 +3719,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
+            // a template is one of the types it is bounded by (`T of Traversable`)
+            if ($atomic instanceof TTemplateParam) {
+                if (!self::isOnlyObjects($atomic->as)) {
+                    return false;
+                }
+
+                continue;
+            }
+
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
                 return false;
             }

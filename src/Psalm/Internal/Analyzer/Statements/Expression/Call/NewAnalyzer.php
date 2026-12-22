@@ -91,7 +91,6 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_push;
-use function array_search;
 use function array_values;
 use function count;
 use function in_array;
@@ -1495,8 +1494,10 @@ final class NewAnalyzer extends CallAnalyzer
         return false;
     }
 
-    private static function addCalleeCapabilities(PhpParser\Node\Expr\New_ $stmt, int $capabilities): void
-    {
+    public static function addCalleeCapabilities(
+        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
+        int $capabilities,
+    ): void {
         $stmt->setAttribute(
             self::CALLEE_CAPABILITIES_ATTRIBUTE,
             (self::getCalleeCapabilities($stmt) ?? Capabilities::NONE) | $capabilities,
@@ -1663,9 +1664,9 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
     }
 
-    private static function checkStringNamesClass(
+    public static function checkStringNamesClass(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\New_ $stmt,
+        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
         TString $string,
     ): void {
         if (!$statements_analyzer->codebase->config->allow_string_standin_for_class
@@ -2113,9 +2114,11 @@ final class NewAnalyzer extends CallAnalyzer
      * Returns the set of class templates with no public channel that can constrain
      * them: a template named anywhere in a public non-constructor method parameter
      * or a public writable property type is one that later code can still
-     * constrain, anything else can only have been fixed at the construction site and
-     * so is pinned eagerly rather than minted as a type variable. A contravariant
-     * template is always in the set: what later code gives the object never narrows it.
+     * constrain, anything else can only have been fixed at the construction site. So
+     * what the constructor arguments gave it is pinned eagerly rather than minted as
+     * a type variable; an invariant template they gave nothing still gets one, see
+     * getUninferredTemplateParam(). A contravariant template is always in the set:
+     * what later code gives the object never narrows it.
      *
      * Any appearance in such a parameter constrains the variable, whichever way the
      * position points, so `getTemplateTypes()` finding it in *any* nested position is
@@ -2405,12 +2408,11 @@ final class NewAnalyzer extends CallAnalyzer
         $generic_param_types = [];
 
         foreach ($storage->template_types ?? [] as $template_name => $base_type) {
-            // a type template with a default only takes bounds from arguments that said something about it, as an
-            // argument that says nothing (`null` for `(callable(): T)|null`) leaves the template out
-            $lower_bounds = isset($storage->template_defaults[$template_name])
-                && !isset($storage->purity_templates[$template_name])
-                    ? $inferred_lower_bounds
-                    : $template_result->lower_bounds;
+            // a type template only takes bounds from arguments that said something about it, as an argument that
+            // says nothing (`null` for `(callable(): T)|null`) leaves the template out
+            $lower_bounds = isset($storage->purity_templates[$template_name])
+                ? $template_result->lower_bounds
+                : $inferred_lower_bounds;
 
             $templates = self::getTemplatesGivenTo(
                 $fq_class_name,
@@ -2655,10 +2657,11 @@ final class NewAnalyzer extends CallAnalyzer
 
     /**
      * What a template the constructor arguments did not bind stands for. Later code may still constrain it (Hack's
-     * `new Foo<_>()`), so it gets a type variable bounded above by its constraint and reconciled once the enclosing
-     * function-like is analyzed, unless nothing later can constrain it (only the constructor names it, or it is
-     * contravariant): then it is a type template's default, with the earlier templates bound as in the new object,
-     * or else `never` for a covariant template (a subtype of every instantiation), or else its constraint.
+     * `new Foo<_>()`), if only by requiring a type of the object (a declared `Foo<int>`), so it gets a type variable
+     * bounded above by its constraint and reconciled once the enclosing function-like is analyzed. If no member of
+     * the class can constrain it, see getUnconstrainableTemplates(), it is instead a type template's default, with
+     * the earlier templates bound as in the new object, or else `never` for a covariant template (a subtype of every
+     * instantiation), or else the constraint of a contravariant or purity template.
      *
      * @param non-empty-array<string, Union> $type_map the constraint of the template, by its class
      * @param list<Union> $generic_param_types those of the templates before it
@@ -2726,17 +2729,16 @@ final class NewAnalyzer extends CallAnalyzer
         );
 
         if (isset($unconstrainable_templates[$template_name])) {
-            $template_offset = array_search($template_name, array_keys($storage->template_types ?? []), true);
+            $variance = $storage->getTemplateVariance(count($generic_param_types));
 
-            // what nothing can constrain later is, for a covariant template, a subtype of every instantiation
-            if (!isset($storage->purity_templates[$template_name])
-                && $template_offset !== false
-                && $storage->getTemplateVariance($template_offset) === TemplateVariance::Covariant
-            ) {
-                return Type::getNever();
+            if (isset($storage->purity_templates[$template_name]) || $variance === TemplateVariance::Contravariant) {
+                return $constraint;
             }
 
-            return $constraint;
+            // what nothing can constrain later is, for a covariant template, a subtype of every instantiation
+            if ($variance === TemplateVariance::Covariant) {
+                return Type::getNever();
+            }
         }
 
         $type_variable_bounds = new TypeVariableBounds();

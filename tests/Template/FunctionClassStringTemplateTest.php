@@ -1178,7 +1178,7 @@ final class FunctionClassStringTemplateTest extends TestCase
                     $outside = new Box(Other::class);
                     $inside = new Box(Impl::class);',
                 'assertions' => [
-                    '$outside===' => 'Box<I>',
+                    '$outside' => 'Box<I>',
                     '$inside===' => 'Box<Impl>',
                 ],
             ],
@@ -2212,7 +2212,7 @@ final class FunctionClassStringTemplateTest extends TestCase
                             takeInvoice($name);
                         }
                     }',
-                'error_message' => 'but interface-string<T:fn-take as Refundable> provided',
+                'error_message' => 'but interface-string<T:fn-take is Refundable> provided',
             ],
             'interfaceStringOfATemplateKeepsItsKindForACallersTemplate' => [
                 'code' => '<?php

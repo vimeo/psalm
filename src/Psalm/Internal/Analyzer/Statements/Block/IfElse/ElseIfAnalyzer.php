@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
@@ -24,6 +25,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Type\Reconciler;
 
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_merge;
@@ -72,6 +74,14 @@ final class ElseIfAnalyzer
             return false;
         }
 
+        $changed_by_condition = self::forgetWhatTheConditionChanged(
+            $else_context,
+            $elseif_context,
+            $if_conditional_scope->post_if_context,
+            $if_scope,
+            $pre_conditional_context->parent_remove_vars,
+        );
+
         // the condition is evaluated whether or not the body runs: what its operands changed is changed after the if
         // too, whatever the types the body leaves
         $outer_context->releaseKeysReleasedIn($elseif_context);
@@ -102,7 +112,7 @@ final class ElseIfAnalyzer
             $statements_analyzer->node_data,
         );
 
-        self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids);
+        self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if (array_filter($assigned_in_conditional_var_ids) !== []
@@ -272,14 +282,6 @@ final class ElseIfAnalyzer
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
-        IfElseAnalyzer::mergeByRefConstraints(
-            $statements_analyzer,
-            $outer_context,
-            $elseif_context,
-            $if_scope,
-            $elseif,
-        );
-
         $final_actions = $elseif_context->isUnreachableForThis()
             ? [ScopeAnalyzer::ACTION_END]
             : ScopeAnalyzer::getControlActions(
@@ -290,6 +292,16 @@ final class ElseIfAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
+
+        IfElseAnalyzer::mergeByRefConstraints(
+            $statements_analyzer,
+            $outer_context,
+            $old_elseif_context,
+            $elseif_context,
+            $if_scope,
+            $elseif,
+            $has_ending_statements,
+        );
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
@@ -384,6 +396,45 @@ final class ElseIfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * The condition may have been analysed on a copy of the context of the elseifs and the else after it: what it
+     * changed (a property a call writes, an alias) is changed for them too
+     *
+     * @param array<string, int> $parent_remove_vars the stamps before the condition
+     * @return array<string, int> the variables the condition changed
+     */
+    private static function forgetWhatTheConditionChanged(
+        Context $else_context,
+        Context $elseif_context,
+        Context $post_condition_context,
+        IfScope $if_scope,
+        array $parent_remove_vars,
+    ): array {
+        foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
+            $else_context->removeVarFromConflictingClauses($var_id);
+        }
+
+        foreach ($else_context->getItemsForgottenIn($post_condition_context, $parent_remove_vars) as $var_id) {
+            $else_context->remove($var_id, false);
+            $else_context->vars_possibly_in_scope[$var_id] = true;
+        }
+
+        $changed_var_ids = array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
+
+        // what the earlier conditions being false narrowed and the condition left as it was stays narrowed
+        if ($changed_var_ids) {
+            foreach ($post_condition_context->vars_in_scope as $var_id => $type) {
+                if (isset($changed_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $changed_var_ids)) {
+                    $else_context->vars_in_scope[$var_id] = $type;
+                    $else_context->vars_possibly_in_scope[$var_id] = true;
+                    $if_scope->vars_changed_by_elseif_conds[$var_id] = true;
+                }
+            }
+        }
+
+        return $changed_var_ids;
     }
 
     /**

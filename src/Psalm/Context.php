@@ -1456,7 +1456,7 @@ final class Context
         }
 
         if ($changed) {
-            $this->vars_in_scope[$var_id] = $type->getBuilder()->setTypes($atomic_types)->freeze();
+            $this->vars_in_scope[$var_id] = $type->setTypes($atomic_types);
         }
 
         // the shapes of the objects the object is a property of have it narrowed as well
@@ -3273,6 +3273,20 @@ final class Context
         foreach ($globals as $global_id => $type) {
             $this->vars_in_scope[$global_id] = $type;
             $this->vars_possibly_in_scope[$global_id] = true;
+        }
+    }
+
+    /**
+     * The constants the other context found defined (a `defined()` of its condition) and this one doesn't know
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function addConstantsOf(Context $other_context): void
+    {
+        foreach (array_diff_key($other_context->constants, $this->constants) as $const_name => $const_type) {
+            $this->constants[$const_name] = $const_type;
+            $this->vars_in_scope[$const_name] = $const_type;
         }
     }
 
