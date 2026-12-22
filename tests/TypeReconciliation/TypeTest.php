@@ -521,6 +521,31 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'notInstanceofTraversableOfAnIterableIsAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function withoutArrayKeys(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }
+
+                    /** @param iterable<int, string>|ArrayObject<int, string> $value */
+                    function withATraversable(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<int, string> */;
+                        }
+                    }',
+            ],
+            'negatedIsCountableOfAnIterableIsATraversable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_countable($value)) {
+                            /** @psalm-check-type-exact $value = Traversable<int, string> */;
+                        }
+                    }',
+            ],
             'iterableIntersectedWithAnIterableMayBeAnArray' => [
                 'code' => '<?php
                     /** @param iterable<int, object>&iterable<array-key, object> $value */
