@@ -995,22 +995,7 @@ final class Algebra
             return $seed_clauses;
         }
 
-        $complexity_upper_bound = count($seed_clauses);
-
-        foreach ($clauses as $clause) {
-            $i = 0;
-            foreach ($clause->possibilities as $p) {
-                $i += count($p);
-            }
-
-            $complexity_upper_bound *= $i;
-
-            if ($complexity_upper_bound > self::MAX_COMBINATIONS) {
-                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
-
-                throw new ComplicatedExpressionException();
-            }
-        }
+        self::checkCombinations(count($seed_clauses), $clauses);
 
         while ($clauses) {
             $clause = array_pop($clauses);
@@ -1111,6 +1096,31 @@ final class Algebra
         }
 
         return $seed_clauses;
+    }
+
+    /**
+     * @param list<Clause> $clauses the clauses to group with the seed clauses, negated or not
+     * @throws ComplicatedExpressionException if grouping them could make too many clauses
+     * @psalm-pure
+     */
+    private static function checkCombinations(int $seed_clause_count, array $clauses): void
+    {
+        $complexity_upper_bound = $seed_clause_count;
+
+        foreach ($clauses as $clause) {
+            $i = 0;
+            foreach ($clause->possibilities as $p) {
+                $i += count($p);
+            }
+
+            $complexity_upper_bound *= $i;
+
+            if ($complexity_upper_bound > self::MAX_COMBINATIONS) {
+                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
+
+                throw new ComplicatedExpressionException();
+            }
+        }
     }
 
     /**
@@ -1320,6 +1330,18 @@ final class Algebra
      */
     public static function negateFormula(array $clauses, bool $exact = false): array
     {
+        // give up on a formula that is too complicated before negating all its clauses: groupImpossibilities() starts
+        // from the last one. With $exact, only the negations tell which clauses are left out
+        if (!$exact && count($clauses) > 1) {
+            $last_clause = array_pop($clauses)->calculateNegation();
+
+            $seeds = $last_clause->wedge ? [] : $last_clause->impossibilities ?? [];
+
+            self::checkCombinations(count($seeds, COUNT_RECURSIVE) - count($seeds), $clauses);
+
+            $clauses[] = $last_clause;
+        }
+
         $clauses_with_impossibilities = [];
         $partial = false;
 
