@@ -2064,6 +2064,11 @@ final class TypeParser
 
         $keyed_intersection_types = self::extractKeyedIntersectionTypes($codebase, $intersection_types);
 
+        if ($keyed_intersection_types === []) {
+            // each type is `object`
+            return new TObject($from_docblock);
+        }
+
         if (isset($keyed_intersection_types['static'])) {
             unset($keyed_intersection_types['static']);
             $first_type = reset($keyed_intersection_types);
@@ -2076,8 +2081,7 @@ final class TypeParser
                 ];
         }
 
-        // no type is left when each one is `object`
-        $first_type = array_shift($keyed_intersection_types) ?? new TObject($from_docblock);
+        $first_type = array_shift($keyed_intersection_types);
 
         return $keyed_intersection_types === []
             ? $first_type
@@ -3764,12 +3768,12 @@ final class TypeParser
      */
     private static function mergeArrays(array $arrays, Codebase $codebase, bool $from_docblock): TKeyedArray|TArray
     {
-        /** @var non-empty-array<string|int, Union> */
         $properties = [];
         $class_strings = [];
         $fallback_params = null;
         $is_sealed = true;
         $is_list = false;
+        $is_generic_list = true;
         $is_non_empty = false;
 
         foreach ($arrays as $array) {
@@ -3777,6 +3781,7 @@ final class TypeParser
                 $properties = self::mergeProperties($properties, $array->properties, $codebase);
                 $class_strings += $array->class_strings ?? [];
                 $is_list = $is_list || $array->is_list;
+                $is_generic_list = $is_generic_list && $array->isGenericList();
                 $is_non_empty = $is_non_empty || $array->isNonEmpty();
                 $other_params = $array->fallback_params;
             } else {
@@ -3807,6 +3812,22 @@ final class TypeParser
             }
         }
 
+        // the values of a list are those of its other keys, its first one included
+        if ($is_generic_list) {
+            if ($fallback_params === null) {
+                if ($is_non_empty) {
+                    throw new TypeParseTreeException('No value has all the types of the intersection');
+                }
+
+                return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
+            }
+
+            return $is_non_empty
+                ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
+                : Type::getListAtomic($fallback_params[1], $from_docblock);
+        }
+
+        assert($properties !== []);
         $shape = TKeyedArray::make($properties, $class_strings ?: null, $fallback_params, $is_list, $from_docblock);
 
         return $is_non_empty && $shape instanceof TKeyedArray ? $shape->setNonEmpty() : $shape;

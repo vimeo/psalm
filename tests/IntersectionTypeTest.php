@@ -684,6 +684,86 @@ final class IntersectionTypeTest extends TestCase
                             + $child->shape()->childOnly();
                     }',
             ],
+            'staticIntersectedWithAnObjectShapeIsReturnedByAClassWithItsProperties' => [
+                'code' => '<?php
+                    class Point {
+                        public int $x = 0;
+                        public int $y = 0;
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+
+                        /** @return static&object{y: int} */
+                        public function withY() {
+                            return clone $this;
+                        }
+
+                        /** @return Point&object{x: int} */
+                        public function point() {
+                            return $this;
+                        }
+                    }
+
+                    final class FinalPoint {
+                        public int $x = 0;
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+                    }',
+            ],
+            'staticIntersectedWithAnObjectShapeKeepsTheShapeOfTheReceiver' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @return object{x: int}&static */
+                        abstract public function withX();
+
+                        /** @return static&object{y: int} */
+                        abstract public function withY();
+                    }
+
+                    class Child extends Base {
+                        /** @return object{x: int}&static */
+                        public function withX() { throw new Exception(); }
+
+                        /** @return static&object{y: int} */
+                        public function withY() { throw new Exception(); }
+                    }
+
+                    function f(Base $base, Child $child): int {
+                        $xy = $base->withX()->withY();
+                        $yx = $child->withY()->withX();
+
+                        return $xy->x + $xy->y + $yx->x + $yx->y;
+                    }',
+            ],
+            'staticIntersectedWithATemplateBoundToTheCalledClassIsTheClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Box {
+                        /** @return T&static */
+                        abstract public function get();
+                    }
+
+                    /** @extends Box<Child> */
+                    abstract class Child extends Box {}
+
+                    /** @extends Box<FinalChild> */
+                    final class FinalChild extends Box {
+                        /** @return FinalChild */
+                        public function get() {
+                            return $this;
+                        }
+                    }
+
+                    function f(Child $child): void {
+                        $got = $child->get();
+                        /** @psalm-check-type-exact $got = Child */;
+                    }',
+            ],
             'intersectionOfListsIsAList' => [
                 'code' => '<?php
                     /** @param list<int> $list */
@@ -1683,6 +1763,18 @@ final class IntersectionTypeTest extends TestCase
                         return strlen($x);
                     }',
                 'error_message' => 'but object{a:int}&(T:fn-f as object) provided',
+            ],
+            'staticIntersectedWithAnObjectShapeIsNotReturnedByAClassWithoutItsProperties' => [
+                'code' => '<?php
+                    class Point {
+                        public string $x = "";
+
+                        /** @return object{x: int}&static */
+                        public function withX() {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'missingPropertyOfAnIntersectionWithAnInterface' => [
                 'code' => '<?php

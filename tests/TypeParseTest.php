@@ -657,6 +657,7 @@ final class TypeParseTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string}>
+     * @psalm-pure
      */
     public static function providerIntersectionOfArrays(): iterable
     {
@@ -665,6 +666,13 @@ final class TypeParseTest extends TestCase
         yield 'lists of different values' => ['list<int|string>&list<int>', 'list<int>'];
         yield 'list and non-empty array' => ['list<int>&non-empty-array<int>', 'non-empty-list<int>'];
         yield 'non-empty array and list' => ['non-empty-array<int>&list<int>', 'non-empty-list<int>'];
+        yield 'list and non-empty array of narrower values' => [
+            'list<int|string>&non-empty-array<int>',
+            'non-empty-list<int>',
+        ];
+        yield 'mixed list and non-empty array' => ['list<mixed>&non-empty-array<int>', 'non-empty-list<int>'];
+        yield 'array and list of wider values' => ['array<int>&list<int|string>', 'list<int>'];
+        yield 'list and array of other values' => ['list<int>&array<string>', 'array<never, never>'];
         yield 'list shapes' => ['list{int, int}&list{0: int, 1: int, 2?: int}', 'list{0: int, 1: int, 2?: int}'];
         yield 'list and shape of its first item' => ['list<int>&array{0: int}', 'non-empty-list<int>'];
         yield 'list and shape without its first item' => [
@@ -696,6 +704,13 @@ final class TypeParseTest extends TestCase
             'array{a: int, ...<string, int>}',
         ];
         yield 'class-string key' => ['array{A::class: int}&array{b: int}', 'array{A::class: int, b: int}'];
+    }
+
+    public function testIntersectionOfAListAndANonEmptyArrayWithOtherKeys(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&non-empty-array<string, int>');
     }
 
     public function testIntersectionOfObjects(): void

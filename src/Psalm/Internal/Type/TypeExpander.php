@@ -1913,10 +1913,7 @@ final class TypeExpander
                         ? $static_class_type->setIsStatic($is_static, $is_static_resolved)
                         : $static_class_type;
 
-                    // the types `static` is intersected with, as in `static&object{id: int}`
-                    $return_type = $return_type->extra_types === []
-                        ? $receiver
-                        : $receiver->setIntersectionTypes([...$return_type->extra_types, ...$receiver->extra_types]);
+                    $return_type = self::intersectReceiver($codebase, $receiver, $return_type->extra_types);
                     $is_receiver = true;
                 }
             }
@@ -1927,9 +1924,8 @@ final class TypeExpander
             && self::isOrExtends($codebase, $static_class_type->value, $return_type->value)
         ) {
             // The called class already includes the declaring class's constraints.
-            $return_type = $static_class_type->setIntersectionTypes(
-                array_merge($return_type->extra_types, $static_class_type->extra_types),
-            )->setIsStatic(!$final, true);
+            $return_type = self::intersectReceiver($codebase, $static_class_type, $return_type->extra_types)
+                ->setIsStatic(!$final, true);
             $is_receiver = true;
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
@@ -1938,9 +1934,7 @@ final class TypeExpander
             && self::templateExtends($codebase, $static_class_type, $return_type->value)
         ) {
             // the template is the called class, which already includes the declaring class's constraints
-            $return_type = $static_class_type->setIntersectionTypes(
-                array_merge($return_type->extra_types, $static_class_type->extra_types),
-            );
+            $return_type = self::intersectReceiver($codebase, $static_class_type, $return_type->extra_types);
             $is_receiver = true;
         } elseif ($return_type->is_static && !$return_type->is_static_resolved
             && ($static_class_type instanceof TNamedObject
@@ -2019,6 +2013,42 @@ final class TypeExpander
         }
 
         return $return_type;
+    }
+
+    /**
+     * The called class with the types a declared `static` is intersected with, as in `static&object{id: int}`
+     *
+     * @template T of TNamedObject|TTemplateParam
+     * @param T $receiver
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
+     * @return T
+     */
+    private static function intersectReceiver(
+        Codebase $codebase,
+        TNamedObject|TTemplateParam $receiver,
+        array $types,
+    ): TNamedObject|TTemplateParam {
+        $receiver_types = $receiver->extra_types;
+
+        foreach ($types as $key => $type) {
+            if ($type->getKey(false) === $receiver->getKey(false)) {
+                unset($types[$key]);
+            }
+
+            $receiver_type = $receiver_types[$key] ?? null;
+
+            // every object shape has the same key
+            if ($type instanceof TObjectWithProperties && $receiver_type instanceof TObjectWithProperties) {
+                try {
+                    $receiver_types[$key] = TypeParser::mergeObjectShapes($codebase, $receiver_type, $type);
+                } catch (TypeParseTreeException) {
+                    // no value has both types of a property: the declared type is the one returned
+                    $receiver_types[$key] = $type;
+                }
+            }
+        }
+
+        return $receiver->setIntersectionTypes([...$types, ...$receiver_types]);
     }
 
     /**
