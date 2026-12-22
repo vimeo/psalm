@@ -1322,6 +1322,31 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeShortensMoreThanThreeLiterals' => [
+                'input' => '<?php
+                    /**
+                     * @param "a"|"b"|"c"|"d" $mode
+                     * @param 1|2|3|4 $level
+                     */
+                    function foo($mode, $level) {
+                        return ["mode" => $mode, "level" => $level];
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param "a"|"b"|"c"|"d" $mode
+                     * @param 1|2|3|4 $level
+                     *
+                     * @return (int|string)[]
+                     *
+                     * @psalm-return array{mode: string, level: int}
+                     */
+                    function foo($mode, $level) {
+                        return ["mode" => $mode, "level" => $level];
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingNullableStringReturnType56' => [
                 'input' => '<?php
                     function foo() {

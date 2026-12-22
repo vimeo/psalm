@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\LiteralUnionShortener;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -3282,7 +3283,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $source->getFQCLN(),
                     $codebase->analysis_php_version_id,
                 ) : null,
-            $inferred_type->toNamespacedString(
+            LiteralUnionShortener::shorten($inferred_type)->toNamespacedString(
                 $source->getNamespace(),
                 $source->getAliasedClassesFlipped(),
                 $source->getFQCLN(),
