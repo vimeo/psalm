@@ -613,7 +613,7 @@ final class ArrayFetchAnalyzer
     /**
      * The key of the path of a fetch whose key is one of a few literals (two to eight, as for assignments, see
      * ArrayAssignmentAnalyzer::MAX_KEY_VALUES): each quoted, separated by '|' (see
-     * TaintFlowResolution::getFetchedKeys()). What it fetches is what is under one of them. Null if the key isn't
+     * DataFlowGraph::fetchMayTake()). What it fetches is what is under one of them. Null if the key isn't
      * one of a few literals, or if one of them has a quote or a '|', which would split it.
      *
      * @psalm-pure
