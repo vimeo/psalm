@@ -3605,6 +3605,25 @@ final class FunctionCallTest extends TestCase
                     '$b' => 'false|string',
                 ],
             ],
+            'backtickOperatorIsACallToTheNativeShellExec' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function shell_exec(int $i): int {
+                        return $i;
+                    }
+
+                    $file = "a";
+                    $a = `ls $file`;
+                    $b = \shell_exec("ls $file");
+                    $c = shell_exec(1);',
+                'assertions' => [
+                    '$a===' => 'false|null|string',
+                    '$b===' => 'false|null|string',
+                    '$c===' => 'int',
+                ],
+                'ignored_issues' => ['DeprecatedSyntax', 'ForbiddenCode'],
+            ],
             'ignoreFalsableFileGetContents' => [
                 'code' => '<?php
                     function foo(string $s): string {
