@@ -442,6 +442,13 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $hashes = [];
 
     /**
+     * The sinks plugins gave a message of their own => the taints each message is reported for, and the message
+     *
+     * @var array<string, list<array{int, string}>>
+     */
+    private array $sink_messages = [];
+
+    /**
      * The sinks connectTimingComparisons() added => the comparisons they are of, as their first operands, and what of
      * them the sink is: an operand, or what a function computes the hash of an operand with
      *
@@ -1004,6 +1011,19 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->setSink($taints === $node->taints ? $node : $node->setTaints($taints));
+    }
+
+    /**
+     * Reports the flows of $taints into the sink $sink_id with $message instead of the message of their issue
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addSinkMessage(string $sink_id, int $taints, string $message): void
+    {
+        // the hook adding it runs again each time the expression is analysed again (loops, traits)
+        if (!in_array([$taints, $message], $this->sink_messages[$sink_id] ?? [], true)) {
+            $this->sink_messages[$sink_id][] = [$taints, $message];
+        }
     }
 
     /**
@@ -2451,6 +2471,15 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->object_narrowings += $other->object_narrowings;
 
         self::mergeMaps($this->suppressions, $other->suppressions);
+
+        foreach ($other->sink_messages as $sink_id => $messages) {
+            foreach ($messages as $message) {
+                if (!in_array($message, $this->sink_messages[$sink_id] ?? [], true)) {
+                    $this->sink_messages[$sink_id][] = $message;
+                }
+            }
+        }
+
         $this->addTimingComparisonsOf($other, $strings, $files);
 
         $this->specialized_calls += $other->specialized_calls;
@@ -4159,8 +4188,31 @@ final class TaintFlowGraph extends DataFlowGraph
                 default => new TaintedCustom('Detected tainted ' . $codebase->getCustomTaintName($t), ...$flow),
             };
 
+            $message = $this->getSinkMessage($sink->id, $t);
+            if ($message !== null) {
+                $issue = new ($issue::class)($message, ...$flow);
+            }
+
             $this->addIssue($issue);
         }
+    }
+
+    /**
+     * The message a plugin gave the sink for the taint $taint, the first in sort order if it gave several, as threads
+     * add them in any order
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getSinkMessage(string $sink_id, int $taint): ?string
+    {
+        $message = null;
+        foreach ($this->sink_messages[$sink_id] ?? [] as [$taints, $sink_message]) {
+            if (($taints & $taint) !== 0 && ($message === null || $sink_message < $message)) {
+                $message = $sink_message;
+            }
+        }
+
+        return $message;
     }
 
     /**
