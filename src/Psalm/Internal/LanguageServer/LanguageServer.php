@@ -454,6 +454,11 @@ final class LanguageServer extends Dispatcher
         // they stay in the buffer for the shared session, which reports them before the first analysis
         $this->scan_issues = IssueBuffer::getIssuesData();
 
+        $this->codebase->file_reference_provider->updateInheritingFiles(
+            $this->codebase,
+            $this->codebase->scanner->getScannedFiles(),
+        );
+
         // PHP keeps the pages of the small values that the scan freed for values of their size, until the process ends
         gc_mem_caches();
 

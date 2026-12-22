@@ -1071,10 +1071,20 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->initPsalm();
         $root = (string) realpath(self::$tmpDir);
         $a = "<?php\nfinal class Foo {}\n";
-        $b = "<?php\nfinal class Foo {}\nclass Base { public function f(): int { return 1; } }\n";
+        $b = "<?php\nfinal class Foo {}\nclass Base {\n    private ?string \$name = 'a';\n"
+            . "    public function getName(): ?string { return \$this->name; }\n}\n";
         file_put_contents($root . '/src/A.php', $a);
         file_put_contents($root . '/src/B.php', $b);
-        file_put_contents($root . '/src/C.php', "<?php\nfinal class Child extends Base {}\necho (new Child())->f();\n");
+        file_put_contents(
+            $root . '/src/C.php',
+            "<?php\nfinal class Child extends Base {\n    #[Override]\n"
+                . "    public function getName(): ?string { return rand(0, 1) ? 'b' : null; }\n}\n",
+        );
+        file_put_contents(
+            $root . '/src/D.php',
+            "<?php\n/** @psalm-mutation-free */\n"
+                . "function pureUse(Base \$b): ?string { return \$b->getName(); }\n",
+        );
         [$language_server, $pipes] = $this->startLanguageServer($root . '/src/A.php', $a);
 
         try {
@@ -1087,7 +1097,10 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringContainsString('DuplicateClass', $this->readDiagnostics($pipes[1]));
             $this->startServer();
 
-            $this->assertStringNotContainsString('ClassMustBeFinal', $this->callTool('psalm_check', []));
+            $this->assertStringContainsString(
+                'ImpureMethodCall',
+                $this->callTool('psalm_check', ['paths' => ['src/D.php']]),
+            );
         } finally {
             proc_terminate($language_server);
             fclose($pipes[0]);
@@ -1106,15 +1119,28 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         file_put_contents($root . '/src/A.php', $a);
         file_put_contents(
             $root . '/src/B.php',
-            "<?php\nfinal class Foo {}\nclass Base { public function f(): int { return 1; } }\n",
+            "<?php\nfinal class Foo {}\nclass Base {\n    private ?string \$name = 'a';\n"
+                . "    public function getName(): ?string { return \$this->name; }\n}\n",
         );
-        file_put_contents($root . '/src/C.php', "<?php\nfinal class Child extends Base {}\necho (new Child())->f();\n");
+        file_put_contents(
+            $root . '/src/C.php',
+            "<?php\nfinal class Child extends Base {\n    #[Override]\n"
+                . "    public function getName(): ?string { return rand(0, 1) ? 'b' : null; }\n}\n",
+        );
+        file_put_contents(
+            $root . '/src/D.php',
+            "<?php\n/** @psalm-mutation-free */\n"
+                . "function pureUse(Base \$b): ?string { return \$b->getName(); }\n",
+        );
         [$language_server, $pipes] = $this->startLanguageServer($root . '/src/A.php', $a);
 
         try {
             $this->startServer();
 
-            $this->assertStringNotContainsString('ClassMustBeFinal', $this->callTool('psalm_check', []));
+            $this->assertStringContainsString(
+                'ImpureMethodCall',
+                $this->callTool('psalm_check', ['paths' => ['src/D.php']]),
+            );
         } finally {
             proc_terminate($language_server);
             fclose($pipes[0]);
