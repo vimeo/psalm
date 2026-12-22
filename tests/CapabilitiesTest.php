@@ -11119,6 +11119,23 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'eitherOfTwoGlobalsOfUnknownTypeIsGlobal' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-capabilities read-globals|write-props */
+                    function reset_counter(bool $first): void {
+                        global $a, $b;
+                        $counter = $first ? $a : $b;
+                        if ($counter instanceof Counter) {
+                            $counter->count = 0;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'varDocblockOnAssignmentKeepsAGlobalObjectGlobal' => [
                 'code' => '<?php
                     final class Box {
