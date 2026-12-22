@@ -44,13 +44,15 @@ use const JSON_THROW_ON_ERROR;
  *     classlikes: array<string, true>,
  *     constants: array<string, string>
  * } the constants with their types
- * @psalm-type Removed = array{functions: list<string>, constants: list<string>}
+ * @psalm-type Removed = array{functions: list<string>, constants: list<string>, changed_constants: list<string>}
  * @internal
  */
 final class RuntimeDeclarations
 {
     /** What a fresh process forgets: the declarations the overlay pass found removed, as JSON */
     public const REMOVED_ENV = 'PSALM_OVERLAY_REMOVED';
+
+    public const NOTHING = ['functions' => [], 'constants' => [], 'changed_constants' => []];
 
     /**
      * What the scans of the files this process loaded declare: lowercase ids of named functions, class-likes with the
@@ -125,8 +127,8 @@ final class RuntimeDeclarations
     }
 
     /**
-     * What no loaded file declares any more, and the constants that are another int: an int-mask takes the int of the
-     * process
+     * What no loaded file declares any more, and the constants with another value. The new ints are among the removed
+     * ones: an int-mask takes the int of the process, but nothing from a constant that is none.
      *
      * @param array<string, Declarations> $before of the overlaid files, see getDeclarations()
      * @param array<string, Declarations> $after of all files
@@ -137,12 +139,15 @@ final class RuntimeDeclarations
     {
         $functions = [];
         $constants = [];
+        $changed_constants = [];
         foreach ($before as $path => $declarations) {
             $functions += $declarations['functions'];
             foreach ($declarations['constants'] as $constant => $type) {
                 $new_type = $after[$path]['constants'][$constant] ?? null;
                 if ($new_type === null || ($new_type !== $type && is_numeric($new_type))) {
                     $constants[] = $constant;
+                } elseif ($new_type !== $type) {
+                    $changed_constants[] = $constant;
                 }
             }
         }
@@ -150,7 +155,11 @@ final class RuntimeDeclarations
             $functions = array_diff_key($functions, $declarations['functions']);
         }
 
-        return ['functions' => array_keys($functions), 'constants' => $constants];
+        return [
+            'functions' => array_keys($functions),
+            'constants' => $constants,
+            'changed_constants' => $changed_constants,
+        ];
     }
 
     /**
@@ -194,7 +203,7 @@ final class RuntimeDeclarations
     public static function fromEnvironment(): array
     {
         $json = getenv(self::REMOVED_ENV);
-        $removed = ['functions' => [], 'constants' => []];
+        $removed = self::NOTHING;
         if (!is_string($json)) {
             return $removed;
         }
@@ -206,7 +215,7 @@ final class RuntimeDeclarations
             return $removed;
         }
 
-        foreach (['functions', 'constants'] as $kind) {
+        foreach (array_keys(self::NOTHING) as $kind) {
             /** @var mixed $names */
             $names = is_array($data) ? $data[$kind] ?? [] : [];
             if (is_array($names)) {

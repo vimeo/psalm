@@ -5,15 +5,23 @@ declare(strict_types=1);
 namespace Psalm\Internal\Overlay;
 
 use PhpParser\Node;
+use PhpParser\Node\Arg;
+use PhpParser\Node\Const_;
+use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\Node\UseItem;
 use PhpParser\NodeFinder;
 use PhpToken;
 use Psalm\Codebase;
+use Psalm\Internal\Provider\StatementsProvider;
 
 use function array_change_key_case;
 use function array_count_values;
@@ -24,16 +32,16 @@ use function array_keys;
 use function array_map;
 use function count;
 use function implode;
+use function in_array;
 use function is_numeric;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function str_repeat;
+use function strlen;
 use function strtolower;
+use function substr;
 use function substr_replace;
-
-use const T_COMMENT;
-use const T_DOC_COMMENT;
 
 /**
  * The constants the process has because its autoloader loaded files of the project, as they are on disk. An overlay can
@@ -46,6 +54,15 @@ final class RuntimeConstants
 {
     /** Where a storage fingerprint has the global constants, class constants and enum cases */
     private const CONSTANT_LEAF = '#^/(?:file/registered_|classlikes/[^/]+/)(?:constants|enum_cases)/([^/]+)(/?)#';
+
+    private const EXISTENCE_CHECKS = [
+        'defined',
+        'function_exists',
+        'class_exists',
+        'interface_exists',
+        'trait_exists',
+        'enum_exists',
+    ];
 
     /**
      * @param array<string, Declarations> $before what the overlaid files declared, see RuntimeDeclarations
@@ -69,6 +86,11 @@ final class RuntimeConstants
             if (isset($before[$path]) || !$codebase->config->isInProjectVendorDir($path)) {
                 $contents[$path] = $codebase->file_provider->getContents($path);
             }
+        }
+
+        $words = array_map(self::getLowercaseWords(...), $contents);
+        if (!self::changesLoading($codebase, $before, $after, $contents, $words)) {
+            return;
         }
 
         $names = [];
@@ -108,10 +130,6 @@ final class RuntimeConstants
         }
 
         // the files whose code may use what the overlaid files declare, directly or through other files
-        $words = array_map(
-            static fn(string $code): array => array_fill_keys(self::getWords(strtolower($code)), true),
-            $contents,
-        );
         $reached = $before;
         do {
             $count = count($reached);
@@ -155,9 +173,7 @@ final class RuntimeConstants
      */
     private static function hasConditionalDefinition(array $stmts): bool
     {
-        $is_define = static fn(Node $node): bool => $node instanceof FuncCall
-            && $node->name instanceof Name
-            && $node->name->toLowerString() === 'define';
+        $is_define = static fn(Node $node): bool => self::isCallOf($node, ['define']);
 
         $count = count((new NodeFinder())->find($stmts, $is_define));
         foreach ($stmts as $stmt) {
@@ -172,7 +188,7 @@ final class RuntimeConstants
     }
 
     /**
-     * How often each file has a word in code that is not in the body of a function, without the comments
+     * How often each file has a word in code that is not in a function, without the comments
      *
      * @param array<string, string> $contents
      * @return array<string, array<string, int>>
@@ -182,25 +198,157 @@ final class RuntimeConstants
         $words = [];
         foreach ($contents as $path => $code) {
             $stmts = $codebase->getStatementsForFile($path);
-            foreach ((new NodeFinder())->findInstanceOf($stmts, FunctionLike::class) as $function) {
-                foreach ($function->getStmts() ?? [] as $stmt) {
-                    $start = $stmt->getStartFilePos();
-                    // the statement of an arrow function is not in the file
-                    if ($start >= 0) {
-                        $length = $stmt->getEndFilePos() + 1 - $start;
-                        $code = substr_replace($code, str_repeat(' ', $length), $start, $length);
-                    }
-                }
-            }
-
-            $tokens = array_map(
-                static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? ' ' : $token->text,
-                PhpToken::tokenize($code),
-            );
-            $words[$path] = array_count_values(self::getWords(implode('', $tokens)));
+            $functions = (new NodeFinder())->findInstanceOf($stmts, FunctionLike::class);
+            $words[$path] = array_count_values(self::getWords(implode(' ', self::getTokens($code, $functions))));
         }
 
         return $words;
+    }
+
+    /**
+     * Whether loading the files can give something else than before: the code that runs then is another one, or it may
+     * call what the overlays change
+     *
+     * @param array<string, Declarations> $before
+     * @param array<string, Declarations> $after
+     * @param array<string, string> $contents
+     * @param array<string, array<string, true>> $words of the contents
+     */
+    private static function changesLoading(
+        Codebase $codebase,
+        array $before,
+        array $after,
+        array $contents,
+        array $words,
+    ): bool {
+        $names = [];
+        $added_or_removed = [];
+        foreach ($before as $path => $declarations) {
+            $old_contents = $codebase->file_provider->getContents($path, true);
+            $old_stmts = StatementsProvider::parseStatements($old_contents, $codebase->analysis_php_version_id);
+            $stmts = $codebase->getStatementsForFile($path);
+            if (self::getTokens($old_contents, self::getFunctions($old_stmts))
+                !== self::getTokens($contents[$path], self::getFunctions($stmts))
+            ) {
+                return true;
+            }
+
+            // the constants are the same then
+            $old_names = self::getNames(['constants' => []] + $declarations);
+            $new_names = self::getNames(['constants' => []] + $after[$path]);
+            $names += $old_names;
+            $added_or_removed += array_diff_key($old_names, $new_names) + array_diff_key($new_names, $old_names);
+        }
+        do {
+            $count = count($names);
+            foreach ($words as $path => $file_words) {
+                if (array_intersect_key($file_words, $names)) {
+                    $names += self::getNames(['constants' => []] + $after[$path]);
+                }
+            }
+        } while ($count !== count($names));
+
+        foreach ($contents as $path => $code) {
+            $stmts = $codebase->getStatementsForFile($path);
+            $tokens = self::getTokens($code, self::getNodesWithoutCalls($stmts, $code, $added_or_removed));
+            if (array_intersect_key(self::getLowercaseWords(implode(' ', $tokens)), $names)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What calls no function while the file is loaded, whatever the names in it
+     *
+     * @param list<Stmt> $stmts
+     * @param array<string, true> $added_or_removed the names of functions and class-likes
+     * @return list<Node>
+     */
+    private static function getNodesWithoutCalls(array $stmts, string $code, array $added_or_removed): array
+    {
+        $nodes = [];
+        foreach ((new NodeFinder())->find($stmts, static fn(Node $_): bool => true) as $node) {
+            if ($node instanceof Function_
+                || $node instanceof ConstFetch
+                || ($node instanceof ClassLike && $node->name !== null)
+                || ($node instanceof UseItem && $node->alias === null)
+                // function_exists('f') before the declaration of f()
+                || (self::isCallOf($node, self::EXISTENCE_CHECKS)
+                    && !array_intersect_key(self::getLowercaseWords(self::getCode($code, $node)), $added_or_removed))
+            ) {
+                $nodes[] = $node;
+            } elseif (($node instanceof Const_ || $node instanceof Namespace_) && $node->name !== null) {
+                $nodes[] = $node->name;
+            } elseif (self::isCallOf($node, ['define'])) {
+                $name = $node->args[0] ?? null;
+                if ($name instanceof Arg && $name->value instanceof String_) {
+                    $nodes[] = $name;
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * The functions and methods that only run when code calls them by name: not the closures, not those of an anonymous
+     * class
+     *
+     * @param list<Stmt> $stmts
+     * @return array<Node>
+     */
+    private static function getFunctions(array $stmts): array
+    {
+        $functions = (new NodeFinder())->findInstanceOf($stmts, Function_::class);
+        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $class) {
+            if ($class->name !== null) {
+                $functions = [...$functions, ...$class->getMethods()];
+            }
+        }
+
+        return $functions;
+    }
+
+    /**
+     * @param array<Node> $left_out
+     * @return list<string> without the comments and these nodes
+     */
+    private static function getTokens(string $code, array $left_out): array
+    {
+        foreach ($left_out as $node) {
+            $length = strlen(self::getCode($code, $node));
+            $code = substr_replace($code, str_repeat(' ', $length), $node->getStartFilePos(), $length);
+        }
+
+        $tokens = [];
+        foreach (PhpToken::tokenize($code) as $token) {
+            if (!$token->isIgnorable()) {
+                $tokens[] = $token->text;
+            }
+        }
+
+        return $tokens;
+    }
+
+    private static function getCode(string $code, Node $node): string
+    {
+        $start = $node->getStartFilePos();
+
+        return substr($code, $start, $node->getEndFilePos() + 1 - $start);
+    }
+
+    /**
+     * @param list<string> $functions
+     * @psalm-assert-if-true FuncCall $node
+     * @psalm-mutation-free
+     */
+    private static function isCallOf(Node $node, array $functions): bool
+    {
+        return $node instanceof FuncCall
+            && $node->name instanceof Name
+            && in_array($node->name->toLowerString(), $functions, true);
     }
 
     /**
@@ -212,16 +360,22 @@ final class RuntimeConstants
     {
         $names = array_keys($declarations['functions'] + $declarations['classlikes'] + $declarations['constants']);
 
-        return array_fill_keys(
-            self::getWords(strtolower(implode(' ', array_map(self::getShortName(...), $names)))),
-            true,
-        );
+        return self::getLowercaseWords(implode(' ', array_map(self::getShortName(...), $names)));
     }
 
     /** @psalm-pure */
     private static function getShortName(string $name): string
     {
         return (string) preg_replace('/^.*\\\\/', '', $name);
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    private static function getLowercaseWords(string $code): array
+    {
+        return array_fill_keys(self::getWords(strtolower($code)), true);
     }
 
     /**

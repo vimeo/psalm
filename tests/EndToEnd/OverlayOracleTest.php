@@ -46,6 +46,17 @@ final class OverlayOracleTest extends TestCase
                 'src/second.php',
                 'src/half.php',
                 'src/size.php',
+                'src/helpers.php',
+                'src/imports.php',
+                'src/defaults.php',
+                'src/limits.php',
+                'src/asked.php',
+                'src/asks.php',
+                'src/whole.php',
+                'src/parts.php',
+                'src/renames.php',
+                'src/quarter.php',
+                'src/inline.php',
             ],
             [
                 'vendor/acme/lib/boot.php' => <<<'PHP'
@@ -88,6 +99,51 @@ final class OverlayOracleTest extends TestCase
                 'src/second.php' => "<?php defined('SHARED') || define('SHARED', 2);",
                 'src/half.php' => '<?php function half(): int { return 30; }',
                 'src/size.php' => "<?php define('SIZE', (int) half());",
+                'src/helpers.php' => <<<'PHP'
+                    <?php
+                    namespace App\Shorten;
+                    if (!defined('SEPARATOR')) { define('SEPARATOR', DIRECTORY_SEPARATOR); }
+                    const UNLIMITED = PHP_INT_MAX;
+                    define('SHORTEN', UNLIMITED);
+                    if (!function_exists('App\Shorten\shorten')) {
+                        function shorten(string $s): string { return trim($s); }
+                    }
+                    final class Shortener { public static function run(): string { return shorten(' a'); } }
+                    function unlimited(): string { return (string) UNLIMITED; }
+                    function separator(): string { return SEPARATOR; }
+                    PHP,
+                'src/imports.php' => <<<'PHP'
+                    <?php
+                    namespace App;
+                    use function App\Shorten\shorten;
+                    function import(): string { return shorten(' b'); }
+                    PHP,
+                'src/defaults.php' => <<<'PHP'
+                    <?php
+                    /** @return ($i is 60 ? int : string) */
+                    function limited(int $i = LIMIT): int|string { return $i === 60 ? 1 : 'more'; }
+                    /** @return ($s is 'px' ? int : string) */
+                    function inUnit(string $s = UNIT): int|string { return $s === 'px' ? 1 : 'more'; }
+                    PHP,
+                'src/limits.php' => "<?php const LIMIT = 60; const UNIT = 'px';",
+                'src/asked.php' => '<?php function asked(): int { return 1; }',
+                'src/asks.php' => <<<'PHP'
+                    <?php
+                    if (function_exists('asked')) { define('ANSWER', 1); } else { define('ANSWER', 2); }
+                    PHP,
+                'src/whole.php' => '<?php function whole(): int { return 60; }',
+                'src/renames.php' => <<<'PHP'
+                    <?php
+                    use function parts as entire;
+                    define('ALL_OF_IT', entire());
+                    PHP,
+                'src/parts.php' => '<?php function parts(): int { return whole(); }',
+                'src/inline.php' => <<<'PHP'
+                    <?php
+                    define('OF_CLOSURE', (static fn(): int => 3)());
+                    define('OF_CLASS', (new class { public function get(): int { return quarter(); } })->get());
+                    PHP,
+                'src/quarter.php' => '<?php function quarter(): int { return 15; }',
                 'src/Letters.php' => "<?php namespace App; final class Letters { public const ALL = 'abc'; }",
                 'src/Base.php' => '<?php namespace App; const BASE = 1;',
                 'src/Reader.php' => <<<'PHP'
@@ -104,6 +160,8 @@ final class OverlayOracleTest extends TestCase
                         /** @return 1 */
                         public function base(): int { return self::COPY_OF_BASE; }
                         public function size(): int { return \ACME_SIZE; }
+                        public function limit(): int { return \limited(); }
+                        public function unit(): int { return \inUnit(); }
                     }
                     PHP,
                 'src/Access.php' => <<<'PHP'
@@ -403,6 +461,34 @@ final class OverlayOracleTest extends TestCase
         yield 'body of a closure beside such constants' => [
             'boot', ['src/functions.php', '$j * 2', '$j * 3'], 'S0', [],
         ];
+        yield 'body beside constants only running the file tells' => [
+            'boot', ['src/helpers.php', 'trim($s)', '[trim($s)]'], 'S0',
+            ['InvalidReturnStatement src/helpers.php:7', 'InvalidReturnType src/helpers.php:7'],
+        ];
+        yield 'method body beside constants only running the file tells' => [
+            'boot', ['src/helpers.php', "shorten(' a')", "[shorten(' a')]"], 'S0',
+            ['InvalidReturnStatement src/helpers.php:9', 'InvalidReturnType src/helpers.php:9'],
+        ];
+        yield 'body of a function another autoload file asks for' => [
+            'boot', ['src/asked.php', 'return 1', 'return null'], 'S0',
+            ['InvalidNullableReturnType src/asked.php:1', 'NullableReturnStatement src/asked.php:1'],
+        ];
+        yield 'constant that is the default of a parameter' => [
+            'boot', ['src/limits.php', 'LIMIT = 60', 'LIMIT = 90'], 'S3-fresh',
+            ['InvalidReturnStatement src/Reader.php:14', 'InvalidReturnType src/Reader.php:14'],
+        ];
+        yield 'string constant that is the default of a parameter' => [
+            'boot', ['src/limits.php', "UNIT = 'px'", "UNIT = 'em'"], 'S3-fresh',
+            ['InvalidReturnStatement src/Reader.php:15', 'InvalidReturnType src/Reader.php:15'],
+        ];
+        yield 'removed constant that is the default of a parameter' => [
+            'boot', ['src/limits.php', 'const LIMIT = 60;', ''], 'S3-fresh',
+            [
+                'InvalidReturnStatement src/Reader.php:14',
+                'InvalidReturnType src/Reader.php:14',
+                'UndefinedConstant src/defaults.php:3',
+            ],
+        ];
         yield 'constant of an autoload file' => [
             'boot', ['src/functions.php', 'NUMBER = 1', 'NUMBER = 2'], 'S3-fresh',
             [
@@ -414,6 +500,9 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'string constant in an int-mask' => [
             'boot', ['src/functions.php', "'ACCESS', '1'", "'ACCESS', '2'"], 'S3-fresh', [],
+        ];
+        yield 'constant in an int-mask that is an int now' => [
+            'boot', ['src/functions.php', "'ACCESS', '1'", "'ACCESS', 1"], 'S3-fresh', [],
         ];
         yield 'deprecated constant' => [
             'boot', ['src/functions.php', 'const NUMBER', '/** @deprecated */ const NUMBER'], 'S3-fresh',
@@ -490,6 +579,25 @@ final class OverlayOracleTest extends TestCase
         ];
         yield 'call of a function that defines a constant' => [
             'boot', ['src/speed.php', "\nearly();", "\nlate();"], 'src/speed.php tells which define() in it counts',
+        ];
+        yield 'function called while its file is loaded' => [
+            'boot', ['src/speed.php', "'SPEED', 1", "'SPEED', 2"], 'src/speed.php tells which define() in it counts',
+        ];
+        yield 'closure called while its file is loaded' => [
+            'boot', ['src/inline.php', '=> 3', '=> 5'], 'src/inline.php tells the value of OF_CLOSURE',
+        ];
+        yield 'anonymous class used while its file is loaded' => [
+            'boot', ['src/inline.php', 'return quarter()', 'return 2 * quarter()'], 'src/inline.php tells the value of OF_CLOSURE',
+        ];
+        yield 'function only an anonymous class calls while its file is loaded' => [
+            'boot', ['src/quarter.php', 'return 15', 'return 16'], 'src/inline.php tells the value of OF_CLOSURE',
+        ];
+        yield 'function another file calls through a third one, by an alias' => [
+            'boot', ['src/whole.php', 'return 60', 'return 61'], 'src/renames.php tells the value of ALL_OF_IT',
+        ];
+        yield 'removed function another file asks for' => [
+            'boot', ['src/asked.php', 'function asked(): int { return 1; }', ''],
+            'src/asks.php tells the value of ANSWER',
         ];
         yield 'condition before a constant that another file defines too' => [
             'boot', ['src/first.php', '===', '!=='], 'src/second.php define SHARED',

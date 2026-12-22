@@ -680,10 +680,11 @@ final class Config
     private array $collected_constants = [];
 
     /**
-     * The constants to which the analysed code gives another value than the code this process ran
+     * The constants to which the analysed code gives another value than the code this process ran, and whether that
+     * matters to an int-mask
      *
      * @internal
-     * @var array<string, true>
+     * @var array<string, bool>
      */
     public array $outdated_constants = [];
 
@@ -3966,6 +3967,7 @@ final class Config
     {
         $this->collected_constants = get_defined_constants();
         $this->predefined_constants = $this->collected_constants;
+        $this->forgetPredefinedConstants(array_keys($this->outdated_constants));
     }
 
     /**

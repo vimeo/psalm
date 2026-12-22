@@ -69,7 +69,7 @@ final class Engine
         ProjectAnalyzer $project_analyzer,
         ReferenceIndex $index,
         array $overlays = [],
-        array $removed = ['functions' => [], 'constants' => []],
+        array $removed = RuntimeDeclarations::NOTHING,
     ): array {
         $codebase = $project_analyzer->getCodebase();
         $taint = $codebase->taint_flow_graph !== null;
@@ -80,7 +80,8 @@ final class Engine
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
-        $project_analyzer->getConfig()->outdated_constants = array_fill_keys($removed['constants'], true);
+        $project_analyzer->getConfig()->outdated_constants = array_fill_keys($removed['constants'], true)
+            + array_fill_keys($removed['changed_constants'], false);
         $project_files = $project_analyzer->scanWithoutPopulating();
         $stale = $index->getStaleInputReason($project_analyzer->getConfig());
         if ($stale !== null) {
@@ -276,7 +277,7 @@ final class Engine
      */
     private function rebuildSnapshot(
         array $overlays,
-        array $removed = ['functions' => [], 'constants' => []],
+        array $removed = RuntimeDeclarations::NOTHING,
     ): ProjectAnalyzer {
         // the reset Psalm's own tests make between two analyses, with a new config, new providers and new caches
         RuntimeCaches::clearAll();

@@ -129,7 +129,7 @@ Composer loads the files in the `files` list of its `autoload` section into Psal
 
 ```php
 // config.php
-const RETRIES = 3;                         // RETRIES = 4: answered, only functions use it
+const RETRIES = 3;                         // RETRIES = 4: answered, only functions and their signatures use it
 const BASE = 1;                            // BASE = 2: unsupported, DOUBLE is made of it
 function twice(int $i): int { return $i; } // return $i * 2: answered
 
@@ -139,18 +139,19 @@ const DOUBLE = BASE * 2;
 // level.php
 function level(): int { return 1; }        // return 2: unsupported, paths.php calls it
 
-// paths.php: any change is unsupported, only running the file tells the value of ROOT and LEVEL
-define('ROOT', dirname(__DIR__));
+// paths.php: only running the file tells the value of ROOT and LEVEL
+define('ROOT', dirname(__DIR__));          // any change outside functions: unsupported
 define('LEVEL', level());
+function inRoot(): string { return ROOT; } // return '/': answered
 
-// mode.php: any change is unsupported, only running the file tells which define() counts
-if (getenv('APP_DEBUG')) { define('MODE', 1); } else { define('MODE', 2); }
+// mode.php: only running the file tells which define() counts
+if (getenv('APP_DEBUG')) { define('MODE', 1); } else { define('MODE', 2); } // MODE = 3: unsupported
 
 // aliases.php
 class_alias(\App\A::class, 'App\Old');    // removed: unsupported
 ```
 
-If `paths.php` has a name that `config.php` declares, even in a comment, any change of `config.php` is `unsupported` too.
+If `paths.php` has a name that `config.php` declares, even in a comment, any change of `config.php` outside functions is `unsupported` too.
 
 ## Known limits
 
