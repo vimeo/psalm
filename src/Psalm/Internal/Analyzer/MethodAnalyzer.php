@@ -512,13 +512,11 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             || $storage->taint_source_types !== 0
             || $storage->taint_source_keys !== []
             || $storage->conditional_taint_sources !== []
-            // `@psalm-taint-source none` hides the sources of the overridden methods, which the escape would apply to
-            || (!$storage->no_taint_source
-                && (MethodCallReturnTypeFetcher::getInheritedTaintSources($this->codebase, $this->getMethodId()) !== 0
-                    || MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources(
-                        $this->codebase,
-                        $this->getMethodId(),
-                    ) !== []))
+            || MethodCallReturnTypeFetcher::getInheritedSources(
+                $this->codebase,
+                $this->getMethodId(),
+                $storage,
+            ) !== []
         ) {
             return;
         }
