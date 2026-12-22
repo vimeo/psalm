@@ -1280,6 +1280,7 @@ final class TypeParser
                     || $atomic_type instanceof TValueOf
                     || $atomic_type instanceof TConditional
                     || $atomic_type instanceof TKeyOf
+                    || self::isGlobalConstantName($atomic_type)
                     || !$from_docblock
                 ) {
                     continue;
@@ -1507,7 +1508,12 @@ final class TypeParser
                 );
             }
 
-            if (!TKeyOf::isViableTemplateType($generic_params[0])) {
+            // a name is told from a class once the codebase is known, see TypeChecker
+            if (!array_all(
+                $generic_params[0]->getAtomicTypes(),
+                static fn(Atomic $part): bool => self::isGlobalConstantName($part)
+                    || TKeyOf::isViableTemplateType(new Union([$part])),
+            )) {
                 throw new TypeParseTreeException(
                     'Untemplated key-of param ' . $param_name . ' should be an array',
                 );
@@ -1726,6 +1732,20 @@ final class TypeParser
             $member_tree->text !== null && !str_contains($member_tree->text, '\\') ? $member_tree->text : null,
             $from_docblock,
         );
+    }
+
+    /**
+     * Whether a type is a bare name, which is a global constant if no class has it, see
+     * ConstFetchAnalyzer::getDocblockConstant()
+     *
+     * @psalm-pure
+     */
+    private static function isGlobalConstantName(Atomic $atomic_type): bool
+    {
+        return $atomic_type::class === TNamedObject::class
+            && $atomic_type->offset_start !== null
+            && !$atomic_type->is_static
+            && !$atomic_type->extra_types;
     }
 
     /**

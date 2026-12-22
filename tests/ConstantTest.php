@@ -4032,6 +4032,29 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'globalConstantsAsArrayKeysInDocblockTypes' => [
+                'code' => '<?php
+                    const KEY_A = "a";
+                    const KEY_B = "b";
+                    const MODES = ["read" => 1, "write" => 2];
+
+                    /** @return array<KEY_A|KEY_B, int> */
+                    function counts(): array {
+                        return [KEY_A => 1];
+                    }
+
+                    /** @return key-of<MODES> */
+                    function mode(): string {
+                        return "read";
+                    }
+
+                    $a = counts();
+                    $b = mode();',
+                'assertions' => [
+                    '$a===' => "array<'a'|'b', int>",
+                    '$b===' => "'read'|'write'",
+                ],
+            ],
             'predefinedGlobalConstantsInDocblockType' => [
                 'code' => '<?php
                     /** @param LOCK_SH|LOCK_EX $operation */
@@ -7031,6 +7054,23 @@ final class ConstantTest extends TestCase
                     /** @param \\MODE_* $mode */
                     function f(int $mode): void {}',
                 'error_message' => 'UndefinedConstant',
+            ],
+            'classAsArrayKeyInDocblockType' => [
+                'code' => '<?php
+                    final class Key {}
+
+                    /** @param array<Key, int> $a */
+                    function f(array $a): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Invalid array key type Key',
+                'error_levels' => ['MismatchingDocblockParamType'],
+            ],
+            'keyOfAClassInDocblockType' => [
+                'code' => '<?php
+                    final class Modes {}
+
+                    /** @param key-of<Modes> $m */
+                    function f(string $m): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Untemplated key-of param Modes should be an array',
             ],
             'globalConstantInDocblockTypeBadValue' => [
                 'code' => '<?php
