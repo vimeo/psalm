@@ -357,10 +357,12 @@ final class OverlayEndToEndTest extends TestCase
     private function readMessage(Process $server): array
     {
         $deadline = microtime(true) + 120.0;
-        while (!str_contains($this->server_output, "\n") && microtime(true) < $deadline) {
+        do {
+            // before the output is read: what a server wrote before it ended counts
+            $is_running = $server->isRunning();
             $this->server_output .= $server->getIncrementalOutput();
             usleep(10_000);
-        }
+        } while ($is_running && !str_contains($this->server_output, "\n") && microtime(true) < $deadline);
 
         [$line, $this->server_output] = explode("\n", $this->server_output, 2) + ['', ''];
 
