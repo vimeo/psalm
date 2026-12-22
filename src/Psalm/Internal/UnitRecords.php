@@ -56,8 +56,8 @@ use function substr;
  * PSALM_UNIT_RECORDS=<file>  keeps the results, reads and parts there (- keeps nothing: only the merge)
  * PSALM_UNIT_BASE=<file>     takes the results of the valid files from there
  * PSALM_UNIT_STATS=<file>    writes what was analysed again and why, the sizes and the times there, as JSON
- * PSALM_UNIT_FAULT=<fault>   "read:<key>" hides a read of the base, "kind:<prefix>" those of a kind,
- *                            "dispatch" has only the first virtual call add the dispatch of a method
+ * PSALM_UNIT_FAULT=<faults>  separated by commas: "read:<key>" hides a read, "kind:<prefix>" those of a kind,
+ *                            "dispatch" has only the first virtual call of the run add the dispatch of a method
  *
  * @internal
  */
@@ -81,7 +81,7 @@ final class UnitRecords
 
     public static function hasFault(string $fault): bool
     {
-        return getenv('PSALM_UNIT_FAULT') === $fault;
+        return \in_array($fault, explode(',', (string) getenv('PSALM_UNIT_FAULT')), true);
     }
 
     /**
@@ -199,19 +199,22 @@ final class UnitRecords
      */
     private static function withFault(array $reads): array
     {
-        [$fault, $what] = explode(':', (string) getenv('PSALM_UNIT_FAULT'), 2) + [1 => ''];
-        if ($fault !== 'read' && $fault !== 'kind') {
-            return $reads;
-        }
-
-        $kept = [];
-        foreach ($reads as $key) {
-            if ($fault === 'read' ? $key !== $what : substr($key, 0, strlen($what)) !== $what) {
-                $kept[] = $key;
+        foreach (explode(',', (string) getenv('PSALM_UNIT_FAULT')) as $fault) {
+            [$fault, $what] = explode(':', $fault, 2) + [1 => ''];
+            if ($fault !== 'read' && $fault !== 'kind') {
+                continue;
             }
+
+            $kept = [];
+            foreach ($reads as $key) {
+                if ($fault === 'read' ? $key !== $what : substr($key, 0, strlen($what)) !== $what) {
+                    $kept[] = $key;
+                }
+            }
+            $reads = $kept;
         }
 
-        return $kept;
+        return $reads;
     }
 
     /**
@@ -238,7 +241,14 @@ final class UnitRecords
 
         $state['taint'] = $codebase->taint_flow_graph;
         if ($codebase->taint_flow_graph !== null) {
-            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $graph = new TaintFlowGraph();
+            if (self::hasFault('dispatch')) {
+                Closure::bind(static function (TaintFlowGraph $from, TaintFlowGraph $to): void {
+                    $to->empty_dispatches = $from->empty_dispatches;
+                    $to->call_specialized_dispatches = $from->call_specialized_dispatches;
+                }, null, TaintFlowGraph::class)($codebase->taint_flow_graph, $graph);
+            }
+            $codebase->taint_flow_graph = $graph;
         }
         $state['use'] = clone $codebase->code_use_graph;
         $codebase->code_use_graph->clear();
