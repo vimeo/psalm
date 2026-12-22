@@ -9853,6 +9853,30 @@ final class PropertyTypeTest extends TestCase
 
                             return self::$a->format("c");
                         }
+
+                        public static function assignedInALoop(): DateTime {
+                            self::${"a"} = null;
+                            for (;;) {
+                                if (self::${"a"} !== null) {
+                                    break;
+                                }
+                                self::${"a"} = self::find();
+                            }
+
+                            return self::${"a"};
+                        }
+
+                        public static function assignedInACondition(): string {
+                            if (!self::${"a"} && (self::${"a"} = self::find()) && self::${"a"}->format("Y") > 2000) {
+                                return self::${"a"}->format("c");
+                            }
+
+                            return "";
+                        }
+
+                        private static function find(): ?DateTime {
+                            return rand(0, 1) ? new DateTime() : null;
+                        }
                     }',
             ],
             'staticPropertyFetchAfterExtract' => [
