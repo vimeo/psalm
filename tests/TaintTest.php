@@ -7695,6 +7695,10 @@ final class TaintTest extends TestCase
                     public function getSuffix(): string {
                         return "";
                     }
+                    public function signWithAConstant(): void {
+                        $this->getSuffix();
+                        hash_hmac("sha256", "data", DEFINED_KEY); // TaintedHardcodedSecret
+                    }
                     public function getKeyOrDefault(): string {
                         return environmentKey() ?: "default";
                     }
@@ -7743,6 +7747,9 @@ final class TaintTest extends TestCase
                 final class Inheriting extends Base {}
                 (new Literal())->sign();
                 (new Literal())->signWith((string) getenv("K"));
+                $plain = "key";
+                define("DEFINED_KEY", trim($plain));
+                (new Literal())->signWithAConstant();
                 (new Environment())->sign();
                 (new Inheriting())->sign("key");
                 (new Inheriting())->signWithTheEnvironment((string) getenv("K"));
@@ -7768,6 +7775,8 @@ final class TaintTest extends TestCase
                         $lengths = [16 => "key", 32 => $env];
                         hash_hmac("sha256", "data", $lengths[$is_new ? 32 : 16]); // TaintedHardcodedSecret
                         self::signWith(["a" => $one], $version);
+                        $separators = ["|" => "key"];
+                        hash_hmac("sha256", "data", $separators["|"]); // TaintedHardcodedSecret
                     }
                     /**
                      * @param array<string, array<string, string>> $keys

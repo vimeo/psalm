@@ -10,6 +10,7 @@ use Psalm\Type\TaintKind;
 
 use function abs;
 use function array_keys;
+use function array_map;
 use function array_sum;
 use function count;
 use function ctype_digit;
@@ -374,16 +375,22 @@ abstract class DataFlowGraph
 
     /**
      * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
-     * by '|', which none of them has (see ArrayFetchAnalyzer::getFetchedKeys())
+     * by '|' (see ArrayFetchAnalyzer::getFetchedKeys())
      *
      * @return non-empty-list<string>
      * @psalm-pure
      */
     public static function getFetchedKeys(string $fetched_key): array
     {
-        return str_starts_with($fetched_key, "'") && str_contains($fetched_key, "'|'")
-            ? explode('|', $fetched_key)
-            : [$fetched_key];
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return [$fetched_key];
+        }
+
+        // without the first and the last quotes, as '|' is also the key |
+        return array_map(
+            static fn(string $key): string => "'" . $key . "'",
+            explode("'|'", substr($fetched_key, 1, -1)),
+        );
     }
 
     /**
