@@ -18,6 +18,8 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_key_first;
 use function assert;
 use function count;
 use function is_int;
@@ -230,9 +232,12 @@ final class ArrayTypeComparator
                 }
             }
 
-            // combining the types of the items is costly: any of them does when the combined type is not compared
-            $input_type_part = $accepts_any_value || $input_values !== null
-                ? $input_type_part->getGenericArrayTypeHolding(self::getTypeOfAnItem($input_type_part))
+            // combining the types of the items is costly: when the combined type is only checked for `never`, the
+            // type of any item does
+            $input_type_part = ($accepts_any_value || $input_values !== null) && !self::hasNeverItem($input_type_part)
+                ? $input_type_part->getGenericArrayTypeHolding(
+                    $input_type_part->properties[array_key_first($input_type_part->properties)],
+                )
                 : $input_type_part->getGenericArrayType();
         }
 
@@ -300,19 +305,12 @@ final class ArrayTypeComparator
     }
 
     /**
-     * The type of one of the items, `never` only when all of them are
-     *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
-    private static function getTypeOfAnItem(TKeyedArray $array): Union
+    private static function hasNeverItem(TKeyedArray $array): bool
     {
-        foreach ($array->properties as $property) {
-            if (!$property->isNever()) {
-                return $property;
-            }
-        }
-
-        return $array->fallback_params[1] ?? $property;
+        return ($array->fallback_params !== null && $array->fallback_params[1]->isNever())
+            || array_any($array->properties, static fn(Union $property): bool => $property->isNever());
     }
 
     /**
