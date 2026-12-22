@@ -2193,6 +2193,46 @@ final class UnusedCodeTest extends TestCase
 
                     (new A)->run();',
             ],
+            'apiClassMakesAPrivateTraitMethodPublic' => [
+                'code' => '<?php
+                    trait T {
+                        private function hidden(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { hidden as public; }
+                    }',
+            ],
+            'classUsedByATraitMethodOfAnApiClass' => [
+                'code' => '<?php
+                    final class Helper {
+                        public function help(): void {}
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            (new Helper)->help();
+                        }
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'privateInstancePropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    /** @api */
+                    final class A {
+                        private int $a = 1;
+                        protected int $b = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }',
+            ],
             'usedMethodCalledFromFunction' => [
                 'code' => '<?php
                     final class A {
@@ -5101,6 +5141,43 @@ final class UnusedCodeTest extends TestCase
                         $a = "foo";
                     }',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'traitMethodMadePrivate' => [
+                'code' => '<?php
+                    trait T {
+                        public function shown(): void {}
+                    }
+
+                    /** @api */
+                    final class A {
+                        use T { shown as private; }
+                    }',
+                'error_message' => 'Cannot find any calls to private method A::shown',
+            ],
+            'privateStaticPropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    /** @api */
+                    final class A {
+                        private static int $a = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }',
+                'error_message' => 'UnusedProperty',
+            ],
+            'protectedStaticPropertyOfAClassWithGet' => [
+                'code' => '<?php
+                    final class A {
+                        protected static int $a = 1;
+
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+                    echo (new A)->foo;',
+                'error_message' => 'PossiblyUnusedProperty',
+                'error_levels' => ['UndefinedMagicPropertyFetch', 'MixedArgument'],
             ],
             'unusedTraitMethodInParent' => [
                 'code' => '<?php
