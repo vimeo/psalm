@@ -730,7 +730,6 @@ final class AssertionReconciler extends Reconciler
                 $statements_analyzer,
                 $assertion,
                 $existing_var_type,
-                $existing_var_type->getId(),
                 $key,
                 $negated,
                 $code_location,
@@ -4316,7 +4315,7 @@ final class AssertionReconciler extends Reconciler
      * caller. An object is compared to a number as 1 unless its class compares to numbers (`gmp_init(5) == 5`), and
      * to a string by its `__toString()`
      */
-    private static function isNeverLooselyEqualToScalar(
+    public static function isNeverLooselyEqualToScalar(
         Codebase $codebase,
         Atomic $type,
         TLiteralInt|TLiteralString|TLiteralFloat $scalar,
