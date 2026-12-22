@@ -11109,6 +11109,31 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['MissingConstructor'],
                 'php_version' => '8.0',
             ],
+            'issetOnATypedPropertyOfAUnionOrATemplateChecksWhetherItWasSet' => [
+                'code' => '<?php
+                    final class Book {
+                        public string $name;
+                    }
+
+                    final class Film {
+                        public string $name = "";
+                    }
+
+                    function title(Book|Film $work): string {
+                        return $work->name ?? "untitled";
+                    }
+
+                    /**
+                     * @template T of Book
+                     * @param T $book
+                     */
+                    function hasName(Book $book): bool {
+                        return isset($book->name) ? true : false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '8.0',
+            ],
             'optionalObjectShapePropertyAssignedToAVariableIsNotPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param object{p?: bool} $o */
@@ -11605,6 +11630,18 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
                 'error_levels' => [],
+            ],
+            'uninitializedPropertyReadByALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            echo $this->{"p"};
+                            $this->p = "";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
                 'code' => '<?php

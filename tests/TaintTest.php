@@ -32745,6 +32745,25 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'propertyOfThisFetchedUnderALiteralName' => [
+                'code' => '<?php
+                    final class Row {
+                        private string $title = "";
+
+                        public function set(string $title): void {
+                            $this->title = $title;
+                        }
+
+                        public function show(): void {
+                            echo $this->{"title"};
+                        }
+                    }
+
+                    $row = new Row();
+                    $row->set((string) $_GET["title"]);
+                    $row->show();',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertyAssignedUnderAVariableNameOfThisIsReadInAnotherMethod' => [
                 'code' => '<?php
                     final class Row {
