@@ -5488,6 +5488,15 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
                     . ' - Template T missing as type',
             ],
+            'noCrashOnMismatchedBracketsInFunctionTemplateAsType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int}
+                     */
+                    function foo() : void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
+                    . ' - Template T has invalid as type - Invalid string array<int',
+            ],
             'returnTypeNewLineIsIgnored' => [
                 'code' => '<?php
                     /**
@@ -5888,6 +5897,21 @@ final class AnnotationTest extends TestCase
                         if (!array_is_list($a->l)) {
                             throw new Exception();
                         }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfANativeArrayReturnIsFromItsDocblock' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [1];
+                    }
+
+                    $list = getList();
+                    if (!array_is_list($list)) {
+                        throw new Exception();
                     }',
                 'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
