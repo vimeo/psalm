@@ -6811,6 +6811,223 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'staticCallOnAnObjectAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {
+                        public function onThis(): void {
+                            if (method_exists($this, "bar")) {
+                                static::bar();
+                                $this::bar();
+                            }
+                        }
+                    }
+                    class B {}
+
+                    function inIf(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::BAR();
+                        }
+                    }
+
+                    function afterReturn(A $a): void {
+                        if (!method_exists($a, "Bar")) {
+                            return;
+                        }
+                        $a::bar();
+                    }
+
+                    function ofUnion(A|B $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    function ofAnyObject(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                            $closure = $a::bar(...);
+                            /** @psalm-check-type-exact $closure = \Closure */;
+                        }
+                    }
+
+                    function ofClosure(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $closure = $a::bar(...);
+                            $closure();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAStaticCallAfterCheckingExistenceAreAnalysedOnce' => [
+                'code' => '<?php
+                    class A {}
+
+                    function foo(A $a): void {
+                        $i = 0;
+                        if (method_exists($a, "bar")) {
+                            $a::bar($i++);
+                            /** @psalm-check-type-exact $i = 1 */;
+                        }
+                    }',
+            ],
+            'staticCallAfterCheckingExistenceOnAClassWithSealedMethods' => [
+                'code' => '<?php
+                    /** @psalm-seal-methods */
+                    class A {
+                        public static function __callStatic(string $name, array $args): int {
+                            return 1;
+                        }
+                    }
+
+                    function foo(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnAClassStringAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /** @param class-string<A> $a */
+                    function inIf(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::BAR();
+                        }
+                        /** @psalm-check-type-exact $a = class-string<A> */;
+                    }
+
+                    /** @param class-string<A> $a */
+                    function afterReturn(string $a): void {
+                        if (!method_exists($a, "Bar")) {
+                            return;
+                        }
+                        if (method_exists($a, "baz")) {
+                            $a::baz();
+                        }
+                        $a::bar();
+                    }
+
+                    /** @param class-string<A>|class-string<B> $a */
+                    function ofUnion(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }
+
+                    function ofGetClass(A $a): void {
+                        $class = get_class($a);
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                        }
+                        if (method_exists($a, "baz")) {
+                            get_class($a)::baz();
+                        }
+                    }',
+            ],
+            'callOnATemplateAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+
+                    /**
+                     * @template T of A
+                     * @param T $a
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function ofOneClass(A $a, string $class): A {
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                        }
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                            return $a;
+                        }
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $a
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function ofTwoClasses(object $a, string $class): string {
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                        if (method_exists($class, "bar")) {
+                            $class::bar();
+                            return $class;
+                        }
+                        return $class;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function ofAnyObject(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a->bar();
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'narrowToASubclassAfterCheckingExistence' => [
+                'code' => '<?php
+                    class A {}
+                    class WithMethod extends A {
+                        public static function bar(): void {}
+                    }
+                    class WithoutMethod extends A {}
+
+                    function ofObject(A $a): void {
+                        if (!method_exists($a, "bar")) {
+                            return;
+                        }
+                        if ($a instanceof WithMethod) {
+                            $a->bar();
+                        }
+                        if ($a instanceof WithoutMethod) {
+                            $a->bar();
+                        }
+                    }
+
+                    /** @param class-string<A> $a */
+                    function ofClassString(string $a): void {
+                        if (!method_exists($a, "bar")) {
+                            return;
+                        }
+                        if (is_a($a, WithMethod::class, true)) {
+                            $a::bar();
+                        }
+                        if (is_a($a, WithoutMethod::class, true)) {
+                            $a::bar();
+                        }
+                        if ($a === WithMethod::class) {
+                            $a::bar();
+                        }
+                    }',
+            ],
+            'staticCallOnGetClassOfAnIntersection' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {
+                        public static function bar(): int;
+                    }
+
+                    /** @param A&I $a */
+                    function foo(A $a): int {
+                        return get_class($a)::bar();
+                    }',
+            ],
             'preserveMethodExistsType' => [
                 'code' => '<?php
                     /**
@@ -9372,6 +9589,84 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'staticCallOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallOnAClassStringOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'staticCallWhereTheMethodDoesNotExist' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (!method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'staticCallAfterTheCheckOfTheMethod' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $a */
+                    function f(string $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                        $a::bar();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'staticCallOfAMissingMethodOfAFinalClassAfterCheckingExistence' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+            ],
+            'argumentOfAStaticCallAfterCheckingExistenceIsAnalysed' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::bar(missing());
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:37',
+            ],
+            'staticCallOnAnyObjectOfAnotherMethodThanTheCheckedOne' => [
+                'code' => '<?php
+                    function f(object $a): void {
+                        if (method_exists($a, "bar")) {
+                            $a::baz();
+                        }
+                    }',
+                'error_message' => 'MixedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
