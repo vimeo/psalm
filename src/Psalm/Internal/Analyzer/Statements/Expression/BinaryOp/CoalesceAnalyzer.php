@@ -8,11 +8,12 @@ use Error;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
@@ -22,14 +23,14 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
-use function array_shift;
 use function is_string;
+use function preg_match;
 use function preg_replace;
+use function preg_replace_callback;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpbrk;
-use function strpos;
-use function strtolower;
 use function substr;
 
 /**
@@ -67,8 +68,8 @@ final class CoalesceAnalyzer
     /**
      * The name of a variable as issue messages show it: the temporary variable of a left operand that is not a
      * variable is shown as the code of the operand, and that of the receiver of a nullsafe operator as the code of the
-     * receiver. A static property is shown as one of the trait whose code uses it, not of the class using the trait, so
-     * that the issue is the same for each class.
+     * receiver. What the code of a trait calls `self` is shown as the trait, so that the issue is the same for each
+     * class using it.
      *
      * @return ($var_id is null ? null : string)
      */
@@ -76,15 +77,8 @@ final class CoalesceAnalyzer
     {
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
             $name = NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
-            $class_length = $name === null || $name[0] === '$' ? false : strpos($name, '::$');
 
-            if ($name === null || $class_length === false) {
-                return $name;
-            }
-
-            $trait = self::getTraitUsedBy(substr($name, 0, $class_length), $code_location);
-
-            return $trait === null ? $name : $trait . substr($name, $class_length);
+            return $name === null ? null : self::nameTraitForSelf($name, $code_location);
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
@@ -93,31 +87,47 @@ final class CoalesceAnalyzer
     }
 
     /**
+     * In the code of a trait, `self` is the class using it: names the trait instead
+     */
+    private static function nameTraitForSelf(string $name, CodeLocation $code_location): string
+    {
+        if (!str_contains($name, '::')
+            || preg_match('/\b(?:self|parent)\s*::/i', $code_location->getSelectedText()) !== 1
+        ) {
+            return $name;
+        }
+
+        return (string) preg_replace_callback(
+            '/(?<![\w\\\\$\'"])[a-z_\x80-\xff][\w\\\\\x80-\xff]*(?=::)/i',
+            static fn(array $match): string => self::getTraitUsedBy($match[0], $code_location) ?? $match[0],
+            $name,
+        );
+    }
+
+    /**
      * The trait the location is in, if the class uses it, directly or through another trait
      */
     private static function getTraitUsedBy(string $class_name, CodeLocation $code_location): ?string
     {
-        $storages = ClassLikeStorageProvider::getAll();
-        $traits = $storages[strtolower($class_name)]->used_traits ?? [];
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
 
-        while ($traits !== []) {
-            $trait_name = array_shift($traits);
-            $trait_storage = $storages[strtolower($trait_name)] ?? null;
-            $trait_location = $trait_storage?->stmt_location;
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return null;
+        }
 
-            if ($trait_storage === null) {
-                continue;
-            }
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
-            if ($trait_location !== null
-                && $trait_location->file_path === $code_location->file_path
-                && $trait_location->raw_file_start <= $code_location->raw_file_start
-                && $trait_location->raw_file_end >= $code_location->raw_file_end
+        foreach (ClassAnalyzer::getWithUsedTraits($codebase, $class_storage) as $storage) {
+            $location = $storage->stmt_location;
+
+            if ($storage->is_trait
+                && $location !== null
+                && $location->file_path === $code_location->file_path
+                && $location->raw_file_start <= $code_location->raw_file_start
+                && $location->raw_file_end >= $code_location->raw_file_end
             ) {
-                return $trait_storage->name;
+                return $storage->name;
             }
-
-            $traits += $trait_storage->used_traits;
         }
 
         return null;
