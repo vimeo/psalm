@@ -199,7 +199,7 @@ final class OverlayCommand
             $overlays = [];
             /** @var mixed $overlay */
             foreach ((array) ($options['overlay'] ?? []) as $overlay) {
-                $separator = is_string($overlay) ? strpos($overlay, '=') : false;
+                $separator = is_string($overlay) ? self::findSeparator($overlay, $cwd) : false;
                 if (!is_string($overlay) || $separator === false || $separator === 0) {
                     throw new OverlayFailure(
                         OverlayFailure::INVALID_REQUEST,
@@ -228,6 +228,25 @@ final class OverlayCommand
         }
 
         return $request;
+    }
+
+    /**
+     * Where ORIGINAL ends. Its path can contain equals signs, so at the first one with a file before it. If there is
+     * none, at the first one: the failure names what is before it.
+     *
+     * @return int<0, max>|false
+     */
+    private static function findSeparator(string $overlay, string $cwd): int|false
+    {
+        $first = strpos($overlay, '=');
+
+        for ($separator = $first; $separator !== false; $separator = strpos($overlay, '=', $separator + 1)) {
+            if (is_file(self::absolute(substr($overlay, 0, $separator), $cwd))) {
+                return $separator;
+            }
+        }
+
+        return $first;
     }
 
     /**
