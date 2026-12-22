@@ -2237,6 +2237,11 @@ final class ConstantTest extends TestCase
                     '$first===' => '0',
                 ],
             ],
+            'defineInUppercaseAfterItsUse' => [
+                'code' => '<?php
+                    function f(): int { return LATER; }
+                    DEFINE("LATER", 1);',
+            ],
             'defineInBothBranchesOfAnIf' => [
                 'code' => '<?php
                     if (rand(0, 1)) {

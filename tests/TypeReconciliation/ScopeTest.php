@@ -414,6 +414,78 @@ final class ScopeTest extends TestCase
                         return $db->prepare("x");
                     }',
             ],
+            'globalWrittenThroughGlobalsByACallIsForgotten' => [
+                'code' => '<?php
+                    function increment(): void { $GLOBALS["increment"]++; }
+                    function destructure(): void { [[$GLOBALS["destructured"]]] = [[5]]; }
+                    function iterate(): void { foreach (["k" => 1] as $GLOBALS["key"] => $GLOBALS["value"]) {} }
+                    function remove(): void { unset($GLOBALS["removed"]["k"]); }
+                    function reference(): void { $r = &$GLOBALS["referenced"]; $r = 2; }
+                    function match_a(): void { preg_match("/a/", "a", $GLOBALS["matches"]); }
+                    $increment = 0;
+                    $destructured = 0;
+                    $key = 0;
+                    $value = 0;
+                    $removed = ["k" => 1];
+                    $referenced = 1;
+                    $matches = null;
+                    increment();
+                    destructure();
+                    iterate();
+                    remove();
+                    reference();
+                    match_a();',
+                'assertions' => [
+                    '$increment===' => 'mixed',
+                    '$destructured===' => 'mixed',
+                    '$key===' => 'mixed',
+                    '$value===' => 'mixed',
+                    '$removed===' => 'mixed',
+                    '$referenced===' => 'mixed',
+                    '$matches===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedOperand', 'MixedArrayAccess'],
+            ],
+            'globalReadThroughGlobalsByACallIsKept' => [
+                'code' => '<?php
+                    function read(): void { $local = [$GLOBALS["g"]]; $local[0] = 2; echo isset($GLOBALS["g"]); }
+                    $g = 1;
+                    read();',
+                'assertions' => [
+                    '$g===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'globalWrittenByAClosureACalledFunctionRunsIsForgotten' => [
+                'code' => '<?php
+                    function write_global(): void { global $by_function; $by_function = 2; }
+                    function run(): void {
+                        array_map(function (int $_i): void { global $by_closure; $by_closure = 2; }, [1]);
+                        array_map(function (int $_i): void { write_global(); }, [1]);
+                        $assigned = function (): void { $GLOBALS["by_assigned_closure"] = 2; };
+                        $assigned();
+                    }
+                    $by_closure = 1;
+                    $by_function = 1;
+                    $by_assigned_closure = 1;
+                    run();',
+                'assertions' => [
+                    '$by_closure===' => 'mixed',
+                    '$by_function===' => 'mixed',
+                    '$by_assigned_closure===' => 'mixed',
+                ],
+            ],
+            'globalWrittenByAClosureACalledFunctionOnlyReturnsIsKept' => [
+                'code' => '<?php
+                    function make(): Closure {
+                        return function (): void { global $g; $g = 2; };
+                    }
+                    $g = 1;
+                    make();',
+                'assertions' => [
+                    '$g===' => '1',
+                ],
+            ],
             'globalUnsetThenReassignedKeepsTypeAfterCall' => [
                 'code' => '<?php
                     class Db {}
