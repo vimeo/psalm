@@ -28,7 +28,6 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -37,17 +36,14 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
-use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
@@ -362,10 +358,7 @@ final class Methods
             }
 
             // the call binds the templates of the method that runs, not those of the class declaring the tag
-            $template_collector = new TemplateTypeCollector();
-            $template_collector->traverseArray($pseudo_type->getAtomicTypes());
-
-            foreach ($template_collector->getTemplateTypes() as $template) {
+            foreach ($pseudo_type->getTemplateTypes() as $template) {
                 if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
                     continue 2;
                 }
@@ -532,7 +525,7 @@ final class Methods
      */
     public static function intersectWithMembersOf(TTemplateParam $template, Atomic $type, array $extends): Atomic
     {
-        if ($template->extra_types === [] || !self::canBeIntersected($type)) {
+        if ($template->extra_types === [] || !Type::isIntersectionType($type)) {
             return $type;
         }
 
@@ -542,7 +535,7 @@ final class Methods
             if ($member instanceof TTemplateParam) {
                 $member_types = self::getExtendedTemplatedTypes($member, $extends);
 
-                if (count($member_types) !== 1 || !self::canBeIntersected($member_types[0])) {
+                if (count($member_types) !== 1 || !Type::isIntersectionType($member_types[0])) {
                     continue;
                 }
 
@@ -558,19 +551,6 @@ final class Methods
         unset($members[$type->getKey(false)]);
 
         return $type->setIntersectionTypes([...$members, ...$type->extra_types]);
-    }
-
-    /**
-     * @psalm-assert-if-true TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $type
-     * @psalm-pure
-     */
-    private static function canBeIntersected(Atomic $type): bool
-    {
-        return $type instanceof TNamedObject
-            || $type instanceof TTemplateParam
-            || $type instanceof TIterable
-            || $type instanceof TObjectWithProperties
-            || $type instanceof TCallableObject;
     }
 
     /**

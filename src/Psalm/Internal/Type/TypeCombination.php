@@ -74,9 +74,6 @@ final class TypeCombination
     public array $object_static_resolved = [];
 
     /** @var array<int, bool>|null */
-    public ?array $array_counts = [];
-
-    /** @var array<int, bool>|null */
     public ?array $array_min_counts = [];
 
     public bool $array_sometimes_filled = false;
@@ -96,8 +93,6 @@ final class TypeCombination
 
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];
-
-    public bool $objectlike_sealed = true;
 
     /**
      * The keyed arrays that were combined, or null when they cannot be kept apart.
@@ -170,8 +165,8 @@ final class TypeCombination
     /** @var array<string, TLiteralFloat>|null */
     public ?array $floats = [];
 
-    /** @var array<string, TNamedObject|TObject>|null */
-    public ?array $class_string_types = [];
+    /** @var array<string, TNamedObject|TObject> */
+    public array $class_string_types = [];
 
     /**
      * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
@@ -181,10 +176,8 @@ final class TypeCombination
      */
     public array $class_string_kinds = [];
 
-    /**
-     * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
-     */
-    public array $extra_types = [];
+    /** Whether one of the types combined is an intersection */
+    public bool $has_extra_types = false;
 
     /**
      * What the generic objects and the iterables combined under a key are intersected with: only what all of them are

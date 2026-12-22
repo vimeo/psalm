@@ -821,6 +821,170 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testBindingThisToSomethingElseIsReportedOnceAndLeavesItUnchanged(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $p = 0;
+
+                    public function foo(): int {
+                        return 1;
+                    }
+
+                    public function reference(int $v): int {
+                        $this = &$v;
+                        $this->foo();
+                        return $v;
+                    }
+
+                    public function catch(): void {
+                        try {
+                            $this->foo();
+                        } catch (Exception $this) {
+                            $this->foo();
+                        }
+                        $this->foo();
+                    }
+
+                    public function unset(): void {
+                        unset($this);
+                        $this->foo();
+                    }
+
+                    public function global(): void {
+                        global $this;
+                        $this->foo();
+                    }
+
+                    public function static(): void {
+                        static $this;
+                        $this->foo();
+                    }
+
+                    public function inALoop(array $arr, int $v): int {
+                        foreach ($arr as $_) {
+                            $this->foo();
+                            $this = &$v;
+                            $this->foo();
+                            try {
+                                $this->foo();
+                            } catch (Exception $this) {
+                                $this->foo();
+                            }
+                            $this->foo();
+                            unset($this);
+                            $this->foo();
+                            global $this;
+                            $this->foo();
+                            static $this;
+                            $this->foo();
+                        }
+                        return $v;
+                    }
+
+                    public function suppressed(int $v): void {
+                        /** @psalm-suppress InvalidScope */
+                        $this = &$v;
+                        $this->foo();
+                    }
+
+                    public function notRebound(): void {
+                        unset($this->p);
+                        $a = &$this;
+                        $a->foo();
+                    }
+                }
+
+                function outsideAClass(int $v): void {
+                    $this = &$v;
+                    try {
+                        echo $v;
+                    } catch (Exception $this) {
+                    }
+                    unset($this);
+                    global $this;
+                    static $this;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '74: Cannot re-assign $this',
+                '77: Cannot re-assign $this',
+                '79: Cannot unset $this',
+                '80: Cannot use $this as global variable',
+                '81: Cannot use $this as static variable',
+                '10: Cannot re-assign $this',
+                '18: Cannot re-assign $this',
+                '25: Cannot unset $this',
+                '30: Cannot use $this as global variable',
+                '35: Cannot use $this as static variable',
+                '42: Cannot re-assign $this',
+                '46: Cannot re-assign $this',
+                '50: Cannot unset $this',
+                '52: Cannot use $this as global variable',
+                '54: Cannot use $this as static variable',
+                '63: Cannot call method on int variable $this',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testTheVariablesListedWithThisAreStillUnsetOrBound(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function unset(int $a, int $b): void {
+                        unset($a, $this, $b);
+                        gettype($a);
+                        gettype($b);
+                    }
+
+                    public function global(): void {
+                        global $a, $this, $b;
+                        gettype($a);
+                        gettype($b);
+                    }
+
+                    public function static(): void {
+                        static $a = 1, $this = missing(), $b = 2;
+                        gettype($a);
+                        gettype($b);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'InvalidScope:4',
+                'UndefinedVariable:5',
+                'UndefinedVariable:6',
+                'InvalidScope:10',
+                'UndefinedFunction:16',
+                'InvalidScope:16',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
     {
         $this->testConfig->throw_exception = false;
@@ -4987,6 +5151,51 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
+            'methodExistsOfAnObjectOfAnUnknownClassMayFindTheMethod' => [
+                'code' => '<?php
+                    /** @return \\Missing\\Response */
+                    function render() {
+                        throw new Exception();
+                    }
+
+                    $r = render();
+                    $with_method = null;
+                    $callable = null;
+
+                    if (method_exists($r, "withException")) {
+                        $with_method = $r;
+                    }
+
+                    if (is_callable([$r, "send"])) {
+                        $callable = $r;
+                    }',
+                'assertions' => [
+                    '$with_method===' => 'Missing\\Response&object{withexception()}|null',
+                    '$callable===' => 'Missing\\Response&object{send()}|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'isCallableOfAnEnumWithCallMayFindTheMethod' => [
+                'code' => '<?php
+                    enum Magic {
+                        case A;
+
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    function f(Magic $m): ?Magic {
+                        if (is_callable([$m, "missing"])) {
+                            return $m;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'negatedMethodExistsOfAnObjectOrAnotherType' => [
                 'code' => '<?php
                     class A {
@@ -8262,6 +8471,78 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'methodExistsOfAnEnumWithoutTheMethodIsImpossible' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "missing")) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodExistsOfAnEnumWithTheMethodIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "label")) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'isCallableOfAnEnumWithAPublicMethodIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (is_callable([$s, "label"])) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'methodExistsOfAnEnumForAMethodEveryEnumHasIsRedundant' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string {
+                            return "x";
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if (method_exists($s, "cases")) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
