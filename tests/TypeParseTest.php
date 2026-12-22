@@ -2739,6 +2739,7 @@ final class TypeParseTest extends TestCase
         yield 'as' => ['class-string-map<T as Foo, T>', 'Foo'];
         yield 'of' => ['callable<T of Foo>(T): T', 'Foo'];
         yield 'super' => ['callable<T super Foo>(T): T', 'Foo'];
+        yield 'the keyword itself' => ['(T is Foo ? int : string)', 'is'];
         yield '$this' => ['(T is $this ? int : string)', '$this'];
         yield 'literal' => ["(T is 'a' ? int : string)", "'a'"];
     }
