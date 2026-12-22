@@ -1565,7 +1565,8 @@ final class TemplateInferredTypeReplacer
         $has_unresolved_branch = false;
 
         $as_type = $atomic_type->as_type;
-        $conditional_type = $atomic_type->conditional_type;
+        // the constants of a condition in `@extends` are not resolved yet
+        $conditional_type = UnionTypeComparator::getComparedInputType($codebase, $atomic_type->conditional_type);
 
         if ($template_type) {
             $as_type = self::replace(
