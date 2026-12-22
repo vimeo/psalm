@@ -110,12 +110,13 @@ final class IfElseAnalyzer
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
+        $pre_cond_vars = $context->vars_in_scope;
+        $else_evaluates_operands = count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1;
 
         // the else of an `||` is analysed again from where the condition started, not from where it ended
-        $pre_condition_context = !$if_scope->post_leaving_if_context
-            && count(FormulaGenerator::getExprsEvaluatedWhere($stmt->cond, false)) > 1
-                ? clone $context
-                : null;
+        $pre_condition_context = !$if_scope->post_leaving_if_context && $else_evaluates_operands
+            ? clone $context
+            : null;
 
         try {
             $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
@@ -137,6 +138,17 @@ final class IfElseAnalyzer
             $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         } catch (ScopeAnalysisException) {
             return false;
+        }
+
+        if ($else_evaluates_operands) {
+            // each branch defines what the operands assign: the body as they left it, the else as derived below
+            foreach (array_diff_key($assigned_in_conditional_var_ids, $pre_cond_vars) as $var_id => $_) {
+                if (($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                    && ExpressionIdentifier::isPlainVarId($var_id)
+                ) {
+                    unset($context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id]);
+                }
+            }
         }
 
         $reassigned_var_ids = FormulaGenerator::getVarsAssignedByOredRightSides(
@@ -213,17 +225,6 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
                 !OrAnalyzer::isOr($stmt->cond),
             );
-
-            // a variable an operand that may be skipped defines, and the if too, is defined after both ways
-            foreach ($else_rederived_var_ids as $var_id => $_) {
-                if (($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
-                    && isset($else_context->vars_in_scope[$var_id], $if_scope->redefined_vars[$var_id])
-                    && !$else_context->vars_in_scope[$var_id]->possibly_undefined
-                    && !$if_scope->redefined_vars[$var_id]->possibly_undefined
-                ) {
-                    $context->vars_in_scope[$var_id] = $else_context->vars_in_scope[$var_id];
-                }
-            }
         }
         $else_context->clauses = $if_scope->withoutClausesStaledByTheCondition($else_context->clauses);
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
