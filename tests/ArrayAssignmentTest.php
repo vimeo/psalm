@@ -3725,6 +3725,161 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidArrayOffset'],
             ],
+            'nestedWriteUnderAnIntOrFloatKeyGivesIntKeys' => [
+                'code' => '<?php
+                    /** @return int|float */
+                    function code() { return 1.5; }
+
+                    $code = code();
+
+                    $groups = ["main" => ["items" => []]];
+                    $groups["main"]["items"][$code]["qty"] = 1;
+                    array_key_exists(1, $groups["main"]["items"]);
+
+                    $in_a_loop = ["items" => []];
+                    while (rand(0, 1)) {
+                        $in_a_loop["items"][$code]["qty"] = 1;
+                    }
+
+                    $each_level = [];
+                    $each_level[$code][$code][$code] = 1;
+
+                    $append_above = ["items" => []];
+                    $append_above["items"][][$code]["qty"] = 1;
+
+                    $append_below = ["items" => []];
+                    $append_below["items"][$code][] = 1;
+
+                    $known_item = ["items" => ["a" => ["qty" => 0]]];
+                    $known_item["items"][$code]["qty"] = 1;',
+                'assertions' => [
+                    '$groups===' => 'array{main: array{items: non-empty-array<int, array{qty: 1}>}}',
+                    '$in_a_loop===' => 'array{items: array<int, array{qty: 1}>}',
+                    '$each_level===' => 'non-empty-array<int, non-empty-array<int, non-empty-array<int, 1>>>',
+                    '$append_above===' => 'array{items: non-empty-list<non-empty-array<int, array{qty: 1}>>}',
+                    '$append_below===' => 'array{items: non-empty-array<int, non-empty-list<1>>}',
+                    '$known_item===' => 'array{items: array{a: array{qty: 0}, ...<int, array{qty: 1}>}}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteOfEachKindUnderAnIntOrFloatKeyGivesIntKeys' => [
+                'code' => '<?php
+                    final class Report {
+                        /** @var array<string, array<int, array<string, int>>> */
+                        public array $groups = [];
+                    }
+
+                    /** @return int|float */
+                    function code() { return 1.5; }
+
+                    $code = code();
+
+                    $report = new Report();
+                    $report->groups = ["items" => []];
+                    $report->groups["items"][$code]["qty"] = 1;
+                    $property = $report->groups;
+
+                    $coalesce = ["items" => []];
+                    if (rand(0, 1)) {
+                        $coalesce["items"][$code]["qty"] = 2;
+                    }
+                    $coalesce["items"][$code]["qty"] ??= 1;
+
+                    $concat = ["items" => []];
+                    $concat["items"][$code]["name"] = "a";
+                    $concat["items"][$code]["name"] .= "b";
+
+                    $sum = ["items" => []];
+                    $sum["items"][$code]["qty"] = 1;
+                    $sum["items"][$code]["qty"] += 1;
+
+                    $destructured = ["items" => []];
+                    [$destructured["items"][$code]["qty"]] = [1];
+
+                    $by_reference = ["items" => []];
+                    $items = &$by_reference["items"];
+                    $items[$code]["qty"] = 1;
+                    unset($items);
+
+                    $qty = 1;
+                    $bound = ["items" => []];
+                    $bound["items"][$code]["qty"] = &$qty;',
+                'assertions' => [
+                    '$property===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$coalesce===' => 'array{items: non-empty-array<int, array{qty: 1|2}>}',
+                    '$concat===' => 'array{items: non-empty-array<int, array{name: \'ab\'}>}',
+                    '$sum===' => 'array{items: non-empty-array<int, array{qty: 2}>}',
+                    '$destructured===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$by_reference===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$bound===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteCastsItsKeyAsPhpDoes' => [
+                'code' => '<?php
+                    /** @return string|bool */
+                    function stringOrBool() { return true; }
+
+                    /** @return int|null */
+                    function intOrNull() { return null; }
+
+                    /** @return numeric-string */
+                    function numericString() { return "1"; }
+
+                    $bool = ["items" => []];
+                    $bool["items"][stringOrBool()]["qty"] = 1;
+
+                    $null = ["items" => []];
+                    $null["items"][intOrNull()]["qty"] = 1;
+
+                    $numeric_string = ["items" => []];
+                    $numeric_string["items"][numericString()]["qty"] = 1;',
+                'assertions' => [
+                    '$bool===' => 'array{items: non-empty-array<0|1|string, array{qty: 1}>}',
+                    '$null===' => 'array{items: non-empty-array<\'\'|int, array{qty: 1}>}',
+                    '$numeric_string===' => 'array{items: non-empty-array<int|numeric-string, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayOffset'],
+            ],
+            'writeCastsAResourceOrNumericKeyAndDropsAnIterableOne' => [
+                'code' => '<?php
+                    /** @return int|resource */
+                    function intOrResource() { return 1; }
+
+                    /** @return int|numeric */
+                    function intOrNumeric() { return 1; }
+
+                    /** @return int|iterable<string> */
+                    function intOrIterable() { return 1; }
+
+                    $resource = [];
+                    $resource[intOrResource()] = 1;
+                    array_key_exists(1, $resource);
+
+                    $nested_resource = ["items" => []];
+                    $nested_resource["items"][intOrResource()]["qty"] = 1;
+
+                    $numeric = [];
+                    $numeric[intOrNumeric()] = 1;
+
+                    $nested_numeric = ["items" => []];
+                    $nested_numeric["items"][intOrNumeric()]["qty"] = 1;
+
+                    $iterable = [];
+                    $iterable[intOrIterable()] = 1;
+
+                    $nested_iterable = ["items" => []];
+                    $nested_iterable["items"][intOrIterable()]["qty"] = 1;',
+                'assertions' => [
+                    '$resource===' => 'non-empty-array<int, 1>',
+                    '$nested_resource===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$numeric===' => 'non-empty-array<int|numeric-string, 1>',
+                    '$nested_numeric===' => 'array{items: non-empty-array<int|numeric-string, array{qty: 1}>}',
+                    '$iterable===' => 'non-empty-array<int, 1>',
+                    '$nested_iterable===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'assignUnionOfLiterals' => [
                 'code' => '<?php
                     $result = [];
@@ -9822,6 +9977,15 @@ final class ArrayAssignmentTest extends TestCase
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'nestedWriteUnderAnIntOrFloatKeyIsStillReported' => [
+                'code' => '<?php
+                    /** @param int|float $code */
+                    function f($code): void {
+                        $groups = ["items" => []];
+                        $groups["items"][$code]["qty"] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'trueKeyNextToAKnownKey' => [
                 'code' => '<?php
