@@ -2116,7 +2116,7 @@ final class ClassLikeNodeScanner
      */
     public static function getInternalPropertyNamespace(ClassLikeStorage $storage): array
     {
-        return $storage->is_trait && !str_contains($storage->name, '\\')
+        return $storage->name === '' || ($storage->is_trait && !str_contains($storage->name, '\\'))
             ? []
             : [NamespaceAnalyzer::getNameSpaceRoot($storage->name)];
     }

@@ -5856,6 +5856,43 @@ final class AnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'listOfAPromotedNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var list<int> */
+                            public array $l,
+                        ) {
+                        }
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfADeclaredNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'promotedPropertyDuplicateDoc' => [
                 'code' => '<?php
                     final class UserRole

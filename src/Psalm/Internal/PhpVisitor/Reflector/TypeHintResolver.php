@@ -19,6 +19,8 @@ use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -286,6 +288,15 @@ final class TypeHintResolver
         if ($all_typehint_types_match) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $docblock_type->from_docblock = false;
+        }
+
+        // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
+        if (($signature_atomic_types['array'] ?? null) instanceof TArray
+            && ($docblock_array = $docblock_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+        ) {
+            $docblock_type = $docblock_type->getBuilder()
+                ->addType($docblock_array->setRefinesNativeArray(true))
+                ->freeze();
         }
 
         if ($signature_type->isNullable() && !$docblock_type->isNullable()) {
