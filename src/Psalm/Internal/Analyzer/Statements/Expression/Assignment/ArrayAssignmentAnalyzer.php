@@ -3171,16 +3171,14 @@ final class ArrayAssignmentAnalyzer
         $level = 0;
 
         // an item that may be missing becomes an array holding only what is written under it, and so do the items
-        // below it under literal keys; an item under one of several keys is taken as one the array has, and one under
-        // a computed key as one of an array that exists, as the key comes from it (`foreach ($a['k'] ?? [] as $i =>`)
+        // below it under literal keys; an item under several keys or a computed one is taken as one of an array that
+        // exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
         $items_may_be_missing = [];
         $item_above_may_be_missing = false;
         for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
-            $key_count = count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim));
-            $item_above_may_be_missing = $key_count !== 0
+            $item_above_may_be_missing = count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1
                 && ($item_above_may_be_missing
-                    || ($key_count === 1
-                        && ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false)));
+                    || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
             $items_may_be_missing[$i] = $item_above_may_be_missing;
         }
 

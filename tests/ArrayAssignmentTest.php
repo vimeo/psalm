@@ -1977,6 +1977,26 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{x: 2, y: 1}',
                 ],
             ],
+            'itemOfAnOptionalArrayOfKnownKeysLoopedOverIsOneItHolds' => [
+                'code' => '<?php
+                    /** @param array{a?: array{p: array{id: int, n?: string}, q: array{id: int, n?: string}}} $x */
+                    function f(array $x): void {
+                        foreach ($x["a"] ?? [] as $k => $_row) {
+                            $x["a"][$k]["n"] = "n";
+                            echo $x["a"][$k]["id"];
+                        }
+                    }
+
+                    /** @param array{a?: array<"p"|"q", array{id: int, n?: string}>} $x */
+                    function g(array $x): void {
+                        foreach ($x["a"] ?? [] as $k => $_row) {
+                            $x["a"][$k]["n"] = "n";
+                        }
+                        foreach ($x["a"] ?? [] as $row) {
+                            echo $row["id"];
+                        }
+                    }',
+            ],
             'itemOfAnOptionalArrayLoopedOverIsOneItHolds' => [
                 'code' => '<?php
                     /** @param array{rows?: array<int, array{id: int, name?: string}>} $x */
@@ -1996,7 +2016,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
             ],
-            'writeUnderSeveralLiteralKeysOfAnOptionalItemMakesTheOtherOffsetsOptional' => [
+            'writeUnderSeveralLiteralKeysOfAnOptionalItemTakesTheItemAsOneTheArrayHas' => [
                 'code' => '<?php
                     /**
                      * @param array{a?: array{p: array{c: int, d: int}, q: array{c: int, d: int}}} $x
@@ -2004,7 +2024,7 @@ final class ArrayAssignmentTest extends TestCase
                      */
                     function f(array $x, string $k): void {
                         $x["a"][$k]["c"] = 1;
-                        /** @psalm-check-type-exact $x = array{a: array{p: array{c: int, d: int}, q: array{c: int, d: int}}|array{p?: array{c: 1, d?: int}, q?: array{c: 1, d?: int}}} */;
+                        /** @psalm-check-type-exact $x = array{a: array{p: array{c: int, d: int}, q: array{c: int, d: int}}|array{p?: array{c: 1, d: int}, q?: array{c: 1, d: int}}} */;
                     }',
             ],
             'offsetAssignedToAnOptionalItemMakesItsOtherOffsetsOptional' => [
