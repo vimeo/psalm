@@ -268,7 +268,8 @@ final class PsalmRestarter extends XdebugHandler
                 // php.ini or -d can change, when it compiles a file. On PHP 8.2 and 8.3 the file cache then gives
                 // a later run with other such settings (disable_functions, ...) the results of the first one
                 $directory = $this->file_cache_directory . DIRECTORY_SEPARATOR . self::hashSystemSettings();
-                if (self::isUsableDirectory($directory)) {
+                // overlay analysis uses the one that the run recording the references created
+                if ((!OverlayExitGuard::isInstalled() || is_dir($directory)) && self::isUsableDirectory($directory)) {
                     $file_cache = $directory;
                 }
             }

@@ -277,6 +277,23 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertStringContainsString('"verify":"same"', $process->getErrorOutput());
     }
 
+    public function testNoCacheIsCreated(): void
+    {
+        $this->writeFiles(['A.php' => self::A]);
+
+        [$kind] = $this->failure(['--overlay=src/A.php=src/A.php']);
+        $this->assertSame('references_not_recorded', $kind);
+        $this->assertDirectoryDoesNotExist($this->project . '/cache');
+
+        // PHP keeps the compiled code of Psalm in the directory the recording run created, if it did
+        $this->recordReferences();
+        foreach ((array) glob($this->project . '/cache/*/opcache', GLOB_ONLYDIR) as $directory) {
+            self::removeDirectory((string) $directory);
+        }
+        $this->overlay(['src/A.php' => self::A]);
+        $this->assertSame([], glob($this->project . '/cache/*/opcache'));
+    }
+
     /**
      * Psalm checks the return type of a dependency where it is called, and reports it at the first call of the project
      */
