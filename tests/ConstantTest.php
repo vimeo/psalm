@@ -5952,6 +5952,7 @@ final class ConstantTest extends TestCase
             'classConstantReadInATryIsDefinedAfterIt' => [
                 'code' => '<?php
                     class A {
+                        /** @var string */
                         const DIR = "x";
                         /** @var ?string */
                         const NAME = PHP_OS === "Linux" ? "a" : null;
@@ -5975,14 +5976,14 @@ final class ConstantTest extends TestCase
 
                         public static function ofStatic(): string {
                             try {
-                                self::run(static::NAME);
+                                self::run(static::DIR);
                             } catch (Exception $e) {
                                 echo $e->getMessage();
                             }
 
-                            $name = static::NAME;
+                            $dir = static::DIR;
 
-                            return $name ?? "";
+                            return $dir;
                         }
                     }',
             ],
@@ -5999,6 +6000,30 @@ final class ConstantTest extends TestCase
                             echo self::X;
                             $named = A::X;
                             /** @psalm-check-type-exact $named = 1 */
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                        const X = 1;
+                    }
+
+                    final class B {
+                        use T;
+                        const X = 2;
+                    }',
+            ],
+            'classConstantInATraitMayBeThatOfAClassPsalmDoesNotKnow' => [
+                'code' => '<?php
+                    trait T {
+                        public static function f(): string {
+                            if (self::X === 1) {
+                                return "a";
+                            } elseif (self::X === 2) {
+                                return "b";
+                            }
+
+                            throw new Exception("unknown");
                         }
                     }
 
