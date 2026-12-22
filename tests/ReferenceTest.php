@@ -2589,6 +2589,36 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|1"],
             ],
+            'foreachByReferenceDoesNotWriteToTheVariableItsValueWasBoundTo' => [
+                'code' => '<?php
+                    $a = "a";
+                    $r = &$a;
+                    foreach ([1, 2] as &$r) {
+                        $r = 3;
+                        $in_the_loop = $a;
+                    }
+
+                    $b = "b";
+                    $s = &$b;
+                    /** @var list<int> $list */
+                    $list = [];
+                    foreach ($list as &$s) {
+                        $s = 3;
+                    }
+                    unset($s);
+
+                    $t = "t";
+                    $c = &$t;
+                    foreach ([1, 2] as &$t) {
+                        $t = 3;
+                    }',
+                'assertions' => [
+                    '$a===' => "'a'",
+                    '$in_the_loop===' => "'a'",
+                    '$b===' => "'b'",
+                    '$c===' => "'t'",
+                ],
+            ],
             'referenceBoundToADestructuredItemWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;
