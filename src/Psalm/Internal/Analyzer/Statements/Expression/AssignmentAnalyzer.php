@@ -2069,7 +2069,7 @@ final class AssignmentAnalyzer
     /**
      * The variable $var_id is bound to something else than what it references now, which keeps its value
      */
-    private static function releaseBinding(
+    public static function releaseBinding(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\Variable $var,
