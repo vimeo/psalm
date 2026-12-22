@@ -702,7 +702,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($others as $key => $other) {
-            if (!$other instanceof TNamedObject) {
+            if (!$other instanceof TNamedObject
+                || !$codebase->classlike_storage_provider->has(strtolower($other->value))
+            ) {
                 continue;
             }
 
