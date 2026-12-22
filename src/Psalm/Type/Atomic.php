@@ -9,14 +9,12 @@ use LogicException;
 use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeTokenizer;
-use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -81,7 +79,7 @@ use Psalm\Type\Atomic\TVoid;
 use Stringable;
 
 use function array_any;
-use function array_key_first;
+use function array_keys;
 use function count;
 use function is_array;
 use function is_numeric;
@@ -451,7 +449,7 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if (isset($template_type_map[$value])) {
-            $first_class = array_key_first($template_type_map[$value]);
+            $first_class = array_keys($template_type_map[$value])[0];
 
             return new TTemplateParam(
                 $value,
@@ -537,7 +535,6 @@ abstract class Atomic implements TypeNode, Stringable
     {
         return $this instanceof TArray
             || $this instanceof TKeyedArray
-            || $this instanceof TClassStringMap
             || $this instanceof TIterable
             || $this->hasTraversableInterface($codebase);
     }
@@ -562,100 +559,90 @@ abstract class Atomic implements TypeNode, Stringable
                 Type::getPure(),
             );
         }
-        if ($this instanceof TClassStringMap) {
-            return new TIterable(
-                [ClassStringMapBoundReplacer::getKeyType($this), ClassStringMapBoundReplacer::getValueType($this)],
-                [],
-                false,
-                Type::getPure(),
-            );
-        }
         if ($this->hasTraversableInterface($codebase)) {
-            return $this->getTraversableAsIterable($codebase);
-        }
-        throw new InvalidArgumentException("{$this->getId()} is not an iterable");
-    }
-
-    /**
-     * The iterable an object is: `Foo&Traversable<int, string>` is one through its `Traversable`, whatever `Foo` is,
-     * and what one of the intersected types leaves unknown, another may tell
-     *
-     * @psalm-assert TNamedObject $this
-     */
-    private function getTraversableAsIterable(Codebase $codebase): TIterable
-    {
-        $iterable = null;
-
-        foreach ([$this->setIntersectionTypes([]), ...$this->extra_types] as $type) {
-            if (!$type->hasTraversableInterface($codebase)) {
-                continue;
-            }
-
-            $is_traversable = strtolower($type->value) === 'traversable';
-
-            // a class that doesn't say what it iterates over: its own templates are not the key and the value
-            if (!$is_traversable
-                && !isset($codebase->classlike_storage_provider->get($type->value)
-                    ->template_extended_params['Traversable'])
-            ) {
-                continue;
+            if ($this->extra_types) {
+                return self::mergeIterables([$this->setIntersectionTypes([]), ...$this->extra_types], $codebase);
             }
 
             // the key and value types, and what iterating it may do (TPurity)
-            $params = $is_traversable
-                ? ($type instanceof TGenericObject ? $type->type_params : [])
+            $traversable_params = strtolower($this->value) === 'traversable'
+                ? ($this instanceof TGenericObject ? $this->type_params : [])
                 : TemplateStandinTypeReplacer::getMappedGenericTypeParams(
                     $codebase,
-                    $type,
+                    $this,
                     new TGenericObject(
                         'Traversable',
                         [Type::getMixed(), Type::getMixed(), Type::getImpure()],
                     ),
                 );
 
-            if ($params === []) {
-                continue;
+            // the params of a class that doesn't say what it iterates over are its own templates
+            if ($traversable_params === []
+                || (strtolower($this->value) !== 'traversable'
+                    && !isset($codebase->classlike_storage_provider->get($this->value)
+                        ->template_extended_params['Traversable']))
+            ) {
+                return new TIterable();
             }
 
-            if (count($params) > 3 || !isset($params[1])) {
+            if (count($traversable_params) > 3
+                || !isset($traversable_params[1])
+            ) {
                 throw new InvalidArgumentException('Wrong number of templates!');
             }
 
-            $part = new TIterable([$params[0], $params[1]], [], false, $params[2] ?? null);
-
-            if ($iterable === null) {
-                $iterable = $part;
-                continue;
-            }
-
-            $iterable = new TIterable(
-                [
-                    self::getKnownType($iterable->type_params[0], $part->type_params[0]),
-                    self::getKnownType($iterable->type_params[1], $part->type_params[1]),
-                ],
+            return new TIterable(
+                [$traversable_params[0], $traversable_params[1]],
                 [],
                 false,
-                $iterable->hasDefaultPurity() ? $part->purity : $iterable->purity,
+                $traversable_params[2] ?? null,
             );
         }
-
-        return $iterable ?? new TIterable();
+        throw new InvalidArgumentException("{$this->getId()} is not an iterable");
     }
 
     /**
-     * @psalm-mutation-free
+     * The iterable an object of all these types is: `Foo&Traversable<int, string>` is one through its `Traversable`.
+     * What a type doesn't tell, another may: those written with type arguments are read first.
+     *
+     * @param non-empty-list<Atomic> $types
      */
-    private static function getKnownType(Union $type, Union $other_type): Union
+    private static function mergeIterables(array $types, Codebase $codebase): TIterable
     {
-        return $type->isMixed(true) && !$other_type->isMixed(true) ? $other_type : $type;
+        $iterable = new TIterable();
+
+        foreach ([true, false] as $is_generic) {
+            foreach ($types as $type) {
+                if ($type instanceof TGenericObject !== $is_generic || !$type->hasTraversableInterface($codebase)) {
+                    continue;
+                }
+
+                $other_iterable = $type->getIterable($codebase);
+
+                $iterable = new TIterable(
+                    [
+                        $iterable->type_params[0]->isMixed()
+                            ? $other_iterable->type_params[0]
+                            : $iterable->type_params[0],
+                        $iterable->type_params[1]->isMixed()
+                            ? $other_iterable->type_params[1]
+                            : $iterable->type_params[1],
+                    ],
+                    [],
+                    false,
+                    $iterable->hasDefaultPurity() ? $other_iterable->purity : $iterable->purity,
+                );
+            }
+        }
+
+        return $iterable;
     }
 
     public function isCountable(Codebase $codebase): bool
     {
         return $this->hasCountableInterface($codebase)
             || $this instanceof TArray
-            || $this instanceof TKeyedArray
-            || $this instanceof TClassStringMap;
+            || $this instanceof TKeyedArray;
     }
 
     /**
@@ -676,8 +663,33 @@ abstract class Atomic implements TypeNode, Stringable
         return $this instanceof TArray
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
-            || ($this instanceof TNamedObject
-                && ArrayFetchAnalyzer::isIndexableObject($codebase, $this, true));
+            || $this->hasArrayAccessInterface($codebase)
+            || $this->isSimpleXmlElement($codebase);
+    }
+
+    /**
+     * SimpleXMLElement and the classes extending it take offsets without implementing ArrayAccess
+     */
+    private function isSimpleXmlElement(Codebase $codebase): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        if (strtolower($this->value) === 'simplexmlelement'
+            || ($codebase->classlike_storage_provider->has($this->value)
+                && $codebase->classExtendsOrImplements($this->value, 'SimpleXMLElement'))
+        ) {
+            return true;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->isSimpleXmlElement($codebase)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function isArrayAccessibleWithIntOrStringKey(Codebase $codebase): bool
