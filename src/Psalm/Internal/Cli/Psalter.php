@@ -179,7 +179,8 @@ final class Psalter
                     If greater than one, Psalm will run the scan and analysis on multiple threads,
                     speeding things up.
                     `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm
-                    may use (within a CPU limit of the container). `-2` is two fewer than `auto`, `50%` half of it.
+                    may use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of
+                    them.
 
                 --scan-threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan on multiple threads, speeding things up

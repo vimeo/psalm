@@ -110,9 +110,9 @@ Use `--threads` to set the number of threads Psalm scans and analyses with:
 
 ```bash
 ./vendor/bin/psalm --threads=4    # 4 threads
-./vendor/bin/psalm --threads=auto # one per CPU Psalm may use, within a CPU limit of the container (the default)
-./vendor/bin/psalm --threads=-2   # two fewer than auto, at least 1
-./vendor/bin/psalm --threads=50%  # half of auto, rounded down, at least 1
+./vendor/bin/psalm --threads=auto # the threads setting of the config, or else one per CPU Psalm may use, within a CPU limit of the container (the default)
+./vendor/bin/psalm --threads=-2   # two fewer than the CPUs Psalm may use, at least 1
+./vendor/bin/psalm --threads=50%  # half of the CPUs Psalm may use, rounded down, at least 1
 ```
 
 `--scan-threads` takes the same values for the scan phase only.
