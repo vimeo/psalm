@@ -3000,8 +3000,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {
-                        // the class doesn't have this one when it has another constructor
-                        $constructor_analyzer = $trait_method_analyzer ?? $constructor_analyzer;
+                        // the class doesn't have this one when it has another constructor, and a constructor it has
+                        // under an alias is not its constructor
+                        if ($trait_method_analyzer !== null && $trait_method_analyzer->name_in_class === null) {
+                            $constructor_analyzer = $trait_method_analyzer;
+                        }
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                     $this->analyzeTraitUse(
@@ -3346,7 +3349,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
-            if ((string) $actual_method_id !== (string) $declaring_method_id) {
+            $alias = (string) $actual_method_id !== (string) $declaring_method_id
+                ? FunctionLikeAnalyzer::getAliasOfTraitMethod($class_storage, $actual_method_id)
+                : null;
+
+            if ($alias !== null) {
+                // the class has the method only under an alias: analyse it as that method of the class
+                $method_analyzer->name_in_class = $alias;
+                $analyzed_method_id = $method_analyzer->getMethodId($class_context->self);
+            } elseif ((string) $actual_method_id !== (string) $declaring_method_id) {
                 // the method is an abstract trait method
 
                 $declaring_method_storage = $method_analyzer->getFunctionLikeStorage();
@@ -3712,7 +3723,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $return_type,
                 $class_storage,
                 $original_fq_classlike_name,
-                strtolower($stmt->name->name),
+                $analyzed_method_id->method_name,
             );
 
             // the body of a method of a trait is shared by the classes using the trait, so it returns in either
@@ -3723,7 +3734,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 : $localized_return_type;
         }
 
-        $overridden_method_ids = $class_storage->overridden_method_ids[strtolower($stmt->name->name)] ?? [];
+        $overridden_method_ids = $class_storage->overridden_method_ids[$analyzed_method_id->method_name] ?? [];
 
         if (!$return_type
             && !$class_storage->is_interface
