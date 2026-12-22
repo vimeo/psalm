@@ -126,8 +126,8 @@ if (!class_exists('App\Old')) {
     class_alias(\App\A::class, 'App\Old');  // removed: new \App\Old() stays valid
 }
 
-// in one such file, with const BASE = 1; in another, both in a namespace (global constants are right)
-const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE stays 2
+// in one such file, with const BASE = 1; in another
+const DOUBLE = BASE * 2;                   // BASE = 2: DOUBLE can stay 2
 
 // with public const X = 1; in class A
 enum E: int { case One = A::X; }           // A::X = 2: E::One->value === 1 stays valid

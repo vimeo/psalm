@@ -72,10 +72,11 @@ final class IssueDiff
         '~ offset(?: value of \'#\')?, expecting \K\'.*\'\z~s' => "'#'",
         // two quoted types with nothing between them but a comma: the words tell the second one, too
         '~(?(DEFINE)' . self::LITERAL . ')'
-            . ' expects (?:string|\'(?:(?<![\w$\\\\>}\])*])(?&literal)(?!\w|\'(?!, \'))|[^\'"\n])*+\')\K, '
+            . ' expects (?:string|\'(?:(?<![\w$\\\\>}\])*\x80-\xff])(?&literal)(?!\w|\'(?!, \'))|[^\'"\n])*+\')\K, '
             . '(?=\'[^\n]*\' provided with a __toString method)~' => ', inferred type ',
         // a constant or a static variable: the message quotes neither type, after words others have before a quoted one
-        '~(::\w++|\$\w++ of)(?: with declared)? type (.*) cannot be assigned type ~' => '$1 $2 ',
+        '~^([^\s\'"$:]++::[^\s\'"$:]++(?= with declared)|\$[^\s\'"]++ of)(?: with declared)? type (.*?)'
+            . ' cannot be assigned type ~' => '$1 $2 ',
         // The quote of the message after a literal goes with it. 'App\\Foo'::class is a class, and the string(a) is the
         // one of a condition.
         // A quote after the words Psalm's messages put before a quoted type is one of the message. Any other starts a
@@ -90,7 +91,7 @@ final class IssueDiff
             . '|inherited method \S++ declares|The type(?= \'[^\n]*\' is more general )'
             . '|expecting(?= \'[^\n]*\' as defined by )'
             . '|expects(?= \'[^\n]*\',  ?(?:parent|inferred) type )) \'(*SKIP)(*F)'
-            . '|(?<![\w$\\\\>}\])*])(?&literal)\'?+(?!\w|::class)'
+            . '|(?<![\w$\\\\>}\])*\x80-\xff])(?&literal)\'?+(?!\w|::class)'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
         // literals, bounds, offsets, lines and counts, but not the position of an argument
         '~(?<![\w$\\\\#])(?<!rgument )(?<!arameter )-?\d+(?:\.\d+)?(?:E[+-]?\d+)?(?!\w)~' => '#',

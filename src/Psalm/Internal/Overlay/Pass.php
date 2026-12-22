@@ -211,11 +211,17 @@ final class Pass
 
     /**
      * @param array<string, array{mixed, mixed}> $signatures see applyOverlays()
+     * @param list<string> $autoloaded_files the files Composer always loads
      * @throws OverlayFailure for overlays a fresh process gives no right answer for
      */
-    public static function rejectRemovedLoadedClass(array $signatures): void
+    public static function rejectRemovedLoadedClass(array $signatures, array $autoloaded_files): void
     {
         foreach ($signatures as $path => $signature) {
+            // the scan finds the file of any other class, and the overlay of it
+            if (!in_array($path, $autoloaded_files, true)) {
+                continue;
+            }
+
             foreach (StorageFingerprint::getDifferences($signature[0], $signature[1]) as [$leaf, $kind]) {
                 if ($kind === 'removed'
                     && preg_match('#^/classlikes/([^/]+)$#', $leaf, $matches)
