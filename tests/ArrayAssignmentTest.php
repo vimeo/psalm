@@ -6834,6 +6834,107 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackIntersectionWithATraversable' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T1
+                     * @template T2
+                     */
+                    interface Pair {}
+
+                    interface Named {}
+
+                    /**
+                     * @param Box<float>&Traversable<string, int> $box
+                     * @return array<string, int>
+                     */
+                    function box(object $box): array {
+                        return [...$box];
+                    }
+
+                    /**
+                     * @param Pair<float, bool>&Traversable<string, int> $pair
+                     * @return array<string, int>
+                     */
+                    function pair(object $pair): array {
+                        return [...$pair];
+                    }
+
+                    /**
+                     * @param Named&Traversable<string, int> $named
+                     * @return array<string, int>
+                     */
+                    function named(object $named): array {
+                        return [...$named];
+                    }
+
+                    /**
+                     * @param Named&IteratorAggregate<string, int> $aggregate
+                     * @return array<string, int>
+                     */
+                    function aggregate(object $aggregate): array {
+                        return [...$aggregate];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Named $last
+                     * @return array<string, int>
+                     */
+                    function traversableFirst(object $last): array {
+                        return [...$last];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackIntersectionOfTraversablesReadsTheOneThatTells' => [
+                'code' => '<?php
+                    /**
+                     * @param Iterator&Traversable<string, int> $iterator
+                     * @return array<string, int>
+                     */
+                    function bareFirst(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @param Traversable<string, int>&Iterator $iterator
+                     * @return array<string, int>
+                     */
+                    function bareLast(object $iterator): array {
+                        return [...$iterator];
+                    }
+
+                    /**
+                     * @template T
+                     * @param Traversable<string, T>&Iterator $iterator
+                     * @return array<string, T>
+                     */
+                    function template(object $iterator): array {
+                        return [...$iterator];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.1',
+            ],
+            'unpackClassStringMap' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @param class-string-map<T of Foo, T> $map
+                     * @return array<class-string<Foo>, Foo>
+                     */
+                    function unpack_map(array $map): array {
+                        return [...$map];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackShapeOrTraversable' => [
                 'code' => '<?php
                     /**

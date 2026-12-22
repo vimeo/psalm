@@ -2418,6 +2418,34 @@ final class ForeachAnalyzer
             return [$iterator_atomic_type->type_params[0], $iterator_atomic_type->type_params[1]];
         }
 
+        if ($iterator_atomic_type instanceof TClassStringMap) {
+            return [
+                ClassStringMapBoundReplacer::getKeyType($iterator_atomic_type),
+                ClassStringMapBoundReplacer::getValueType($iterator_atomic_type),
+            ];
+        }
+
+        // any of the intersected types may tell them
+        if ($iterator_atomic_type instanceof TNamedObject && $iterator_atomic_type->extra_types) {
+            $key_type = null;
+            $value_type = null;
+
+            foreach (self::getIntersectedObjects($iterator_atomic_type) as $object) {
+                [$object_key_type, $object_value_type]
+                    = self::getKeyValueParamsForTraversableObject($object, $codebase);
+
+                if (!$key_type || $key_type->isMixed()) {
+                    $key_type = $object_key_type ?? $key_type;
+                }
+
+                if (!$value_type || $value_type->isMixed()) {
+                    $value_type = $object_value_type ?? $value_type;
+                }
+            }
+
+            return [$key_type, $value_type];
+        }
+
         if ($iterator_atomic_type instanceof TNamedObject
             && (
                 $codebase->classImplements(
