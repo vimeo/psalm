@@ -753,6 +753,40 @@ final class ReturnTypeTest extends TestCase
                         return "b";
                     }',
             ],
+            'nullableReturnTypeOfATraitMethodAndOfAChildClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(bool $b): ?int {
+                            return $b ? 1 : null;
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield 1;
+                        }
+                    }',
+            ],
+            'mismatchingDocblockReturnTypeIsNotCheckedForNullInATemplatedChildClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {}
+
+                    /** @extends A<int> */
+                    final class B extends A {
+                        /** @return int */
+                        public function name(bool $b): ?string {
+                            return $b ? "a" : null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MismatchingDocblockReturnType'],
+            ],
             'mixedDocblockReturnTypeOfAGenerator' => [
                 'code' => '<?php
                     /**
@@ -4146,6 +4180,60 @@ final class ReturnTypeTest extends TestCase
                         yield 1;
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'pureGeneratorReturnsImplicitlyOnAPath' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, int, mixed, string>
+                     */
+                    function foo(bool $r): Generator {
+                        if ($r) {
+                            return "string";
+                        }
+
+                        yield 1;
+                    }',
+                'error_message' => 'Not all code paths of foo end in a return statement, the generator return type string expected',
+            ],
+            'wrongReturnForTheNullableTypeOfATraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        public function count(): ?int {
+                            return [];
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:50',
+            ],
+            'wrongYieldForTheNullableTypeOfAMethodOfAChildClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        /** @return iterable<int, int>|null */
+                        public function ids(): ?iterable {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'wrongYieldForTheNullableTypeOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @return iterable<int, int>|null */
+                        public function ids();
+                    }
+
+                    final class A implements I {
+                        public function ids() {
+                            yield "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
             ],
             'voidNeverDeclaredWithOnlyAnImplicitReturn' => [
                 'code' => '<?php
