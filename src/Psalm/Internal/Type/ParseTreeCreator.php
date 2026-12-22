@@ -376,7 +376,7 @@ final class ParseTreeCreator
     /**
      * Adds `$leaf` under the current leaf, or makes it the root, and moves to it
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function appendLeaf(ParseTree $leaf): void
     {
@@ -393,7 +393,7 @@ final class ParseTreeCreator
     /**
      * Puts `$leaf` where the current leaf is, the last child of its parent or the root, and moves to it
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function replaceCurrentLeaf(ParseTree $leaf): void
     {
@@ -414,7 +414,7 @@ final class ParseTreeCreator
     /**
      * Makes the current leaf the first child of `$leaf`, which takes its place, and moves to `$leaf`
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function wrapCurrentLeaf(ParseTree $leaf): void
     {
@@ -1002,7 +1002,10 @@ final class ParseTreeCreator
             }
         }
 
-        if ($this->current_leaf instanceof KeyedArrayTree && $type_token[0] === '...') {
+        if ($this->current_leaf instanceof KeyedArrayTree
+            && !$this->current_leaf->terminated
+            && $type_token[0] === '...'
+        ) {
             $this->appendLeaf(new FieldEllipsis());
 
             return;
@@ -1015,17 +1018,14 @@ final class ParseTreeCreator
         while ($current_parent
             && !$current_parent instanceof CallableTree
             && !$current_parent instanceof CallableParamTree
+            && !self::isOpenBracket($current_parent)
         ) {
             $this->current_leaf = $current_parent;
             $current_parent = $current_parent->parent;
         }
 
-        if (!$current_parent) {
-            if ($type_token[0] !== '...' || !$this->current_leaf instanceof CallableTree) {
-                throw new TypeParseTreeException('Unexpected token ' . $type_token[0]);
-            }
-
-            $current_parent = $this->current_leaf;
+        if (!$current_parent instanceof CallableTree && !$current_parent instanceof CallableParamTree) {
+            throw new TypeParseTreeException('Unexpected token ' . $type_token[0]);
         }
 
         if ($current_parent instanceof CallableParamTree) {
@@ -1187,6 +1187,10 @@ final class ParseTreeCreator
         $current_parent = $this->current_leaf->parent;
 
         if ($this->current_leaf instanceof CallableTree) {
+            if (!$this->current_leaf->terminated) {
+                throw new TypeParseTreeException('Unexpected token :');
+            }
+
             $this->wrapCurrentLeaf(new CallableWithReturnTypeTree());
 
             return;
@@ -1318,6 +1322,7 @@ final class ParseTreeCreator
 
         // `?` after a type is a condition, as in `T is int ? A : B`
         while (!$this->current_leaf instanceof TemplateIsTree
+            && !$this->current_leaf instanceof ConditionalTree
             && !self::isOpenBracket($this->current_leaf)
             && $this->current_leaf->parent
         ) {
@@ -1333,7 +1338,7 @@ final class ParseTreeCreator
 
     private function handleBar(): void
     {
-        if ($this->current_leaf instanceof Root) {
+        if ($this->current_leaf instanceof Root || self::isOpenBracket($this->current_leaf)) {
             throw new TypeParseTreeException('Unexpected token |');
         }
 
@@ -1440,6 +1445,10 @@ final class ParseTreeCreator
 
                 return;
             }
+        }
+
+        if (self::isOpenBracket($this->current_leaf)) {
+            throw new TypeParseTreeException('Unexpected token &');
         }
 
         if (!$this->hasOperandAfter()) {
