@@ -384,47 +384,65 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * An issue about a static property in a trait names the trait, whichever class using it is analysed first
+     *
+     * @param list<string> $messages
      * @param list<string> $classes
      */
-    #[DataProvider('providerClassOrders')]
-    public function testIssueOfATraitNamesTheSameClassWhicheverIsAnalysedFirst(array $classes): void
+    #[DataProvider('providerStaticPropertyChecksInClassOrders')]
+    public function testIssueAboutAStaticPropertyOfATraitNamesTheTrait(string $code, array $messages, array $classes): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $code = '<?php
             trait HasDefaults {
                 private static array $defaults = [];
+                private static ArrayObject $object;
                 public static function reset(): void {
-                    if (is_array(self::$defaults)) { self::$defaults = []; }
+                    ' . $code . '
                 }
-            }';
+            }
+            trait HasNestedDefaults { use HasDefaults; }';
 
         foreach ($classes as $class) {
-            $code .= "\nfinal class $class { use HasDefaults; }";
+            $code .= "\nfinal class $class { use " . ($class === 'CurlClient' ? 'HasNestedDefaults' : 'HasDefaults') . '; }';
         }
 
         $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
 
-        self::assertSame(
-            ['Type array<array-key, mixed> for AmpClient::$defaults is always array<array-key, mixed>'],
-            array_map(
-                static fn(IssueData $issue): string => $issue->message,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-        self::assertSame(1, IssueBuffer::getErrorCount());
+        self::assertSame($messages, array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
     }
 
     /**
-     * @return iterable<string, array{list<string>}>
+     * @return iterable<string, array{string, list<string>, list<string>}>
      * @psalm-pure
      */
-    public static function providerClassOrders(): iterable
+    public static function providerStaticPropertyChecksInClassOrders(): iterable
     {
-        yield 'alphabetical order' => [['AmpClient', 'CurlClient', 'NativeClient']];
-        yield 'reverse order' => [['NativeClient', 'CurlClient', 'AmpClient']];
+        $checks = [
+            'is_array' => [
+                'if (is_array(self::$defaults)) { self::$defaults = []; }',
+                ['Type array<array-key, mixed> for HasDefaults::$defaults is always array<array-key, mixed>'],
+            ],
+            'negation' => [
+                'if (!self::$object) { self::$defaults = []; }',
+                ['Type ArrayObject for HasDefaults::$object is never falsy'],
+            ],
+            'isset' => [
+                'self::$defaults = [1]; if (!isset(self::$defaults)) { self::$defaults = []; }',
+                ['Cannot resolve types for HasDefaults::$defaults with type list{1} and !isset assertion'],
+            ],
+        ];
+
+        foreach ($checks as $name => $check) {
+            yield $name . ', alphabetical order' => [...$check, ['AmpClient', 'CurlClient', 'NativeClient']];
+            yield $name . ', reverse order' => [...$check, ['NativeClient', 'CurlClient', 'AmpClient']];
+        }
     }
 
     /**
