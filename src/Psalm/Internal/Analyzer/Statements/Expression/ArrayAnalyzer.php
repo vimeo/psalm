@@ -475,9 +475,11 @@ final class ArrayAnalyzer
     }
 
     /**
+     * Whether a string of the key type may be an int in the array, as PHP casts `'5'`, with no int in the type
+     *
      * @psalm-pure
      */
-    private static function mayHideIntKey(Union $key_type): bool
+    public static function mayHideIntKey(Union $key_type): bool
     {
         $may_hide_int = false;
 
@@ -1481,7 +1483,7 @@ final class ArrayAnalyzer
                 }
             }
 
-            $array_creation_info->addItemsAtUnknownKeys($key_type, $value_type);
+            $array_creation_info->addItemsAtUnknownKeys(self::getRenumberedKeyType($key_type), $value_type);
         }
 
         if ($all_non_empty) {
@@ -1559,6 +1561,28 @@ final class ArrayAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * The type of the keys of an array once unpacked or merged: PHP renumbers the int keys from 0
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getRenumberedKeyType(Union $key_type): Union
+    {
+        $atomic_types = [];
+        $renumbered = false;
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt && $atomic_type::class !== TInt::class) {
+                $atomic_type = new TIntRange(0, null);
+                $renumbered = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $renumbered ? TypeCombiner::combine($atomic_types) : $key_type;
     }
 
     /**
