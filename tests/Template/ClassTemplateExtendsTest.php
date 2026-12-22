@@ -729,6 +729,30 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newThroughAnInheritedConstructorBindsATemplateGivenToSeveralParentTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class Pair {
+                        /** @param B $b */
+                        final public function __construct(public mixed $b) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<T, T>
+                     */
+                    final class Twin extends Pair {}
+
+                    $value = (new Twin(1))->b;',
+                'assertions' => [
+                    '$value===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
