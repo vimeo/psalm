@@ -258,7 +258,11 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
 
         $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
-        $this->assertStringNotContainsString('eprecated', $analysis->getOutput() . $analysis->getErrorOutput());
+        // before PHP 8.5 the compiler prints its deprecation itself, whatever the error handler does
+        $this->assertStringNotContainsString(
+            'the package will change',
+            $analysis->getOutput() . $analysis->getErrorOutput(),
+        );
     }
 
     /**
