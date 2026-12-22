@@ -11687,6 +11687,14 @@ final class TaintTest extends TestCase
                         echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
             ],
+            'columnsTheQueryDoesNotNameAreReadUnderTheirNames' => [
+                'code' => '<?php
+                    /** @param list<string> $columns */
+                    function run(PDO $pdo, array $columns): void {
+                        $pdo->prepare("INSERT INTO users (name, bio) VALUES (?, ?)")->execute(["admin", $_GET["bio"]]);
+                        echo (string) $pdo->query("SELECT " . implode(", ", $columns) . " FROM users LIMIT 1")->fetch()["name"];
+                    }',
+            ],
             'rowOfATableNothingStoresIntoIsNoSource' => [
                 'code' => '<?php
                     function show(PDO $pdo, mysqli_result $result): void {
@@ -28833,6 +28841,32 @@ final class TaintTest extends TestCase
 
                     function show(PDO $pdo): void {
                         echo (string) $pdo->query("SELECT body FROM archive")->fetch()["body"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsOfATableTheQueryDoesNotNameAreReadUnderItsAlias' => [
+                'code' => '<?php
+                    function run(PDO $pdo, string $table): void {
+                        $pdo->prepare("INSERT INTO users (name) VALUES (?)")->execute([$_GET["name"]]);
+                        echo (string) $pdo->query("SELECT u.name FROM $table u LIMIT 1")->fetch()["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'columnsTheQueryDoesNotNameAreRead' => [
+                'code' => '<?php
+                    /** @param list<string> $columns */
+                    function run(PDO $pdo, array $columns): void {
+                        $pdo->prepare("INSERT INTO users (name) VALUES (?)")->execute([$_GET["name"]]);
+                        echo (string) $pdo->query("SELECT " . implode(", ", $columns) . " FROM users")->fetch()["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesTheAnalysisDoesNotKnowTheNumberOfAreStoredInEachColumn' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $values = implode(", ", [$pdo->quote("admin"), $pdo->quote($_GET["bio"])]);
+                        $pdo->exec("INSERT INTO users (name, bio) VALUES (" . $values . ")");
+                        echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
