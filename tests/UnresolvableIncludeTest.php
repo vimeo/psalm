@@ -62,6 +62,14 @@ final class UnresolvableIncludeTest extends TestCase
                 ',
                 'expectedExceptionLine' => 4,
             ],
+            'file_exists_negated_in_the_operand_before' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : bool {
+                        return $flag && !file_exists($s) && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
             'file_exists_in_an_or_condition' => [
                 'code' => '<?php
                     function requireFile(string $s, bool $flag) : void {
@@ -127,6 +135,23 @@ final class UnresolvableIncludeTest extends TestCase
 
                     if (defined("SOME_PATH") && SOME_PATH && file_exists(SOME_PATH)) {
                         require_once SOME_PATH;
+                    }
+                ',
+            ],
+            'file_exists_in_an_operand_before' => [
+                'code' => '<?php
+                    function requireFile(string $s) : bool {
+                        return file_exists($s) && (bool) require $s;
+                    }
+
+                    function requireFileOnFlag(string $s, bool $flag) : bool {
+                        return $flag && is_file($s) && (bool) require $s;
+                    }
+
+                    function requireFileInACondition(?string $s) : void {
+                        if ($s !== null && file_exists($s) && require $s) {
+                            echo "required";
+                        }
                     }
                 ',
             ],
