@@ -472,7 +472,6 @@ final class StatementsProvider
         $parser = self::$parsers[$analysis_php_version_id];
 
         $stmts = null;
-        $kept_errors = [];
 
         $error_handler = new Collecting();
 
@@ -493,7 +492,6 @@ final class StatementsProvider
                 $error_handler->clearErrors();
             } else {
                 $stmts = $existing_statements;
-                $kept_errors = $offset_analyzer->getKeptErrors($existing_errors);
             }
         }
 
@@ -520,18 +518,9 @@ final class StatementsProvider
 
         $parse_errors = array_values($error_handler->getErrors());
 
-        foreach ($kept_errors as $kept_error) {
-            // the name resolver reports the errors of the imports again
-            foreach ($parse_errors as $parse_error) {
-                if ($parse_error->getRawMessage() === $kept_error->getRawMessage()
-                    && ($parse_error->getAttributes()['startFilePos'] ?? null)
-                        === ($kept_error->getAttributes()['startFilePos'] ?? null)
-                ) {
-                    continue 2;
-                }
-            }
-
-            $parse_errors[] = $kept_error;
+        // the partial reparse can't tell which errors of the existing contents are still there
+        if ($used_cached_statements && $existing_errors !== []) {
+            self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
         }
 
         return $stmts;
