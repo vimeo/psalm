@@ -209,14 +209,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private ?VariableUseGraph $discarded_flow_graph = null;
 
     /**
-     * Locations of foreach values
+     * Where the value variables of the foreach loops are assigned
      *
      * Used to discern ordinary UnusedVariables from UnusedForeachValues
      *
-     * @var array<string, list<CodeLocation>>
+     * @var array<string, array<int, true>>
      * @psalm-internal Psalm\Internal\Analyzer
      */
-    public array $foreach_var_locations = [];
+    public array $foreach_var_positions = [];
 
     private int $depth = 0;
 
@@ -1957,18 +1957,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $this->variable_use_graph
                 && !$this->variable_use_graph->isVariableUsed($assignment_node)
             ) {
-                $is_foreach_var = false;
-
-                if (isset($this->foreach_var_locations[$var_id])) {
-                    foreach ($this->foreach_var_locations[$var_id] as $location) {
-                        if ($location->raw_file_start === $original_location->raw_file_start) {
-                            $is_foreach_var = true;
-                            break;
-                        }
-                    }
-                }
-
-                if ($is_foreach_var) {
+                if (isset($this->foreach_var_positions[$var_id][$original_location->raw_file_start])) {
                     $issue = new UnusedForeachValue(
                         $var_id . ' is never referenced or the value is not used',
                         $original_location,
