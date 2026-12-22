@@ -673,8 +673,15 @@ final class FunctionCallTest extends TestCase
             'filterVarThrowOnFailureKeepsTheFalseOfABoolean' => [
                 'code' => '<?php
                     $off = filter_var("off", FILTER_VALIDATE_BOOLEAN, FILTER_THROW_ON_FAILURE);
-                    $null = filter_var(null, FILTER_VALIDATE_BOOLEAN, FILTER_THROW_ON_FAILURE);',
+                    $null = filter_var(null, FILTER_VALIDATE_BOOLEAN, FILTER_THROW_ON_FAILURE);
+                    $default = ["flags" => FILTER_THROW_ON_FAILURE, "options" => ["default" => "x"]];
+                    $offWithDefault = filter_var("off", FILTER_VALIDATE_BOOLEAN, $default);
+                    $boolWithDefault = filter_var((bool) rand(0, 1), FILTER_VALIDATE_BOOLEAN, $default);
+                    $stringWithDefault = filter_var((string) rand(), FILTER_VALIDATE_BOOLEAN, $default);',
                 'assertions' => [
+                    '$offWithDefault===' => "'x'",
+                    '$boolWithDefault===' => "'x'|true",
+                    '$stringWithDefault===' => "'x'|true",
                     '$off===' => 'false',
                     '$null===' => 'false',
                 ],
@@ -9375,6 +9382,24 @@ final class FunctionCallTest extends TestCase
                     takesString(maybeString());',
                 'error_message' => 'PossiblyFalseArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - '
                     . 'Argument 1 of takesString cannot be false, possibly false value provided',
+            ],
+            'filterVarKeepsTheDocblockOriginOfAValue' => [
+                'code' => '<?php
+                    /** @param 5 $five */
+                    function f(int $five): void {
+                        $int = filter_var($five, FILTER_VALIDATE_INT);
+                        if ($int === false) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'filterVarKeepsTheDocblockOriginOfABoolean' => [
+                'code' => '<?php
+                    /** @param bool $bool */
+                    function f($bool): void {
+                        $filtered = filter_var($bool, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                        if ($filtered === null) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'filterVarOfAnArrayThrowsWhenAnElementAlwaysFails' => [
                 'code' => '<?php

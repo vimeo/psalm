@@ -55,6 +55,7 @@ use function array_diff;
 use function array_keys;
 use function array_merge;
 use function array_shift;
+use function array_values;
 use function filter_var;
 use function implode;
 use function in_array;
@@ -123,8 +124,8 @@ final class FilterUtils
 {
     /**
      * FILTER_THROW_ON_FAILURE exists as of PHP 8.5: a failure throws a Filter\FilterFailedException instead of
-     * returning false or null, and a default option is not used. Before PHP 8.5 its value is that of
-     * FILTER_FLAG_GLOBAL_RANGE, so the flag only counts when analysing PHP 8.5 or later.
+     * returning false or null, and a default option only replaces the false of a boolean. Before PHP 8.5 its value is
+     * that of FILTER_FLAG_GLOBAL_RANGE, so the flag only counts when analysing PHP 8.5 or later.
      */
     public const FILTER_THROW_ON_FAILURE = 0x10000000;
 
@@ -756,7 +757,7 @@ final class FilterUtils
     }
 
     /**
-     * @return non-empty-list<Atomic>|null null if it's neither a boolean nor null
+     * @return list<Atomic>|null null if it's neither a boolean nor null
      */
     private static function getBoolOrNullAsStrings(Atomic $atomic_type): ?array
     {
@@ -1075,7 +1076,8 @@ final class FilterUtils
     /**
      * The array with its elements filtered, null if filtering one of them always throws
      *
-     * @param Closure(Union): Union $filter_element
+     * @param Closure[_](Union): Union $filter_element
+     * @psalm-pure
      */
     private static function getFilteredArray(TKeyedArray|TArray $array, Closure $filter_element): ?Atomic
     {
@@ -1132,11 +1134,7 @@ final class FilterUtils
             case FILTER_VALIDATE_FLOAT:
                 return self::getValidatedNumbers($filter_int_used, $flags_int_used, $options, $atomic_types);
             case FILTER_VALIDATE_BOOLEAN:
-                return self::getValidatedBooleans(
-                    $atomic_types,
-                    !self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)
-                        && !self::throwsOnFailure($codebase, $flags_int_used),
-                );
+                return self::getValidatedBooleans($flags_int_used, $options, $atomic_types);
             case FILTER_VALIDATE_IP:
             case FILTER_VALIDATE_MAC:
             case FILTER_VALIDATE_URL:
@@ -1539,6 +1537,7 @@ final class FilterUtils
      *
      * @param list<Atomic> $atomic_types
      * @return array{list<Atomic>, bool}
+     * @psalm-capabilities read-props
      */
     private static function getValidatedNumbers(
         int $filter_int_used,
@@ -1588,8 +1587,8 @@ final class FilterUtils
                 if ($number !== false && $in_range !== false) {
                     $filter_types[] = match (true) {
                         $in_range === null => $number_type,
-                        is_int($number) => new TLiteralInt($number),
-                        default => new TLiteralFloat($number),
+                        is_int($number) => new TLiteralInt($number, $atomic_type->from_docblock),
+                        default => new TLiteralFloat($number, $atomic_type->from_docblock),
                     };
                 }
 
@@ -1639,37 +1638,50 @@ final class FilterUtils
      * What FILTER_VALIDATE_BOOLEAN gives for the values that pass, and whether some may fail
      *
      * @param list<Atomic> $atomic_types
-     * @param bool $false_is_a_failure whether PHP can't tell the false of "off" from that of a failure
      * @return array{list<Atomic>, bool}
+     * @psalm-pure
      */
-    private static function getValidatedBooleans(array $atomic_types, bool $false_is_a_failure): array
-    {
-        $bool_type = $false_is_a_failure ? new TTrue() : new TBool();
+    private static function getValidatedBooleans(
+        int $flags_int_used,
+        FilterOptions $options,
+        array $atomic_types,
+    ): array {
+        // PHP takes the false of "off" for a failure, and gives the "default" option instead
+        $false_types = null;
+        if ($options->default && !self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
+            $false_types = array_values($options->default->getAtomicTypes());
+            if ($options->default_possibly_undefined) {
+                $false_types[] = new TFalse();
+            }
+        }
 
         $can_fail = false;
         $filter_types = [];
         foreach ($atomic_types as $atomic_type) {
-            $string = self::getFilteredString($atomic_type);
-
-            if ($string !== null) {
-                $bool = filter_var($string, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-
-                if ($bool === true) {
-                    $filter_types[] = new TTrue();
-                } elseif ($bool === false && !$false_is_a_failure) {
-                    $filter_types[] = new TFalse();
-                } else {
-                    $can_fail = true;
-                }
-
+            if ($atomic_type instanceof TBool && ($false_types === null || $atomic_type instanceof TTrue)) {
+                $filter_types[] = $atomic_type;
                 continue;
             }
 
-            if ($atomic_type instanceof TMixed || $atomic_type instanceof Scalar) {
-                $filter_types[] = $bool_type;
+            $string = self::getFilteredString($atomic_type);
+            if ($string !== null) {
+                $bool = filter_var($string, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                $can_be_true = $bool === true;
+                $can_be_false = $bool === false;
+            } else {
+                $can_be_true = $can_be_false = $atomic_type instanceof Scalar || $atomic_type instanceof TMixed;
             }
 
-            $can_fail = $can_fail || $false_is_a_failure || !$atomic_type instanceof TBool;
+            if ($can_be_true) {
+                $filter_types[] = new TTrue($atomic_type->from_docblock);
+            }
+
+            if ($can_be_false) {
+                $filter_types = [...$filter_types, ...($false_types ?? [new TFalse($atomic_type->from_docblock)])];
+            }
+
+            $can_fail = $can_fail
+                || ($string === null ? !$atomic_type instanceof TBool : !$can_be_true && !$can_be_false);
         }
 
         return [$filter_types, $can_fail];

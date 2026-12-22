@@ -1091,6 +1091,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\FgetcsvReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterArrayReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterInputReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\FilterOptions::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterUtils::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterVarReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FirstArgStringReturnTypeProvider::class,
