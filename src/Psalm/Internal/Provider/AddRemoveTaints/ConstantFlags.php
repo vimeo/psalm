@@ -114,6 +114,9 @@ final class ConstantFlags
     ) {
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function inCode(StatementsAnalyzer $statements_analyzer): self
     {
         // self:: is the class of a method only: a closure may be bound to another scope, and the self:: of a trait
