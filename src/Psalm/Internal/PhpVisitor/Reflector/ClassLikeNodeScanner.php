@@ -1835,7 +1835,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            // the resolver can't express some values, like a concat of a magic constant: the inferred type is all
+            // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
                 ? null
