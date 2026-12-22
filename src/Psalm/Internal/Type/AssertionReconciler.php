@@ -1982,7 +1982,6 @@ final class AssertionReconciler extends Reconciler
                     $codebase,
                     $any_scalar_type_match_found,
                     $is_loose_equality,
-                    $is_identity,
                 );
 
                 if ($matching_atomic_type) {
@@ -2147,7 +2146,6 @@ final class AssertionReconciler extends Reconciler
                     $codebase,
                     $any_scalar_type_match_found,
                     $is_loose_equality,
-                    $is_identity,
                 );
 
                 $matching_atomic_types = [
@@ -2294,7 +2292,6 @@ final class AssertionReconciler extends Reconciler
         TKeyedArray $array_2,
         bool &$any_scalar_type_match_found,
         bool $is_loose_equality = false,
-        bool $is_identity = false,
     ): ?Atomic {
         if ($array_1->fallback_params !== null
             || $array_2->fallback_params !== null
@@ -2309,8 +2306,9 @@ final class AssertionReconciler extends Reconciler
         foreach ($array_1->properties as $key => $property_1) {
             $property_2 = $array_2->properties[$key];
 
-            // an optional key of shapes compared with === is left to intersectOverlappingKeyedArrays()
-            if ($is_identity && ($property_1->possibly_undefined || $property_2->possibly_undefined)) {
+            // an optional key of shapes compared with === or == is left to intersectOverlappingKeyedArrays(), at every
+            // level of the comparison
+            if (self::$compares && ($property_1->possibly_undefined || $property_2->possibly_undefined)) {
                 return null;
             }
 
@@ -3227,7 +3225,6 @@ final class AssertionReconciler extends Reconciler
         Codebase $codebase,
         bool &$any_scalar_type_match_found,
         bool $is_loose_equality = false,
-        bool $is_identity = false,
     ): ?Atomic {
         $type_1_is_static = $type_1_atomic instanceof TNamedObject && $type_1_atomic->is_static;
 
@@ -3237,7 +3234,6 @@ final class AssertionReconciler extends Reconciler
             $codebase,
             $any_scalar_type_match_found,
             $is_loose_equality,
-            $is_identity,
         );
 
         if (!$type_1_is_static) {
@@ -3332,7 +3328,6 @@ final class AssertionReconciler extends Reconciler
         Codebase $codebase,
         bool &$any_scalar_type_match_found,
         bool $is_loose_equality,
-        bool $is_identity,
     ): ?Atomic {
         if ($type_1_atomic instanceof TFloat
             && $type_2_atomic instanceof TInt
@@ -3519,7 +3514,6 @@ final class AssertionReconciler extends Reconciler
                 $type_2_atomic,
                 $any_scalar_type_match_found,
                 $is_loose_equality,
-                $is_identity,
             );
         }
 

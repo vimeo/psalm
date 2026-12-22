@@ -1493,6 +1493,30 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNestedShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array{o: array{items?: array<int>|string}} $a
+                     * @param array{o: array{items?: array<string>|string}} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{o: array{items?: array<never, never>|string}} */
+                        }
+                    }',
+            ],
+            'identicalArraysOfShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, array{items?: array<int>|string}> $a
+                     * @param array<int, array{items?: array<string>|string}> $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<int, array{items?: array<never, never>|string}> */
+                        }
+                    }',
+            ],
             'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
                 'code' => '<?php
                     /**
