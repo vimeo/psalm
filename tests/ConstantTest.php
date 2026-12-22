@@ -2227,6 +2227,16 @@ final class ConstantTest extends TestCase
                     '$value===' => '\'x\'|\'y\'',
                 ],
             ],
+            'defineEvaluatesItsValueOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    define("FIRST", $i++);
+                    $first = FIRST;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$first===' => '0',
+                ],
+            ],
             'defineInBothBranchesOfAnIf' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
