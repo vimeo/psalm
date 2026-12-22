@@ -811,6 +811,16 @@ final class IssueDiffTest extends TestCase
             "Argument 1 of f expects '#', ''#'|App\S' provided, not 'array{a: '#', b: '#'}'",
         ];
 
+        yield 'keys quoted as they are' => [
+            "Cannot access value on variable \$a using offset value of 'it's App\B', expecting 'can't', 1 or 'c\d'",
+            "Cannot access value on variable \$a using offset value of '#', expecting '#'",
+        ];
+
+        yield 'key declared twice' => [
+            "Key 'it's App\B' already exists on array",
+            "Key '#' already exists on array",
+        ];
+
         yield 'a quoted class is no literal' => [
             "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",
             "Argument 1 of f has wrong type 'App\S1', expecting 'App\S2|null'",

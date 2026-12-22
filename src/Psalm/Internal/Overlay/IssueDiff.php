@@ -60,6 +60,9 @@ final class IssueDiff
 
     /** What stands for the values in a compared message, by pattern, in the order they are applied */
     private const VALUES = [
+        // the keys of these messages, which they quote as they are: only the words around them tell where they end
+        '~(?<=using offset value of |^Key )\'.*?\'(?=, expecting |(?: already exists on array)?\z)~s' => "'#'",
+        '~ offset(?: value of \'#\')?, expecting \K\'.*\'\z~s' => "'#'",
         // 'it\'s', "a\n" (double quotes without an escape hold a name) and the string(a) of a condition. The quote of
         // the message after a literal goes with it. 'App\\Foo'::class is a class, and 'App\Foo' is no literal: that
         // would have its backslash escaped.
