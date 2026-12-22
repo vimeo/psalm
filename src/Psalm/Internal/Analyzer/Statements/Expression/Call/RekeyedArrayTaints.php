@@ -292,15 +292,19 @@ final class RekeyedArrayTaints
     }
 
     /**
-     * The nodes of the arrays an unpacked argument holds
+     * The nodes of an array of the values of the arrays of an unpacked argument, which any parameter may take
      *
      * @return array<string, DataFlowNode>
      */
-    public static function getArrayNodesOfUnpacked(
+    public static function getArgumentNodesOfUnpacked(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Arg $arg,
     ): array {
-        return self::getNodesOfUnpacked($statements_analyzer, $arg, [self::VALUES]);
+        return self::getNodesOfUnpacked(
+            $statements_analyzer,
+            $arg,
+            [self::VALUES, self::VALUES, self::AS_VALUES_UNDER_INTEGERS],
+        );
     }
 
     /**
