@@ -38,6 +38,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
@@ -590,10 +591,8 @@ final class NegatedAssertionReconciler extends Reconciler
 
         $narrowed_type = $existing_var_type;
 
-        if ($types === []) {
-            $narrowed_type = Type::getNever();
-        } elseif ($types !== $existing_types) {
-            $builder = $existing_var_type->getBuilder()->setTypes($types);
+        if ($types !== $existing_types) {
+            $builder = $existing_var_type->getBuilder()->setTypes($types === [] ? [new TNever()] : $types);
             $builder->from_docblock = $existing_var_type->from_docblock;
             $narrowed_type = $builder->freeze();
         }
