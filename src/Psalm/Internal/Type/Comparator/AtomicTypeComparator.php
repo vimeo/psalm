@@ -62,6 +62,7 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_map;
 use function array_shift;
 use function array_slice;
@@ -1636,7 +1637,9 @@ final class AtomicTypeComparator
             // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
             return self::canTypeArgumentsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality)
                 || self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
-                || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
+                || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part)
+                || ($allow_interface_equality
+                    && self::canUnrelatedObjectsShareAChild($codebase, $type1_part, $type2_part));
         }
 
         foreach ($type1_parts ?? [$type1_part] as $type1_part_part) {
@@ -1681,6 +1684,63 @@ final class AtomicTypeComparator
                 )
             ) {
                 return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a class could be both of two types neither of which extends the other, as `Producer<int>` and
+     * `Consumer<string>`: one of them is an interface, the other one is not final, and the type arguments they give the
+     * generic interfaces they both extend can be the same
+     */
+    private static function canUnrelatedObjectsShareAChild(Codebase $codebase, Atomic $first, Atomic $second): bool
+    {
+        if (!$first instanceof TNamedObject
+            || !$second instanceof TNamedObject
+            || $first->extra_types !== []
+            || $second->extra_types !== []
+        ) {
+            return false;
+        }
+
+        $storage_provider = $codebase->classlike_storage_provider;
+
+        if (!$storage_provider->has($first->value) || !$storage_provider->has($second->value)) {
+            return false;
+        }
+
+        $first_storage = $storage_provider->get($first->value);
+        $second_storage = $storage_provider->get($second->value);
+        $first_ancestors = $first_storage->template_extended_params ?? [];
+        $second_ancestors = $second_storage->template_extended_params ?? [];
+
+        if ($first_storage === $second_storage
+            || (!$first_storage->is_interface && !$second_storage->is_interface)
+            || $first_storage->final
+            || $second_storage->final
+            || isset($first_ancestors[$second_storage->name])
+            || isset($second_ancestors[$first_storage->name])
+        ) {
+            return false;
+        }
+
+        foreach (array_intersect_key($first_ancestors, $second_ancestors) as $ancestor => $_) {
+            $ancestor = new TNamedObject($ancestor);
+            $first_arguments = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $first, $ancestor);
+            $second_arguments = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $second, $ancestor);
+
+            foreach ($first_arguments as $offset => $argument) {
+                if (isset($second_arguments[$offset])
+                    && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $argument,
+                        $second_arguments[$offset],
+                    )
+                ) {
+                    return false;
+                }
             }
         }
 
