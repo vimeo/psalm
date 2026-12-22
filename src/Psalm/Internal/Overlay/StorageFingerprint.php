@@ -27,11 +27,13 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
+use WeakMap;
 
 use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function hash;
 use function is_a;
 use function is_array;
 use function is_object;
@@ -42,6 +44,8 @@ use function serialize;
 use function strrpos;
 use function strtolower;
 use function substr;
+
+use const SORT_STRING;
 
 /**
  * What other files can observe of a file: the storages the scanner makes of it, without positions. Comparing
@@ -144,12 +148,15 @@ final class StorageFingerprint
         'namespace_aliases' => true,
     ];
 
-    private const MAX_DEPTH = 200;
+    private const MAX_DEPTH = 60;
 
     private static int $too_deep = 0;
 
     /** @var array<class-string, array<string, string>> */
     private static array $ignored_properties = [];
+
+    /** @var WeakMap<Union, string> those of the types of the current signature */
+    private static WeakMap $type_fingerprints;
 
     /**
      * @return array{file: mixed, classlikes: mixed}|null null if the file is not scanned
@@ -173,6 +180,8 @@ final class StorageFingerprint
         }
         ksort($classlikes);
         $generated = IssueDiff::getGeneratedNames([$file_path]);
+        /** @var WeakMap<Union, string> */
+        self::$type_fingerprints = new WeakMap();
 
         return [
             'file' => self::withoutPositions($codebase, $generated, $file_storage),
@@ -221,6 +230,13 @@ final class StorageFingerprint
             return null;
         }
 
+        if ($value instanceof Union) {
+            // the type of the items of a list is in it twice, and so is the one of theirs
+            return self::$type_fingerprints[$value] ??= hash('xxh128', serialize(
+                self::getProperties($codebase, $generated, $value, 0),
+            ));
+        }
+
         if ($value instanceof CodeIssue) {
             return [$value::class, self::normalizeString($value->message, $generated)];
         }
@@ -246,24 +262,7 @@ final class StorageFingerprint
         }
 
         if (is_object($value)) {
-            $ignored_properties = self::$ignored_properties[$value::class]
-                ??= self::getIgnoredProperties($value::class);
-            $data = ['#' => $value::class];
-            $properties = (array) $value;
-            foreach (array_keys($properties) as $key) {
-                $nul = strrpos((string) $key, "\0");
-                $name = $nul === false ? (string) $key : substr((string) $key, $nul + 1);
-
-                if (isset($ignored_properties[$name])) {
-                    continue;
-                }
-
-                $data[$name] = isset(self::OFFSET_KEYED_FIELDS[$name]) && is_array($properties[$key])
-                    ? self::withoutPositions($codebase, $generated, array_values($properties[$key]), $depth + 1)
-                    : self::withoutPositions($codebase, $generated, $properties[$key], $depth + 1);
-            }
-
-            return $data;
+            return self::getProperties($codebase, $generated, $value, $depth);
         }
 
         if (is_array($value)) {
@@ -275,6 +274,8 @@ final class StorageFingerprint
                 $data[$normalized_key === $key ? $key : $normalized_key . '#' . $positioned++]
                     = self::withoutPositions($codebase, $generated, $value[$key], $depth + 1);
             }
+            // the order says nothing, in the hash of a type either: `int|string` is `string|int`
+            ksort($data, SORT_STRING);
 
             return $data;
         }
@@ -285,6 +286,32 @@ final class StorageFingerprint
 
         // resources and closed resources are not part of a storage
         return is_scalar($value) ? $value : null;
+    }
+
+    /**
+     * @param GeneratedNames $generated
+     * @return array<string, scalar|array|null>
+     */
+    private static function getProperties(Codebase $codebase, array $generated, object $value, int $depth): array
+    {
+        $ignored_properties = self::$ignored_properties[$value::class]
+            ??= self::getIgnoredProperties($value::class);
+        $data = ['#' => $value::class];
+        $properties = (array) $value;
+        foreach (array_keys($properties) as $key) {
+            $nul = strrpos((string) $key, "\0");
+            $name = $nul === false ? (string) $key : substr((string) $key, $nul + 1);
+
+            if (isset($ignored_properties[$name])) {
+                continue;
+            }
+
+            $data[$name] = isset(self::OFFSET_KEYED_FIELDS[$name]) && is_array($properties[$key])
+                ? self::withoutPositions($codebase, $generated, array_values($properties[$key]), $depth + 1)
+                : self::withoutPositions($codebase, $generated, $properties[$key], $depth + 1);
+        }
+
+        return $data;
     }
 
     /**

@@ -45,8 +45,11 @@ use function dirname;
 use function glob;
 use function in_array;
 use function is_a;
+use function serialize;
 use function str_contains;
+use function str_repeat;
 use function str_replace;
+use function strlen;
 use function substr;
 
 /**
@@ -330,6 +333,25 @@ final class StorageFingerprintTest extends TestCase
         );
 
         return StorageFingerprint::getSignature($codebase, $file_path);
+    }
+
+    /**
+     * A list has the type of its items in two properties: every level would double the signature
+     */
+    public function testTheSignatureOfANestedListStaysSmall(): void
+    {
+        $file_path = self::$src_dir_path . 'A.php';
+        $type = str_repeat('list<', 15) . 'int' . str_repeat('>', 15);
+        $contents = '<?php class A { /** @return ' . $type . ' */ public function f(): array { return []; } }';
+        $this->addFile($file_path, $contents);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanFilesWithoutPopulating();
+        $this->assertLessThan(50_000, strlen(serialize(StorageFingerprint::getSignature($codebase, $file_path))));
+
+        $signatures = Pass::applyOverlays($this->project_analyzer, [$file_path => str_replace('int', 'string', $contents)]);
+
+        $this->assertSame([Strategy::SIGNATURE, []], Pass::classify($signatures, []));
     }
 
     public function testFilesWhoseConstantsDependOnEachOtherAreComparedAsTheyWere(): void
