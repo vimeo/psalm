@@ -24,7 +24,8 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
     /**
      * @param ?string $parent_fq_class_name the parent of the class using the trait, which `parent` stands for in it
-     * @param ?string $using_fq_class_name the class using the trait, whose templates are in scope in it
+     * @param ?string $using_fq_class_name the class using the trait, that `self` stands for in it and whose templates
+     *                                     are in scope in it
      * @psalm-mutation-free
      */
     public function __construct(
@@ -33,7 +34,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         string $fq_class_name,
         private readonly Aliases $aliases,
         ?string $parent_fq_class_name = null,
-        ?string $using_fq_class_name = null,
+        public readonly ?string $using_fq_class_name = null,
     ) {
         parent::__construct($class, $source, $fq_class_name);
 

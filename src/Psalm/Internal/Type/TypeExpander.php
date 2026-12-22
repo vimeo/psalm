@@ -2917,16 +2917,16 @@ final class TypeExpander
 
         $expanding[strtolower($class_storage->name)] = true;
 
-        $all_sealed = true;
+        // only a subclass of this class could add properties
+        $all_sealed = $class_storage->final;
         $properties = [];
         foreach ([$class_storage->name, ...array_values($class_storage->parent_classes)] as $class) {
             if (!$codebase->classExists($class)) {
+                // the properties of a missing parent are unknown
+                $all_sealed = false;
                 continue;
             }
             $storage = $codebase->classlike_storage_provider->get($class);
-            if (!$storage->final) {
-                $all_sealed = false;
-            }
 
             // the properties a class declares come before those of the traits it uses
             $property_sources = [$storage];
@@ -2934,11 +2934,17 @@ final class TypeExpander
             $visited_traits = [];
             while ($traits_to_visit) {
                 $used_trait = array_shift($traits_to_visit);
-                if (isset($visited_traits[$used_trait]) || !$codebase->classlike_storage_provider->has($used_trait)) {
+                if (isset($visited_traits[$used_trait])) {
                     continue;
                 }
 
                 $visited_traits[$used_trait] = true;
+                if (!$codebase->classlike_storage_provider->has($used_trait)) {
+                    // the properties of a missing trait are unknown too
+                    $all_sealed = false;
+                    continue;
+                }
+
                 $trait_storage = $codebase->classlike_storage_provider->get($used_trait);
                 $property_sources[] = $trait_storage;
                 $traits_to_visit = [...$traits_to_visit, ...array_keys($trait_storage->used_traits)];
