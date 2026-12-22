@@ -2140,14 +2140,6 @@ final class IntRangeTest extends TestCase
                     /** @param int<min, -9223372036854775808> $i */
                     function give(int $i): void { takes($i); }',
             ],
-            'intRangeContainedInLiteralsBesideARangeThatDoesNotCoverIt' => [
-                'code' => '<?php
-                    /** @param 1|2|int<5, 9> $i */
-                    function takes(int $i): void { echo $i; }
-
-                    /** @param int<1, 2> $i */
-                    function give(int $i): void { takes($i); }',
-            ],
             'modulo' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}

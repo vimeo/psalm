@@ -75,15 +75,14 @@ final class IntegerRangeComparator
         }
 
         $new_nb_atomics = count($container_atomic_types);
-        //loop until we get to a stable situation. Either we can't remove atomics or we have a definite result
+        //loop until the range is covered or we can't remove atomics anymore
         do {
             $nb_atomics = $new_nb_atomics;
-            $result_reduction = self::reduceRangeIncrementally($container_atomic_types, $reduced_range);
+            $is_contained = self::reduceRangeIncrementally($container_atomic_types, $reduced_range);
             $new_nb_atomics = count($container_atomic_types);
-        } while ($result_reduction === null && $nb_atomics !== $new_nb_atomics);
+        } while (!$is_contained && $nb_atomics !== $new_nb_atomics);
 
-        // a range not reduced to a definite result is not contained
-        return $result_reduction ?? false;
+        return $is_contained;
     }
 
     /**
@@ -94,15 +93,14 @@ final class IntegerRangeComparator
      * @psalm-suppress InaccessibleProperty $reduced_range was just re-created
      * @param array<string, Atomic> $container_atomic_types
      */
-    private static function reduceRangeIncrementally(array &$container_atomic_types, TIntRange $reduced_range): ?bool
+    private static function reduceRangeIncrementally(array &$container_atomic_types, TIntRange $reduced_range): bool
     {
         foreach ($container_atomic_types as $key => $container_atomic_type) {
             if ($container_atomic_type instanceof TIntRange) {
-                //a container range that doesn't cover what is left of the range doesn't reduce it
-                return self::isContainedBy($reduced_range, $container_atomic_type);
-            }
-
-            if ($container_atomic_type instanceof TLiteralInt) {
+                if (self::isContainedBy($reduced_range, $container_atomic_type)) {
+                    return true;
+                }
+            } elseif ($container_atomic_type instanceof TLiteralInt) {
                 if (!$reduced_range->contains($container_atomic_type->value)) {
                     unset($container_atomic_types[$key]); //we don't need this one anymore
                 } elseif ($reduced_range->min_bound === $container_atomic_type->value) {
@@ -123,10 +121,9 @@ final class IntegerRangeComparator
             }
         }
 
-        //there is probably a case here if we're left only with TLiteralInt where we could return false if there's less
+        //there is probably a case here if we're left only with TLiteralInt where we could stop if there's less
         //of them than numbers in the reduced range
 
-        //if we didn't return true or false before then the result is inconclusive for this round
-        return null;
+        return false;
     }
 }
