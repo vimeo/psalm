@@ -3277,6 +3277,20 @@ final class Context
     }
 
     /**
+     * The constants the other context found defined (a `defined()` of its condition) and this one doesn't know
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function addConstantsOf(Context $other_context): void
+    {
+        foreach (array_diff_key($other_context->constants, $this->constants) as $const_name => $const_type) {
+            $this->constants[$const_name] = $const_type;
+            $this->vars_in_scope[$const_name] = $const_type;
+        }
+    }
+
+    /**
      * A variable an `extract()` or an include of the branch may have defined can be read after it
      *
      * @psalm-external-mutation-free

@@ -1485,6 +1485,10 @@ final class FileReferenceTest extends TestCase
                         'func foo\\b::__construct' => true,
                         'func foo\\c::foo' => true,
                     ],
+                    'use-alias use:A:bcf863c38be34a3d' => [
+                        'func foo\\b::__construct' => true,
+                        'func foo\\c::foo' => true,
+                    ],
                 ],
             ],
             'staticPropertyRefs' => [

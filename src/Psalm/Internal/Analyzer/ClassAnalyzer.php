@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
@@ -41,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -730,8 +732,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // the type arguments of a trait used by another trait are written in that one
             if ($using_traits === []) {
                 $this->checkTemplateParams(
-                    $codebase,
-                    $storage,
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
@@ -1719,16 +1719,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if (!$property_storage->inherited_type) {
             // expanding the type below replaces the class constants of an intersection, an offset access or
-            // a shape key; a property of a parent class is checked there, with its own constants. Only the
-            // shape keys of one of a trait are checked: its type is stored once for every class using it
+            // a shape key; a property of a parent class is checked there, with its own constants
             if ($property_class_storage === $storage || $property_class_storage->is_trait) {
                 TypeChecker::checkDeferredIntersections(
                     $property_type,
                     $statements_source,
                     $property_type_location,
                     $suppressed_issues,
-                    null,
-                    $property_class_storage !== $storage,
                 );
 
                 // the type of a promoted property is checked as that of the parameter
@@ -3622,6 +3619,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
+        // the replacer below leaves the branches of a conditional type as they are
+        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+            $return_type = Methods::localizeType(
+                $codebase,
+                $return_type,
+                $original_fq_classlike_name,
+                $declaring_class_storage->name,
+            );
+        }
+
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
             $original_fq_classlike_name,
@@ -3972,8 +3979,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $interface_storage,
                 $code_location,
                 $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
@@ -4358,8 +4363,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             $this->checkTemplateParams(
-                $codebase,
-                $storage,
                 $parent_class_storage,
                 $code_location,
                 $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,

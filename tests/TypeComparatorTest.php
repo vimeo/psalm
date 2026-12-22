@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -37,6 +38,7 @@ use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function hrtime;
 use function is_int;
 
@@ -126,6 +128,23 @@ final class TypeComparatorTest extends TestCase
         $this->assertCount(1, $result->type_variable_upper_bounds);
         $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
         $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
+    }
+
+    public function testTypeVariableIsNotBoundToAScalarTheOtherPartsHold(): void
+    {
+        $result = new TypeComparisonResult();
+        $this->assertTrue(UnionTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            Type::parseString('scalar'),
+            new Union([
+                ...array_values(Type::parseString('array-key|float|bool')->getAtomicTypes()),
+                new TTypeVariable('_test'),
+            ]),
+            false,
+            false,
+            $result,
+        ));
+        $this->assertSame([], $result->type_variable_lower_bounds);
     }
 
     public function testSymbolicContainerKeepsIterableBound(): void
@@ -521,6 +540,22 @@ final class TypeComparatorTest extends TestCase
                 'array',
                 'array<never, never>',
             ],
+            'arrayAcceptsShapeWithDifferentItems' => [
+                'array',
+                'array{a: int, b?: string, c: never}',
+            ],
+            'nonEmptyArrayAcceptsUnsealedShapeWithARequiredKey' => [
+                'non-empty-array<string, mixed>',
+                'array{a: int, ...<string, string>}',
+            ],
+            'nonEmptyArrayOfMixedAcceptsShapeWithANeverItemFirst' => [
+                'non-empty-array',
+                'array{a: never, b: int}',
+            ],
+            'arrayAcceptsShapeWithOnlyNeverItems' => [
+                'array<string, mixed>',
+                'array{a?: never, b?: never}',
+            ],
             'arrayOptionalKeyed1AcceptsEmptyArray' => [
                 'array{foo?: string}',
                 'array<never, never>',
@@ -633,6 +668,22 @@ final class TypeComparatorTest extends TestCase
                 'array-key',
                 'decimal-int-string',
             ],
+            'stringAndNumericAcceptArrayKey' => [
+                'string|numeric',
+                'array-key',
+            ],
+            'arrayKeyFloatAndBoolAcceptScalar' => [
+                'array-key|float|bool',
+                'scalar',
+            ],
+            'floatAndStringAcceptArrayKey' => [
+                'float|string',
+                'array-key',
+            ],
+            'nullableIntAndStringAcceptArrayKey' => [
+                'int|string|null',
+                'array-key',
+            ],
             'nonDecimalIntStringAcceptsNonDecimalIntLiteral' => [
                 'non-decimal-int-string',
                 "''|'-0'|'0123'|'1.0'|'abc'|'+1'|' 1'|'9223372036854775808'",
@@ -702,9 +753,37 @@ final class TypeComparatorTest extends TestCase
      */
     public static function getUnsuccessfulComparisons(): iterable
     {
+        yield 'nonEmptyArrayOfMixedDoesNotAcceptShapeWithoutRequiredKey' => [
+            'non-empty-array',
+            'array{a?: int, b?: string}',
+        ];
+        yield 'nonEmptyArrayOfMixedDoesNotAcceptShapeWithOnlyNeverItems' => [
+            'non-empty-array',
+            'array{a: never, b: never}',
+        ];
+        yield 'arrayOfMixedWithIntKeysDoesNotAcceptShapeWithStringKeys' => [
+            'array<int, mixed>',
+            'array{a: int, b: string}',
+        ];
+        yield 'nonEmptyArrayOfDisjointShapesDoesNotAcceptShapeWithOnlyNeverItems' => [
+            'non-empty-array<array{t: 1, a: int}|array{t: 2, b: int}>',
+            'array{a: never, b: never}',
+        ];
         yield 'arrayKeyDoesNotAcceptNumeric' => [
             'array-key',
             'numeric',
+        ];
+        yield 'arrayKeyAndFloatDoNotAcceptScalar' => [
+            'array-key|float',
+            'scalar',
+        ];
+        yield 'floatAndStringDoNotAcceptScalar' => [
+            'float|string',
+            'scalar',
+        ];
+        yield 'intAndNumericStringDoNotAcceptArrayKey' => [
+            'int|numeric-string',
+            'array-key',
         ];
         yield 'intOrNonEmptyStringDoesNotAcceptArrayKey' => [
             'int|non-empty-string',
@@ -1002,6 +1081,41 @@ final class TypeComparatorTest extends TestCase
         $this->assertTrue($contained);
         // comparing each of the millions of pairs takes seconds to tens of seconds
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    #[DataProvider('getContainersThatDoNotNeedTheCombinedItems')]
+    public function testShapeIsComparedWithoutCombiningItsItems(string $container): void
+    {
+        $input_type = Type::parseString('array{a: array{t: 1, a: int}, b: array{t: 2, b: int}, c: array{t: 1, a: 5}}');
+        $container_type = Type::parseString($container);
+
+        Collector::start(null, []);
+
+        try {
+            $contained = UnionTypeComparator::isContainedBy(
+                $this->project_analyzer->getCodebase(),
+                $input_type,
+                $container_type,
+            );
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertTrue($contained);
+        $this->assertNotNull($result);
+        $this->assertArrayNotHasKey('type.union_combinations', $result['work']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function getContainersThatDoNotNeedTheCombinedItems(): iterable
+    {
+        yield 'any value' => ['array'];
+        yield 'disjoint shapes' => ['array<string, array{t: 1, a: int}|array{t: 2, b: int}>'];
     }
 
     public function testLargeEnumCaseUnionIsComparedWithoutComparingEachPair(): void

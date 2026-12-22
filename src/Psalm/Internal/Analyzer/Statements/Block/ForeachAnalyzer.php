@@ -1048,7 +1048,7 @@ final class ForeachAnalyzer
                     ],
                     $atomic_type->is_list,
                     $atomic_type->from_docblock,
-                );
+                )->setNextKey($atomic_type->next_key);
             } elseif ($atomic_type instanceof TArray && !$atomic_type->isEmptyArray()) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],
@@ -2418,6 +2418,10 @@ final class ForeachAnalyzer
             return [$iterator_atomic_type->type_params[0], $iterator_atomic_type->type_params[1]];
         }
 
+        if ($iterator_atomic_type instanceof TNamedObject && $iterator_atomic_type->extra_types) {
+            return self::getKeyValueParamsForIntersection($iterator_atomic_type, $codebase);
+        }
+
         if ($iterator_atomic_type instanceof TNamedObject
             && (
                 $codebase->classImplements(
@@ -2482,6 +2486,62 @@ final class ForeachAnalyzer
         }
 
         return [null, null];
+    }
+
+    /**
+     * What one of the intersected types doesn't tell, another may. An object that is a template bound to a union is
+     * one of the types of the union.
+     *
+     * @return array{?Union, ?Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getKeyValueParamsForIntersection(TNamedObject $type, Codebase $codebase): array
+    {
+        $key_types = [];
+        $value_types = [];
+
+        foreach (self::expandIntersectedTemplates($type) as $alternative) {
+            $key_type = null;
+            $value_type = null;
+
+            foreach (self::getIntersectedObjects($alternative) as $object) {
+                [$object_key_type, $object_value_type]
+                    = self::getKeyValueParamsForTraversableObject($object, $codebase);
+
+                if ($key_type === null || $key_type->isMixed()) {
+                    $key_type = $object_key_type ?? $key_type;
+                }
+
+                if ($value_type === null || $value_type->isMixed()) {
+                    $value_type = $object_value_type ?? $value_type;
+                }
+            }
+
+            $key_types[] = $key_type;
+            $value_types[] = $value_type;
+        }
+
+        return [self::combineKnownTypes($key_types), self::combineKnownTypes($value_types)];
+    }
+
+    /**
+     * @param list<?Union> $types
+     * @return ?Union null if one of them is not known
+     * @psalm-external-mutation-free
+     */
+    private static function combineKnownTypes(array $types): ?Union
+    {
+        $combined_type = null;
+
+        foreach ($types as $type) {
+            if ($type === null) {
+                return null;
+            }
+
+            $combined_type = Type::combineUnionTypes($combined_type, $type);
+        }
+
+        return $combined_type;
     }
 
     /**

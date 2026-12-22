@@ -618,7 +618,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $psalm_tagged_pseudo_methods = ['static' => [], 'instance' => []];
+            // of this docblock only: the `@method`s of a stub replace those of the class it stubs
+            $seen_pseudo_methods = ['static' => [], 'instance' => []];
 
             foreach ($docblock_info->methods as $method) {
                 $functionlike_node_scanner = new FunctionLikeNodeScanner(
@@ -644,10 +645,10 @@ final class ClassLikeNodeScanner
                 $is_psalm_tag = (bool) $method->getAttribute('psalm_tag');
 
                 if ($pseudo_method_storage->is_static) {
-                    [$overloads, $psalm_tagged_pseudo_methods['static']] = self::addPseudoMethodOverload(
+                    [$overloads, $seen_pseudo_methods['static']] = self::addPseudoMethodOverload(
                         $storage->pseudo_static_method_overloads,
                         $storage->pseudo_static_methods,
-                        $psalm_tagged_pseudo_methods['static'],
+                        $seen_pseudo_methods['static'],
                         $lc_method_name,
                         $pseudo_method_storage,
                         $is_psalm_tag,
@@ -660,10 +661,10 @@ final class ClassLikeNodeScanner
                         $lc_method_name,
                     );
                 } else {
-                    [$overloads, $psalm_tagged_pseudo_methods['instance']] = self::addPseudoMethodOverload(
+                    [$overloads, $seen_pseudo_methods['instance']] = self::addPseudoMethodOverload(
                         $storage->pseudo_method_overloads,
                         $storage->pseudo_methods,
-                        $psalm_tagged_pseudo_methods['instance'],
+                        $seen_pseudo_methods['instance'],
                         $lc_method_name,
                         $pseudo_method_storage,
                         $is_psalm_tag,
@@ -1834,7 +1835,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            // the resolver can't express some values, like a concat of a magic constant: the inferred type is all
+            // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
                 ? null
@@ -2092,22 +2093,14 @@ final class ClassLikeNodeScanner
      */
     private function getAttributes(array $attr_groups, ClassLikeStorage $storage): array
     {
-        $attributes = [];
-
-        foreach ($attr_groups as $attr_group) {
-            foreach ($attr_group->attrs as $attr) {
-                $attributes[] = AttributeResolver::resolve(
-                    $this->codebase,
-                    $this->file_scanner,
-                    $this->file_storage,
-                    $this->aliases,
-                    $attr,
-                    $storage->name,
-                );
-            }
-        }
-
-        return $attributes;
+        return AttributeResolver::resolveGroups(
+            $this->codebase,
+            $this->file_scanner,
+            $this->file_storage,
+            $this->aliases,
+            $attr_groups,
+            $storage->name,
+        );
     }
 
     /**
@@ -2908,30 +2901,30 @@ final class ClassLikeNodeScanner
      *
      * @param array<lowercase-string, non-empty-list<MethodStorage>> $overloads
      * @param array<lowercase-string, MethodStorage> $declared
-     * @param array<lowercase-string, true> $psalm_tagged the names a `@psalm-method` was seen for
+     * @param array<lowercase-string, bool> $seen whether a `@psalm-method` was seen for each name seen
      * @param lowercase-string $name
-     * @return array{array<lowercase-string, non-empty-list<MethodStorage>>, array<lowercase-string, true>}
+     * @return array{array<lowercase-string, non-empty-list<MethodStorage>>, array<lowercase-string, bool>}
      * @psalm-pure
      */
     private static function addPseudoMethodOverload(
         array $overloads,
         array $declared,
-        array $psalm_tagged,
+        array $seen,
         string $name,
         MethodStorage $method,
         bool $is_psalm_tag,
     ): array {
-        if (!isset($declared[$name]) || ($is_psalm_tag && !isset($psalm_tagged[$name]))) {
+        $psalm_tag_seen = $seen[$name] ?? false;
+
+        if (!isset($seen[$name], $declared[$name]) || ($is_psalm_tag && !$psalm_tag_seen)) {
             unset($overloads[$name]);
         } else {
             $overloads[$name] = [...($overloads[$name] ?? [$declared[$name]]), $method];
         }
 
-        if ($is_psalm_tag) {
-            $psalm_tagged[$name] = true;
-        }
+        $seen[$name] = $is_psalm_tag || $psalm_tag_seen;
 
-        return [$overloads, $psalm_tagged];
+        return [$overloads, $seen];
     }
 
     /**

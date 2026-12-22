@@ -692,6 +692,25 @@ final class AnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
             ],
+            'malformedTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $names
+                     * @param array<int]> $other
+                     * @return list<string>
+                     * @throws
+                     */
+                    function values(array $names, array $other): array {
+                        return $other === [] ? array_values($names) : [];
+                    }
+
+                    $values = values(["a"], []);
+                    echo count($values);',
+                'assertions' => [
+                    '$values===' => 'list<string>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MissingDocblockType'],
+            ],
             'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
                 'code' => '<?php
                     interface I {
@@ -1878,8 +1897,7 @@ final class AnnotationTest extends TestCase
                     interface Container {}
 
                     /**
-                     * @template T
-                     * @implements Container<T>
+                     * @implements Container<int>
                      */
                     final class SomeContainer implements Container {}
 
@@ -5180,6 +5198,16 @@ final class AnnotationTest extends TestCase
                     function fooBar(): void {
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @param',
+            ],
+            'returnInBraces' => [
+                'code' => '<?php
+                    /**
+                     * @return {array}
+                     */
+                    function fooBar(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @return',
             ],
             'invalidSlashWithString' => [
                 'code' => '<?php

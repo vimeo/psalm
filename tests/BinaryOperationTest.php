@@ -29,6 +29,7 @@ use function hrtime;
 use function implode;
 use function range;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_INT_MAX;
@@ -5469,6 +5470,18 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['TypeDoesNotContainType', 'RedundantCondition'],
                 'php_version' => '8.1',
             ],
+            'substrNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr(string: $s, length: 5, offset: 1) === "abcd";
+                    }
+                    function g(string $s): bool {
+                        return substr(length: 5, offset: -1, string: $s) !== "abcd";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'substrShorterLiteralIsPossible' => [
                 'code' => '<?php
                     function f(string $s): bool {
@@ -6891,12 +6904,28 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'substrNamedLengthShorterThanLiteralImpossible' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return substr(length: 2, offset: 5, string: $s) === "abcd";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'substrNegativeOffsetLongerLiteralRedundant' => [
                 'code' => '<?php
                     function f(string $s): bool {
                         return substr($s, -3) !== "abcd";
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'undefinedVariableStartingALongConcatenation' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        return $undefined' . str_repeat(' . $s', 110) . ';
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'literalConcatWithStringCreatesString' => [
                 'code' => '<?php

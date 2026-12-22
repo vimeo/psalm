@@ -29,6 +29,7 @@ use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
+use function scandir;
 use function sort;
 use function str_contains;
 use function str_repeat;
@@ -208,6 +209,61 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'loading the plugin Plugin: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
         ];
+    }
+
+    public function testADeprecationInAPackageDoesNotFailThePluginThatLoadsIt(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndDeprecatedPackage_');
+        mkdir($project_dir . '/src');
+        mkdir($project_dir . '/lib');
+
+        try {
+            $files = [
+                'composer.json' => '{"autoload":{"classmap":["lib/Plugin.php"]}}',
+                'src/a.php' => "<?php\nfunction f(): int { return 1; }\n",
+                // PHP reports it when it compiles the file, so not in a run that has the file from opcache
+                'lib/Package.php' => "<?php\nfunction optional_first(\$a = 1, \$b) { return \$b; }\n",
+                'lib/Plugin.php' => <<<'PHP'
+                    <?php
+                    final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface
+                    {
+                        public function __invoke(
+                            \Psalm\Plugin\RegistrationInterface $registration,
+                            ?SimpleXMLElement $config = null,
+                        ): void {
+                            require_once __DIR__ . '/Package.php';
+                            trigger_error('the package will change', E_USER_DEPRECATED);
+                        }
+                    }
+
+                    PHP,
+                'psalm.xml' => '<?xml version="1.0"?><psalm findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins><pluginClass class="Plugin"/></plugins></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--threads=1'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        // before PHP 8.5 the compiler prints its deprecation itself, whatever the error handler does
+        $this->assertStringNotContainsString(
+            'the package will change',
+            $analysis->getOutput() . $analysis->getErrorOutput(),
+        );
     }
 
     /**
@@ -1512,6 +1568,54 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
     }
 
+    /** @param list<string> $paths */
+    #[DataProvider('providerCheckedPaths')]
+    public function testRunWithOneThreadDoesNotLoadThePhpParserOfTheProjectAutoloader(array $paths): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        // FuncCall as php-parser 5.6 has it, found before the one of Psalm like the one rector/rector bundles
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (\$class === 'PhpParser\\\\Node\\\\Expr\\\\FuncCall') {\n"
+                . "        require __DIR__ . '/FuncCall.php';\n    }\n}, true, true);\n",
+        );
+        file_put_contents(self::$tmpDir . '/FuncCall.php', <<<'PHP'
+            <?php
+            namespace PhpParser\Node\Expr;
+
+            class FuncCall extends \PhpParser\Node\Expr
+            {
+                public function __construct(public $name, public array $args = [], array $attributes = [])
+                {
+                    $this->attributes = $attributes;
+                }
+
+                public function getSubNodeNames(): array { return ['name', 'args']; }
+                public function getType(): string { return 'Expr_FuncCall'; }
+                public function isFirstClassCallable(): bool { return false; }
+                public function getArgs(): array { return $this->args; }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nclass_alias(ArrayObject::class, 'Items');\n");
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--threads=1', ...$paths],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function testThreadedAnalysisKeepsTheParameterUsesOfEveryWorker(): void
@@ -2141,6 +2245,39 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringEqualsFile(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
         }
         $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
+    }
+
+    public function testRefactorMovesAFileDeclaringSeveralMovedClassesOnce(): void
+    {
+        $this->runPsalmInit(1);
+        mkdir(self::$tmpDir . '/src/Old');
+        file_put_contents(
+            self::$tmpDir . '/src/Old/Main.php',
+            "<?php\nnamespace Acme\\SampleProject\\Old;\nfinal class Helper {\npublic function make(): object { return new class {}; }\n}\nfinal class Main {\n}\nfinal class Other {\n}\n",
+        );
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--move',
+                'Acme\\SampleProject\\Old\\*',
+                '--into',
+                'Acme\\SampleProject\\Fresh',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/src/Old/Main.php');
+        $this->assertSame(['.', '..', 'Main.php'], scandir(self::$tmpDir . '/src/Fresh'));
+        $this->assertStringContainsString(
+            'namespace Acme\\SampleProject\\Fresh;',
+            (string) file_get_contents(self::$tmpDir . '/src/Fresh/Main.php'),
+        );
     }
 
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void

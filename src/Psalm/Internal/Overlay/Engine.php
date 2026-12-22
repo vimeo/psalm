@@ -162,6 +162,10 @@ final class Engine
             $strategy = $request->forced_strategy;
         }
 
+        if ($strategy === Strategy::FRESH) {
+            Pass::rejectRemovedLoadedClass($signatures, $this->registry_files);
+        }
+
         if ($request->whole_project) {
             // every project file, in a fresh process too when the scan registered what changed
             $strategy = $strategy === Strategy::FRESH ? Strategy::FRESH : Strategy::WHOLE_PROJECT;
