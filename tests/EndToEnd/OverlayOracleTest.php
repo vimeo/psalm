@@ -136,7 +136,7 @@ final class OverlayOracleTest extends TestCase
                 'src/Unused.php' => <<<'PHP'
                     <?php
                     namespace App;
-                    final class Unused extends Original { public function one(): int { return 3; } }
+                    final class Unused extends Original { #[\Override] public function one(): int { return 3; } }
                     PHP,
                 'src/Factory.php' => <<<'PHP'
                     <?php
@@ -372,8 +372,7 @@ final class OverlayOracleTest extends TestCase
             ],
         ];
         yield 'renamed class with a parent' => [
-            'classes', ['src/Unused.php', 'class Unused', 'class Renamed'], 'S3',
-            ['MissingOverrideAttribute src/Unused.php:3'],
+            'classes', ['src/Unused.php', 'class Unused', 'class Renamed'], 'S3', [],
         ];
         yield 'body before an anonymous class with a parent' => [
             'classes', ['src/Factory.php', '$one = 1;', '$one = [];'], 'S0', ['InvalidOperand src/Factory.php:8'],
