@@ -7919,6 +7919,16 @@ final class ClassTemplateTest extends TestCase
                         public function coalesce(): V {
                             return $this->v ??= new V($this);
                         }
+
+                        /** @return V<$this> */
+                        public function returnedFirst(bool $b): V {
+                            $v = new V($this);
+                            if ($b) {
+                                return $v;
+                            }
+                            $this->v = $v;
+                            return new V($this);
+                        }
                     }
 
                     /**
@@ -8021,6 +8031,83 @@ final class ClassTemplateTest extends TestCase
                     class NotGeneric {
                         /** @use HasView<stdClass> */
                         use HasView;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newObjectHoldingThisInAnotherTypeIsBothAssignedAndReturned' => [
+                'code' => '<?php
+                    /** @template T */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public mixed $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    class Def {
+                        /** @var V<list<$this>>|null */
+                        protected ?V $list = null;
+
+                        /** @var V<V<$this>>|null */
+                        protected ?V $nested = null;
+
+                        /** @var V<$this|null>|null */
+                        protected ?V $nullable = null;
+
+                        /** @return V<list<$this>> */
+                        public function list(): V {
+                            return $this->list = new V([$this]);
+                        }
+
+                        /** @return V<V<$this>> */
+                        public function nested(): V {
+                            return $this->nested = new V(new V($this));
+                        }
+
+                        /** @return V<$this|null> */
+                        public function nullable(): V {
+                            return $this->nullable = new V($this);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'newStaticOfAClassWhoseConstructorDoesNotTakeItsTemplateIsStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public mixed $p) {}
+                    }
+
+                    /**
+                     * @template TItem of object
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class Box {
+                        public function __construct() {}
+
+                        public function fresh(): static {
+                            return new static();
+                        }
+
+                        /** @return V<static> */
+                        public function view(): V {
+                            return new V(new static());
+                        }
+
+                        /** @return list<static> */
+                        public function many(): array {
+                            return [new static()];
+                        }
+
+                        /** @return Closure(): static */
+                        public function factory(): Closure {
+                            return fn(): static => new static();
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -9330,7 +9417,29 @@ final class ClassTemplateTest extends TestCase
                             return new V(new Def());
                         }
                     }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - Type Def<P|null> should be a subtype of Def<TParent:Def as P|null>&static',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - Type Def<P|null> should be a subtype of Def&static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newObjectOfThisIsNotOneOfAnInstanceWithOtherTypeArguments' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class V {
+                        /** @param T $p */
+                        public function __construct(public object $p) {}
+                    }
+
+                    /** @template TItem of object */
+                    class Def {
+                        /** @var V<Def<Exception>>|null */
+                        protected ?V $v = null;
+
+                        /** @return V<$this> */
+                        public function assign(): V {
+                            return $this->v = new V($this);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47 - Type Def<TItem:Def as object>&static should be a subtype of Def<Exception',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
