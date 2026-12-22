@@ -38808,6 +38808,21 @@ final class TaintTest extends TestCase
                     echo $values[0];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintArraySplicedUnpackedValue' => [
+                'code' => '<?php // --taint-analysis
+                    $values = ["literal"];
+                    $replacement = [[(string) $_GET["value"]]];
+                    array_splice($values, 0, 0, ...$replacement);
+                    echo $values[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArraySplicedNamedValue' => [
+                'code' => '<?php // --taint-analysis
+                    $values = ["literal"];
+                    array_splice($values, 0, replacement: [(string) $_GET["value"]]);
+                    echo $values[0];',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintArraySplicedValue' => [
                 'code' => '<?php // --taint-analysis
                     $values = ["literal"];
