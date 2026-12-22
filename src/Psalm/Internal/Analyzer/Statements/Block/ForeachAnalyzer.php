@@ -2527,7 +2527,7 @@ final class ForeachAnalyzer
     /**
      * @param list<?Union> $types
      * @return ?Union null if one of them is not known
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function combineKnownTypes(array $types): ?Union
     {
