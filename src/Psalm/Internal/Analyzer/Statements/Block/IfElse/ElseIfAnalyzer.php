@@ -24,6 +24,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Type\Reconciler;
 
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_merge;
@@ -72,6 +73,13 @@ final class ElseIfAnalyzer
             return false;
         }
 
+        $changed_by_condition = self::forgetWhatTheConditionChanged(
+            $else_context,
+            $elseif_context,
+            $if_conditional_scope->post_if_context,
+            $pre_conditional_context->parent_remove_vars,
+        );
+
         // the condition is evaluated whether or not the body runs: what its operands changed is changed after the if
         // too, whatever the types the body leaves
         $outer_context->releaseKeysReleasedIn($elseif_context);
@@ -102,7 +110,7 @@ final class ElseIfAnalyzer
             $statements_analyzer->node_data,
         );
 
-        self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids);
+        self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         if (array_filter($assigned_in_conditional_var_ids) !== []
@@ -386,6 +394,31 @@ final class ElseIfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * The condition may have been analysed on a copy of the context of the elseifs and the else after it: what it
+     * changed (a property a call writes, an alias) is changed for them too
+     *
+     * @param array<string, int> $parent_remove_vars the stamps before the condition
+     * @return array<string, int> the variables the condition changed
+     */
+    private static function forgetWhatTheConditionChanged(
+        Context $else_context,
+        Context $elseif_context,
+        Context $post_condition_context,
+        array $parent_remove_vars,
+    ): array {
+        foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
+            $else_context->removeVarFromConflictingClauses($var_id);
+        }
+
+        foreach ($else_context->getItemsForgottenIn($post_condition_context, $parent_remove_vars) as $var_id) {
+            $else_context->remove($var_id, false);
+            $else_context->vars_possibly_in_scope[$var_id] = true;
+        }
+
+        return array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
     }
 
     /**

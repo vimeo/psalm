@@ -191,12 +191,7 @@ final class IfConditionalAnalyzer
         $condition_context->phantom_files = $outer_context->phantom_files;
         $condition_context->negated_phantom_files = $outer_context->negated_phantom_files;
 
-        $new_constants = array_diff_key($outer_context->constants, $condition_context->constants);
-
-        foreach ($new_constants as $const_name => $const_type) {
-            $condition_context->constants[$const_name] = $const_type;
-            $condition_context->vars_in_scope[$const_name] = $const_type;
-        }
+        $condition_context->addConstantsOf($outer_context);
 
         // where a negated condition about a class holds, the class is missing
         $if_context->demoteNegatedPhantomClasses($negated_phantom_classes_before_cond);

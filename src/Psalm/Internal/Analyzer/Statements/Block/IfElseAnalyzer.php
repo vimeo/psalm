@@ -76,7 +76,6 @@ final class IfElseAnalyzer
      *   throw new Exception -- effects: remove null from the type of x
      *
      * @return null|false
-     * @psalm-suppress ComplexMethod
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -216,7 +215,12 @@ final class IfElseAnalyzer
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs
-        foreach ($stmt->elseifs as $elseif) {
+        foreach ($stmt->elseifs as $i => $elseif) {
+            if ($i > 0) {
+                // the condition of the previous elseif is false here, like that of the if
+                $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
+            }
+
             if (ElseIfAnalyzer::analyze(
                 $statements_analyzer,
                 $elseif,
@@ -279,6 +283,7 @@ final class IfElseAnalyzer
             $context->phantom_files += $else_context->phantom_files;
             $context->negated_phantom_files += $else_context->negated_phantom_files;
             $context->phantom_functions += $else_context->phantom_functions;
+            $context->addConstantsOf($else_context);
         }
 
         if ($context->loop_scope) {
@@ -418,7 +423,7 @@ final class IfElseAnalyzer
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
-        self::addClausesOfEveryBranch($context, $if_scope->end_contexts);
+        self::addClausesOfEveryBranch($context, $if_scope->end_contexts, $pre_cond_clauses);
 
         if (in_array($if_context, $if_scope->end_contexts, true)) {
             self::addConditionallyDefinedVarClauses(
@@ -859,12 +864,17 @@ final class IfElseAnalyzer
     }
 
     /**
-     * What is known at the end of every branch reaching the end of the if is known after it
+     * What the branches reaching the end of the if all learnt is known after it. A clause from before the if that the
+     * context no longer has was about a value the condition or a branch changed.
      *
      * @param list<Context> $end_contexts
+     * @param list<Clause> $pre_cond_clauses
      */
-    private static function addClausesOfEveryBranch(Context $context, array $end_contexts): void
-    {
+    private static function addClausesOfEveryBranch(
+        Context $context,
+        array $end_contexts,
+        array $pre_cond_clauses,
+    ): void {
         $common_clauses = null;
 
         foreach ($end_contexts as $end_context) {
@@ -883,11 +893,15 @@ final class IfElseAnalyzer
             $common_clauses = $branch_clauses;
         }
 
-        foreach ($context->clauses as $clause) {
+        if ($common_clauses === null) {
+            return;
+        }
+
+        foreach ([...$context->clauses, ...$pre_cond_clauses] as $clause) {
             unset($common_clauses[$clause->hash]);
         }
 
-        if ($common_clauses) {
+        if ($common_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...array_values($common_clauses)]);
         }
     }
@@ -1240,6 +1254,7 @@ final class IfElseAnalyzer
         bool $has_ending_statements,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $block_stmts = $block->stmts;
 
         if (IfAnalyzer::leavesForGood($outer_context, $has_ending_statements)) {
             if ($block_context->byref_constraints !== $old_block_context->byref_constraints) {
@@ -1255,10 +1270,11 @@ final class IfElseAnalyzer
             }
 
             $block_context = $old_block_context;
+            $block_stmts = [];
         }
 
         $if_scope->references_rebound_in_blocks
-            += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block_stmts, $codebase);
 
         foreach ($block_context->byref_constraints as $var_id => $constraint) {
             if (isset($if_scope->references_rebound_in_blocks[$var_id])) {

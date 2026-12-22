@@ -1564,6 +1564,58 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'propertyWrittenByAnElseIfConditionIsNotRedundantlyCheckedAfterTheIf' => [
+                'code' => '<?php
+                    final class P {
+                        public bool $f = false;
+
+                        public function reset(): bool {
+                            $this->f = !$this->f;
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function run(): void {
+                            if ($this->f) {
+                                $x = 1;
+                            } elseif ($this->reset()) {
+                                return;
+                            }
+                            if ($this->f && isset($x)) {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertiesWrittenByAnElseIfConditionAreCheckedAgainAfterTheIf' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(?string $z): void {
+                        if ($z === null) {
+                            return;
+                        } elseif (S::$a === null && S::$b === null) {
+                            return;
+                        } elseif (S::reset()) {
+                            return;
+                        }
+                        if (S::$a === null && S::$b === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'conditionOfALeavingIfIsKeptAfterALeavingElseIf' => [
                 'code' => '<?php
                     function f(?string $a, ?string $b, bool $c): int {
@@ -11825,6 +11877,132 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderAPropertyIsPossiblyUndefinedAfterAnElseIfConditionWritesTheProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public bool $f = false;
+
+                        public function reset(): bool {
+                            $this->f = !$this->f;
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function run(): void {
+                            if ($this->f) {
+                                $x = 1;
+                            } elseif ($this->reset()) {
+                                return;
+                            }
+                            if ($this->f) {
+                                echo $x;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedUnderAStaticPropertyIsPossiblyUndefinedAfterAnElseIfConditionWritesTheProperty' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(bool $c): void {
+                        if (S::$f) {
+                            $x = 1;
+                        } elseif ($c && S::reset()) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+                        if (S::$f) {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'conditionBeforeAnIfIsForgottenWhenTheConditionOfTheIfWritesItsProperties' => [
+                'code' => '<?php
+                    function g(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    final class S {
+                        public static bool $f = false;
+                        public static ?string $a = null;
+                        public static ?string $b = null;
+
+                        public static function reset(): bool {
+                            self::$f = !self::$f;
+                            self::$a = g();
+                            self::$b = g();
+                            return (bool) rand(0, 1);
+                        }
+                    }
+
+                    function f(bool $c): int {
+                        if (S::$a === null && S::$b === null) {
+                            return 1;
+                        }
+                        if ($c && S::reset()) {
+                            echo 1;
+                        }
+                        return S::$a === null ? strlen(S::$b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'conditionBeforeAnIfIsForgottenWhenAnElseIfConditionWritesAReferenceToItsVariable' => [
+                'code' => '<?php
+                    function mut(?string &$x): bool {
+                        $x = rand(0, 1) ? "a" : null;
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(?string $z, ?string $a, ?string $b, bool $c): int {
+                        $r = &$b;
+                        if ($a === null && $b === null) {
+                            return 1;
+                        }
+                        if ($z === null) {
+                            echo 1;
+                        } elseif ($c && mut($r)) {
+                            echo 2;
+                        }
+                        return $a === null ? strlen($b) : 3;
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'offsetKnownBeforeAnElseIfConditionReassignsTheArrayIsForgottenInTheElse' => [
+                'code' => '<?php
+                    /** @return array<string, ?int> */
+                    function make(): array { return ["k" => null]; }
+
+                    /** @param array<string, ?int> $x */
+                    function ok(array $x): bool { return count($x) > 5; }
+
+                    /** @param array<string, ?int> $arr */
+                    function f(array $arr, bool $c): int {
+                        if (!isset($arr["k"])) {
+                            return 0;
+                        }
+                        if ($c) {
+                            return 1;
+                        } elseif (ok($arr = make())) {
+                            return 2;
+                        } else {
+                            return $arr["k"];
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'conditionOfALeavingIfIsForgottenWhenAnElseIfAssignsItsVariable' => [
                 'code' => '<?php
