@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -48,6 +49,8 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
+use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TValueOf;
@@ -979,6 +982,8 @@ final class Methods
 
     /**
      * What cases() returns
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypeOfEnumCases(Codebase $codebase, ClassLikeStorage $enum_storage): Union
     {
@@ -1086,8 +1091,14 @@ final class Methods
         $atomic_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateIndexedAccess) {
+                $atomic_type = $atomic_type->getValueOf() ?? $atomic_type;
+            }
+
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = [...$atomic_types, ...self::getAtomicTypesWithoutTemplates($atomic_type->as)];
+            } elseif ($atomic_type instanceof TTemplateKeyOf) {
+                $atomic_types[] = new TKeyOf($atomic_type->as);
             } elseif ($atomic_type instanceof TTemplateValueOf) {
                 $atomic_types[] = new TValueOf($atomic_type->as);
             } else {
@@ -1100,12 +1111,14 @@ final class Methods
 
     /**
      * What from() and tryFrom() look for when strict_types is off: PHP converts the argument to the type of the enum
-     *
-     * @psalm-pure
      */
     private static function coerceToEnumValue(Atomic $type, bool $is_int_enum): Atomic
     {
         if ($is_int_enum) {
+            if ($type instanceof TNull) {
+                return new TLiteralInt(0);
+            }
+
             if ($type instanceof TLiteralString) {
                 $int = filter_var($type->value, FILTER_VALIDATE_INT);
 
@@ -1123,6 +1136,7 @@ final class Methods
         }
 
         return match (true) {
+            $type instanceof TNull => Type::getAtomicStringFromLiteral(''),
             $type instanceof TLiteralInt => Type::getAtomicStringFromLiteral((string) $type->value),
             $type instanceof TInt => new TNumericString(),
             $type instanceof TFloat, $type instanceof TBool, $type instanceof TNamedObject => new TString(),
