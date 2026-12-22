@@ -680,12 +680,10 @@ final class ForeachAnalyzer
             return;
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse([$stmt->valueVar, ...$stmt->stmts]);
-
-        $assigned_var_ids = $assignment_mapper->getAssignedVarIds()
+        $assigned_var_ids = AssignmentMapVisitor::collect(
+            [$stmt->valueVar, ...$stmt->stmts],
+            $statements_analyzer->getFQCLN(),
+        )->getAssignedVarIds()
             + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
 
