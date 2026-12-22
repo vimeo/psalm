@@ -146,6 +146,8 @@ final class ReturnAnalyzer
             $context->inside_return = $was_inside_return;
 
             if (!$analyzed) {
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
                 return;
             }
 
