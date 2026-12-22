@@ -11,6 +11,7 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\RuntimeCaches;
 use Symfony\Component\Filesystem\Path;
 
+use function array_fill_keys;
 use function array_keys;
 use function array_map;
 use function array_values;
@@ -78,6 +79,7 @@ final class Engine
             $codebase->addTemporaryFileChanges($path, $contents);
         }
 
+        $project_analyzer->getConfig()->outdated_constants = array_fill_keys($removed['constants'], true);
         $project_files = $project_analyzer->scanWithoutPopulating();
         $stale = $index->getStaleInputReason($project_analyzer->getConfig());
         if ($stale !== null) {

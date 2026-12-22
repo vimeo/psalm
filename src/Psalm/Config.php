@@ -678,6 +678,14 @@ final class Config
      */
     private array $collected_constants = [];
 
+    /**
+     * The constants to which the analysed code gives another value than the code this process ran
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $outdated_constants = [];
+
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 

@@ -276,6 +276,27 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The function did not run: the constant is 1 in this process, though the scan reads 4 last
+     */
+    public function testIntMaskOfAConstantThatAFunctionDefinesToo(): void
+    {
+        self::defineMask();
+
+        $this->assertWarmScanMatchesColdScan(
+            [
+                'a.php' => '<?php define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 1);
+                    function forTests(): void { define("PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER", 4); }',
+                'b.php' => '<?php final class B {
+                    /** @param int-mask<PSALM_TEST_MASK_DEFINED_BY_THE_AUTOLOADER, 2> $flags */
+                    public function f(int $flags): int { return $flags; }
+                    public function g(): int { return $this->f(3) + $this->f(4); }
+                }',
+            ],
+            ['b.php:InvalidArgument'],
+        );
+    }
+
+    /**
      * The value of RUNTIME_CONSTANT comes from this process, which another file can change: the storage that has it
      * is not cached, while the one that only declares the constant is.
      */

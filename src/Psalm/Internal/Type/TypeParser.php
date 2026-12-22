@@ -1714,17 +1714,12 @@ final class TypeParser
             return $atomic_type;
         }
 
-        if (defined($atomic_type->value)) {
-            $name = ltrim($atomic_type->value, '\\');
-            if (Config::isUserConstant($name)) {
-                $codebase->scanner->addNameLookedUp($name);
-                // of the contents that are analysed, which an overlay can make others than those this process loaded
-                $scanned_type = $codebase->getStubbedConstantType($name);
-                if ($scanned_type?->isSingleIntLiteral()) {
-                    return new TLiteralInt($scanned_type->getSingleIntLiteral()->value, $from_docblock);
-                }
-            }
+        $name = ltrim($atomic_type->value, '\\');
+        if (Config::isUserConstant($name)) {
+            $codebase->scanner->addNameLookedUp($name);
+        }
 
+        if (defined($atomic_type->value) && !isset($codebase->config->outdated_constants[$name])) {
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             /** @var mixed */
             $constant_value = @constant($atomic_type->value);
@@ -1735,7 +1730,7 @@ final class TypeParser
         // the constants of the analysed code are not known yet: an unqualified name in a namespace
         // falls back to the global constant as in PHP, when it is resolved with the codebase
         return new TGlobalConstant(
-            ltrim($atomic_type->value, '\\'),
+            $name,
             $member_tree->text !== null && !str_contains($member_tree->text, '\\') ? $member_tree->text : null,
             $from_docblock,
         );
