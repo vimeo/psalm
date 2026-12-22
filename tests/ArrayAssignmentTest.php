@@ -1794,6 +1794,40 @@ final class ArrayAssignmentTest extends TestCase
                     '$spread===' => "list{'a', 'd'}",
                 ],
             ],
+            'appendAfterUnsetAndAFunctionReturningAnotherEmptyArray' => [
+                'code' => '<?php
+                    $a = ["a"];
+                    unset($a[0]);
+                    $reversed = array_reverse($a);
+                    $reversed[] = "b";
+                    $flipped = array_flip($a);
+                    $flipped[] = "b";
+                    $filled = array_fill_keys($a, 1);
+                    $filled[] = "b";',
+                'assertions' => [
+                    '$reversed===' => "list{'b'}",
+                    '$flipped===' => "list{'b'}",
+                    '$filled===' => "list{'b'}",
+                ],
+            ],
+            'appendAfterUnsetEvaluatesTheArrayOnce' => [
+                'code' => '<?php
+                    /**
+                     * @template T as array
+                     * @param T $a
+                     * @return T
+                     */
+                    function &same(array &$a, ?string $_): array {
+                        return $a;
+                    }
+                    $a = ["a", "b"];
+                    unset($a[1]);
+                    $stack = ["x", "y", "z"];
+                    same($a, array_pop($stack))[] = "c";',
+                'assertions' => [
+                    '$stack===' => "list{'x', 'y'}",
+                ],
+            ],
             'appendAfterUnsetInAnItemThatMayBeMissing' => [
                 'code' => '<?php
                     $x = [];
