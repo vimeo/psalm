@@ -213,7 +213,7 @@ final class MutableUnion implements TypeNode
 
     /**
      * @psalm-external-mutation-free
-     * @param array<Atomic>  $types
+     * @param non-empty-array<Atomic>  $types
      */
     public function setTypes(array $types): self
     {
