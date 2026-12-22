@@ -454,26 +454,35 @@ final class AlgebraTest extends TestCase
 
     public function testSimplifyCNFOnlyComparesTheDistinctPossibilitiesOfAVariable(): void
     {
-        // `($a0 && $b0) || ($a1 && $b1) || …`: a clause for each choice of one side of every `&&`
+        // `($v0 is a && $v0 is b) || ($v1 is a && $v1 is b) || …`: a clause for each choice of one side of every `&&`
         $clauses = [];
 
         for ($i = 0; $i < 128; $i++) {
             $possibilities = [];
 
-            for ($pair = 0; $pair < 7; $pair++) {
-                $assertion = new CountingAssertion('set');
-                $var_id = (($i >> $pair) & 1) === 1 ? '$a' . $pair : '$b' . $pair;
-                $possibilities[$var_id] = [(string) $assertion => $assertion];
+            for ($var = 0; $var < 7; $var++) {
+                $assertion = new CountingAssertion((($i >> $var) & 1) === 1 ? 'a' : 'b');
+                $possibilities['$v' . $var] = [(string) $assertion => $assertion];
             }
 
             $clauses[] = new Clause($possibilities, 1, 1);
         }
 
-        CountingAssertion::$comparisons = 0;
+        CountingAssertion::resetComparisons();
 
         $this->assertCount(128, Algebra::simplifyCNF($clauses));
-        // the possibility of each of the 14 variables, once for each pass that looks for opposite ones
-        $this->assertSame(28, CountingAssertion::$comparisons);
+        // each of the 14 possibilities with the two of its variable, for each pass that looks for opposite ones
+        $this->assertLessThanOrEqual(56, CountingAssertion::getComparisons());
+    }
+
+    public function testSimplifyCNFRemovesAnUnreconcilableClauseTheSameAsAnother(): void
+    {
+        $a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 1);
+        $unreconcilable_a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 2, false, false);
+        $b_or_c = new Clause(['$b' => ['!falsy' => new Truthy()], '$c' => ['!falsy' => new Truthy()]], 1, 3);
+
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$a, $unreconcilable_a, $b_or_c]));
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$unreconcilable_a, $a, $b_or_c]));
     }
 
     public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
