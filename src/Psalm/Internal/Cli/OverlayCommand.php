@@ -297,6 +297,10 @@ final class OverlayCommand
         }
 
         $fresh = getenv(self::FRESH_ENV) === '1' && $fresh_request !== null;
+        if ($fresh) {
+            // the process that started this one has scanned the project: what fails from here on is due to the overlays
+            OverlayExitGuard::setPhase(OverlayFailure::WORKER_FAILED);
+        }
         [$project_files, $taint] = $fresh
             ? Engine::scanSnapshot($project_analyzer, $fresh_request->overlays, RuntimeDeclarations::fromEnvironment())
             : Engine::scanSnapshot($project_analyzer);

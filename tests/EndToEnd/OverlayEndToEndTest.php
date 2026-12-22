@@ -1136,6 +1136,49 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * A client stops at a config failure, as every other request would get it too
+     */
+    public function testACrashWhileTheFreshProcessScansTheOverlayIsNoConfigFailure(): void
+    {
+        if (!function_exists('pcntl_fork') || getenv('PSALM_OVERLAY_NO_FORK') === '1') {
+            $this->markTestSkipped('No fresh process starts where Psalm does not fork: the passes run in the process');
+        }
+
+        $this->writeSlowProject();
+        file_put_contents($this->project . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="CrashingPlugin.php" /></plugins></psalm>',
+            self::CONFIG,
+        ));
+        file_put_contents($this->project . '/CrashingPlugin.php', '<?php
+            use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+            final class CrashingPlugin implements AfterClassLikeVisitInterface {
+                public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void {
+                    if (getenv("PSALM_OVERLAY_FRESH") === "1" && $event->getStorage()->name === "App\Added") {
+                        throw new \RuntimeException("Cannot scan App\Added");
+                    }
+                }
+            }');
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            json_encode(['overlays' => [[
+                'path' => 'src/functions.php',
+                'contents' => self::slowFunctions('string') . ' final class Added {}',
+            ]]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput() . $process->getOutput());
+        $this->assertStringContainsString('Cannot scan App\Added', $process->getErrorOutput());
+        $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+    }
+
+    /**
      * The request is larger than a pipe holds, and the process stops before it reads it
      */
     public function testAFreshProcessThatDoesNotReadTheRequestKeepsItsKind(): void
