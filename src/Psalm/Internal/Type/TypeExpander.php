@@ -3007,10 +3007,11 @@ final class TypeExpander
                 array_values($constant_type->getAtomicTypes()),
             );
         }
+        $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $codebase));
         if ($return_type instanceof TKeyOf) {
-            $new_return_types = TKeyOf::getArrayKeyType(new Union($type_atomics));
+            $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {
-            $new_return_types = TValueOf::getValueType(new Union($type_atomics), $codebase);
+            $new_return_types = TValueOf::getValueType($type, $codebase);
         }
 
         if ($new_return_types === null) {

@@ -233,6 +233,34 @@ final class TypeCombiner
     }
 
     /**
+     * Combines only the types sharing a key, such as array shapes: a union keeps the last type of each key
+     *
+     * @psalm-external-mutation-free
+     * @param  non-empty-list<Atomic>    $types
+     * @return non-empty-list<Atomic>
+     */
+    public static function combineSharingKey(array $types, ?Codebase $codebase = null): array
+    {
+        $types_by_key = [];
+        foreach ($types as $type) {
+            $types_by_key[$type->getKey()][] = $type;
+        }
+
+        if (count($types_by_key) === count($types)) {
+            return $types;
+        }
+
+        $combined = [];
+        foreach ($types_by_key as $types_of_key) {
+            foreach (self::combine($types_of_key, $codebase)->getAtomicTypes() as $type) {
+                $combined[] = $type;
+            }
+        }
+
+        return $combined;
+    }
+
+    /**
      * @psalm-external-mutation-free
      * @param  non-empty-list<Atomic>    $types
      */
