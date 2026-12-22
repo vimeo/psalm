@@ -590,6 +590,16 @@ final class AtomicStaticCallAnalyzer
                 $codebase->analyzer->addMethodCallable($codebase, $method_id);
 
                 if ($naive_method_exists && !$found_method_and_class_storage) {
+                    if (ExistingAtomicStaticCallAnalyzer::migrateCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt_name,
+                        $context,
+                        $codebase->methods->getDeclaringMethodId($method_id),
+                    )) {
+                        $moved_call = true;
+                    }
+
                     self::checkStatic($statements_analyzer, $stmt, $context, $method_id);
 
                     ClassLikeAnalyzer::checkClassReferenceProhibitions(
@@ -612,7 +622,6 @@ final class AtomicStaticCallAnalyzer
                     ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                         $statements_analyzer,
                         $stmt,
-                        $context,
                         $method_id,
                         new CodeLocation($statements_analyzer, $stmt),
                     );
@@ -793,6 +802,13 @@ final class AtomicStaticCallAnalyzer
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
             && self::checkStatic($statements_analyzer, $stmt, $context, $method_id)
         ) {
+            ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                new CodeLocation($statements_analyzer, $stmt),
+            );
+
             // the forwarded instance call analyses the arguments
             $args_analyzed = true;
 
@@ -1499,6 +1515,7 @@ final class AtomicStaticCallAnalyzer
                 $static_fq_class_name,
                 $static_class_storage,
                 $pseudo_method_storage->return_type,
+                $method_id,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(
@@ -1621,6 +1638,7 @@ final class AtomicStaticCallAnalyzer
             $called_fq_class_name,
             $class_storage,
             $closure,
+            $method_id,
         );
 
         $found_generic_params = ExistingAtomicStaticCallAnalyzer::collectClassTemplateParams(
