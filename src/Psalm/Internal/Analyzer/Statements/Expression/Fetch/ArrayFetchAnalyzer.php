@@ -3737,7 +3737,7 @@ final class ArrayFetchAnalyzer
      *
      * @param array<Atomic> $offset_types
      */
-    private static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
+    public static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
     {
         foreach ($offset_types as $offset_type) {
             if ($offset_type instanceof TString
@@ -3761,7 +3761,10 @@ final class ArrayFetchAnalyzer
                 );
             } elseif ($offset_type instanceof TTemplateParam) {
                 $held_types = $offset_type->as->getAtomicTypes();
-            } elseif ($offset_type instanceof TTemplateKeyOf || $offset_type instanceof TTemplateValueOf) {
+            } elseif ($offset_type instanceof TTemplateKeyOf
+                || $offset_type instanceof TTemplateValueOf
+                || $offset_type instanceof TTemplateIndexedAccess
+            ) {
                 $offset_union = new Union([$offset_type]);
                 $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
 
@@ -3827,6 +3830,7 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateParam
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
+                && !$atomic_key_type instanceof TTemplateIndexedAccess
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])

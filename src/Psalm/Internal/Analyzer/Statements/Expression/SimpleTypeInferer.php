@@ -959,6 +959,9 @@ final class SimpleTypeInferer
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
                         $array_creation_info->addItemValueTypes($property_value);
+                        if (isset($unpacked_atomic_type->class_strings[$key])) {
+                            $array_creation_info->class_strings[$key] = true;
+                        }
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;

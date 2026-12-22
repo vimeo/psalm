@@ -241,6 +241,23 @@ final class ArrayAssignmentTest extends TestCase
         $this->assertSame($expected_types, $actual_types);
     }
 
+    public function testItemSetAfterAnUnpackedShapePastTheSizeLimitReplacesItsKey(): void
+    {
+        $this->project_analyzer->getConfig()->max_shaped_array_size = 1;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{a?: int, b: int, c: int} $shape */
+                function set(array $shape): string {
+                    return [...$shape, "a" => "x"]["a"];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testUnpackOfAStringKeyBeforePhp81IsReportedOnlyAsUnsupported(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -6252,6 +6269,119 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackShapeOrTraversable' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b?: string}|Traversable<string, float> $named
+                     * @param list{int, int}|Traversable<int, string> $positional
+                     */
+                    function unpack_either(array|Traversable $named, array|Traversable $positional): void {
+                        $_named = [...$named];
+                        /** @psalm-check-type-exact $_named = array{a?: float|int, b?: float|string, ...<string, float>} */
+                        $_after = ["a" => true, ...$named];
+                        /** @psalm-check-type-exact $_after = array{a: float|int|true, b?: float|string, ...<string, float>} */
+                        $_set_after = [...$named, "a" => true];
+                        /** @psalm-check-type-exact $_set_after = array{a: true, b?: float|string, ...<string, float>} */
+                        $_positional = [...$positional];
+                        /** @psalm-check-type-exact $_positional = list<int|string> */
+                        $_suffixed = [...$positional, true];
+                        /** @psalm-check-type-exact $_suffixed = non-empty-list<int|string|true> */
+
+                        if (is_string([...$positional, true][0])) {
+                            echo "from the Traversable";
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackShapeOrNull' => [
+                'code' => '<?php
+                    /** @param array{a: int}|null $shape */
+                    function unpack_nullable(?array $shape): int {
+                        return [...$shape]["a"];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+                'php_version' => '8.1',
+            ],
+            'unpackKeepsClassStringKeys' => [
+                'code' => '<?php
+                    final class A {}
+                    final class Registry {
+                        public const BASE = [A::class => 1];
+                        public const ALL = [...self::BASE, "x" => 2];
+                    }
+
+                    /** @param array<class-string, int> $_classes */
+                    function takes_classes(array $_classes): void {}
+
+                    /** @param array{A::class?: int} $optional */
+                    function unpack_optional(array $optional): void {
+                        takes_classes([...$optional]);
+                    }
+
+                    takes_classes([...[A::class => 1]]);
+                    $literal = array_key_first([...[A::class => 1]]);
+                    $constant = array_key_first(Registry::ALL);
+                ',
+                'assertions' => [
+                    '$literal===' => 'A::class',
+                    '$constant===' => "'x'|A::class",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackStringKeysAfterAListItem' => [
+                'code' => '<?php
+                    /** @var array<string, int> $options */
+                    $options = [];
+                    $args = ["a", ...$options];
+                ',
+                'assertions' => [
+                    '$args===' => "array{0: 'a', ...<string, int>}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'itemsAtKeysOfATemplate' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    /**
+                     * @template T of Suit
+                     * @param T $suit
+                     * @return array<string, T>
+                     */
+                    function by_value(Suit $suit): array {
+                        return [$suit->value => $suit];
+                    }
+
+                    /**
+                     * @template T of array{id: string, position: int}
+                     * @template K of key-of<U>
+                     * @template U of array<string, int>
+                     * @param T["id"] $id
+                     * @param U[K] $value
+                     * @return list<array>
+                     */
+                    function by_item($id, $value): array {
+                        $written = [];
+                        $written[$id] = 1;
+                        $written[$value] = 1;
+
+                        return [[$id => 1], [$value => 1], $written];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackTemplateIntoAnArrayFunction' => [
                 'code' => '<?php
                     /**
@@ -11135,6 +11265,40 @@ final class ArrayAssignmentTest extends TestCase
                 'code' => '<?php
                     $a = new class{public function __toString(){return "";}};
                     $_a = [$a => "a"];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'ArrayCreateOffsetObjectWithToString' => [
+                'code' => '<?php
+                    /** @param object{a: int} $a */
+                    function foo(object $a): array {
+                        if (method_exists($a, "__toString")) {
+                            return [$a => "a"];
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'ArrayCreateOffsetTemplateOfObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function foo(object $a): array {
+                        return [$a => "a"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'ArrayCreateOffsetValueOfTemplateOfObjects' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, object>
+                     * @param value-of<T> $a
+                     */
+                    function foo(object $a): array {
+                        return [$a => "a"];
+                    }',
                 'error_message' => 'InvalidArrayOffset',
             ],
             'ArrayDimOffsetStringable' => [
