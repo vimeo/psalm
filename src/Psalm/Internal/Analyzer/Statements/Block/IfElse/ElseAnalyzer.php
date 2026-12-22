@@ -155,16 +155,6 @@ final class ElseAnalyzer
         $new_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
-        if ($else) {
-            IfElseAnalyzer::mergeByRefConstraints(
-                $statements_analyzer,
-                $outer_context,
-                $else_context,
-                $if_scope,
-                $else,
-            );
-        }
-
         $final_actions = match (true) {
             $else === null => [ScopeAnalyzer::ACTION_NONE],
             $else_context->isUnreachableForThis() => [ScopeAnalyzer::ACTION_END],
@@ -177,6 +167,18 @@ final class ElseAnalyzer
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = ScopeAnalyzer::leavesScope($final_actions);
+
+        if ($else) {
+            IfElseAnalyzer::mergeByRefConstraints(
+                $statements_analyzer,
+                $outer_context,
+                $old_else_context,
+                $else_context,
+                $if_scope,
+                $else,
+                $has_ending_statements,
+            );
+        }
 
         $has_break_statement = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
@@ -201,8 +203,11 @@ final class ElseAnalyzer
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
-            // what the conditions of the elseifs assigned is assigned in the else too, even with an unchanged type
-            foreach ($if_scope->elseif_cond_assigned_var_ids as $var_id => $_) {
+            // what the conditions of the elseifs assigned is assigned in the else too, even with an unchanged type, and
+            // the else context already had what they changed
+            $changed_by_elseifs = $if_scope->elseif_cond_assigned_var_ids + $if_scope->vars_changed_by_elseif_conds;
+
+            foreach ($changed_by_elseifs as $var_id => $_) {
                 if (isset($outer_context->vars_in_scope[$var_id])) {
                     $original_context->vars_in_scope[$var_id] = $outer_context->vars_in_scope[$var_id];
                 } else {
