@@ -6,12 +6,22 @@ namespace Psalm\Internal\Scanner;
 
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
+use Psalm\Issue\MissingDocblockType;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
+use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
+ * @psalm-type VariableTag = array{
+ *     name: string,
+ *     type: string,
+ *     line_number: int,
+ *     start: int,
+ *     end: int,
+ *     description: ?string
+ * }
  */
 final class FunctionDocblockComment
 {
@@ -26,27 +36,17 @@ final class FunctionDocblockComment
     public ?int $return_type_line_number = null;
 
     /**
-     * @var array<
-     *     int,
-     *     array{
-     *         name:string,
-     *         type:string,
-     *         line_number: int,
-     *         start: int,
-     *         end: int,
-     *         description?: string
-     *     }
-     * >
+     * @var list<VariableTag>
      */
     public array $params = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int}>
+     * @var list<VariableTag>
      */
     public array $params_out = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int}>
+     * @var list<VariableTag>
      */
     public array $params_closure_this = [];
 
@@ -55,10 +55,7 @@ final class FunctionDocblockComment
      */
     public ?array $self_out = null;
 
-    /**
-     * @var array{type:string, line_number: int}|null
-     */
-    public ?array $if_this_is = null;
+    public ?string $if_this_is = null;
 
     /**
      * The signatures of the `@psalm-overload` tags: the text after the tag, and its offset in the docblock
@@ -68,7 +65,7 @@ final class FunctionDocblockComment
     public array $overloads = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int, start: int, end: int}>
+     * @var list<VariableTag>
      */
     public array $globals = [];
 
@@ -175,7 +172,7 @@ final class FunctionDocblockComment
     public array $taint_source_params = [];
 
     /**
-     * @var array<int, array{name:string}>
+     * @var list<string>
      */
     public array $assert_untainted_params = [];
 
@@ -183,7 +180,7 @@ final class FunctionDocblockComment
      * What is wrong with the docblock: FunctionLikeDocblockScanner keeps it in the storage of the function-like, whose
      * analysis reports it (Config reports those of the stubs, which aren't analyzed)
      *
-     * @var list<InvalidDocblock>
+     * @var list<InvalidDocblock|MissingDocblockType>
      */
     public array $docblock_issues = [];
 
@@ -215,7 +212,9 @@ final class FunctionDocblockComment
     public array $throws = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, bool}>
+     * The name, modifier, bound, variance and offset in the docblock of each template (see TemplateTagParser)
+     *
+     * @var list<array{string, ?string, ?string, TemplateVariance, int}>
      */
     public array $templates = [];
 
