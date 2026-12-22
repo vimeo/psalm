@@ -106,8 +106,9 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Union &$result_type = null,
         ?Context $context = null,
+        ?Codebase $codebase = null,
     ): void {
-        $codebase = $statements_source ? $statements_source->getCodebase() : null;
+        $codebase ??= $statements_source?->getCodebase();
 
         $left_type = $nodes->getType($left);
         $right_type = $nodes->getType($right);

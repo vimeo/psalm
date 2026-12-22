@@ -853,19 +853,28 @@ final class ConstantTest extends TestCase
             ],
             'classConstantWithAValueNoInferrerUnderstandsIsDefined' => [
                 'code' => '<?php
+                    enum E: int {
+                        case M = 1;
+                    }
+
                     final class C {
                         /** @var int */
-                        const A = PHP_VERSION_ID ?? 1;
+                        const A = E::M?->value;
                     }
 
                     $a = C::A;',
                 'assertions' => ['$a===' => 'int'],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'php_version' => '8.2',
             ],
             'classConstantWithAValueNoInferrerUnderstandsHasItsNativeType' => [
                 'code' => '<?php
+                    enum E: int {
+                        case M = 1;
+                    }
+
                     final class C {
-                        const int A = PHP_VERSION_ID ?? 1;
+                        const int A = E::M?->value;
                     }
 
                     $a = C::A;',
@@ -903,7 +912,7 @@ final class ConstantTest extends TestCase
 
                     $a = C::A;',
                 'assertions' => ['$a===' => "'no'"],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'classConstantOfSelfAndStaticInAnIntersectionInATrait' => [
                 'code' => '<?php
@@ -3783,7 +3792,7 @@ final class ConstantTest extends TestCase
                     '$y===' => '2',
                     '$z===' => '3',
                 ],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'ternaryOnAFloatTakesTheBranchPhpTakes' => [
                 'code' => '<?php
@@ -3804,7 +3813,7 @@ final class ConstantTest extends TestCase
                     '$zero===' => '2',
                     '$negative_zero===' => '2',
                 ],
-                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
@@ -5368,10 +5377,10 @@ final class ConstantTest extends TestCase
                     '$not===' => 'false',
                     '$not_not===' => 'true',
                     '$not_unknown===' => 'array{2: bool}',
-                    '$and===' => 'array{2: bool}',
+                    '$and===' => 'array{2: true}',
                     '$xor===' => 'array{2: bool}',
                     '$order===' => 'array{2: -1}',
-                    '$unknown_order===' => 'array{2: int<-1, 1>}',
+                    '$unknown_order===' => 'array{2: -1|0|1}',
                     '$null_or===' => '2',
                     '$two_or===' => '2',
                 ],
@@ -5409,8 +5418,66 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'operandNotEvaluatedMayReferToTheConstant' => [
+                'code' => '<?php
+                    final class C {
+                        const AND = [A::K => A::OFF && A::AND];
+                        const OR = [A::K => A::ONE || A::OR];
+                        const COALESCE = [A::K => A::ONE ?? A::COALESCE];
+                    }
+                    final class A {
+                        const K = "k";
+                        const ONE = 1;
+                        const OFF = false;
+                        const AND = C::AND;
+                        const OR = C::OR;
+                        const COALESCE = C::COALESCE;
+                    }
+                    $and = C::AND;
+                    $or = C::OR;
+                    $coalesce = C::COALESCE;
+                ',
+                'assertions' => [
+                    '$and===' => 'array{k: false}',
+                    '$or===' => 'array{k: true}',
+                    '$coalesce===' => 'array{k: 1}',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull', 'TypeDoesNotContainType'],
+            ],
+            'operationsNextToAMagicConstantKeepTheirTypes' => [
+                'code' => '<?php
+                    final class A {
+                        const DIR = __DIR__ . "/x";
+                        const SUM = [__DIR__ . "/x", PHP_VERSION_ID + 1, __LINE__ + 1];
+                        const PRODUCT = [__DIR__ . "/x", PHP_VERSION_ID * 2, -PHP_VERSION_ID];
+                        const QUOTIENT = [__DIR__ . "/x", PHP_VERSION_ID / 2];
+                        const POW = [__DIR__ . "/x", PHP_VERSION_ID ** 2];
+                        const BITS = [__DIR__ . "/x", ~"a", ~PHP_VERSION_ID];
+                        const NOT = [__DIR__ . "/x", !PHP_VERSION_ID];
+                    }
+                    $dir = A::DIR;
+                    $sum = A::SUM;
+                    $product = A::PRODUCT;
+                    $quotient = A::QUOTIENT;
+                    $pow = A::POW;
+                    $bits = A::BITS;
+                    $not = A::NOT;
+                ',
+                'assertions' => [
+                    '$dir===' => 'non-empty-string',
+                    '$sum===' => 'list{non-empty-string, int<2, max>, int<2, max>}',
+                    '$product===' => 'list{non-empty-string, int<2, max>, int<min, -1>}',
+                    '$quotient===' => 'list{non-empty-string, float|int}',
+                    '$pow===' => 'list{non-empty-string, int<1, max>}',
+                    '$bits===' => 'list{non-empty-string, string, int}',
+                    '$not===' => 'list{non-empty-string, false}',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'magicConstantsNextToAConstantOfAnotherClass' => [
                 'code' => '<?php
+                    namespace App;
+
                     final class B {
                         const FILES = [
                             A::NAME => __DIR__ . "/a.php",
@@ -5428,9 +5495,8 @@ final class ConstantTest extends TestCase
                 ',
                 'assertions' => [
                     '$files===' => "array{a: non-empty-string, class: string, dir: non-empty-string, "
-                        . "file: non-empty-string, line: int<1, max>, namespace: ''}",
+                        . "file: non-empty-string, line: int<1, max>, namespace: 'App'}",
                 ],
-                'ignored_issues' => ['UndefinedConstant'],
             ],
             'itemAfterAKeyOfUnknownValueHasAnIntKey' => [
                 'code' => '<?php

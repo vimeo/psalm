@@ -1177,6 +1177,7 @@ final class PreloaderList {
         \Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp::class,
+        \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseNot::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary::class,
         \Psalm\Internal\Scanner\VarDocblockComment::class,
         \Psalm\Internal\Scope\CaseScope::class,
