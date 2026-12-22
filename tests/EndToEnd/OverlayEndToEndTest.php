@@ -815,7 +815,12 @@ final class OverlayEndToEndTest extends TestCase
         if ($signal !== 9) {
             // proc_close() returns the number of the signal for a process that one ended: 2 is not Ctrl-C then
             $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
-            $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+            if ($slow === 'ignores-signals') {
+                // it had to be killed, which may be after it answered
+                $this->assertSame('', $process->getOutput());
+            } else {
+                $this->assertSame('worker_failed', self::decodeError($process->getOutput()), $process->getOutput());
+            }
         }
 
         $give_up = microtime(true) + 3.0;
@@ -840,6 +845,7 @@ final class OverlayEndToEndTest extends TestCase
         yield 'SIGTERM, restarted' => [15, true];
         yield 'SIGKILL, restarted' => [9, true];
         yield 'SIGTERM that the project ignores, restarted' => [15, true, 'ignores-signals'];
+        yield 'SIGTERM, restarted, with a shutdown function that hangs' => [15, true, 'hangs-in-shutdown'];
         yield 'SIGINT, without pcntl_fork()' => [2, false, 'hangs', ['-d', 'disable_functions=pcntl_fork']];
         yield 'SIGTERM, restarted without pcntl_fork()' => [
             15, true, 'hangs', ['-d', 'disable_functions=pcntl_fork'],
@@ -1323,7 +1329,10 @@ final class OverlayEndToEndTest extends TestCase
                 );
             }
             $restarted = str_starts_with((string) getenv("PSALM_ALLOW_XDEBUG"), "internal|");
-            if (in_array($slow, ["hangs", "ignores-signals"], true)
+            if ($slow === "hangs-in-shutdown") {
+                register_shutdown_function(static fn() => sleep(5));
+            }
+            if (in_array($slow, ["hangs", "ignores-signals", "hangs-in-shutdown"], true)
                 && ($restarted || getenv("PSALM_ALLOW_XDEBUG") === "1")
             ) {
                 if ($slow === "ignores-signals") {

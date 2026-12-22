@@ -391,6 +391,10 @@ final class PsalmRestarter extends XdebugHandler
         @unlink((string) $this->tmpIni);
 
         if ($status['signaled']) {
+            if ($kill_at !== null) {
+                // it may have answered the first signal, and then hung
+                OverlayExitGuard::leaveOutput();
+            }
             OverlayExitGuard::failBySignal($status['termsig']);
         }
 

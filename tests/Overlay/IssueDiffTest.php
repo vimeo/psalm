@@ -161,6 +161,13 @@ final class IssueDiffTest extends TestCase
             [],
         ];
 
+        yield 'an issue reported once for all calls is not new at another one with an overlaid declaration' => [
+            [$of('Z.php', 10)],
+            [$of('Z.php', 10)],
+            [$of('a.php', 20)],
+            [],
+        ];
+
         yield 'an issue reported once for all calls that no call had is new' => [
             [],
             [],
@@ -830,6 +837,11 @@ final class IssueDiffTest extends TestCase
 
         yield 'a union of punctuation' => [
             "Argument 1 of f expects 'a'|'b', but ','|':' provided",
+            "Argument 1 of f expects '#', but '#' provided",
+        ];
+
+        yield 'a union of nothing and punctuation' => [
+            "Argument 1 of f expects 'a'|'b', but ''|':' provided",
             "Argument 1 of f expects '#', but '#' provided",
         ];
 

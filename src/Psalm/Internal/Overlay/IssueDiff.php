@@ -78,7 +78,7 @@ final class IssueDiff
             . '|nullable, but|not allow false, but|incorrect, got|the function returns|,  ?parent type'
             . '|\' cannot be assigned type|assigned possibly different type) \'(*SKIP)(*F)'
             . '|(?<![\w$\\\\>}\])*])(?:'
-            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'|\'[\w-]+[|<{(&])(?&plain))'
+            . '(?<![|<{(&\']|: )(?=\')(?!(?!\'\'(?!\|\'[^\'])|\'[\w-]+[|<{(&])(?&plain))'
             . '\'(?=(?:(?:[^\'"\n]*[|<{(&:, ])?+(?&literal)(?=[|&,:>})\'\s]))++[^\'"\n]*\'(?!\w))(*SKIP)(*F)'
             . '|(?&literal)\'?+(?!\w|::class))'
             . '|(?<!\w)string\([^)]*+\)~s' => "'#'",
@@ -129,7 +129,7 @@ final class IssueDiff
         $known = [];
         $overlay_by_identity = [];
         foreach ($overlay as $i => $issue) {
-            $key = self::getRecordedKey($issue, $contents, $recorded);
+            $key = self::getRecordedKey($issue, $contents, $recorded, true);
             if ($key !== null) {
                 $known[$key] = true;
             } else {
@@ -139,7 +139,7 @@ final class IssueDiff
 
         $base_by_identity = [];
         foreach ($base as $issue) {
-            $key = self::getRecordedKey($issue, $contents, $recorded);
+            $key = self::getRecordedKey($issue, $contents, $recorded, false);
             if (!isset(self::NEVER_INTRODUCED[$issue['type']]) && ($key === null || !isset($known[$key]))) {
                 $base_by_identity[self::getIdentity($issue, $generated)][] = $issue;
             }
@@ -298,15 +298,34 @@ final class IssueDiff
      * @param IssueArray $issue
      * @param array<string, array{string, string}> $contents
      * @param array<array-key, true> $recorded
-     * @return ?string null for an issue the recording did not have, or with a place in an overlaid file, where it moves
+     * @return ?string null for an issue the recording did not have, or of an overlaid file, which both passes analyse
      * @psalm-pure
      */
-    private static function getRecordedKey(array $issue, array $contents, array $recorded): ?string
-    {
-        /** @var string $place the group is a place too, see Pass::analyze() */
-        $place = $issue['group'] ?? $issue['file_path'] . ':' . $issue['from'];
-        if (!$recorded || isset($contents[substr($place, 0, (int) strrpos($place, ':'))])) {
+    private static function getRecordedKey(
+        array $issue,
+        array $contents,
+        array $recorded,
+        bool $with_overlay,
+    ): ?string {
+        /** @var ?string $group the place of the declaration, see Pass::analyze() */
+        $group = $issue['group'] ?? null;
+        if (!$recorded || ($group === null && isset($contents[$issue['file_path']]))) {
             return null;
+        }
+
+        $place = $group ?? $issue['file_path'] . ':' . $issue['from'];
+        $path_length = (int) strrpos($place, ':');
+        $content = $contents[substr($place, 0, $path_length)] ?? null;
+        if ($with_overlay && $content !== null) {
+            // back to where it was
+            $offset = self::mapOffset(
+                (int) substr($place, $path_length + 1),
+                self::getEditWindow($content[1], $content[0]),
+            );
+            if ($offset === null) {
+                return null;
+            }
+            $place = substr($place, 0, $path_length + 1) . $offset;
         }
 
         $key = ReferenceIndex::getIssueKey($issue['type'], $issue['message'], $place);

@@ -348,8 +348,7 @@ final class OverlayExitGuard
             self::fail('timeout', self::TIMEOUT_MESSAGE);
         }
 
-        // what is written stays written: from here on, only the exit status and STDERR tell a failure
-        self::$json = false;
+        self::leaveOutput();
 
         while ($answer !== '') {
             $written = @fwrite(STDOUT, $answer);
@@ -381,6 +380,14 @@ final class OverlayExitGuard
         }
 
         self::fail('worker_failed', 'Psalm was stopped by signal ' . $signal);
+    }
+
+    /**
+     * From here on, only the exit status and STDERR tell a failure: something is written already, or may be
+     */
+    public static function leaveOutput(): void
+    {
+        self::$json = false;
     }
 
     private static function onSignal(int $signal): void
