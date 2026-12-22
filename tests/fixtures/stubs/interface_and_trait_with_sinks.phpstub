@@ -12,4 +12,18 @@ trait StubRunsCommands
     public function exec(string $command): void {}
 }
 
+class StubParent
+{
+    use StubRunsCommands;
+}
+
+/** @template T */
+interface StubBox
+{
+    /** @return T */
+    public function get();
+}
+
 class_alias(StubRunner::class, 'AliasOfStubRunner');
+class_alias(StubParent::class, 'AliasOfStubParent');
+class_alias(StubBox::class, 'AliasOfStubBox');
