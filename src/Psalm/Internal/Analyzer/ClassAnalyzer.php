@@ -2870,6 +2870,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $trait_storage->trait_used = true;
+            $codebase->analyzer->used_traits[$fq_trait_name_lc] = true;
 
             if ($trait_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_trait_name)) {
                 IssueBuffer::maybeAdd(
