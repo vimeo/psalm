@@ -11,15 +11,15 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
-use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -71,7 +71,8 @@ final class StaticPropertyAssignmentAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        $prop_name = $stmt->name;
+        // the fetch of the target analysed the name
+        $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) ?? '';
 
         $fq_class_names = [];
 
@@ -94,19 +95,7 @@ final class StaticPropertyAssignmentAnalyzer
         $is_converted = false;
 
         foreach ($fq_class_names as $fq_class_name) {
-            if (!$prop_name instanceof PhpParser\Node\Identifier) {
-                $was_inside_general_use = $context->inside_general_use;
-
-                $context->inside_general_use = true;
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $prop_name, $context) === false) {
-                    $context->inside_general_use = $was_inside_general_use;
-
-                    return false;
-                }
-
-                $context->inside_general_use = $was_inside_general_use;
-
+            if ($prop_name === '') {
                 if (!$context->ignore_variable_property) {
                     $codebase->analyzer->addMixedMemberName(
                         strtolower($fq_class_name) . '::$',
@@ -114,7 +103,7 @@ final class StaticPropertyAssignmentAnalyzer
                     );
                 }
 
-                return null;
+                continue;
             }
 
             $property_id = $fq_class_name . '::$' . $prop_name;
@@ -172,7 +161,7 @@ final class StaticPropertyAssignmentAnalyzer
                     $context,
                     $fq_class_name,
                     $declaring_property_class,
-                    $prop_name->name,
+                    $prop_name,
                 );
             }
 
@@ -211,11 +200,9 @@ final class StaticPropertyAssignmentAnalyzer
                 if ($source_analyzer instanceof ClassAnalyzer
                     && $fq_class_name === $source_analyzer->getFQCLN()
                 ) {
-                    $prop_name_name = $prop_name->name;
-
-                    $source_analyzer->inferred_property_types[$prop_name_name] = Type::combineUnionTypes(
+                    $source_analyzer->inferred_property_types[$prop_name] = Type::combineUnionTypes(
                         $assignment_value_type,
-                        $source_analyzer->inferred_property_types[$prop_name_name] ?? null,
+                        $source_analyzer->inferred_property_types[$prop_name] ?? null,
                     );
                 }
             }
@@ -231,14 +218,12 @@ final class StaticPropertyAssignmentAnalyzer
                 continue;
             }
 
-            $class_property_type = TypeExpander::expandUnion(
+            $class_property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $class_property_type,
+                $class_storage,
+                $property_id,
                 $fq_class_name,
-                $fq_class_name,
-                $class_storage->parent_class,
-                true,
-                false,
                 $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_class_name),
                 )->final,
@@ -304,7 +289,7 @@ final class StaticPropertyAssignmentAnalyzer
             $stored_type = InstancePropertyAssignmentAnalyzer::getStoredType(
                 $codebase,
                 $assignment_value_type,
-                $class_storage->properties[$prop_name->name]->signature_type ?? null,
+                $class_storage->properties[$prop_name]->signature_type ?? null,
             );
 
             // the value of the assignment is what the property of any of the classes holds
@@ -351,7 +336,7 @@ final class StaticPropertyAssignmentAnalyzer
         $property_end = strcspn($var_id, '[-', $separator + 3);
         $property_id = substr($var_id, $separator + 3, $property_end);
 
-        foreach ($context->vars_in_scope as $other_id => $_) {
+        foreach ($context->getKnownVarIds() as $other_id) {
             $other_separator = strpos($other_id, '::$');
 
             if ($other_separator === false
@@ -371,6 +356,7 @@ final class StaticPropertyAssignmentAnalyzer
 
             if (self::mayBeTheSameProperty($codebase, $context, $assigned_class, $other_class, $property_id)) {
                 $context->remove($other_id);
+                $context->removeVarFromConflictingClauses($other_id);
             }
         }
     }

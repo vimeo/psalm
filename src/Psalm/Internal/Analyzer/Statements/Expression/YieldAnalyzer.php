@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -45,7 +46,7 @@ final class YieldAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($doc_comment) {
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
 
             foreach ($var_comments as $var_comment) {
                 if (!$var_comment->type) {

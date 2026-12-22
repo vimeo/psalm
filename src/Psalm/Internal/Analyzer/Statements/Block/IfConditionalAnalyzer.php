@@ -14,6 +14,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -22,26 +23,35 @@ use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsNotType;
+use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
-use function explode;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -132,12 +142,11 @@ final class IfConditionalAnalyzer
 
         $pre_remove_vars = $outer_context->parent_remove_vars;
 
-        $if_context = null;
+        // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
+        $pre_condition_context = self::isTrueOnlyAfterANegatedOr($cond) ? clone $outer_context : null;
 
-        if ($internally_applied_if_cond_expr !== $externally_applied_if_cond_expr) {
-            $if_context = clone $outer_context;
-        }
-
+        $if_context_follows_cond = $internally_applied_if_cond_expr === $externally_applied_if_cond_expr;
+        $if_context = $if_context_follows_cond ? null : clone $outer_context;
         $was_inside_conditional = $outer_context->inside_conditional;
 
         $outer_context->inside_conditional = true;
@@ -164,18 +173,20 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = $was_inside_conditional;
 
-        $if_context_follows_cond = $if_context === null;
+        $if_context ??= clone $outer_context;
 
-        if (!$if_context) {
-            $if_context = clone $outer_context;
+        $analyzes_cond_apart = $internally_applied_if_cond_expr !== $cond
+            || $externally_applied_if_cond_expr !== $cond;
+
+        $if_conditional_context = $if_context;
+
+        if ($analyzes_cond_apart) {
+            $if_conditional_context = clone $if_context;
+
+            // here we set up a context specifically for the statements in the first `if`, which can
+            // be affected by statements in the if condition
+            $if_conditional_context->if_body_context = $if_context;
         }
-
-        $if_conditional_context = clone $if_context;
-
-        // here we set up a context specifically for the statements in the first `if`, which can
-        // be affected by statements in the if condition
-        $if_conditional_context->if_body_context = $if_context;
-
         if ($codebase->alter_code) {
             $if_context->branch_point = $branch_point;
         }
@@ -187,23 +198,21 @@ final class IfConditionalAnalyzer
         // the condition may have been analysed on a copy of the context it was given
         $condition_context->phantom_classes += $outer_context->phantom_classes;
         $condition_context->negated_phantom_classes += $outer_context->negated_phantom_classes;
+        $condition_context->phantom_functions += $outer_context->phantom_functions;
         $condition_context->phantom_files = $outer_context->phantom_files;
         $condition_context->negated_phantom_files = $outer_context->negated_phantom_files;
+
+        $condition_context->addConstantsOf($outer_context);
 
         // where a negated condition about a class holds, the class is missing
         $if_context->demoteNegatedPhantomClasses($negated_phantom_classes_before_cond);
 
-        if ($internally_applied_if_cond_expr !== $cond
-            || $externally_applied_if_cond_expr !== $cond
-        ) {
-            $assigned_var_ids = $first_cond_assigned_var_ids;
+        $cond_referenced_var_ids = $first_cond_referenced_var_ids;
+        $assigned_in_conditional_var_ids = $first_cond_assigned_var_ids;
+
+        if ($analyzes_cond_apart) {
             $if_conditional_context->assigned_var_ids = [];
-
-            $referenced_var_ids = $first_cond_referenced_var_ids;
             $if_conditional_context->cond_referenced_var_ids = [];
-
-            $was_inside_conditional = $if_conditional_context->inside_conditional;
-
             $if_conditional_context->inside_conditional = true;
 
             $pre_cond_remove_vars = $if_conditional_context->parent_remove_vars;
@@ -211,8 +220,6 @@ final class IfConditionalAnalyzer
             if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
                 throw new ScopeAnalysisException();
             }
-
-            $if_conditional_context->inside_conditional = $was_inside_conditional;
 
             // the operands analysed only here may be skipped, so what they write or forget may have changed after
             // the condition
@@ -239,37 +246,31 @@ final class IfConditionalAnalyzer
                 ...$if_conditional_context->parent_remove_vars,
             ];
 
-            $more_cond_referenced_var_ids = $if_conditional_context->cond_referenced_var_ids;
-            $if_conditional_context->cond_referenced_var_ids = array_merge(
-                $more_cond_referenced_var_ids,
-                $referenced_var_ids,
-            );
-
             $cond_referenced_var_ids = array_merge(
                 $first_cond_referenced_var_ids,
-                $more_cond_referenced_var_ids,
-            );
-
-            $more_cond_assigned_var_ids = $if_conditional_context->assigned_var_ids;
-            $if_conditional_context->assigned_var_ids = array_merge(
-                $more_cond_assigned_var_ids,
-                $assigned_var_ids,
+                $if_conditional_context->cond_referenced_var_ids,
             );
 
             $assigned_in_conditional_var_ids = array_merge(
                 $first_cond_assigned_var_ids,
-                $more_cond_assigned_var_ids,
+                $if_conditional_context->assigned_var_ids,
             );
-        } else {
-            $cond_referenced_var_ids = $first_cond_referenced_var_ids;
+        }
 
-            $assigned_in_conditional_var_ids = $first_cond_assigned_var_ids;
+        // the analysis of a negated `&&` tells the body nothing of what the operands wrote (0 marks what isn't written)
+        foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+            if (isset($if_context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id])
+                && $if_context->vars_in_scope[$var_id] === ($pre_condition_vars_in_scope[$var_id] ?? null)
+            ) {
+                $if_context->vars_in_scope[$var_id] = $post_if_context->vars_in_scope[$var_id];
+            }
         }
 
         // an assignment the condition may skip (the right of an `&&`) leaves the earlier type possible
         $assigns_by_var_id = [];
+        $assignments = self::getAssignmentsInCondition($cond);
 
-        foreach (self::getAssignmentsInCondition($cond) as $assign) {
+        foreach ($assignments as $assign) {
             $assigned_var_id = ExpressionIdentifier::getExtendedVarId(
                 $assign->var,
                 $outer_context->self,
@@ -292,7 +293,7 @@ final class IfConditionalAnalyzer
                 $cond,
                 $assigned_var_id,
                 $outer_context->self,
-                ['earlier' => true],
+                ['earlier' => [0, null]],
             );
 
             if (isset($true_states['earlier']) || isset($false_states['earlier'])) {
@@ -306,11 +307,19 @@ final class IfConditionalAnalyzer
             // where the assignment may be skipped, the body only runs on the paths that make the condition true;
             // it only narrows what the analysis of the condition already left for the body
             $body_type = isset($true_states['earlier'])
+                && !self::isWrittenOtherwise(
+                    $statements_analyzer,
+                    $cond,
+                    $assigned_var_id,
+                    $assignments,
+                    $outer_context->self,
+                )
                 ? self::getTypeWhereConditionIsTrue(
                     $statements_analyzer,
                     $true_states,
                     $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
                     $assigned_types,
+                    $outer_context->inside_loop,
                 )
                 : null;
 
@@ -326,16 +335,27 @@ final class IfConditionalAnalyzer
             }
         }
 
-        $newish_var_ids = [];
-
-        foreach (array_diff_key(
-            $if_conditional_context->vars_in_scope,
-            $pre_condition_vars_in_scope,
-            $cond_referenced_var_ids,
-            $assigned_in_conditional_var_ids,
-        ) as $name => $_value) {
-            $newish_var_ids[$name] = true;
+        if ($pre_condition_context !== null) {
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $cond,
+                $pre_condition_context,
+                $if_context,
+                $assigned_in_conditional_var_ids,
+                true,
+                true,
+            );
         }
+
+        $newish_var_ids = array_fill_keys(
+            array_keys(array_diff_key(
+                $if_conditional_context->vars_in_scope,
+                $pre_condition_vars_in_scope,
+                $cond_referenced_var_ids,
+                $assigned_in_conditional_var_ids,
+            )),
+            true,
+        );
 
         self::handleParadoxicalCondition(
             $statements_analyzer,
@@ -429,32 +449,12 @@ final class IfConditionalAnalyzer
 
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
         // body does not get those clauses (the paradox check below drops them per operand by itself)
-        if ($assigned_in_conditional_var_ids === []) {
-            $body_entry_clauses = $entry_clauses;
-        } else {
-            $body_entry_clauses = [];
-
-            foreach ($entry_clauses as $c) {
-                if (in_array($c, $cond_added_clauses, true)) {
-                    $body_entry_clauses[] = $c;
-                    continue;
-                }
-
-                foreach ($c->possibilities as $key => $_value) {
-                    foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                        if ($key === $conditional_assigned_var_id
-                            || str_starts_with($key, $conditional_assigned_var_id . '[')
-                            || str_starts_with($key, $conditional_assigned_var_id . '-')
-                        ) {
-                            $c = new Clause([], $cond_object_id, $cond_object_id, true);
-                            break 2;
-                        }
-                    }
-                }
-
-                $body_entry_clauses[] = $c;
-            }
-        }
+        $body_entry_clauses = self::withoutClausesOfChangedVars(
+            $entry_clauses,
+            $assigned_in_conditional_var_ids,
+            $cond_object_id,
+            $cond_added_clauses,
+        );
 
         // the clauses the condition has already reconciled are not established independently of it
         $already_reconciled_clauses = [
@@ -598,6 +598,66 @@ final class IfConditionalAnalyzer
     }
 
     /**
+     * The clauses, where one about a variable that changed (see isChangedByAny()) is unknown
+     *
+     * @param list<Clause> $clauses
+     * @param array<string, int|true> $changed_var_ids
+     * @param list<Clause> $clauses_of_new_values clauses to keep: they are about the variables after the change
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    public static function withoutClausesOfChangedVars(
+        array $clauses,
+        array $changed_var_ids,
+        int $cond_object_id,
+        array $clauses_of_new_values = [],
+    ): array {
+        if ($changed_var_ids === []) {
+            return $clauses;
+        }
+
+        $remaining_clauses = [];
+
+        foreach ($clauses as $clause) {
+            if (!in_array($clause, $clauses_of_new_values, true)) {
+                foreach ($clause->possibilities as $key => $_) {
+                    if (self::isChangedByAny($key, $changed_var_ids)) {
+                        $clause = new Clause([], $cond_object_id, $cond_object_id, true);
+                        break;
+                    }
+                }
+            }
+
+            $remaining_clauses[] = $clause;
+        }
+
+        return $remaining_clauses;
+    }
+
+    /**
+     * Whether what is known of $var_id is stale once the variables change: it is one of them, an item or property of
+     * one, or an item whose key is one. A variable marked 0 is only narrowed (`f($i)` with an `int` parameter), so it
+     * is still the same key
+     *
+     * @param array<string, int|true> $changed_var_ids
+     * @psalm-pure
+     */
+    public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
+    {
+        foreach ($changed_var_ids as $changed_var_id => $written) {
+            if ($var_id === $changed_var_id
+                || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
+                    ? BranchWrites::isItemOf($var_id, $changed_var_id)
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The clauses that analysing the condition added to the context: what its own assignments say of the new values.
      * A clause of a variable the condition always assigns is new even if an identical one was there before: the
      * assignment removed the old ones.
@@ -605,7 +665,6 @@ final class IfConditionalAnalyzer
      * @param list<Clause> $pre_condition_clauses
      * @param list<Clause> $clauses
      * @return list<Clause>
-     * @psalm-capabilities read-props
      */
     public static function getClausesAddedByCondition(
         PhpParser\Node\Expr $cond,
@@ -618,7 +677,16 @@ final class IfConditionalAnalyzer
             $pre_condition_hashes[$clause->hash] = true;
         }
 
-        $always_assigned_var_ids = self::getAlwaysAssignedVarIds($cond);
+        $always_assigned_var_ids = [];
+
+        foreach (self::getAssignmentsInCondition($cond, true) as $assign) {
+            if ($assign instanceof PhpParser\Node\Expr\Assign
+                && $assign->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($assign->var->name)
+            ) {
+                $always_assigned_var_ids['$' . $assign->var->name] = true;
+            }
+        }
 
         return array_values(array_filter(
             $clauses,
@@ -628,45 +696,20 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The variables the expression assigns wherever it is evaluated
+     * Whether the condition is only true after both operands of an `||` it negates were evaluated
      *
-     * @return array<string, true>
-     * @psalm-capabilities read-props
+     * @psalm-mutation-free
      */
-    private static function getAlwaysAssignedVarIds(PhpParser\Node\Expr $expr): array
+    private static function isTrueOnlyAfterANegatedOr(PhpParser\Node\Expr $cond): bool
     {
-        if ($expr instanceof PhpParser\Node\Expr\Assign) {
-            $var_ids = self::getAlwaysAssignedVarIds($expr->expr);
-
-            if ($expr->var instanceof PhpParser\Node\Expr\Variable && is_string($expr->var->name)) {
-                $var_ids['$' . $expr->var->name] = true;
-            }
-
-            return $var_ids;
-        }
-
-        if ($expr instanceof PhpParser\Node\Expr\BooleanNot || $expr instanceof PhpParser\Node\Expr\Cast) {
-            return self::getAlwaysAssignedVarIds($expr->expr);
-        }
-
-        // the right side of these isn't always evaluated
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
-            return self::getAlwaysAssignedVarIds($expr->left);
+            return self::isTrueOnlyAfterANegatedOr($cond->left) || self::isTrueOnlyAfterANegatedOr($cond->right);
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp) {
-            return [
-                ...self::getAlwaysAssignedVarIds($expr->left),
-                ...self::getAlwaysAssignedVarIds($expr->right),
-            ];
-        }
-
-        return [];
+        return $cond instanceof PhpParser\Node\Expr\BooleanNot
+            && count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
     }
 
     /**
@@ -741,151 +784,143 @@ final class IfConditionalAnalyzer
 
         $type = $statements_analyzer->node_data->getType($stmt);
 
-        if ($type !== null) {
-            $is_always_falsy = $type->isAlwaysFalsy();
+        if ($type === null) {
+            return;
+        }
 
-            if (!$is_always_falsy && !$type->isAlwaysTruthy()) {
-                if (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-                    ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
-                }
+        $is_always_falsy = $type->isAlwaysFalsy();
 
-                return;
+        if (!$is_always_falsy && !$type->isAlwaysTruthy()) {
+            if (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
             }
 
-            $message = 'Operand of type ' . $type->getId() . ' is always ' . ($is_always_falsy ? 'falsy' : 'truthy');
-            $dupe_key = $type->getId() . ' falsy';
-            $reported_stmt = $stmt;
+            return;
+        }
 
-            // the negation of a variable is reported as Reconciler reports it, which makes it the same issue
-            if ($stmt instanceof PhpParser\Node\Expr\BooleanNot
-                && ($operand_type = $statements_analyzer->node_data->getType($compared_stmt)) !== null
-                && ($operand_id = ExpressionIdentifier::getExtendedVarId(
-                    $compared_stmt,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                )) !== null
-            ) {
-                $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                    . ' for ' . $operand_id
-                    . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
-                $dupe_key = $operand_type->getId() . ' falsy';
+        if (!$is_always_falsy && $stmt instanceof PhpParser\Node\Expr\Assign && !$emit_redundant_with_assignation) {
+            return;
+        }
 
-                if ($report_negation_at_operand) {
-                    $reported_stmt = $stmt->expr;
-                }
-            }
+        $message = 'Operand of type ' . $type->getId() . ' is always ' . ($is_always_falsy ? 'falsy' : 'truthy');
+        $dupe_key = $type->getId() . ' falsy';
+        $reported_stmt = $stmt;
 
-            if ($is_always_falsy) {
-                if ($type->from_docblock) {
-                    IssueBuffer::maybeAdd(
-                        new DocblockTypeContradiction(
-                            $message,
-                            new CodeLocation($statements_analyzer, $reported_stmt),
-                            $dupe_key,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new TypeDoesNotContainType(
-                            $message,
-                            new CodeLocation($statements_analyzer, $reported_stmt),
-                            $dupe_key,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            } elseif (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation) {
-                if ($type->from_docblock) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantConditionGivenDocblockType(
-                            $message,
-                            new CodeLocation($statements_analyzer, $reported_stmt),
-                            $dupe_key,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new RedundantCondition(
-                            $message,
-                            new CodeLocation($statements_analyzer, $reported_stmt),
-                            $dupe_key,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+        // the negation of a variable is reported as Reconciler reports it, which makes it the same issue
+        if ($stmt instanceof PhpParser\Node\Expr\BooleanNot
+            && ($operand_type = $statements_analyzer->node_data->getType($compared_stmt)) !== null
+            && ($operand_id = ExpressionIdentifier::getExtendedVarId(
+                $compared_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            )) !== null
+        ) {
+            $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
+                . ' for ' . $operand_id
+                . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
+            $dupe_key = $operand_type->getId() . ' falsy';
+
+            if ($report_negation_at_operand) {
+                $reported_stmt = $stmt->expr;
             }
         }
+
+        $location = new CodeLocation($statements_analyzer, $reported_stmt);
+
+        if ($is_always_falsy) {
+            $issue = $type->from_docblock
+                ? new DocblockTypeContradiction($message, $location, $dupe_key)
+                : new TypeDoesNotContainType($message, $location, $dupe_key);
+        } else {
+            $issue = $type->from_docblock
+                ? new RedundantConditionGivenDocblockType($message, $location, $dupe_key)
+                : new RedundantCondition($message, $location, $dupe_key);
+        }
+
+        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+    }
+
+    /**
+     * Whether something else than the assignments writes the variable or an item of it: a call it is passed to by
+     * reference, a destructuring, `++`...
+     *
+     * @param list<PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce> $assignments
+     */
+    private static function isWrittenOtherwise(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+        string $var_id,
+        array $assignments,
+        ?string $self,
+    ): bool {
+        $assigned_exprs = array_map(
+            static fn(PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp\Coalesce $assign): PhpParser\Node\Expr
+                => $assign->var,
+            $assignments,
+        );
+
+        foreach (FormulaGenerator::getWrittenExprs([$cond], false, $statements_analyzer->node_data) as $written) {
+            $written_id = is_string($written)
+                ? $written
+                : ExpressionIdentifier::getExtendedVarId($written, $self, $statements_analyzer);
+
+            if ($written_id !== null
+                && ($written_id === $var_id
+                    ? !in_array($written, $assigned_exprs, true)
+                    : (str_starts_with($written_id, $var_id . '[') || BranchWrites::isItemOf($var_id, $written_id)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * The type a variable the condition may assign has where the whole condition is true: the earlier type where
-     * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, its
-     * truthy part where the assignment is itself what the condition needs.
+     * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, the part
+     * the condition needs where it tests the assignment itself.
      *
-     * @param array<string, true> $true_states see getAssignmentStates()
+     * @param array<string, array{int, ?Assertion}> $true_states see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypeWhereConditionIsTrue(
         StatementsAnalyzer $statements_analyzer,
         array $true_states,
         ?Union $earlier_type,
         array $assigned_types,
+        bool $inside_loop,
     ): ?Union {
         $types = [];
 
-        foreach ($true_states as $state => $_) {
-            if ($state === 'earlier') {
-                if ($earlier_type === null) {
-                    return null;
+        foreach ($true_states as $state => [$assign_id, $assertion]) {
+            $type = $state === 'earlier' ? $earlier_type : $assigned_types[$assign_id] ?? null;
+
+            if ($type === null) {
+                return null;
+            }
+
+            if ($assertion !== null) {
+                $type = AssertionReconciler::reconcile($assertion, $type, null, $statements_analyzer, $inside_loop, []);
+
+                if ($type->isNever()) {
+                    continue;
                 }
-
-                $types[] = $earlier_type;
-
-                continue;
             }
 
-            $state_parts = explode('#', $state);
-
-            if (count($state_parts) !== 2) {
-                return null;
-            }
-
-            [$kind, $assign_id] = $state_parts;
-            $assigned_type = $assigned_types[(int) $assign_id] ?? null;
-
-            if ($assigned_type === null) {
-                return null;
-            }
-
-            if ($kind === 'full') {
-                $types[] = $assigned_type;
-
-                continue;
-            }
-
-            $truthy_builder = $assigned_type->getBuilder();
-            $truthy_builder->removeType('null');
-            $truthy_builder->removeType('false');
-            $truthy_type = $truthy_builder->freeze();
-
-            if (!$truthy_type->isUnionEmpty()) {
-                $types[] = $truthy_type;
-            }
+            $types[] = $type;
         }
 
         return $types === [] ? null : Type::combineUnionTypeArray($types, $statements_analyzer->codebase);
     }
 
     /**
-     * What the variable is, as the states `earlier` (not assigned yet), `full` (the assigned value) and `truthy` (the
-     * assigned value, known to be truthy), after the expression, where it is true and where it is false.
+     * What the variable is after the expression, where it is true and where it is false: `earlier` when it is not
+     * assigned yet, else the id of the assignment that gave it its value and what is known of that value.
      *
-     * @param array<string, true> $incoming
-     * @return array{array<string, true>, array<string, true>}
+     * @param array<string, array{int, ?Assertion}> $incoming
+     * @return array{array<string, array{int, ?Assertion}>, array<string, array{int, ?Assertion}>}
      */
     private static function getAssignmentStates(
         StatementsAnalyzer $statements_analyzer,
@@ -898,17 +933,43 @@ final class IfConditionalAnalyzer
         if (($expr instanceof PhpParser\Node\Expr\Assign || $expr instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
             && ExpressionIdentifier::getExtendedVarId($expr->var, $self, $statements_analyzer) === $var_id
         ) {
-            return [['truthy#' . spl_object_id($expr) => true], ['full#' . spl_object_id($expr) => true]];
+            $assign_id = spl_object_id($expr);
+
+            return [
+                ["truthy#$assign_id" => [$assign_id, new Truthy()]],
+                ["falsy#$assign_id" => [$assign_id, new Falsy()]],
+            ];
         }
 
+        $assign = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                ? FormulaGenerator::getOperandComparedWithNull($expr)
+                : null;
+
+        if (($assign instanceof PhpParser\Node\Expr\Assign || $assign instanceof PhpParser\Node\Expr\AssignOp\Coalesce)
+            && ExpressionIdentifier::getExtendedVarId($assign->var, $self, $statements_analyzer) === $var_id
+        ) {
+            $assign_id = spl_object_id($assign);
+            $null = ["null#$assign_id" => [$assign_id, new IsType(new TNull())]];
+            $not_null = ["not-null#$assign_id" => [$assign_id, new IsNotType(new TNull())]];
+
+            return $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical ? [$null, $not_null] : [$not_null, $null];
+        }
+
+        /**
+         * @param array<string, array{int, ?Assertion}> $states
+         * @return array{array<string, array{int, ?Assertion}>, array<string, array{int, ?Assertion}>}
+         */
+        $states_of = static fn(PhpParser\Node\Expr $operand, array $states): array => self::getAssignmentStates(
+            $statements_analyzer,
+            $operand,
+            $var_id,
+            $self,
+            $states,
+        );
+
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            [$true_states, $false_states] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->expr,
-                $var_id,
-                $self,
-                $incoming,
-            );
+            [$true_states, $false_states] = $states_of($expr->expr, $incoming);
 
             return [$false_states, $true_states];
         }
@@ -916,20 +977,8 @@ final class IfConditionalAnalyzer
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
-            [$left_true, $left_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->left,
-                $var_id,
-                $self,
-                $incoming,
-            );
-            [$right_true, $right_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->right,
-                $var_id,
-                $self,
-                $left_true,
-            );
+            [$left_true, $left_false] = $states_of($expr->left, $incoming);
+            [$right_true, $right_false] = $states_of($expr->right, $left_true);
 
             return [$right_true, $left_false + $right_false];
         }
@@ -937,64 +986,26 @@ final class IfConditionalAnalyzer
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
         ) {
-            [$left_true, $left_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->left,
-                $var_id,
-                $self,
-                $incoming,
-            );
-            [$right_true, $right_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->right,
-                $var_id,
-                $self,
-                $left_false,
-            );
+            [$left_true, $left_false] = $states_of($expr->left, $incoming);
+            [$right_true, $right_false] = $states_of($expr->right, $left_false);
 
             return [$left_true + $right_true, $right_false];
         }
 
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
-            [$cond_true, $cond_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->cond,
-                $var_id,
-                $self,
-                $incoming,
-            );
+            [$cond_true, $cond_false] = $states_of($expr->cond, $incoming);
 
             // `$a ?: $b` is the value of `$a` where that is truthy
-            [$if_true, $if_false] = $expr->if !== null
-                ? self::getAssignmentStates($statements_analyzer, $expr->if, $var_id, $self, $cond_true)
-                : [$cond_true, []];
-            [$else_true, $else_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->else,
-                $var_id,
-                $self,
-                $cond_false,
-            );
+            [$if_true, $if_false] = $expr->if !== null ? $states_of($expr->if, $cond_true) : [$cond_true, []];
+            [$else_true, $else_false] = $states_of($expr->else, $cond_false);
 
             return [$if_true + $else_true, $if_false + $else_false];
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-            [$left_true, $left_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->left,
-                $var_id,
-                $self,
-                $incoming,
-            );
+            [$left_true, $left_false] = $states_of($expr->left, $incoming);
             // the right operand only runs where the left one is null
-            [$right_true, $right_false] = self::getAssignmentStates(
-                $statements_analyzer,
-                $expr->right,
-                $var_id,
-                $self,
-                $left_false + $left_true,
-            );
+            [$right_true, $right_false] = $states_of($expr->right, $left_false + $left_true);
 
             return [$left_true + $right_true, $left_false + $right_false];
         }
@@ -1002,11 +1013,13 @@ final class IfConditionalAnalyzer
         // any other expression: an assignment in a part it may skip (a nested ternary, `&&`, `??`, `match`, `?->`)
         // leaves the incoming states possible
         $full_states = [];
-        $unconditional_assignments = self::getAssignmentsInCondition($expr, true);
+        $unconditional_assignments = null;
 
         foreach (self::getAssignmentsInCondition($expr) as $assign) {
             if (ExpressionIdentifier::getExtendedVarId($assign->var, $self, $statements_analyzer) === $var_id) {
-                $full_states['full#' . spl_object_id($assign)] = true;
+                $assign_id = spl_object_id($assign);
+                $full_states["full#$assign_id"] = [$assign_id, null];
+                $unconditional_assignments ??= self::getAssignmentsInCondition($expr, true);
 
                 if (!in_array($assign, $unconditional_assignments, true)
                     && !self::isOverwrittenByAnUnconditionalAssignment(
@@ -1080,6 +1093,14 @@ final class IfConditionalAnalyzer
         bool $only_unconditional,
         array &$assignments,
     ): void {
+        // most nodes: they assign nothing and hold no other node
+        if (($node instanceof PhpParser\Node\Expr\Variable && is_string($node->name))
+            || $node instanceof PhpParser\Node\Name
+            || $node instanceof PhpParser\Node\Identifier
+        ) {
+            return;
+        }
+
         if ($node instanceof PhpParser\Node\Expr\Closure
             || $node instanceof PhpParser\Node\Expr\ArrowFunction
             || $node instanceof PhpParser\Node\Stmt\ClassLike
@@ -1092,19 +1113,27 @@ final class IfConditionalAnalyzer
             $assignments[] = $node;
         }
 
-        if ($only_unconditional
-            && ($node instanceof PhpParser\Node\Expr\Ternary
-                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                || $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce
-                || $node instanceof PhpParser\Node\Expr\Match_
-                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-        ) {
-            return;
+        if ($only_unconditional) {
+            $first_operand = match (true) {
+                $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd,
+                $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr,
+                $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd,
+                $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr,
+                $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => $node->left,
+                $node instanceof PhpParser\Node\Expr\Ternary,
+                $node instanceof PhpParser\Node\Expr\Match_ => $node->cond,
+                $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce,
+                $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch,
+                $node instanceof PhpParser\Node\Expr\NullsafeMethodCall => $node->var,
+                default => null,
+            };
+
+            // the other operands may not run
+            if ($first_operand !== null) {
+                self::addAssignmentsInCondition($first_operand, true, $assignments);
+
+                return;
+            }
         }
 
         if ($node instanceof PhpParser\Node\Expr\Assign) {

@@ -13,8 +13,11 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
+
+use function array_filter;
 
 /**
  * The sources of `@psalm-taint-source (<conditional>)`: the taints of what a call returns are those of the conditional
@@ -46,8 +49,11 @@ final class ConditionalTaintSources
 
         if ($storage->conditional_taint_sources !== []) {
             $source_storages = [$storage];
-        } elseif ($method_id !== null && $storage->taint_source_types === 0 && !$storage->no_taint_source) {
-            $source_storages = MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources($codebase, $method_id);
+        } elseif ($method_id !== null) {
+            $source_storages = array_filter(
+                MethodCallReturnTypeFetcher::getInheritedSources($codebase, $method_id, $storage),
+                static fn(MethodStorage $source): bool => $source->conditional_taint_sources !== [],
+            );
         } else {
             return $type;
         }

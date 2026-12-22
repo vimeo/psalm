@@ -141,12 +141,19 @@ final class PropertyAccessAnalyzer
             ?? null;
 
         if ($new_property_name !== null) {
+            $name_end = (int) $stmt->name->getAttribute('endFilePos');
+
+            // `$object->{'name'}` ends after its name, which is an expression
+            if ((int) $stmt->getAttribute('endFilePos') > $name_end) {
+                $new_property_name = '\'' . $new_property_name . '\'';
+            }
+
             FileManipulationBuffer::add(
                 $statements_analyzer->getFilePath(),
                 [
                     new FileManipulation(
                         (int) $stmt->name->getAttribute('startFilePos'),
-                        (int) $stmt->name->getAttribute('endFilePos') + 1,
+                        $name_end + 1,
                         $new_property_name,
                     ),
                 ],

@@ -105,8 +105,6 @@ final class LoopAnalyzer
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
     ): void {
-        $traverser = new PhpParser\NodeTraverser;
-
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
 
@@ -114,10 +112,11 @@ final class LoopAnalyzer
 
         ConstFetchAnalyzer::declareLoopConstants($statements_analyzer, $loop_context, $loop_nodes);
 
-        $assignment_mapper = new AssignmentMapVisitor($loop_context->self, collects_feeding_var_ids: true);
-        $traverser->addVisitor($assignment_mapper);
-
-        $traverser->traverse($loop_nodes);
+        $assignment_mapper = AssignmentMapVisitor::collect(
+            $loop_nodes,
+            $loop_context->self,
+            collects_feeding_var_ids: true,
+        );
 
         $assignment_map = $assignment_mapper->getAssignmentMap();
 
@@ -199,8 +198,10 @@ final class LoopAnalyzer
             $assignment_depth = self::getAssignmentMapDepth($first_var_id, $assignment_map);
         }
 
-        // what an iteration defines otherwise is seen by the next one
-        if ($assignment_depth === 0 && $assignment_mapper->getDefinedVarIds()) {
+        // what an iteration defines otherwise, or a call changes (`self::set()`), is seen by the next one
+        if ($assignment_depth === 0
+            && ($assignment_mapper->getDefinedVarIds() || $assignment_mapper->hasUnfollowedWrites())
+        ) {
             $assignment_depth = 1;
         }
 
@@ -3046,7 +3047,7 @@ final class LoopAnalyzer
     }
 
     /**
-     * @param array<string, array<string, bool>>   $assignment_map
+     * @param array<string, array<string, true>> $assignment_map
      * @psalm-pure
      */
     private static function getAssignmentMapDepth(string $first_var_id, array $assignment_map): int
@@ -3111,12 +3112,7 @@ final class LoopAnalyzer
             return [];
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($this_class_name);
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse($exprs);
-
-        return $assignment_mapper->getAssignedVarIds();
+        return AssignmentMapVisitor::collect($exprs, $this_class_name)->getAssignedVarIds();
     }
 
     /**
@@ -3559,10 +3555,7 @@ final class LoopAnalyzer
      */
     private static function getWrittenVarIds(array $nodes, ?string $this_class_name): array
     {
-        $visitor = new AssignmentMapVisitor($this_class_name);
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
+        $visitor = AssignmentMapVisitor::collect($nodes, $this_class_name);
 
         return $visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() + $visitor->getByRefArgVarIds();
     }

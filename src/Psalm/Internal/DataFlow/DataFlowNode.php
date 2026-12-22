@@ -70,6 +70,11 @@ final class DataFlowNode implements Stringable
     public const CLOSURE_USE = 'closure-use';
 
     /**
+     * The label of what the call of a closure gives, when the analysis doesn't know which closure it calls
+     */
+    public const CLOSURE_RESULT = 'closure result';
+
+    /**
      * The prefix of the ids of the nodes of getForNarrowingToScalar()
      */
     private const NARROWED_TO_SCALAR = 'narrowed to a scalar: ';
@@ -1004,6 +1009,19 @@ final class DataFlowNode implements Stringable
         return str_contains($id, self::TRAIT_USER)
             ? (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id)
             : $id;
+    }
+
+    /**
+     * What the id $id of a node of getForAssignment(), or of a specialized one, has after its location (see
+     * $location_suffix), '' if it has nothing
+     *
+     * @psalm-pure
+     */
+    public static function getLocationSuffix(string $id): string
+    {
+        return preg_match('/:\d+(?:-\d+)?((?: for [^ ]+|' . self::TRAIT_USER . '[0-9a-f]{8})+)/', $id, $matches) === 1
+            ? $matches[1]
+            : '';
     }
 
     /**

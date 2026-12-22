@@ -9,6 +9,7 @@ use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\MutationLevelResolver;
+use Psalm\Internal\Overlay\ReferenceIndex;
 
 /**
  * Used to determine which files reference other files, necessary for using the --diff
@@ -16,6 +17,7 @@ use Psalm\Internal\Codebase\MutationLevelResolver;
  *
  * @psalm-import-type FileMapType from Analyzer
  * @psalm-import-type MutationInfo from MutationLevelResolver
+ * @psalm-import-type Data from ReferenceIndex as ReferenceIndexData
  * @internal
  */
 final class FileReferenceCacheProvider
@@ -28,9 +30,9 @@ final class FileReferenceCacheProvider
     private const ISSUES_CACHE_NAME = 'issues';
     private const FILE_MAPS_CACHE_NAME = 'file_maps';
     private const TYPE_COVERAGE_CACHE_NAME = 'type_coverage';
-    private const UNKNOWN_MEMBER_CACHE_NAME = 'unknown_member_references';
     private const METHOD_PARAM_USE_CACHE_NAME = 'method_param_use_files';
     private const CODE_USE_GRAPH_CACHE_NAME = 'code_use_graph';
+    private const REFERENCE_INDEX_CACHE_NAME = 'reference_index';
     /** @var Cache<array> */
     private readonly Cache $cache;
 
@@ -42,6 +44,12 @@ final class FileReferenceCacheProvider
     public function consolidate(): void
     {
         $this->cache->consolidate();
+    }
+
+    /** @see Cache::isCold() */
+    public function isCold(): bool
+    {
+        return $this->cache->isCold();
     }
 
     public function getCachedFileReferences(): ?array
@@ -62,11 +70,6 @@ final class FileReferenceCacheProvider
     public function getCachedMethodDependencies(): ?array
     {
         return $this->load(self::METHOD_DEPENDENCIES_CACHE_NAME);
-    }
-
-    public function getCachedMixedMemberNameReferences(): ?array
-    {
-        return $this->load(self::UNKNOWN_MEMBER_CACHE_NAME);
     }
 
     public function getCachedMethodParamUses(): ?array
@@ -134,11 +137,6 @@ final class FileReferenceCacheProvider
         $this->cache->saveItem(self::METHOD_DEPENDENCIES_CACHE_NAME, $member_references);
     }
 
-    public function setCachedMixedMemberNameReferences(array $references): void
-    {
-        $this->cache->saveItem(self::UNKNOWN_MEMBER_CACHE_NAME, $references);
-    }
-
     public function setCachedMethodParamUses(array $uses): void
     {
         $this->cache->saveItem(self::METHOD_PARAM_USE_CACHE_NAME, $uses);
@@ -160,6 +158,31 @@ final class FileReferenceCacheProvider
     public function setCachedCodeUseGraph(array $data): void
     {
         $this->cache->saveItem(self::CODE_USE_GRAPH_CACHE_NAME, $data);
+    }
+
+    /**
+     * @return ReferenceIndexData|null
+     */
+    public function getReferenceIndex(): ?array
+    {
+        /** @var ReferenceIndexData|null */
+        return $this->load(self::REFERENCE_INDEX_CACHE_NAME);
+    }
+
+    /**
+     * @param ReferenceIndexData $index
+     */
+    public function setReferenceIndex(array $index): void
+    {
+        $this->cache->saveItem(self::REFERENCE_INDEX_CACHE_NAME, $index);
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function writesToDisk(): bool
+    {
+        return $this->cache->writesToDisk();
     }
 
     /**

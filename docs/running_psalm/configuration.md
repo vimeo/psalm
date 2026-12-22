@@ -977,6 +977,7 @@ The `name` of a `<directory>` or `<file>` can contain `*`, which matches any par
     <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
     <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
     <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+    <directory name="src/[[]id]/*" />     <!-- src/[id]/Foo: beside a wildcard, write [ as [[] -->
   </ignoreFiles>
 </projectFiles>
 ```
@@ -1097,7 +1098,7 @@ Psalm also ships stubs for some libraries, loaded when your code uses them (see 
 Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
-Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
+Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses, and the classes that implement it if it is an interface. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
 ```xml
 <ignoreExceptions>
   <class name="fully\qualified\path\Exc" onlyGlobalScope="true" />
@@ -1143,7 +1144,7 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A function is reported where it is called or made a first-class callable (`dd(...)`). A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
@@ -1159,6 +1160,7 @@ Optional. Allows you to specify a list of constants that should emit the [`Forbi
 ```xml
 <forbiddenConstants>
   <constant name="FILTER_VALIDATE_URL" />
+  <constant name="Some\Name\Space\LEGACY" />
 </forbiddenConstants>
 ```
 

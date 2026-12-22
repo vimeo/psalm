@@ -28,6 +28,7 @@ use UnexpectedValueException;
 
 use function array_pop;
 use function count;
+use function in_array;
 
 /**
  * @internal
@@ -117,6 +118,13 @@ final class NodeDataProvider implements NodeTypeProvider
     private array $trial_starts = [];
 
     /**
+     * Whether each trial in progress leaves the mixed assignments it narrows reported
+     *
+     * @var list<bool>
+     */
+    private array $trials_keep_mixed_assignments = [];
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -141,17 +149,28 @@ final class NodeDataProvider implements NodeTypeProvider
      * Starts a trial analysis: what is written until rollbackTrial() is undone then, so that analysing nodes again
      * in another context leaves what their real analysis recorded
      *
+     * @param bool $keeps_mixed_assignments whether a mixed variable it narrows may still be mixed after the code
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function startTrial(): void
+    public function startTrial(bool $keeps_mixed_assignments = false): void
     {
+        $this->trials_keep_mixed_assignments[] = $keeps_mixed_assignments;
         $this->trial_log ??= [];
         $this->trial_starts[] = count($this->trial_log);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function keepsMixedAssignments(): bool
+    {
+        return in_array(true, $this->trials_keep_mixed_assignments, true);
     }
 
     public function rollbackTrial(): void
     {
         $start = array_pop($this->trial_starts);
+        array_pop($this->trials_keep_mixed_assignments);
 
         if ($start === null || $this->trial_log === null) {
             throw new UnexpectedValueException('No trial analysis to roll back');
@@ -468,20 +487,20 @@ final class NodeDataProvider implements NodeTypeProvider
 
     /**
      * Records the variables of the scope that calling the callable may write through what a closure captured by
-     * reference
+     * reference, or for the right operand of an `&&`, the properties its calls may have written
      *
      * @param array<string, true> $var_ids
      */
-    public function setVarIdsWrittenByCall(Expr $callable, array $var_ids): void
+    public function setVarIdsWrittenByCall(Expr $expr, array $var_ids): void
     {
         if ($this->trial_log !== null) {
-            $this->logWrite($this->vars_written_by_call, $callable);
+            $this->logWrite($this->vars_written_by_call, $expr);
         }
 
         if ($var_ids) {
-            $this->vars_written_by_call[$callable] = $var_ids;
+            $this->vars_written_by_call[$expr] = $var_ids;
         } else {
-            unset($this->vars_written_by_call[$callable]);
+            unset($this->vars_written_by_call[$expr]);
         }
     }
 
@@ -489,9 +508,9 @@ final class NodeDataProvider implements NodeTypeProvider
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    public function getVarIdsWrittenByCall(Expr $callable): array
+    public function getVarIdsWrittenByCall(Expr $expr): array
     {
-        return $this->vars_written_by_call[$callable] ?? [];
+        return $this->vars_written_by_call[$expr] ?? [];
     }
 
     /**

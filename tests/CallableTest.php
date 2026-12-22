@@ -571,6 +571,97 @@ final class CallableTest extends TestCase
                     '$c===' => 'Closure[pure](Foo):1|callable-object',
                 ],
             ],
+            'callableArrayPassedToStrictCallMapKeepsItsArrayType' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Display
+                    {
+                        /** @param list<string> $fields @return list<string> */
+                        public function filterWith(array $fields): array
+                        {
+                            $pair = [$this, \'isShown\'];
+                            $fields = array_values(array_filter($fields, $pair));
+                            $pair[0]->other();
+                            return $fields;
+                        }
+
+                        public function other(): void {}
+
+                        private function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'callableArrayPassedToUserCallableParamKeepsItsArrayType' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Display
+                    {
+                        public function run(): void
+                        {
+                            $pair = [$this, \'isShown\'];
+                            takesCallable($pair);
+                            $pair[0]->other();
+                        }
+
+                        public function other(): void {}
+
+                        public function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }
+
+                    /** @param callable(string):bool $c */
+                    function takesCallable(callable $c): void {}',
+                'assertions' => [],
+            ],
+            'callableArrayPassedToNonStrictCallMapKeepsItsArrayType' => [
+                'code' => '<?php
+                    final class Display
+                    {
+                        /** @param list<string> $fields @return list<string> */
+                        public function filterWith(array $fields): array
+                        {
+                            $pair = [$this, \'isShown\'];
+                            $fields = array_values(array_filter($fields, $pair));
+                            $pair[0]->other();
+                            return $fields;
+                        }
+
+                        public function other(): void {}
+
+                        private function isShown(string $field): bool {
+                            return $field !== \'\';
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'callableInvokableObjectPassedToCallableParamKeepsItsClass' => [
+                'code' => '<?php
+                    final class Invokable {
+                        public function __invoke(int $i): int { return $i; }
+                        public function other(): void {}
+                    }
+                    function takesCallable(callable $c): void {}
+                    function f(Invokable $o): void {
+                        takesCallable($o);
+                        $o->other();
+                    }',
+                'assertions' => [],
+            ],
+            'callableLiteralStringPassedToCallableParamKeepsItsLiteral' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+                    /** @var \'strlen\' $f */
+                    $f = \'strlen\';
+                    takesCallable($f);',
+                'assertions' => [
+                    '$f===' => "'strlen'",
+                ],
+            ],
             'isCallableKeepsALiteralNamingAUserFunction' => [
                 'code' => '<?php
                     function handle(int $x): int { return $x; }
@@ -629,6 +720,26 @@ final class CallableTest extends TestCase
                 'assertions' => [
                     '$result===' => 'int|null',
                 ],
+            ],
+            'isCallableKeepsALiteralNamingAFunctionFromTheRoot' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function handle(int $x): int { return $x; }
+                    }
+
+                    namespace {
+                        /**
+                         * @param "\\\\ctype_alnum"|"\\\\Lib\\\\handle"|"\\\\nope" $name
+                         * @return "\\\\ctype_alnum"|"\\\\Lib\\\\handle"
+                         */
+                        function callableNames(string $name): string {
+                            if (is_callable($name)) {
+                                return $name;
+                            }
+
+                            return "\\\\ctype_alnum";
+                        }
+                    }',
             ],
             'callableArrayOfAMethodTag' => [
                 'code' => '<?php
@@ -2425,6 +2536,206 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'callableArrayOfAMagicMethodHasTheTemplatesOfItsObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method T get()
+                     * @method void set(T $value)
+                     */
+                    interface Box {}
+
+                    /** @param callable(): int $c */
+                    function takeGetter(callable $c): void {}
+
+                    /** @param callable(int): void $c */
+                    function takeSetter(callable $c): void {}
+
+                    /**
+                     * @template R
+                     * @param callable(): R $c
+                     * @return R
+                     */
+                    function apply(callable $c): mixed {
+                        return $c();
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @return array{int}
+                     */
+                    function test(Box $box): array {
+                        takeGetter([$box, "get"]);
+                        takeSetter([$box, "set"]);
+
+                        return [apply([$box, "get"])];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callablesOfAClassExtendingAGenericClassHaveTheTypesItBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method static T make()
+                     */
+                    abstract class Box {
+                        /** @return T */
+                        abstract public static function real(): mixed;
+
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    abstract class IntBox extends Box {}
+
+                    /** @param callable(): int $c */
+                    function take(callable $c): void {}
+
+                    function test(IntBox $box): void {
+                        take([$box, "make"]);
+                        take([$box, "real"]);
+                        take([IntBox::class, "real"]);
+                        take("IntBox::make");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callablesOfAnEnumUsingAGenericTraitHaveTheTypesItBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Gets {
+                        /** @return T|null */
+                        public function get(): mixed {
+                            return null;
+                        }
+                    }
+
+                    enum Suit {
+                        /** @use Gets<string> */
+                        use Gets;
+
+                        case Hearts;
+                    }
+
+                    $closure = Closure::fromCallable([Suit::Hearts, "get"]);',
+                'assertions' => [
+                    '$closure===' => 'Closure[impure]():(null|string)',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callablesOfATraitMethodInheritingTheTemplatesOfTheInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        /**
+                         * @template U of int
+                         * @param U $x
+                         * @param list<U> $list
+                         */
+                        public function __invoke(int $x, array $list): void;
+                    }
+
+                    trait Handles {
+                        public function __invoke(int $x, array $list): void {}
+                    }
+
+                    final class C implements Handler {
+                        use Handles;
+                    }
+
+                    /** @param Closure(int, list<int>): void $c */
+                    function takeClosure(Closure $c): void {}
+
+                    /** @param callable(int, list<int>): void $c */
+                    function takeCallable(callable $c): void {}
+
+                    function test(C $c): void {
+                        takeCallable($c);
+                        takeCallable([$c, "__invoke"]);
+
+                        $of_object = Closure::fromCallable($c);
+                        $of_object(1, [1]);
+                        takeClosure($of_object);
+
+                        $of_method = Closure::fromCallable([$c, "__invoke"]);
+                        $of_method(1, [1]);
+                        takeClosure($of_method);
+
+                        $first_class = $c(...);
+                        $first_class(1, [1]);
+                        takeClosure($first_class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableArrayOfAMagicMethodReturningStatic' => [
+                'code' => '<?php
+                    /** @method static with(int $x) */
+                    interface Fluent {}
+
+                    /** @param callable(int): Fluent $c */
+                    function take(callable $c): void {}
+
+                    function test(Fluent $fluent): void {
+                        take([$fluent, "with"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'invokeOfATraitReturningSelfReturnsTheClassUsingIt' => [
+                'code' => '<?php
+                    trait ReturnsSelf {
+                        /** @return self */
+                        public function __invoke() {
+                            return $this;
+                        }
+                    }
+
+                    class A {
+                        use ReturnsSelf;
+                    }
+
+                    class B extends A {}
+
+                    /** @param callable(): A $c */
+                    function take(callable $c): void {}
+
+                    function test(A $a, B $b): void {
+                        take($a);
+                        take($b);
+                    }',
+            ],
+            'invokeOfAnObjectBoundToTheTemplateOfItsOwnClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __invoke(mixed $value): void {}
+
+                        /** @param callable(list<T>): void $c */
+                        private function take(callable $c): void {}
+
+                        /** @param Box<list<T>> $box */
+                        public function test(Box $box): void {
+                            $this->take($box);
+                            $this->take([$box, "__invoke"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callableArrayOfAMagicMethodGuardedByMethodExists' => [
                 'code' => '<?php
@@ -6201,7 +6512,7 @@ final class CallableTest extends TestCase
                     takes(static fn(int $n): bool => $n > 0);
                     takes(var_dump(...));',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ForbiddenCode'],
                 'php_version' => '8.1',
             ],
             'nativeFunctionWithSeveralSignaturesNamedByAStringFitsEachTime' => [
@@ -9595,6 +9906,71 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'callableArrayOfAMagicMethodHasTheTemplatesOfItsObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method T get()
+                     */
+                    interface Box {}
+
+                    /** @param callable(): int $c */
+                    function take(callable $c): void {}
+
+                    /** @param Box<string> $box */
+                    function test(Box $box): void {
+                        take([$box, "get"]);
+                    }',
+                'error_message' => 'expects callable[impure]():int, but callable[impure]():string provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'invokeOfATraitReturningSelfDoesNotReturnTheChildClass' => [
+                'code' => '<?php
+                    trait ReturnsSelf {
+                        /** @return self */
+                        public function __invoke() {
+                            return $this;
+                        }
+                    }
+
+                    class A {
+                        use ReturnsSelf;
+                    }
+
+                    class B extends A {}
+
+                    /** @param callable(): B $c */
+                    function take(callable $c): void {}
+
+                    function test(B $b): void {
+                        take($b);
+                    }',
+                'error_message' => 'expects callable[impure]():B, but parent type callable[impure]():A provided',
+            ],
+            'invokeOfATraitTakesTheParamTypesOfTheInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        /** @param list<int> $x */
+                        public function __invoke(array $x): void;
+                    }
+
+                    trait Handles {
+                        public function __invoke(array $x): void {}
+                    }
+
+                    final class C implements Handler {
+                        use Handles;
+                    }
+
+                    /** @param callable(array<string, int>): void $c */
+                    function take(callable $c): void {}
+
+                    function test(C $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'callable[impure](list<int>):void provided',
+            ],
             'callableArrayOfAMethodThatIsNotDeclaredByAnAnnotation' => [
                 'code' => '<?php
                     /**
@@ -10058,6 +10434,20 @@ final class CallableTest extends TestCase
 
                     foo(A::class . "::barr");',
                 'error_message' => 'UndefinedMethod',
+            ],
+            'undefinedCallableMethodWithAnUnderscoreClassConcat' => [
+                'code' => '<?php
+                    class A {
+                        public static function foo_bar(string $a): string {
+                            return $a . "b";
+                        }
+                    }
+
+                    function foo(callable $c): void {}
+
+                    foo(A::class . "::foo_bar");
+                    foo(A::class . "::foo_barr");',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
             ],
             'privateStaticCallbackByClassStringToAFunctionOutsideTheClass' => [
                 'code' => '<?php

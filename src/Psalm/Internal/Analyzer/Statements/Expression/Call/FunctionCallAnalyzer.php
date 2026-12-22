@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -73,7 +74,6 @@ use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -558,7 +558,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // after the arguments, which may themselves give back `$this`
-        MethodCallPurityAnalyzer::markFuncCallReturningThis(
+        ReturnsThisAnalyzer::markFuncCallReturningThis(
             $codebase,
             $real_stmt,
             $function_call_info->function_storage,
@@ -644,7 +644,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
                 && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
-                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info, $context)
+                && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
                     // both types describe the same value: the remembered one keeps what conditions told about it,
@@ -702,6 +702,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info,
                     $code_location,
                     $context,
+                );
+
+                NamedFunctionCallHandler::checkForbiddenFunction(
+                    $statements_analyzer,
+                    $stmt,
+                    strtolower($function_call_info->function_id),
                 );
 
                 return true;
@@ -762,11 +768,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // the variable may still hold what the parameter was given, next to the callables assigned to it
-        FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+        $param_nodes = FunctionCallReturnTypeFetcher::taintCallableParamCall(
+            $statements_analyzer,
+            $stmt,
+            $real_stmt,
+            $context,
+        );
 
         if ($function_call_info->callable_ids === []) {
             self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
+
+        FunctionCallReturnTypeFetcher::taintUnknownClosureParams(
+            $statements_analyzer,
+            $stmt,
+            $param_nodes,
+            $function_call_info->callable_ids !== [],
+        );
 
         // also those of a union whose last callable is a named function
         if ($stmt->name instanceof PhpParser\Node\Expr) {
@@ -844,16 +862,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
-        self::checkFunctionCallPurity(
-            $statements_analyzer,
-            $codebase,
-            $stmt,
-            $function_name,
-            $function_call_info,
-            $context,
-            $template_result,
-            $other_callees_type !== null,
-        );
+        // the calls a switch case is compared with aren't in the code
+        if (!$stmt->getAttribute('switchCaseCondition')) {
+            self::checkFunctionCallPurity(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $function_name,
+                $function_call_info,
+                $context,
+                $template_result,
+                $other_callees_type !== null,
+            );
+        }
 
         if ($function_call_info->function_storage !== null) {
             // the list says what a builtin does, its stub doesn't
@@ -1058,7 +1079,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $result_node = DataFlowNode::getForAssignment(
+            DataFlowNode::CLOSURE_RESULT,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
         $graph->addNode($result_node);
         // the call already uses the variable the closure is in
         $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
@@ -3086,8 +3110,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->codebase;
-
         assert($statements_analyzer->data_flow_graph !== null);
         $arg_location = new CodeLocation($statements_analyzer, $function_name);
 
@@ -3101,10 +3123,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $statements_analyzer->taint_flow_graph->addSink($custom_call_sink);
 
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
@@ -3402,7 +3421,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub) {
                 $mutations = $codebase->functions->getCallMapFunctionCapabilities(
                     $statements_analyzer,
-                    $context,
                     $codebase,
                     $function_call_info->function_id,
                     $stmt->getArgs(),
@@ -3484,6 +3502,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && $codebase->find_unused_variables
                 && !$context->inside_conditional
                 && !$context->inside_unset
+                && !self::isGivenAClosureWritingByReference($stmt->getArgs())
             ) {
                 /**
                  * If a function is pure, and has the return type of 'no-return',
@@ -3515,6 +3534,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether an argument is a closure that captures a variable by reference: the call may be made for what the
+     * closure writes to it, which its purity leaves out (see CallPurityResolver::getArgumentPurity())
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-pure
+     */
+    private static function isGivenAClosureWritingByReference(array $args): bool
+    {
+        return array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->value instanceof PhpParser\Node\Expr\Closure
+                && array_any($arg->value->uses, static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef),
+        );
     }
 
     /**
@@ -3645,7 +3680,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         Union $stmt_type,
         FunctionCallInfo $function_call_info,
-        Context $context,
     ): bool {
         if ($function_call_info->function_id === null || $function_call_info->hasByReferenceParameters()) {
             return false;
@@ -3678,7 +3712,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // the capabilities of a function of the call map depend on the arguments of the call
         return $codebase->functions->getCallMapFunctionCapabilities(
             $statements_analyzer,
-            $context,
             $codebase,
             $function_call_info->function_id,
             $stmt->getArgs(),
@@ -3694,6 +3727,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
+            // a template is one of the types it is bounded by (`T of Traversable`)
+            if ($atomic instanceof TTemplateParam) {
+                if (!self::isOnlyObjects($atomic->as)) {
+                    return false;
+                }
+
+                continue;
+            }
+
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
                 return false;
             }

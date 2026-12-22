@@ -59,8 +59,7 @@ final class DecidedConditionalReplacer extends MutableTypeVisitor
         }
 
         if ($decided) {
-            $type = $type->getBuilder()->setTypes(TypeCombiner::combine($parts, $this->codebase)->getAtomicTypes())
-                ->freeze();
+            $type = $type->setTypes(TypeCombiner::combine($parts, $this->codebase)->getAtomicTypes());
         }
 
         return null;

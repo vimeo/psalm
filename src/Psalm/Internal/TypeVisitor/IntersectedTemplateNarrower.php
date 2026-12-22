@@ -73,9 +73,9 @@ final class IntersectedTemplateNarrower extends MutableTypeVisitor
         }
 
         if ($changed) {
-            $type = $type->getBuilder()->setTypes(
+            $type = $type->setTypes(
                 $read_offset ? TypeCombiner::combine($atomic_types, $this->codebase)->getAtomicTypes() : $atomic_types,
-            )->freeze();
+            );
         }
 
         return null;

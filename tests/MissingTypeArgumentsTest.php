@@ -132,6 +132,19 @@ final class MissingTypeArgumentsTest extends TestCase
                  class A { use T; }',
                 [],
             ],
+            'parent' => [
+                '/** @extends Coll<int, string> */
+                 class Strings extends Coll {
+                    /**
+                     * @param parent $a
+                     * @param parent<int, string> $b
+                     */
+                    public function f($a, $b): void {}
+                 }',
+                [
+                    'MissingTypeArguments: The type of $a of Strings::f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
+                ],
+            ],
             'redeclaredProperty' => [
                 'class A {
                     protected ?Coll $c = null;

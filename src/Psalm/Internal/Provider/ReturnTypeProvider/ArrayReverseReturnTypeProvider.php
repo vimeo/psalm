@@ -63,7 +63,11 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         if ($first_arg_array instanceof TArray) {
-            return $first_arg_type->isSingleAtomic() ? $first_arg_type : new Union([$first_arg_array]);
+            $first_arg_array = $first_arg_array->setNextKey(null);
+
+            return $first_arg_type->isSingleAtomic()
+                ? $first_arg_type->setTypes([$first_arg_array])
+                : new Union([$first_arg_array]);
         }
 
         if ($first_arg_array->is_list) {
@@ -106,7 +110,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                     $reversed_array_items[$i] = $reversed_array_items[$i]->setPossiblyUndefined(true);
                 }
 
-                return new Union([$first_arg_array->setProperties($reversed_array_items)]);
+                return new Union([$first_arg_array->setNextKey(null)->setProperties($reversed_array_items)]);
             }
 
             return new Union([TKeyedArray::make(

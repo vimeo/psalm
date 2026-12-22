@@ -492,11 +492,13 @@ final class MatchAnalyzer
                     [],
                 );
 
-                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                    $statements_analyzer->codebase,
-                    $other_values,
-                    $cond_type,
-                )) {
+                if ($other_values->isNever()
+                    || !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $statements_analyzer->codebase,
+                        $other_values,
+                        $cond_type,
+                    )
+                ) {
                     continue;
                 }
             }

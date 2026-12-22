@@ -703,7 +703,11 @@ function intdiv(int $num1, int $num2): int {}
  * @param TStep $step
  * @return (
  *     T is int
- *     ? (TStep is int ? non-empty-list<int> : non-empty-list<float>)
+ *     ? (
+ *         TStep is int
+ *         ? non-empty-list<int>
+ *         : (PHP_VERSION_ID is int<80300, max> ? non-empty-list<int|float> : non-empty-list<float>)
+ *     )
  *     : (
  *         T is float
  *         ? non-empty-list<float>
@@ -2100,6 +2104,20 @@ function mb_substitute_character(string|int|null $substitute_character = null): 
  * @psalm-suppress ReferenceConstraintViolation
  */
 function stream_select(null|array &$read, null|array &$write, null|array &$except, null|int $seconds, null|int $microseconds = null) : bool|int {}
+
+/**
+ * @template TRead of null|array<array-key, resource>
+ * @template TWrite of null|array<array-key, resource>
+ * @template TExcept of null|array<array-key, resource>
+ * @param TRead $read
+ * @param TWrite $write
+ * @param TExcept $except
+ * @return false|int<0, max>
+ * @param-out (TRead is null ? null : array<key-of<TRead>, value-of<TRead>>) $read
+ * @param-out (TWrite is null ? null : array<key-of<TWrite>, value-of<TWrite>>) $write
+ * @param-out (TExcept is null ? null : array<key-of<TExcept>, value-of<TExcept>>) $except
+ */
+function socket_select(null|array &$read, null|array &$write, null|array &$except, null|int $seconds, int $microseconds = 0) : bool|int {}
 
 /**
  * @psalm-pure

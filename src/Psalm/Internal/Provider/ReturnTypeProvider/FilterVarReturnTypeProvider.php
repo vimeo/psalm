@@ -62,7 +62,7 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         $codebase      = $statements_analyzer->codebase;
 
         if (! isset($call_args[0])) {
-            return FilterUtils::missingFirstArg($codebase);
+            return FilterUtils::getInvalidArgType($codebase);
         }
 
         $filter_int_used = FILTER_DEFAULT;

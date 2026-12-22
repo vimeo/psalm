@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type\ParseTree;
 
+use Override;
 use Psalm\Internal\Type\ParseTree;
 
 /**
@@ -23,5 +24,15 @@ final class TemplateIsTree extends ParseTree
     public function __construct(public string $param_name, ?ParseTree $parent = null)
     {
         $this->parent = $parent;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    #[Override]
+    public function cleanParents(): void
+    {
+        $this->subject?->cleanParents();
+        parent::cleanParents();
     }
 }

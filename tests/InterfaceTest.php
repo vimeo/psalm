@@ -588,6 +588,26 @@ final class InterfaceTest extends TestCase
                         return 0;
                     }',
             ],
+            'propertyOfAnIntersectedInterfaceReadByALiteralName' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /** @param I&object{foo: int} $x */
+                    function shape(object $x): int {
+                        return $x->{"foo"};
+                    }
+
+                    class WithoutFoo {}
+
+                    class WithFoo {
+                        public int $foo = 0;
+                    }
+
+                    /** @param I&WithoutFoo&WithFoo $x */
+                    function declaringClass(object $x): int {
+                        return $x->{"foo"};
+                    }',
+            ],
             'propertyDeclaredByAnInterfaceWinsOverItsMixinWhenRemembered' => [
                 'code' => '<?php
                     final class Data {

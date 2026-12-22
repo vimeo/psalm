@@ -419,6 +419,22 @@ final class NamespaceTest extends TestCase
                     }',
                 'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:47 - Class, interface or enum named App\\Static\\Missing does not exist',
             ],
+            'importedFunctionIsNotANamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function foo(): void {}
+                    }
+                    namespace Lib\foo {
+                        function bar(): void {}
+                    }
+                    namespace App {
+                        use function Lib\foo;
+
+                        foo();
+                        foo\bar();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Function App\foo\bar does not exist',
+            ],
             'callNamespacedFunctionFromEmptyNamespace' => [
                 'code' => '<?php
                     namespace A {

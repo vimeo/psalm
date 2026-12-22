@@ -573,6 +573,89 @@ final class ComparisonAssertionTest extends TestCase
                     '$r===' => 'float(NAN)|null',
                 ],
             ],
+            'notIdenticalToALiteralThatAnotherPartOfTheTypeMayBe' => [
+                'code' => '<?php
+                    interface HasLabel {}
+                    enum Suit implements HasLabel { case Hearts; case Spades; }
+
+                    /**
+                     * @template T of int
+                     * @param 1|T $x
+                     */
+                    function int(int $x): void {
+                        if ($x !== 2) {}
+                    }
+
+                    /** @param 1.5|numeric $x */
+                    function float($x): void {
+                        if ($x !== 2.5) {}
+                    }
+
+                    /**
+                     * @template T of Suit
+                     * @param Suit::Hearts|T $x
+                     */
+                    function template(Suit $x): void {
+                        if ($x !== Suit::Spades) {}
+                    }
+
+                    /** @param Suit::Hearts|HasLabel $x */
+                    function byInterface(HasLabel $x): void {
+                        if ($x !== Suit::Spades) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'notLooselyEqualToALiteralThatANonScalarMayEqual' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @param 6|Foo $x */
+                    function int($x): void {
+                        if ($x != 1) {}
+                    }
+
+                    /** @param 6.5|Foo $x */
+                    function float($x): void {
+                        if ($x != 1.0) {}
+                    }
+
+                    /** @param 6|resource $x */
+                    function resource($x): void {
+                        if ($x != 1) {}
+                    }
+
+                    /** @param "a"|resource $x */
+                    function string($x): void {
+                        if ($x != "1") {}
+                    }',
+            ],
+            'notIdenticalToALiteralUnfoldsARecursiveType' => [
+                'code' => '<?php
+                    $unfolded = null;
+
+                    foreach ($_GET as $value) {
+                        if ($value !== "a") {
+                            $unfolded = $value;
+                        }
+                    }',
+                'assertions' => [
+                    '$unfolded===' => 'array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|null|string',
+                ],
+            ],
+            'notIdenticalToALiteralOfARecursiveType' => [
+                'code' => '<?php
+                    /** @psalm-type Json = array<string, Json>|"a"|"b"|null */
+                    final class Reader {
+                        /** @param Json $x */
+                        public function read($x): void {
+                            if ($x !== "a" && $x !== null && !is_array($x)) {
+                                /** @psalm-check-type-exact $x = "b" */;
+                            }
+                        }
+                    }',
+            ],
             'matchArmOnTheLastEnumCaseBeforeADefaultIsNotReported' => [
                 'code' => '<?php
                     enum Suit { case Hearts; case Spades; }
@@ -1848,6 +1931,41 @@ final class ComparisonAssertionTest extends TestCase
                         if ($s != "") {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'notLooselyEqualToALiteralThatNoPartOfTheTypeCanEqual' => [
+                'code' => '<?php
+                    /** @param 6|array<int> $x */
+                    function f($x): void {
+                        if ($x != 1) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:29',
+            ],
+            'notIdenticalToNanIsAlwaysTrue' => [
+                'code' => '<?php
+                    $x = NAN;
+                    if ($x !== NAN) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'notLooselyEqualToANumberOfAStringThatPhp7CastsToAnother' => [
+                'code' => '<?php
+                    /** @param 6|"abc" $x */
+                    function f($x): void {
+                        if ($x != 1) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'notIdenticalToALiteralOutOfTheRangeNextToAnotherLiteral' => [
+                'code' => '<?php
+                    /** @param 5|int<10, 20> $x */
+                    function f(int $x): void {
+                        if ($x !== 7) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:29',
             ],
             'getDebugTypeOfAFinalClassComparedWithItsClassIsRedundant' => [
                 'code' => '<?php

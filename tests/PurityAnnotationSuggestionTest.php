@@ -111,6 +111,41 @@ final class PurityAnnotationSuggestionTest extends TestCase
         );
     }
 
+    public function testClassOfABracketedGlobalNamespaceIsSuggestedAnImmutableAnnotation(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace {
+                    final class InGlobal {
+                        public function get(): int { return 1; }
+                    }
+                }
+                namespace Foo {
+                    final class InFoo {
+                        public function get(): int { return 1; }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MissingImmutableAnnotation') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        self::assertSame([3, 8], $lines);
+    }
+
     public function testToStringCastInfersUnannotatedCallerLikeExplicitCall(): void
     {
         $file_path = $this->addSuggestionFile(

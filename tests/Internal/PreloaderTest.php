@@ -38,6 +38,9 @@ final class PreloaderTest extends TestCase
         $this->assertTrue(self::isLoaded($unloaded));
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isLoaded(string $class): bool
     {
         return class_exists($class, false) || interface_exists($class, false) || trait_exists($class, false);

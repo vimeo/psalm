@@ -208,6 +208,40 @@ final class TGenericObject extends TNamedObject
         return $cloned;
     }
 
+    /**
+     * The type arguments must be the same objects: combining keeps those as they are, while it may drop flags of equal
+     * ones
+     *
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        return $this === $other
+            || ($other instanceof self
+                && $this->value === $other->value
+                && $this->type_params === $other->type_params
+                && $this->projections === $other->projections
+                && $this->extra_types === $other->extra_types
+                && $this->is_static === $other->is_static
+                && $this->is_static_resolved === $other->is_static_resolved
+                && $this->from_docblock === $other->from_docblock
+                && $this->from_type_variable === $other->from_type_variable
+                && !$this->hasFlagsLostByCombining()
+                && !$other->hasFlagsLostByCombining());
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasFlagsLostByCombining(): bool
+    {
+        return $this->remapped_params
+            || $this->definite_class
+            || $this->from_mixed
+            || $this->imported_constant !== null;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {

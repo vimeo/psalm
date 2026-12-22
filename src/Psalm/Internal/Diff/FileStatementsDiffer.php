@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Diff;
 
 use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 
 use function array_diff_assoc;
@@ -565,15 +566,7 @@ final class FileStatementsDiffer extends AstDiffer
 
         $const_name = $name_value->value;
 
-        // the same names ConstFetchAnalyzer::getConstName() tracks
-        if (preg_match(
-            '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
-            $const_name,
-        ) !== 1) {
-            return null;
-        }
-
-        return $const_name;
+        return ConstFetchAnalyzer::isTrackedConstName($const_name) ? $const_name : null;
     }
 
     private static function getStatementCode(PhpParser\Node $node, string $code): string

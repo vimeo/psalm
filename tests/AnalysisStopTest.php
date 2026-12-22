@@ -312,6 +312,23 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['InvalidArgument 7', 'InvalidArgument 13', 'InvalidArgument 19'],
             ],
+            'assertionOfAMethodOfOneOfTheTypesOfAReceiverIsNotThatOfAClassThatClassExistsFound' => [
+                '<?php
+                    final class A {
+                        /** @psalm-assert !null $v */
+                        public function check(?string $v): void {
+                            if ($v === null) { throw new Exception(); }
+                        }
+                    }
+                    function f(object $o, ?string $v): void {
+                        if (class_exists(Missing::class) && ($o instanceof A || $o instanceof Missing)) {
+                            $o->check($v);
+                            if ($v === null) { echo 1; }
+                            echo strlen([]);
+                        }
+                    }',
+                ['InvalidArgument 12'],
+            ],
             'valueTheConditionStopsForReplacedInALoop' => [
                 '<?php
                     final class A {
@@ -2166,7 +2183,7 @@ final class AnalysisStopTest extends TestCase
                             return $this->f() + strlen(self::s());
                         }
                     }',
-                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10'],
+                ['UnimplementedAbstractMethod 6', 'InvalidArgument 10', 'AbstractMethodCall 11'],
                 '8.1',
             ],
             'classThatDeclaresAnAbstractMethodWithoutBeingAbstractIsAnalysed' => [
@@ -3215,6 +3232,29 @@ final class AnalysisStopTest extends TestCase
             function after(): void {
                 echo strlen([]);
                 echo strlen([]);
+            }'));
+    }
+
+    public function testArgumentsOfAMissingAttributeAreSkippedInALoopToo(): void
+    {
+        self::assertSame(['UndefinedAttributeClass 3', 'UndefinedAttributeClass 5'], $this->getIssues('<?php
+            function f(): void {
+                echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                for ($i = 0; $i < 3; $i++) {
+                    echo get_class(new #[Missing(UNDEFINED_CONSTANT)] class {});
+                }
+            }'));
+    }
+
+    public function testMissingClassComparedWithTheClassOfAnObjectIsReportedOnce(): void
+    {
+        self::assertSame(['UndefinedClass 3', 'UndefinedClass 4', 'UndefinedClass 6'], $this->getIssues('<?php
+            function f(object $o): void {
+                if (get_class($o) === Missing::class) { echo 1; }
+                if ($o::class !== Missing::class) { echo 1; }
+                switch (get_class($o)) {
+                    case Missing::class: echo 1;
+                }
             }'));
     }
 

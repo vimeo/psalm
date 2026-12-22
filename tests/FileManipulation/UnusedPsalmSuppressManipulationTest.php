@@ -279,6 +279,27 @@ final class UnusedPsalmSuppressManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedPsalmSuppress'],
                 'safe_types' => true,
             ],
+            'keepTheSuppressionOfAPossiblyUndefinedVariable' => [
+                'input' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $x = 1;
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
             'keepTheSuppressionsOfADocblockThatSuppressesUnusedPsalmSuppress' => [
                 'input' => '<?php
                     /** @psalm-suppress UndefinedFunction, UnusedPsalmSuppress */

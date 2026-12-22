@@ -31,6 +31,15 @@ final class FileStorage
     public array $referenced_classlikes = [];
 
     /**
+     * The classes plugins queued for scanning when they got the class-likes of the file, with the arguments of
+     * Codebase::queueClassLikeForScanning(). The code of the file does not refer to them.
+     *
+     * @internal
+     * @var array<string, array{analyze_too: bool, store_failure: bool}>
+     */
+    public array $classlikes_queued_by_plugins = [];
+
+    /**
      * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
      * strings name
      *
@@ -72,6 +81,15 @@ final class FileStorage
 
     /** @var array<string, string> */
     public array $declaring_constants = [];
+
+    /**
+     * The types with which a deep scan of the file makes the constants known everywhere if it is autoloaded: also those
+     * its functions and methods define, and the last type of a constant that is defined more than once
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $registered_constants = [];
 
     /**
      * The constants declared here with @deprecated or #[\Deprecated]
@@ -132,9 +150,10 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
-     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the
+     * same name
      *
-     * @var list<LinkableTypeAlias>
+     * @var array<string, list<LinkableTypeAlias>>
      */
     public array $type_imports = [];
 
@@ -178,16 +197,16 @@ final class FileStorage
     public bool $has_dynamic_define = false;
 
     /**
-     * The variables of the global scope the code of the file may write from elsewhere: those it declares `global`
-     * and those it reads in `$GLOBALS`
+     * The variables of the global scope the code of the file may read or write from elsewhere: those it declares
+     * `global` and those it uses in `$GLOBALS`
      *
      * @var array<string, true>
      */
     public array $global_variables = [];
 
     /**
-     * Whether the code of the file may write a variable of the global scope psalm doesn't know: `global $$name`,
-     * `$GLOBALS[$name]` or `$GLOBALS` itself
+     * Whether the code of the file may read or write a variable of the global scope psalm doesn't know:
+     * `global $$name`, `$GLOBALS[$name]` or `$GLOBALS` itself
      */
     public bool $has_dynamic_global = false;
 

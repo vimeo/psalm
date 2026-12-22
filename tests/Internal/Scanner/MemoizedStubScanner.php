@@ -264,6 +264,7 @@ final class MemoizedStubScanner extends FileScanner
 
     /**
      * @psalm-assert-if-true class-string $name
+     * @psalm-pure
      */
     private static function isNative(string $name): bool
     {
@@ -610,6 +611,7 @@ final class MemoizedStubScanner extends FileScanner
      * @param array<string, ClassLikeStorage> $created
      * @param array<string, ClassLikeStorage> $storages
      * @return list<array{'class'|'interface'|'trait'|'enum', string, ?string}>
+     * @psalm-capabilities read-props
      */
     private function getKinds(FileStorage $file_storage, array $created, array $storages): array
     {

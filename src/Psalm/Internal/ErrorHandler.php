@@ -10,6 +10,7 @@ use Throwable;
 
 use function array_slice;
 use function count;
+use function dirname;
 use function end;
 use function error_get_last;
 use function error_reporting;
@@ -21,12 +22,16 @@ use function ini_set;
 use function register_shutdown_function;
 use function set_error_handler;
 use function set_exception_handler;
+use function str_starts_with;
 
+use const DIRECTORY_SEPARATOR;
 use const E_ALL;
 use const E_COMPILE_ERROR;
 use const E_CORE_ERROR;
+use const E_DEPRECATED;
 use const E_ERROR;
 use const E_PARSE;
+use const E_USER_DEPRECATED;
 use const E_USER_ERROR;
 use const PHP_EOL;
 use const STDERR;
@@ -103,6 +108,14 @@ final class ErrorHandler
     }
 
     /**
+     * For a process that ends with a message of its own while the project's code runs
+     */
+    public static function forgetProjectCode(): void
+    {
+        self::$project_code = null;
+    }
+
+    /**
      * Uses no class: loading one could run the autoloader that ended the process again
      */
     private static function reportProjectCodeThatEndedTheProcess(): void
@@ -156,6 +169,14 @@ final class ErrorHandler
             string $error_filename = 'unknown',
             int $error_line = -1,
         ): bool {
+            if (($error_code & (E_DEPRECATED | E_USER_DEPRECATED))
+                && !str_starts_with($error_filename, dirname(__DIR__) . DIRECTORY_SEPARATOR)
+            ) {
+                // about code of the project or of a package, which works. PHP raises those of the compiler only when it
+                // compiles the file, not when opcache has it: thrown, they would make a run differ from the next one
+                return true;
+            }
+
             if (ErrorHandler::$exceptions_enabled && ($error_code & error_reporting())) {
                 throw new RuntimeException(
                     'PHP Error: ' . $error_message

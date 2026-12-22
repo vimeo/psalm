@@ -249,7 +249,7 @@ final class HighOrderFunctionArgHandler
                     $storage,
                     callable_id: $function_id,
                     capabilities: $input_arg_expr->isFirstClassCallable()
-                        ? self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage)
+                        ? self::getNativeCapabilities($statements_analyzer, $function_id, $storage)
                         : null,
                 );
             }
@@ -299,23 +299,14 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Scalar\String_) {
-                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer, $context);
+                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
-                [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName(
-                    $statements_analyzer,
-                    $input_arg_expr,
-                );
-                $constant = ConstFetchAnalyzer::getConstType(
-                    $statements_analyzer,
-                    $const_name,
-                    $is_fully_qualified,
-                    $context,
-                );
+                $constant = ConstFetchAnalyzer::getFetchedConstType($statements_analyzer, $input_arg_expr, $context);
 
                 return null !== $constant
-                    ? self::fromLiteralString($constant, $statements_analyzer, $context)
+                    ? self::fromLiteralString($constant, $statements_analyzer)
                     : null;
             }
 
@@ -330,7 +321,7 @@ final class HighOrderFunctionArgHandler
                     : null;
 
                 return null !== $constant && null !== $constant->type
-                    ? self::fromLiteralString($constant->type, $statements_analyzer, $context)
+                    ? self::fromLiteralString($constant->type, $statements_analyzer)
                     : null;
             }
 
@@ -403,7 +394,6 @@ final class HighOrderFunctionArgHandler
      */
     private static function getNativeCapabilities(
         StatementsAnalyzer $statements_analyzer,
-        Context $context,
         string $function_id,
         FunctionLikeStorage $storage,
     ): ?int {
@@ -415,7 +405,6 @@ final class HighOrderFunctionArgHandler
 
         return $codebase->functions->getCallMapFunctionCapabilities(
             $statements_analyzer,
-            $context,
             $codebase,
             $function_id,
             null,
@@ -425,7 +414,6 @@ final class HighOrderFunctionArgHandler
     private static function fromLiteralString(
         Union $constant,
         StatementsAnalyzer $statements_analyzer,
-        Context $context,
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
@@ -458,7 +446,7 @@ final class HighOrderFunctionArgHandler
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
                 $storage,
                 callable_id: $callable_id,
-                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $callable_id, $storage),
+                capabilities: self::getNativeCapabilities($statements_analyzer, $callable_id, $storage),
             );
         }
 

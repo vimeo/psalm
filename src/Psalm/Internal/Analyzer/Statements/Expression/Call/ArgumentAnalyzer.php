@@ -89,6 +89,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_shift;
 use function array_values;
 use function count;
@@ -705,13 +706,7 @@ final class ArgumentAnalyzer
             } elseif ($arg_atomic_type instanceof TArray) {
                 $element_type = $arg_atomic_type->type_params[1];
             } elseif ($arg_atomic_type instanceof TIterable || $arg_atomic_type instanceof TNamedObject) {
-                $element_type = null;
-                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                    $arg_atomic_type,
-                    $codebase,
-                    $key_type,
-                    $element_type,
-                );
+                $element_type = ForeachAnalyzer::getKeyValueParamsForTraversableObject($arg_atomic_type, $codebase)[1];
             } else {
                 continue;
             }
@@ -1591,6 +1586,9 @@ final class ArgumentAnalyzer
             }
         }
 
+        // the callable form of an argument is only used to check it: the variable keeps its own type
+        $variable_input_type = $input_type;
+
         if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
@@ -1701,6 +1699,7 @@ final class ArgumentAnalyzer
                 && UnionTypeComparator::isContainedBy($codebase, $original_input_type, $param_type_without_callable)
             ) {
                 $input_type = $original_input_type;
+                $variable_input_type = $original_input_type;
                 $fits_the_rest = true;
             }
 
@@ -1892,7 +1891,7 @@ final class ArgumentAnalyzer
             // the variable keeps its type in the trait's terms, only the check uses the bound one
             self::coerceValueAfterGatekeeperArgument(
                 $statements_analyzer,
-                $input_type_is_bound && !$replace_input_type ? $unbound_input_type : $input_type,
+                $replace_input_type ? $input_type : ($input_type_is_bound ? $unbound_input_type : $variable_input_type),
                 $replace_input_type,
                 $input_expr,
                 $param_type,
@@ -2534,7 +2533,6 @@ final class ArgumentAnalyzer
                 $input_type,
                 $expr,
                 false,
-                false,
             );
 
             // a string parameter takes the whole value as a string; any other only converts its objects, and what
@@ -2561,7 +2559,6 @@ final class ArgumentAnalyzer
                     $context,
                     $value_type,
                     $expr,
-                    false,
                     false,
                 );
 
@@ -3091,6 +3088,18 @@ final class ArgumentAnalyzer
                     $arg_location,
                 );
             }
+
+            if ($method_id && $dispatch_routes !== []) {
+                self::taintCallablePassedToOverrides(
+                    $statements_analyzer,
+                    $taint_flow_graph,
+                    $method_id,
+                    $callable_param_offset,
+                    $input_type,
+                    $arg_location,
+                    $function_call_location,
+                );
+            }
         }
 
         // each parameter an unpacked argument fills takes its own elements of it
@@ -3379,18 +3388,35 @@ final class ArgumentAnalyzer
      */
     private static function getOverrideParams(Codebase $codebase, MethodIdentifier $method_id, int $offset): array
     {
+        return array_map(
+            static fn(array $override): FunctionLikeParameter => $override[1]->params[$override[2]],
+            self::getOverridesTakingArgument($codebase, $method_id, $offset),
+        );
+    }
+
+    /**
+     * The methods of the classes extending or implementing the class of $method_id that override it, with their storage
+     * and the offset of the parameter that takes the argument at $offset
+     *
+     * @return list<array{MethodIdentifier, MethodStorage, int}>
+     * @psalm-capabilities read-props
+     */
+    private static function getOverridesTakingArgument(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        int $offset,
+    ): array {
         if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
             return [];
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
         $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
-        $params = [];
+        $overrides = [];
 
         foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId(
-                new MethodIdentifier($dependent_classlike_lc, $method_id->method_name),
-            );
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
 
             if ($dependent_declaring_method_id === null
                 || (string) $dependent_declaring_method_id === $declaring_method_id
@@ -3399,18 +3425,20 @@ final class ArgumentAnalyzer
                 continue;
             }
 
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
             // an argument after the first its variadic parameter is given has the offset of its own position
-            $dependent_param = CallableTemplates::getParamAt(
-                $codebase->methods->getStorage($dependent_declaring_method_id)->params,
-                $offset,
-            );
+            $dependent_offset = isset($dependent_storage->params[$offset])
+                ? $offset
+                : count($dependent_storage->params) - 1;
 
-            if ($dependent_param !== null) {
-                $params[] = $dependent_param;
+            if ($dependent_offset === $offset || ($dependent_offset >= 0
+                && $dependent_storage->params[$dependent_offset]->is_variadic)
+            ) {
+                $overrides[] = [$dependent_method_id, $dependent_storage, $dependent_offset];
             }
         }
 
-        return $params;
+        return $overrides;
     }
 
     /**
@@ -3721,6 +3749,7 @@ final class ArgumentAnalyzer
             foreach ($override['offsets'] as $offset) {
                 $param_node = $get_param_node($offset);
                 $taint_flow_graph->addNode($param_node);
+                self::addOverrideParamSink($taint_flow_graph, $param_node);
                 $dispatch_nodes[] = $param_node;
 
                 // one of the arguments after the first of the variadic parameter of the override, see
@@ -3787,13 +3816,17 @@ final class ArgumentAnalyzer
             $dependent_offsets = [$param_offset];
             $dependent_variadic_offset = null;
 
+            foreach ($dependent_storage->params ?? [] as $i => $dependent_param) {
+                if ($dependent_param->is_variadic) {
+                    $dependent_variadic_offset = $i;
+                }
+            }
+
             if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
                 $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
                     if ($dependent_param->is_variadic) {
-                        $dependent_variadic_offset = $i;
-
                         if ($any_following || $dependent_offsets === []) {
                             $dependent_offsets[] = max($param_offset, $i);
                         }
@@ -3947,6 +3980,7 @@ final class ArgumentAnalyzer
         foreach ($new_sinks as $new_sink) {
             $taint_flow_graph->addNode($new_sink);
             $taint_flow_graph->addPath($dispatch_node, $new_sink, 'arg');
+            self::addOverrideParamSink($taint_flow_graph, $new_sink);
         }
 
         // the dispatch may already lead to the body, of another class extending this one
@@ -3958,6 +3992,78 @@ final class ArgumentAnalyzer
         }
 
         return $call_specialized_overrides;
+    }
+
+    /**
+     * Passes the callables of an argument of a virtual call to the parameter at $param_offset of each override the call
+     * may run, as to that of the method it names
+     */
+    private static function taintCallablePassedToOverrides(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $taint_flow_graph,
+        MethodIdentifier $method_id,
+        int $param_offset,
+        Union $input_type,
+        CodeLocation $arg_location,
+        CodeLocation $call_location,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $done = [];
+
+        // a variadic parameter of the override takes the callables given at its position and after it, and its flows
+        // and body call them all as the parameter
+        foreach (self::getOverridesTakingArgument($codebase, $method_id, $param_offset) as [
+            $dependent_method_id,
+            $dependent_storage,
+            $dependent_param_offset,
+        ]) {
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (isset($done[$cased_body_method_id])) {
+                continue;
+            }
+
+            $done[$cased_body_method_id] = true;
+
+            // each call enters an override specialized by call with its own specialization (see getDispatchNodes()),
+            // one specialized speculatively with the one keyed by the location of the method, as in addDispatch()
+            $specialization_location = null;
+
+            if ($dependent_storage->location) {
+                if ($dependent_storage->specialize_call) {
+                    $specialization_location = $call_location;
+                } elseif (TaintFlowGraph::isCallSpecialized(
+                    $taint_flow_graph,
+                    $codebase,
+                    $dependent_storage,
+                    $dependent_storage->location,
+                )) {
+                    $specialization_location = $dependent_storage->location;
+                }
+            }
+
+            FunctionCallReturnTypeFetcher::taintCallablePassedToParam(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $cased_body_method_id,
+                $dependent_param_offset,
+                $dependent_storage,
+                $specialization_location,
+                $input_type,
+                $arg_location,
+            );
+        }
+    }
+
+    /**
+     * The parameter of an override a call dispatches to is a sink of what its `@psalm-taint-sink` declares, as for a
+     * call naming its class
+     */
+    private static function addOverrideParamSink(TaintFlowGraph $taint_flow_graph, DataFlowNode $param_node): void
+    {
+        if ($param_node->taints !== 0) {
+            $taint_flow_graph->addSink($param_node);
+        }
     }
 
     /**
@@ -4062,7 +4168,7 @@ final class ArgumentAnalyzer
         }
 
         // keep the union's own properties (from_docblock, possibly_undefined, ...)
-        return $param_type->getBuilder()->setTypes($resolved_atomic_types)->freeze();
+        return $param_type->setTypes($resolved_atomic_types);
     }
 
     /**

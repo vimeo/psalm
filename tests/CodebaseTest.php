@@ -195,6 +195,43 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile(
+            'second.php',
+            '<?php namespace Psalm\CurrentTest; class C extends B {} class D extends C {}',
+        );
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c', $ns . 'd'],
+            array_keys($provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTheClassesWhoseParentIsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class C extends B {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile('second.php', '<?php namespace Psalm\CurrentTest; class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $dependents = $this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes;
+
+        self::assertArrayHasKey($ns . 'b', $dependents);
+        self::assertArrayHasKey($ns . 'c', $dependents);
+    }
+
+    #[Test]
     public function dependentClasslikesOnlyIncludeDirectDependentsWithoutTaintAnalysis(): void
     {
         $this->codebase->config->run_taint_analysis = false;

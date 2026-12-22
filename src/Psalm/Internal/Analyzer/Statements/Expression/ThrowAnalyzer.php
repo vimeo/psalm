@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
@@ -209,7 +210,7 @@ final class ThrowAnalyzer
                 $catch_classes,
                 static fn(string $catch_class): bool => strtolower($thrown_class) === $catch_class
                     || ($codebase->classOrInterfaceExists($catch_class)
-                        && $codebase->classExtendsOrImplements($thrown_class, $catch_class)),
+                        && TypeExpander::isOrExtends($codebase, $thrown_class, $catch_class)),
             )) {
                 return false;
             }
@@ -227,10 +228,9 @@ final class ThrowAnalyzer
         foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classOrInterfaceExists($atomic_type->value)
-                || strtolower($atomic_type->value) === $catch_class
-                || $codebase->classExtendsOrImplements($atomic_type->value, $catch_class)
+                || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
                 // a thrown supertype may be an instance of the caught class
-                || $codebase->classExtendsOrImplements($catch_class, $atomic_type->value)
+                || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
             ) {
                 return true;
             }

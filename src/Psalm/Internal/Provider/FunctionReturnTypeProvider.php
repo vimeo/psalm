@@ -68,6 +68,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ParseUrlReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PowReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PropertyExistsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\RandReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\RangeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\RequestParseBodyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\RoundReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ScalarCastFunctionReturnTypeProvider;
@@ -164,6 +165,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(MinMaxReturnTypeProvider::class);
         $this->registerClass(TriggerErrorReturnTypeProvider::class);
         $this->registerClass(RandReturnTypeProvider::class);
+        $this->registerClass(RangeReturnTypeProvider::class);
         $this->registerClass(InArrayReturnTypeProvider::class);
         $this->registerClass(RequestParseBodyReturnTypeProvider::class);
         $this->registerClass(RoundReturnTypeProvider::class);

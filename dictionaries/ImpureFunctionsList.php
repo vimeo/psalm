@@ -462,8 +462,6 @@ return [
     'wincache_unlock' => Capabilities::IO,
     'wincache_refresh_if_changed' => Capabilities::IO,
     'class_alias' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
-    'class_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
-    'enum_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
     // php environment
     'ini_set' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
     'ini_alter' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,

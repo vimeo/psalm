@@ -43,7 +43,6 @@ final class InitAnalyzerTask implements Task
         $codebase->use_referencing_locations = [];
 
         $file_reference_provider->setMethodDependencies([]);
-        $file_reference_provider->setReferencesToMixedMemberNames([]);
         $file_reference_provider->setMethodParamUses([]);
     }
 }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type\Comparator;
 
-use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
@@ -22,8 +21,8 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
-use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -49,6 +48,9 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_filter;
+use function array_find;
+use function array_intersect_key;
 use function array_slice;
 use function assert;
 use function count;
@@ -60,13 +62,12 @@ use function max;
 use function range;
 use function str_contains;
 use function str_starts_with;
-use function strpos;
 use function strtolower;
-use function substr;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
- * @psalm-import-type CapabilitySet from Capabilities
  */
 final class CallableTypeComparator
 {
@@ -82,17 +83,6 @@ final class CallableTypeComparator
         // the params and the return type are compared into this result, which is not one created for them
         $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
 
-        if ($container_type_part instanceof TClosure) {
-            if ($input_type_part->isCallableType()
-                && !$input_type_part instanceof TCallable // it has stricter checks below
-                && !$input_type_part instanceof TClosure // it has stricter checks below
-            ) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-                return false;
-            }
-        }
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
@@ -107,10 +97,9 @@ final class CallableTypeComparator
             // a callable shape whose method is known, e.g. `callable-list{Foo::class, 'bar'}`, is checked like that
             // method
             $input_type_part = $resolved_callable;
-        } elseif ($input_type_part instanceof TCallableObject
-            || ($input_type_part->isCallableType()
-                && !$input_type_part instanceof TCallable
-                && !$input_type_part instanceof TClosure)
+        } elseif ($input_type_part->isCallableType()
+            && !$input_type_part instanceof TCallable
+            && !$input_type_part instanceof TClosure
         ) {
             // its __invoke(), or the function or method a callable-string or callable-array names, is unknown, so it
             // may be impure
@@ -152,7 +141,10 @@ final class CallableTypeComparator
             return false;
         }
 
-        if ($container_type_part->params !== null && $input_type_part->params === null) {
+        $input_params = $input_type_part->params;
+        $container_params = $container_type_part->params;
+
+        if ($container_params !== null && $input_params === null) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
                 $atomic_comparison_result->type_coerced_from_mixed = true;
@@ -161,11 +153,7 @@ final class CallableTypeComparator
             return false;
         }
 
-        $input_variadic_param_idx = null;
-
         // Fixed-arity builtins reject excess arguments, including through a variadic callable signature.
-        $input_params = $input_type_part->params;
-        $container_params = $container_type_part->params;
         if ($input_type_part->callable_id !== null
             && $input_params !== null
             && $container_params !== null
@@ -178,23 +166,9 @@ final class CallableTypeComparator
             return false;
         }
 
-        if ($input_type_part->params !== null && $container_type_part->params !== null) {
-            foreach ($input_type_part->params as $i => $input_param) {
-                $container_param = null;
-
-                if (isset($container_type_part->params[$i])) {
-                    $container_param = $container_type_part->params[$i];
-                } elseif ($container_type_part->params) {
-                    $last_param = $container_type_part->params[count($container_type_part->params) - 1];
-
-                    if ($last_param->is_variadic) {
-                        $container_param = $last_param;
-                    }
-                }
-
-                if ($input_param->is_variadic) {
-                    $input_variadic_param_idx = $i;
-                }
+        if ($input_params !== null && $container_params !== null) {
+            foreach ($input_params as $i => $input_param) {
+                $container_param = CallableTemplates::getParamAt($container_params, $i);
 
                 if (!$container_param) {
                     if ($input_param->is_variadic || $input_param->is_optional) {
@@ -219,34 +193,15 @@ final class CallableTypeComparator
                     return false;
                 }
 
-                if ($container_param->type
-                    && !$container_param->type->hasMixed()
-                    && !self::isParamContainedBy(
-                        $codebase,
-                        $container_param->type,
-                        $input_param->type ?: Type::getMixed(),
-                        $atomic_comparison_result,
-                    )
-                ) {
-                    return false;
-                }
-            }
-        }
+                // a variadic parameter takes all the arguments left
+                $passed_params = $input_param->is_variadic
+                    ? [$container_param, ...array_slice($container_params, $i + 1)]
+                    : [$container_param];
 
-        if ($input_variadic_param_idx !== null && isset($input_type_part->params[$input_variadic_param_idx])) {
-            $input_param = $input_type_part->params[$input_variadic_param_idx];
-
-            foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
-                if ($container_param->type
-                    && !$container_param->type->hasMixed()
-                    && !self::isParamContainedBy(
-                        $codebase,
-                        $container_param->type,
-                        $input_param->type ?: Type::getMixed(),
-                        $atomic_comparison_result,
-                    )
-                ) {
-                    return false;
+                foreach ($passed_params as $passed_param) {
+                    if (!self::isParamContainedBy($codebase, $passed_param, $input_param, $atomic_comparison_result)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -393,32 +348,28 @@ final class CallableTypeComparator
     }
 
     /**
-     * Compares a contravariant parameter position: the container's parameter
-     * type must be contained by the input's. Any type-variable bound recorded
-     * by the comparison is already in the correct direction (see the note in
-     * the body).
+     * Whether the callable given takes, as `$input_param`, what the expected one is passed as `$container_param`.
+     *
+     * Contravariant position: the container's type must be contained by the input's. Comparing them in this order
+     * records any type-variable bound in the correct direction: `callable(`_0):_` against `callable(Item):_` records
+     * `_0 <: Item`, which is exactly the constraint the value imposes.
      */
     private static function isParamContainedBy(
         Codebase $codebase,
-        Union $container_param_type,
-        Union $input_param_type,
+        FunctionLikeParameter $container_param,
+        FunctionLikeParameter $input_param,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        // Contravariant position: the container's parameter type must be
-        // contained by the input's. Passing them to isContainedBy in this
-        // order already records any type-variable bound in the correct
-        // direction — a variable in the container's parameter is in input
-        // position here, so `callable(`_0):_` against `callable(Item):_`
-        // records `_0 <: Item`, which is exactly the constraint the value
-        // imposes. No post-hoc flip is needed.
-        return UnionTypeComparator::isContainedBy(
-            $codebase,
-            $container_param_type,
-            $input_param_type,
-            false,
-            false,
-            $atomic_comparison_result,
-        );
+        return !$container_param->type
+            || $container_param->type->hasMixed()
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                $container_param->type,
+                $input_param->type ?: Type::getMixed(),
+                false,
+                false,
+                $atomic_comparison_result,
+            );
     }
 
     /**
@@ -435,6 +386,7 @@ final class CallableTypeComparator
             || $key_type->hasMixed()
             || $key_type->hasTemplate();
     }
+
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -481,38 +433,7 @@ final class CallableTypeComparator
                 return true;
             }
 
-            try {
-                $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
-
-                if (!$declaring_method_id) {
-                    // a method declared by `@method` is called through __call() or __callStatic()
-                    $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-                    $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name]
-                        ?? $class_storage->pseudo_static_methods[$method_id->method_name]
-                        ?? null;
-
-                    if ($pseudo_method === null) {
-                        return false;
-                    }
-
-                    return self::isContainedBy(
-                        $codebase,
-                        new TCallable(
-                            $pseudo_method->params,
-                            $pseudo_method->return_type,
-                            self::getCallableCapabilities($pseudo_method, []),
-                        ),
-                        $container_type_part,
-                        $atomic_comparison_result,
-                    );
-                }
-
-                $method_id = $declaring_method_id;
-
-                if (!$codebase->methods->hasStorage($method_id)) {
-                    return false;
-                }
-            } catch (Exception) {
+            if (self::getDeclaringMethodId($codebase, $method_id) === null) {
                 return false;
             }
         }
@@ -526,201 +447,304 @@ final class CallableTypeComparator
             true,
         );
 
-        if ($input_callable) {
-            if (self::isContainedBy(
-                $codebase,
-                $input_callable,
-                $container_type_part,
-                $atomic_comparison_result,
-            ) === false
-            ) {
-                return false;
-            }
-        }
-
-        return true;
+        return !$input_callable
+            || self::isContainedBy($codebase, $input_callable, $container_type_part, $atomic_comparison_result);
     }
 
     /**
-     * The callable of a method of an object (`[$box, 'set']`, an invokable `Box<int>`) with the class templates
-     * bound by the object: by its type arguments, and by the arguments it gives the generic classes it extends
-     * (`@extends Box<int>`). A class extending a generic class without saying so binds them to `mixed`. A bare
-     * class with templates of its own leaves them to the callable, where no argument binds them.
+     * The type of a method of an object, as what it returns or its callable (`[$box, 'set']`, an invokable `Box<int>`),
+     * with the class templates bound by the object: by its type arguments, and by the arguments it gives the generic
+     * classes it extends (`@extends Box<int>`). A class extending a generic class without saying so binds them to
+     * `mixed`. A bare class with templates of its own leaves them in the type, where no argument binds them.
      */
-    private static function bindReceiverTemplates(
+    public static function bindReceiverTemplates(
         Codebase $codebase,
-        TCallable $callable,
+        Union $type,
         TNamedObject $receiver,
-        MethodIdentifier $declaring_method_id,
-    ): TCallable {
-        if (!$codebase->classOrInterfaceExists($receiver->value)) {
-            return $callable;
+        MethodIdentifier $method_id,
+    ): Union {
+        $receiver_template_types = self::getReceiverTemplateTypes(
+            $codebase,
+            $receiver,
+            $codebase->methods->getClassLikeStorageForMethod($method_id),
+            $method_id->method_name,
+        );
+
+        return $receiver_template_types === null
+            ? $type
+            : self::replaceReceiverTemplates($codebase, $type, $receiver, $receiver_template_types);
+    }
+
+    /**
+     * The class templates in the types of a method, as an object binds them; null when there are none
+     *
+     * @param lowercase-string $method_name
+     * @return array<string, non-empty-array<string, Union>>|null
+     */
+    private static function getReceiverTemplateTypes(
+        Codebase $codebase,
+        TNamedObject $receiver,
+        ClassLikeStorage $declaring_class_storage,
+        string $method_name,
+    ): ?array {
+        if (!$codebase->classOrInterfaceOrEnumExists($receiver->value)) {
+            return null;
         }
 
         $receiver_storage = $codebase->classlike_storage_provider->get($receiver->value);
 
-        $receiver_template_types = ClassTemplateParamCollector::collect(
+        return ClassTemplateParamCollector::collect(
             $codebase,
-            $codebase->methods->getClassLikeStorageForMethod($declaring_method_id),
+            $declaring_class_storage,
             $receiver_storage,
-            $declaring_method_id->method_name,
+            $method_name,
             $receiver,
             !$receiver instanceof TGenericObject && ($receiver_storage->template_types ?? []) !== [],
         );
+    }
 
-        if ($receiver_template_types === null) {
-            return $callable;
-        }
-
+    /**
+     * @param array<string, non-empty-array<string, Union>> $receiver_template_types
+     */
+    private static function replaceReceiverTemplates(
+        Codebase $codebase,
+        Union $type,
+        TNamedObject $receiver,
+        array $receiver_template_types,
+    ): Union {
         // what the method returns from a `Box<*>` is as unknown as the receiver, and the parameters of the callable,
         // which the replacement reads from the other side, are never
         $receiver_template_result = new TemplateResult([], $receiver_template_types);
         ClassTemplateParamCollector::markStarBindings(
             $receiver_template_result,
             $codebase,
-            $receiver_storage,
+            $codebase->classlike_storage_provider->get($receiver->value),
             $receiver,
             $receiver_template_types,
         );
 
-        $bound_callable = TemplateInferredTypeReplacer::replace(
+        return TemplateInferredTypeReplacer::replace($type, $receiver_template_result, $codebase);
+    }
+
+    private static function replaceTemplates(
+        Codebase $codebase,
+        TCallable $callable,
+        TemplateResult $template_result,
+    ): TCallable {
+        $replaced = TemplateInferredTypeReplacer::replace(
             new Union([$callable]),
-            $receiver_template_result,
+            $template_result,
             $codebase,
         )->getSingleAtomic();
 
-        return $bound_callable instanceof TCallable ? $bound_callable : $callable;
+        return $replaced instanceof TCallable ? $replaced : $callable;
     }
 
+    /**
+     * The method declaring a method, `@method` ones included, which are called through __call() or __callStatic()
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getDeclaringMethodId(Codebase $codebase, MethodIdentifier $method_id): ?MethodIdentifier
+    {
+        $class_name = $codebase->classlikes->getUnAliasedName($method_id->fq_class_name);
+
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return null;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
+        $method_name = $method_id->method_name;
+
+        return $codebase->methods->getDeclaringMethodId($method_id, true)
+            ?? $class_storage->declaring_pseudo_static_method_ids[$method_name]
+            // a plugin can add a `@method` without its declaring id
+            ?? (isset($class_storage->pseudo_methods[$method_name])
+                || isset($class_storage->pseudo_static_methods[$method_name])
+                    ? $method_id
+                    : null);
+    }
+
+    /**
+     * The signature of a method, `@method` ones included, called on `$receiver` or on its class
+     *
+     * @param bool $exact_static whether `static` is the class itself, as for `[C::class, 'm']`, not a subclass of it
+     * @param bool $keep_conditional_types whether the conditional types, and the templates generated for the
+     *     parameters they depend on, are left for the call of the callable to resolve
+     */
     private static function getCallableFromMethodId(
         Codebase $codebase,
         MethodIdentifier $method_id,
         ?TCallable $container_type_part,
-        ?Atomic $callable_object = null,
-        bool $exact_static = false,
+        ?TNamedObject $receiver,
+        bool $exact_static,
+        bool $keep_conditional_types = false,
     ): ?TCallable {
         if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
             return null;
         }
 
         try {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-            $method_fqcln = $method_id->fq_class_name;
+            $declaring_method_id = self::getDeclaringMethodId($codebase, $method_id) ?? $method_id;
+            $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
+                ?? $codebase->methods->getStorage($declaring_method_id, true);
+            $is_pseudo_method = !$codebase->methods->hasStorage($declaring_method_id);
+            $declaring_class_storage = $is_pseudo_method
+                ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+                : $codebase->methods->getClassLikeStorageForMethod($declaring_method_id);
 
-            $converted_return_type = null;
+            $static_class = $method_id->fq_class_name;
+            // `self` is the class the method appears in: the one using the trait, for a trait method
+            $self_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)
+                ->fq_class_name;
+            $exact_static = $exact_static || $codebase->classlike_storage_provider->get($static_class)->final;
 
-            if ($method_storage->return_type) {
-                $converted_return_type = TypeExpander::expandUnion(
+            $return_type = $method_storage->return_type
+                ? TypeExpander::expandUnion(
                     $codebase,
                     $method_storage->return_type,
-                    // `self` is the class the method appears in: the one using the trait, for a trait method
-                    ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name,
-                    $method_fqcln,
+                    $self_class,
+                    $static_class,
                     null,
                     true,
                     false,
-                    $exact_static || $codebase->classlike_storage_provider->get($method_fqcln)->final,
-                );
+                    $exact_static,
+                )
+                : null;
+
+            $class_template_types = $declaring_class_storage->template_types ?? [];
+            $receiver_template_types = $receiver !== null
+                ? self::getReceiverTemplateTypes(
+                    $codebase,
+                    $receiver,
+                    $declaring_class_storage,
+                    $method_id->method_name,
+                )
+                : null;
+            $bound_class_template_types = $class_template_types;
+
+            foreach ($class_template_types as $template_name => $bounds) {
+                $bound_class_template_types[$template_name]
+                    = array_intersect_key($receiver_template_types[$template_name] ?? [], $bounds) + $bounds;
             }
 
-            $class_template_types = $codebase->methods->getClassLikeStorageForMethod($declaring_method_id)
-                ->template_types ?? [];
+            $callable = new TCallable(
+                // the parameters an override leaves undocumented are those of the method it overrides
+                $is_pseudo_method ? $method_storage->params : $codebase->methods->getMethodParams($method_id),
+                $return_type,
+                $method_storage->getWorstCaseCapabilities($bound_class_template_types),
+                callable_id: $is_pseudo_method ? null : strtolower((string) $declaring_method_id),
+            );
 
+            if ($receiver !== null && $receiver_template_types !== null) {
+                $bound_callable = self::replaceReceiverTemplates(
+                    $codebase,
+                    new Union([$callable]),
+                    $receiver,
+                    $receiver_template_types,
+                )->getSingleAtomic();
+
+                if ($bound_callable instanceof TCallable) {
+                    $callable = $bound_callable;
+                }
+            }
+
+            $method_template_types = $method_storage->template_types ?? [];
             $callable = self::withoutPurityTemplates(
-                new TCallable(
-                    // the parameters an override leaves undocumented are those of the method it overrides
-                    $codebase->methods->getMethodParams($method_id),
-                    $converted_return_type,
-                    self::getCallableCapabilities($method_storage, $class_template_types),
-                    callable_id: strtolower((string) $declaring_method_id),
-                ),
-                ($method_storage->template_types ?? []) + $class_template_types,
+                $callable,
+                $method_template_types + $class_template_types,
                 $codebase,
             );
 
-            // a receiver of a template type is the type it is bound by
-            if ($callable_object instanceof TTemplateParam && $callable_object->as->isSingleAtomic()) {
-                $callable_object = $callable_object->as->getSingleAtomic();
-            }
-
-            if ($callable_object instanceof TNamedObject) {
-                $receiver = $callable_object;
-
-                // of an intersection, the receiver is the member that has the method. Where several do, their
-                // signatures may differ, so only a generic first member binds
-                if ($callable_object->getIntersectionTypes() !== []) {
-                    $suppliers = [];
-
-                    foreach ([$callable_object, ...$callable_object->getIntersectionTypes()] as $member) {
-                        if ($member instanceof TNamedObject
-                            && self::classHasMethod($codebase, $member->value, $method_id->method_name)
-                        ) {
-                            $suppliers[] = $member;
-                        }
-                    }
-
-                    if (count($suppliers) === 1) {
-                        $receiver = $suppliers[0];
-                    } elseif (count($suppliers) > 1 && !$callable_object instanceof TGenericObject) {
-                        $receiver = null;
-                    }
-                }
-
-                if ($receiver !== null) {
-                    $callable = self::bindReceiverTemplates($codebase, $callable, $receiver, $declaring_method_id);
-                }
-            }
-
             // Resolve method-level templates against the expected callable shape, so
             // `[Id::class, 'id']` with `@template B` matches `callable(int): int` etc.
-            if ($method_storage->template_types !== null && $container_type_part !== null) {
+            if ($method_template_types !== [] && $container_type_part !== null) {
                 $callable = self::inferMethodTemplates(
                     $codebase,
                     $callable,
-                    $method_storage->template_types,
+                    $method_template_types,
                     $container_type_part,
                 );
             }
 
-            // the templates generated for the parameters are resolved, those of the caller are not the method's
-            $generated_templates = [];
-
-            foreach ($method_storage->template_types ?? [] as $template_name => $defining_types) {
-                if (str_starts_with($template_name, 'TGeneratedFromParam')) {
-                    $generated_templates[$template_name] = $defining_types;
-                }
-            }
-
-            if ($generated_templates !== []) {
-                $replaced = TemplateInferredTypeReplacer::replace(
-                    new Union([$callable]),
-                    new TemplateResult([], $generated_templates),
-                    $codebase,
-                )->getSingleAtomic();
-
-                if ($replaced instanceof TCallable) {
-                    $callable = $replaced;
-                }
-            }
-
-            $closure = self::getClosureOfMethod(
-                $codebase,
-                $callable->params ?? [],
-                $callable->return_type,
-                $callable->getCapabilities(),
-                // the class the method appears in: the one using the trait, for a trait method
-                ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name,
-                $method_fqcln,
-                $exact_static || $codebase->classlike_storage_provider->get($method_fqcln)->final,
+            // the templates no call of the callable binds are resolved: those generated for the parameters, and those a
+            // trait method inherits in the class, which the method `callable_id` names doesn't declare
+            $declared_template_types = $is_pseudo_method
+                ? $method_template_types
+                : $codebase->methods->getStorage($declaring_method_id)->template_types ?? [];
+            $resolved_templates = array_filter(
+                $method_template_types,
+                static fn(string $template_name): bool => !isset($declared_template_types[$template_name])
+                    || (!$keep_conditional_types && str_starts_with($template_name, 'TGeneratedFromParam')),
+                ARRAY_FILTER_USE_KEY,
             );
 
-            $callable = $callable->replace($closure->params, $closure->return_type);
+            if ($resolved_templates !== []) {
+                $callable = self::replaceTemplates(
+                    $codebase,
+                    $callable,
+                    new TemplateResult([], $resolved_templates),
+                );
+            }
 
-            return $callable;
+            // the types the templates were bound to may name `self` or `static`
+            $expanded_callable = TypeExpander::expandUnion(
+                $codebase,
+                new Union([$callable]),
+                $self_class,
+                $static_class,
+                $codebase->classlike_storage_provider->has($self_class)
+                    ? $codebase->classlike_storage_provider->get($self_class)->parent_class
+                    : null,
+                true,
+                !$keep_conditional_types,
+                $exact_static,
+            )->getSingleAtomic();
+
+            return $expanded_callable instanceof TCallable ? $expanded_callable : $callable;
         } catch (UnexpectedValueException) {
             return null;
         }
+    }
+
+    /**
+     * The object of a `[$object, 'method']` pair that binds the class templates in the signature of the method
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getReceiverOfPair(
+        Codebase $codebase,
+        ?Atomic $object,
+        string $method_name,
+    ): ?TNamedObject {
+        // a receiver of a template type is the type it is bound by
+        if ($object instanceof TTemplateParam && $object->as->isSingleAtomic()) {
+            $object = $object->as->getSingleAtomic();
+        }
+
+        if (!$object instanceof TNamedObject) {
+            return null;
+        }
+
+        if ($object->getIntersectionTypes() === []) {
+            return $object;
+        }
+
+        // of an intersection, the receiver is the member that has the method. Where several do, their
+        // signatures may differ, so only a generic first member binds
+        $suppliers = [];
+
+        foreach ([$object, ...$object->getIntersectionTypes()] as $member) {
+            if ($member instanceof TNamedObject && self::classHasMethod($codebase, $member->value, $method_name)) {
+                $suppliers[] = $member;
+            }
+        }
+
+        if (count($suppliers) === 1) {
+            return $suppliers[0];
+        }
+
+        return $suppliers === [] || $object instanceof TGenericObject ? $object : null;
     }
 
     /**
@@ -778,116 +802,9 @@ final class CallableTypeComparator
             }
         }
 
-        $replaced = TemplateInferredTypeReplacer::replace(
-            new Union([$callable]),
-            $template_result,
-            $codebase,
-        )->getSingleAtomic();
-
-        return $replaced instanceof TCallable ? $replaced : $callable;
+        return self::replaceTemplates($codebase, $callable, $template_result);
     }
 
-    /**
-     * The closure a first-class callable of a method is: its signature with `self`, `static` and `parent`, the
-     * conditional return type, and the templates generated for its parameters resolved, as for a function
-     *
-     * @param array<int, FunctionLikeParameter> $method_params
-     * @param CapabilitySet $capabilities
-     * @param bool $exact_static whether `static` is the class itself, as for `C::m(...)`, and not a subclass of it
-     * @param bool $evaluate_conditional_types whether a conditional type is evaluated: not where the arguments of
-     *     the call that resolve it are not known yet, as for an invokable object
-     */
-    private static function getClosureOfMethod(
-        Codebase $codebase,
-        array $method_params,
-        ?Union $return_type,
-        int $capabilities,
-        ?string $self_class,
-        string $static_class,
-        bool $exact_static = false,
-        bool $evaluate_conditional_types = true,
-    ): TClosure {
-        $parent_class = $self_class !== null && $codebase->classlike_storage_provider->has($self_class)
-            ? $codebase->classlike_storage_provider->get($self_class)->parent_class
-            : null;
-
-        $params = [];
-
-        foreach ($method_params as $param) {
-            if ($param->type) {
-                $param = $param->setType(
-                    self::expandForClosure(
-                        $codebase,
-                        $param->type,
-                        $self_class,
-                        $static_class,
-                        $parent_class,
-                        $exact_static,
-                        $evaluate_conditional_types,
-                    ),
-                );
-            }
-
-            if ($param->out_type) {
-                $param = $param->setOutType(
-                    self::expandForClosure(
-                        $codebase,
-                        $param->out_type,
-                        $self_class,
-                        $static_class,
-                        $parent_class,
-                        $exact_static,
-                        $evaluate_conditional_types,
-                    ),
-                );
-            }
-
-            $params[] = $param;
-        }
-
-        return new TClosure(
-            $params,
-            $return_type
-                ? self::expandForClosure(
-                    $codebase,
-                    $return_type,
-                    $self_class,
-                    $static_class,
-                    $parent_class,
-                    $exact_static,
-                    $evaluate_conditional_types,
-                )
-                : null,
-            $capabilities,
-        );
-    }
-
-    private static function expandForClosure(
-        Codebase $codebase,
-        Union $type,
-        ?string $self_class,
-        string $static_class,
-        ?string $parent_class,
-        bool $exact_static,
-        bool $evaluate_conditional_types,
-    ): Union {
-        return TypeExpander::expandUnion(
-            $codebase,
-            $type,
-            $self_class,
-            $static_class,
-            $parent_class,
-            true,
-            $evaluate_conditional_types,
-            $exact_static,
-            false,
-            false,
-        );
-    }
-
-    /**
-     * @return TCallable|TClosure|null
-     */
     public static function getCallableFromAtomic(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -895,8 +812,7 @@ final class CallableTypeComparator
         ?StatementsAnalyzer $statements_analyzer = null,
         ?Context $context = null,
         bool $expand_callable = false,
-    ): ?Atomic {
-
+    ): TCallable|TClosure|null {
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
         }
@@ -914,7 +830,7 @@ final class CallableTypeComparator
                     $codebase,
                     $callable_id,
                     $container_type_part,
-                    null,
+                    new TNamedObject($callable_id->fq_class_name),
                     true,
                 );
 
@@ -938,53 +854,7 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
-                }
-
-                if ($expand_callable) {
-                    $params = [];
-
-                    foreach ($function_storage->params as $param) {
-                        if ($param->type) {
-                            $param = $param->setType(
-                                TypeExpander::expandUnion(
-                                    $codebase,
-                                    $param->type,
-                                    null,
-                                    null,
-                                    null,
-                                    true,
-                                    true,
-                                    false,
-                                    false,
-                                    true,
-                                ),
-                            );
-                        }
-
-                        $params[] = $param;
-                    }
-
-                    $return_type = null;
-
-                    if ($function_storage->return_type) {
-                        $return_type = TypeExpander::expandUnion(
-                            $codebase,
-                            $function_storage->return_type,
-                            null,
-                            null,
-                            null,
-                            true,
-                            true,
-                            false,
-                            false,
-                            true,
-                        );
-                    }
-                } else {
-                    $return_type = $function_storage->return_type;
-                    $params = $function_storage->params;
                 }
 
                 // builtin functions are pure unless listed as impure, whatever their reflected or
@@ -992,23 +862,39 @@ final class CallableTypeComparator
                 $purity = InternalCallMapHandler::inCallMap($function_id)
                     ? $codebase->functions->getCallMapFunctionCapabilities(
                         $statements_analyzer,
-                        $context,
                         $codebase,
                         $function_id,
                         null,
                     )
-                    : self::getCallableCapabilities($function_storage);
+                    : $function_storage->getWorstCaseCapabilities();
 
-                return self::withoutPurityTemplates(
-                    new TCallable(
-                        $params,
-                        $return_type,
-                        $purity,
-                        callable_id: $function_id,
-                    ),
-                    $function_storage->template_types ?? [],
-                    $codebase,
+                $callable = new TCallable(
+                    $function_storage->params,
+                    $function_storage->return_type,
+                    $purity,
+                    callable_id: $function_id,
                 );
+
+                if ($expand_callable) {
+                    $expanded_callable = TypeExpander::expandUnion(
+                        $codebase,
+                        new Union([$callable]),
+                        null,
+                        null,
+                        null,
+                        true,
+                        true,
+                        false,
+                        false,
+                        true,
+                    )->getSingleAtomic();
+
+                    if ($expanded_callable instanceof TCallable) {
+                        $callable = $expanded_callable;
+                    }
+                }
+
+                return self::withoutPurityTemplates($callable, $function_storage->template_types ?? [], $codebase);
             } catch (UnexpectedValueException) {
                 if (InternalCallMapHandler::inCallMap($function_id)) {
                     return self::getCallableFromCallMap(
@@ -1016,29 +902,27 @@ final class CallableTypeComparator
                         $function_id,
                         $container_type_part,
                         $statements_analyzer,
-                        $context,
                     );
                 }
             }
         } elseif ($input_type_part instanceof TKeyedArray) {
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
-            if ($method_id && $method_id !== 'not-callable') {
+            if ($method_id instanceof MethodIdentifier) {
                 $callable_object = isset($input_type_part->properties[0])
                     && $input_type_part->properties[0]->isSingleAtomic()
                     ? $input_type_part->properties[0]->getSingleAtomic()
                     : null;
 
-                $callable = self::getCallableFromMethodId(
+                return self::getCallableFromMethodId(
                     $codebase,
                     $method_id,
                     $container_type_part,
-                    $callable_object,
+                    // a class binds the templates of the generic classes it extends
+                    $callable_object instanceof TLiteralString
+                        ? new TNamedObject($method_id->fq_class_name)
+                        : self::getReceiverOfPair($codebase, $callable_object, $method_id->method_name),
                     $callable_object instanceof TLiteralClassString,
                 );
-
-                if ($callable) {
-                    return $callable;
-                }
             }
         } elseif ($input_type_part instanceof TNamedObject
             && $input_type_part->value === 'Closure'
@@ -1049,157 +933,17 @@ final class CallableTypeComparator
             && ($codebase->classExists($invokable->value, null, $context)
                 || $codebase->classlikes->enumExists($invokable->value))
         ) {
-            $invoke_id = new MethodIdentifier(
-                $invokable->value,
-                '__invoke',
+            return self::getCallableFromMethodId(
+                $codebase,
+                new MethodIdentifier($invokable->value, '__invoke'),
+                $container_type_part,
+                $invokable,
+                false,
+                true,
             );
-
-            if ($codebase->methodExists($invoke_id)) {
-                $declaring_method_id = $codebase->methods->getDeclaringMethodId($invoke_id);
-                $template_result = null;
-
-                if ($invokable instanceof Atomic\TGenericObject) {
-                    $invokable_storage = $codebase->methods->getClassLikeStorageForMethod(
-                        $declaring_method_id ?? $invoke_id,
-                    );
-                    $type_params = [];
-
-                    foreach ($invokable_storage->template_types ?? [] as $template => $for_class) {
-                        foreach ($for_class as $type) {
-                            $type_params[] = new Type\Union([
-                                new TTemplateParam($template, $type, $invokable->value),
-                            ]);
-                        }
-                    }
-
-                    if ($type_params !== []) {
-                        $input_with_templates = new Atomic\TGenericObject($invokable->value, $type_params);
-                        $template_result = new TemplateResult($invokable_storage->template_types ?? [], []);
-
-                        TemplateStandinTypeReplacer::fillTemplateResult(
-                            new Type\Union([$input_with_templates]),
-                            $template_result,
-                            $codebase,
-                            null,
-                            new Type\Union([$invokable]),
-                        );
-                    }
-                }
-
-                if ($declaring_method_id) {
-                    $method_storage = $codebase->methods->getStorage($declaring_method_id);
-                    $method_fqcln = $invoke_id->fq_class_name;
-                    $converted_return_type = null;
-                    if ($method_storage->return_type) {
-                        $converted_return_type = TypeExpander::expandUnion(
-                            $codebase,
-                            $method_storage->return_type,
-                            $method_fqcln,
-                            $method_fqcln,
-                            null,
-                        );
-                    }
-
-                    $callable = new TCallable(
-                        $method_storage->params,
-                        $converted_return_type,
-                        self::getCallableCapabilities(
-                            $method_storage,
-                            $codebase->methods->getClassLikeStorageForMethod($declaring_method_id)
-                                ->template_types ?? [],
-                            $template_result,
-                        ),
-                        callable_id: strtolower((string) $declaring_method_id),
-                    );
-
-                    $callable = self::bindReceiverTemplates(
-                        $codebase,
-                        $callable,
-                        $invokable,
-                        $declaring_method_id,
-                    );
-
-                    if ($template_result) {
-                        $callable = TemplateInferredTypeReplacer::replace(
-                            new Union([$callable]),
-                            $template_result,
-                            $codebase,
-                        )->getSingleAtomic();
-                    }
-
-                    if ($callable instanceof TCallable
-                        && $method_storage->template_types !== null
-                        && $container_type_part !== null
-                    ) {
-                        $callable = self::inferMethodTemplates(
-                            $codebase,
-                            $callable,
-                            $method_storage->template_types,
-                            $container_type_part,
-                        );
-                    }
-
-                    // the types the templates were bound to may name `self` or `static`
-                    if ($callable instanceof TCallable) {
-                        $closure = self::getClosureOfMethod(
-                            $codebase,
-                            $callable->params ?? [],
-                            $callable->return_type,
-                            $callable->getCapabilities(),
-                            ($codebase->methods->getAppearingMethodId($invoke_id) ?? $declaring_method_id)
-                                ->fq_class_name,
-                            $method_fqcln,
-                            $codebase->classlike_storage_provider->get($method_fqcln)->final,
-                            false,
-                        );
-
-                        $callable = $callable->replace($closure->params, $closure->return_type);
-                    }
-
-                    /** @psalm-suppress LessSpecificReturnStatement */
-                    return $callable;
-                }
-            }
         }
 
         return null;
-    }
-
-    /**
-     * What calling a function-like through a callable value may do: its own capabilities, plus
-     * what its purity templates are bound to by the value's type (the class template params of an
-     * invokable object), or their bounds when nothing binds them: no call binds them any more.
-     *
-     * @param array<string, non-empty-array<string, Union>> $class_template_types
-     * @return CapabilitySet
-     * @psalm-mutation-free
-     */
-    private static function getCallableCapabilities(
-        FunctionLikeStorage $storage,
-        array $class_template_types = [],
-        ?TemplateResult $template_result = null,
-    ): int {
-        $capabilities = $storage->capabilities;
-
-        foreach ($storage->purity_from_templates as $template_name) {
-            if (isset($template_result->lower_bounds[$template_name])) {
-                foreach ($template_result->lower_bounds[$template_name] as $bounds) {
-                    foreach ($bounds as $bound) {
-                        $capabilities |= Capabilities::fromType($bound->type);
-                    }
-                }
-
-                continue;
-            }
-
-            $bounds = $storage->template_types[$template_name] ?? $class_template_types[$template_name] ?? [];
-
-            foreach ($bounds as $bound) {
-                $capabilities |= Capabilities::fromType($bound);
-            }
-        }
-
-        return $capabilities;
     }
 
     /**
@@ -1228,13 +972,7 @@ final class CallableTypeComparator
             return $callable;
         }
 
-        $replaced = TemplateInferredTypeReplacer::replace(
-            new Union([$callable]),
-            new TemplateResult([], $lower_bounds),
-            $codebase,
-        )->getSingleAtomic();
-
-        return $replaced instanceof TCallable ? $replaced : $callable;
+        return self::replaceTemplates($codebase, $callable, new TemplateResult([], $lower_bounds));
     }
 
     /**
@@ -1292,9 +1030,7 @@ final class CallableTypeComparator
         if ($codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
             $storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
-            if (isset($storage->pseudo_methods[$method_id->method_name])
-                || isset($storage->pseudo_static_methods[$method_id->method_name])
-                || $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__call'))
+            if ($codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__call'))
                 || $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__callstatic'))
             ) {
                 return false;
@@ -1412,7 +1148,7 @@ final class CallableTypeComparator
      */
     public static function getCallableMethodIdFromTKeyedArray(
         TKeyedArray $input_type_part,
-        ?Codebase $codebase = null,
+        Codebase $codebase,
         ?string $calling_method_id = null,
         ?string $file_name = null,
     ): string|MethodIdentifier|null {
@@ -1437,7 +1173,7 @@ final class CallableTypeComparator
                 return 'not-callable';
             }
 
-            if ($codebase && ($calling_method_id || $file_name)) {
+            if ($calling_method_id || $file_name) {
                 foreach ($lhs->getAtomicTypes() as $lhs_atomic_type) {
                     if ($lhs_atomic_type instanceof TNamedObject) {
                         $codebase->analyzer->addMixedMemberName(
@@ -1472,50 +1208,33 @@ final class CallableTypeComparator
                 return 'not-callable';
             }
 
-            if ($codebase) {
-                $class_name = $codebase->classlikes->getUnAliasedName($class_name);
-            }
+            $class_name = $codebase->classlikes->getUnAliasedName($class_name);
         } elseif ($lhs->isSingleAtomic()) {
-            foreach ($lhs->getAtomicTypes() as $lhs_atomic_type) {
-                if ($lhs_atomic_type instanceof TNamedObject) {
-                    $class_name = $lhs_atomic_type->value;
+            $lhs_atomic_type = $lhs->getSingleAtomic();
 
-                    // of an intersection, the method is the one of the type that has it
-                    if ($codebase && !self::classHasMethod($codebase, $class_name, $method_name)) {
-                        foreach (self::getIntersectionClassNames([$lhs_atomic_type]) as $intersection_class) {
-                            if (self::classHasMethod($codebase, $intersection_class, $method_name)) {
-                                $class_name = $intersection_class;
-                                continue 2;
-                            }
-                        }
+            if ($lhs_atomic_type instanceof TNamedObject || $lhs_atomic_type instanceof TTemplateParam) {
+                // of an intersection, the method is the one of the type that has it
+                $class_name = array_find(
+                    self::getIntersectionClassNames([$lhs_atomic_type]),
+                    static fn(string $name): bool => self::classHasMethod($codebase, $name, $method_name),
+                );
 
-                        // a method method_exists() asserts is of an unknown signature
-                        foreach ($lhs_atomic_type->extra_types as $extra_type) {
-                            if ($extra_type instanceof TObjectWithProperties
-                                && isset($extra_type->methods[strtolower($method_name)])
-                            ) {
-                                return null;
-                            }
+                if ($class_name === null) {
+                    // a method method_exists() asserts is of an unknown signature
+                    foreach ($lhs_atomic_type->extra_types as $extra_type) {
+                        if ($extra_type instanceof TObjectWithProperties
+                            && isset($extra_type->methods[strtolower($method_name)])
+                        ) {
+                            return null;
                         }
                     }
-                } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                    $class_name = self::getTemplateBoundClassName($lhs_atomic_type);
 
-                    if ($codebase
-                        && ($class_name === null || !self::classHasMethod($codebase, $class_name, $method_name))
-                    ) {
-                        foreach (self::getIntersectionClassNames([$lhs_atomic_type]) as $intersection_class) {
-                            if (self::classHasMethod($codebase, $intersection_class, $method_name)) {
-                                $class_name = $intersection_class;
-                                break;
-                            }
-                        }
-                    }
-                } elseif ($lhs_atomic_type instanceof TClassString
-                    && $lhs_atomic_type->as
-                ) {
-                    $class_name = $lhs_atomic_type->as;
+                    $class_name = $lhs_atomic_type instanceof TNamedObject
+                        ? $lhs_atomic_type->value
+                        : self::getTemplateBoundClassName($lhs_atomic_type);
                 }
+            } elseif ($lhs_atomic_type instanceof TClassString) {
+                $class_name = $lhs_atomic_type->as;
             }
         }
 
@@ -1527,7 +1246,7 @@ final class CallableTypeComparator
         }
 
         if (!$class_name) {
-            if ($codebase && ($calling_method_id || $file_name)) {
+            if ($calling_method_id || $file_name) {
                 $codebase->analyzer->addMixedMemberName(
                     strtolower($method_name),
                     $calling_method_id ?: $file_name,
@@ -1632,14 +1351,8 @@ final class CallableTypeComparator
             } else {
                 return false;
             }
-        } elseif ($input instanceof TLiteralString
-            && ($separator = strpos($input->value, '::')) !== false
-            && $separator > 0
-        ) {
-            $method_id = new MethodIdentifier(
-                $codebase->classlikes->getUnAliasedName(ltrim(substr($input->value, 0, $separator), '\\')),
-                strtolower(substr($input->value, $separator + 2)),
-            );
+        } elseif ($input instanceof TLiteralString) {
+            $method_id = CallableStringResolver::getId($codebase, $input->value);
         } else {
             return false;
         }
@@ -1684,7 +1397,6 @@ final class CallableTypeComparator
         string $function_id,
         ?TCallable $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
-        ?Context $context,
     ): TCallable {
         $args = [];
 
@@ -1709,18 +1421,14 @@ final class CallableTypeComparator
             $nodes,
         );
 
-        $must_use = false;
-
         return new TCallable(
             $matching_callable->params,
             $matching_callable->return_type,
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
-                $context,
                 $codebase,
                 $function_id,
                 null,
-                $must_use,
             ),
             callable_id: $function_id,
         );

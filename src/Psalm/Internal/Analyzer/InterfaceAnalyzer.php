@@ -138,8 +138,6 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             }
 
             $this->checkTemplateParams(
-                $codebase,
-                $class_storage,
                 $extended_interface_storage,
                 $code_location,
                 $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,

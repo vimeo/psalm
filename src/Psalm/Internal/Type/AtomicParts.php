@@ -13,6 +13,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEmptyNumeric;
 use Psalm\Type\Atomic\TEmptyScalar;
@@ -22,20 +23,24 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyScalar;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_push;
 use function array_slice;
 use function array_values;
@@ -304,6 +309,7 @@ final class AtomicParts
      *
      * @param array<Atomic> $types
      * @return list<Atomic>
+     * @psalm-pure
      */
     public static function splitCallables(array $types): array
     {
@@ -324,6 +330,7 @@ final class AtomicParts
      * The string, the array and the object a callable may be
      *
      * @return array{TCallableString, Atomic, TCallableObject}
+     * @psalm-pure
      */
     public static function splitCallable(TCallable $type): array
     {
@@ -331,12 +338,35 @@ final class AtomicParts
 
         return [
             new TCallableString($from_docblock),
-            Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
+            TKeyedArray::makeCallable([
+                new Union([new TClassString(from_docblock: $from_docblock), new TObject($from_docblock)]),
+                new Union([new TNonEmptyString($from_docblock)]),
+            ], from_docblock: $from_docblock),
             new TCallableObject(
                 $from_docblock,
-                $type->params !== null || $type->return_type !== null ? $type : null,
+                $type->params !== null
+                    || $type->return_type !== null
+                    || $type->purity->getId() !== Type::getImpure()->getId()
+                    ? $type
+                    : null,
             ),
         ];
+    }
+
+    /**
+     * Whether an iterable can't be an array, as it is intersected with an object or a template of objects
+     *
+     * @psalm-pure
+     */
+    public static function isTraversableOnly(TIterable $type): bool
+    {
+        return array_any(
+            $type->extra_types,
+            static fn(Atomic $extra): bool => $extra instanceof TNamedObject
+                || $extra instanceof TObject
+                || ($extra instanceof TTemplateParam
+                    && $extra->as->isObjectType()),
+        );
     }
 
     /**
@@ -349,8 +379,7 @@ final class AtomicParts
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);
 
-        // an iterable intersected with another type is an object
-        if ($type->extra_types) {
+        if (self::isTraversableOnly($type)) {
             return [$traversable];
         }
 

@@ -7,6 +7,7 @@ namespace Psalm\Tests\Storage;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PhpParser\Node\Expr\BinaryOp\Plus;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -15,7 +16,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\TaintedHtml;
@@ -94,9 +95,10 @@ final class SerializationTest extends TestCase
             return $storage;
         }];
         yield 'CodeLocation' => [self::location(...)];
-        yield 'unresolved constant' => [static fn(): object => new UnresolvedAdditionOp(
+        yield 'unresolved constant' => [static fn(): object => new UnresolvedBinaryOp(
             new ScalarValue(1),
             new ClassConstant('Foo', 'BAR'),
+            Plus::class,
         )];
         yield 'type alias' => [static fn(): object => new LinkableTypeAlias('Foo', 'Bar', 1, 2, 3)];
         yield 'docblock issue' => [static fn(): object => new InvalidDocblock('message', self::location())];

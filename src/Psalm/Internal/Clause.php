@@ -119,7 +119,9 @@ final class Clause implements Stringable
         if ($wedge) {
             $this->hash = 'w' . $creating_object_id;
         } else {
-            ksort($possibilities);
+            if (count($possibilities) > 1) {
+                ksort($possibilities);
+            }
 
             $possibility_strings = [];
 
@@ -422,12 +424,26 @@ final class Clause implements Stringable
             return $this;
         }
 
+        $creating_conditional_id = $this->creating_conditional_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_conditional_id;
+        $creating_object_id = $this->creating_object_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_object_id;
+
+        // only the hash of a wedge or of a clause that is not reconcilable holds an id
+        if (!$this->wedge && $this->reconcilable) {
+            $clause = clone $this;
+            $clause->creating_conditional_id = $creating_conditional_id;
+            $clause->creating_object_id = $creating_object_id;
+
+            return $clause;
+        }
+
         return new self(
             $this->possibilities,
-            $this->creating_conditional_id === $from_conditional_id
-                ? $to_conditional_id
-                : $this->creating_conditional_id,
-            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $creating_conditional_id,
+            $creating_object_id,
             $this->wedge,
             $this->reconcilable,
             $this->generated,
@@ -440,25 +456,24 @@ final class Clause implements Stringable
      */
     public function asGenerated(): self
     {
-        return new self(
-            $this->possibilities,
-            $this->creating_conditional_id,
-            $this->creating_object_id,
-            $this->wedge,
-            $this->reconcilable,
-            true,
-            $this->redefined_vars,
-        );
+        $clause = clone $this;
+        $clause->generated = true;
+
+        return $clause;
     }
 
     /**
      * The clause with other possibilities for a variable, or without the variable if there are none
      *
      * @param array<string, Assertion> $var_possibilities
+     * @param int|null $conditional_id the conditional of the new clause, 0 for none, null for that of this clause
      * @return self|null null if nothing is left of the clause
      */
-    public function withVarPossibilities(string $var_id, array $var_possibilities): ?self
-    {
+    public function withVarPossibilities(
+        string $var_id,
+        array $var_possibilities,
+        ?int $conditional_id = null,
+    ): ?self {
         $possibilities = $this->possibilities;
 
         if ($var_possibilities) {
@@ -473,7 +488,7 @@ final class Clause implements Stringable
 
         return new self(
             $possibilities,
-            $this->creating_conditional_id,
+            $conditional_id ?? $this->creating_conditional_id,
             $this->creating_object_id,
             $this->wedge,
             $this->reconcilable,

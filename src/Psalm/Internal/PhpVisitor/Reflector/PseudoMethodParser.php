@@ -235,7 +235,6 @@ final class PseudoMethodParser
                     $return_type = TypeParser::getTypeFromTree(
                         $method_tree->children[1],
                         $codebase,
-                        null,
                         self::getTemplateMap(
                             $method_tree->children[1],
                             $purity_template_map,
@@ -296,7 +295,6 @@ final class PseudoMethodParser
                     $param_type = TypeParser::getTypeFromTree(
                         $method_tree_child->children[0],
                         $codebase,
-                        null,
                         self::getTemplateMap(
                             $method_tree_child->children[0],
                             $purity_template_map,

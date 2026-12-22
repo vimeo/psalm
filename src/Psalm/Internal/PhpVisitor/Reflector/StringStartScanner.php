@@ -680,9 +680,11 @@ final class StringStartScanner
     }
 
     /**
+     * The name of the property of `$this` the expression fetches, if it does
+     *
      * @psalm-mutation-free
      */
-    private static function getOwnPropertyName(Expr $expr): ?string
+    public static function getOwnPropertyName(Expr $expr): ?string
     {
         if ($expr instanceof PropertyFetch
             && $expr->var instanceof Variable

@@ -480,6 +480,58 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'parentSetHookTakesWhatItDeclares' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a" {
+                            set(string|int $value) { $this->name = (string) $value; }
+                        }
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set(string|int $value) { parent::$name::set(12); parent::$name::set(value: $value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parentHooksOfAGenericProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+                        /** @var list<T> */
+                        public array $values = [];
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->value = $value; }
+                    }
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public mixed $value {
+                            get { return parent::$value::get() + 1; }
+                            set { parent::$value::set(5); }
+                        }
+                        public array $values = [] {
+                            set { parent::$values::set([1, 2]); }
+                        }
+                    }
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class SameBox extends Box {
+                        /** @var U */
+                        public mixed $value {
+                            get { return parent::$value::get(); }
+                            set { parent::$value::set($value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookBodySuppressedOnProperty' => [
                 'code' => '<?php
                     final class Foo {
@@ -1167,6 +1219,48 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'parentSetHookGetsAnInvalidType' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set([$value]); }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:54 - Argument 1 of Foo::$name::set expects string, but list{string} provided',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentSetHookWithoutAValue' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set(); }
+                        }
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookWithAnArgument' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get => parent::$name::get(1);
+                        }
+                    }',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'closureInPropertyHookIsAnalysed' => [
                 'code' => '<?php
                     final class Foo {
@@ -1262,6 +1356,37 @@ final class Php84Test extends TestCase
                     final class Bar extends Foo {
                         public function f(): string {
                             return parent::$name::get();
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentHookCallInAClosureOfAHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get {
+                                $read = fn(): string => parent::$name::get();
+                                return $read();
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookCallInASetHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name = "b" {
+                            set { $this->name = $value; echo parent::$name::get(); }
                         }
                     }',
                 'error_message' => 'UndefinedPropertyFetch',

@@ -48,6 +48,14 @@ final class TemplateResult
     public array $upper_bounds = [];
 
     /**
+     * The templates whose lower bounds CallAnalyzer::checkTemplateResult() found incompatible (template name =>
+     * defining class => true)
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $conflicting_templates = [];
+
+    /**
      * If set to true then we shouldn't update the template bounds
      */
     public bool $readonly = false;

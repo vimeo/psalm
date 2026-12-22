@@ -115,6 +115,24 @@ final class ClassStringMapTest extends TestCase
                         takesVariadic(...$arr);
                     }',
             ],
+            'callbacksOfArrayFunctionsAreCalledWithTheBoundOfAClassStringMap' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        array_find($m, fn(Foo $x): bool => true);
+                        array_find_key($m, fn(Foo $x): bool => true);
+                        array_any($m, fn(Foo $x): bool => true);
+                        array_all($m, fn(Foo $x): bool => true);
+                        array_filter($m, fn(Foo $x): bool => true);
+                        array_map(fn(Foo $x): int => 1, $m);
+                        array_map(fn(Foo $x, Foo $y): int => 1, $m, $m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'classStringMapBindsArrayAndIterableTemplatesToTheBoundOfItsTemplate' => [
                 'code' => '<?php
                     final class Foo {}
@@ -593,6 +611,20 @@ final class ClassStringMapTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'callbackOfAnArrayFunctionNotTakingTheBoundOfAClassStringMap' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        array_find($m, fn(Bar $x): bool => true);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40'
+                    . ' - Parameter 1 of closure passed to function array_find expects Bar, but Foo provided',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'passClassStringMapWithAnotherTemplateNameAndAnotherBound' => [
                 'code' => '<?php

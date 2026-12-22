@@ -8,8 +8,8 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -96,6 +96,8 @@ final class GlobalAnalyzer
             $stmt,
         );
 
+        $var_types = AssignmentAnalyzer::getDeclaredVarTypes($statements_analyzer, $stmt, $context);
+
         foreach ($stmt->vars as $var) {
             if (!$var instanceof PhpParser\Node\Expr\Variable) {
                 continue;
@@ -125,18 +127,7 @@ final class GlobalAnalyzer
                 $context->removePossibleReference($var_id);
             }
 
-            $doc_comment = $stmt->getDocComment();
-            $comment_type = null;
-
-            if ($doc_comment) {
-                $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $var);
-                $comment_type = CommentAnalyzer::populateVarTypesFromDocblock(
-                    $var_comments,
-                    $var,
-                    $context,
-                    $statements_analyzer,
-                );
-            }
+            $comment_type = $var_types[$var_id] ?? null;
 
             // `self` and `static` of a `@global` tag are the class the function is in
             if (isset($function_storage->global_types[$var_id])) {

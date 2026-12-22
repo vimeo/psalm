@@ -43,6 +43,7 @@ final class ClasslikeReplacer extends MutableTypeVisitor
                     $this->new,
                     $type->const_name,
                     $type->from_docblock,
+                    $type->from_static || $this->old === 'static',
                 );
             }
         } elseif ($type instanceof TClassString) {

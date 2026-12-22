@@ -148,6 +148,30 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneTheFileDefines(): void
+    {
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Ns;
+
+                const VALUE = 1;',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                namespace Ns;
+
+                define("VALUE", "global");
+
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+        );
+
+        $this->expectNotToPerformAssertions();
+        $this->analyzeFile('main.php', new Context());
+    }
+
     public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneDeclaredFurtherDown(): void
     {
         $this->addFile(
@@ -257,6 +281,18 @@ final class ClassLoadOrderTest extends TestCase
                     new B;
 
                     const PHP_EOL = "x";',
+            ],
+            'deferredReferenceFallsBackToTheGlobalConstantTheFileDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    define("STATE", "global");
+
+                    echo STATE;
+
+                    const STATE = "app";',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
             ],
             'constantDefinedFurtherDownALoopBody' => [
                 'code' => '<?php
@@ -663,6 +699,33 @@ final class ClassLoadOrderTest extends TestCase
                         const VALUE = "b";
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Const B\\VALUE is used before its declaration',
+            ],
+            'invalidDeferredReferenceToAGlobalConstantOfTheNameOfAnImportedOne' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const FOO = 1;
+                    }
+
+                    namespace App {
+                        use const Lib\FOO;
+
+                        echo FOO;
+                        echo \FOO;
+                    }
+
+                    namespace {
+                        const FOO = 2;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30 - Const FOO is used before its declaration',
+            ],
+            'invalidDeferredReferenceAfterTheOtherConstantsOfTheFile' => [
+                'code' => '<?php
+                    const A = 1;
+                    echo A;
+                    const B = 2;
+                    echo B . C;
+                    const C = 3;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Const C is used before its declaration',
             ],
             'invalidDeferredReferenceInStaticPropertyFetch' => [
                 'code' => '<?php

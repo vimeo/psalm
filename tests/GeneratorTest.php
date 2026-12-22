@@ -1250,6 +1250,23 @@ final class GeneratorTest extends TestCase
                     '$a' => 'int|null',
                 ],
             ],
+            'generatorOfYieldsAndYieldFromsHasTheTypesOfAll' => [
+                'code' => '<?php
+                    /** @return ArrayIterator<string, int> */
+                    function ints(): ArrayIterator { return new ArrayIterator(["a" => 1]); }
+                    /** @return ArrayObject<int, bool> */
+                    function bools(): ArrayObject { return new ArrayObject([true]); }
+
+                    $a = (function () { yield from ["a", "b"]; yield 1.5; })();
+                    $b = (function () { yield 1.5; yield from ints(); yield from bools(); })();
+                    foreach ($b as $key => $value) {}',
+                'assertions' => [
+                    '$a===' => "Generator[pure]<int, 'a'|'b'|float(1.5), mixed, null>",
+                    '$key===' => 'int|string',
+                    '$value===' => 'bool|float(1.5)|int',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType', 'PossiblyUndefinedGlobalVariable'],
+            ],
             'generatorReturnType' => [
                 'code' => '<?php
                     /** @return Generator<int, stdClass> */

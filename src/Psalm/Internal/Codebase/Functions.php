@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
-use Exception;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Closure as ClosureNode;
-use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Aliases;
 use Psalm\Codebase;
-use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\DynamicFunctionStorageProvider;
@@ -25,19 +26,20 @@ use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use UnexpectedValueException;
 
-use function array_shift;
+use function array_any;
+use function array_pop;
+use function array_values;
 use function count;
 use function end;
 use function explode;
-use function implode;
 use function in_array;
 use function is_bool;
-use function rtrim;
-use function str_contains;
-use function str_ends_with;
+use function ltrim;
 use function str_starts_with;
 use function strcmp;
 use function strtolower;
@@ -49,6 +51,16 @@ use function substr;
  */
 final class Functions
 {
+    private const AUTOLOADING_FUNCTIONS = [
+        'class_exists',
+        'interface_exists',
+        'trait_exists',
+        'enum_exists',
+        'class_implements',
+        'class_parents',
+        'class_uses',
+    ];
+
     /**
      * @var array<lowercase-string, FunctionStorage>
      */
@@ -116,57 +128,42 @@ final class Functions
             return self::$stubbed_functions[$function_id];
         }
 
-        $file_storage = null;
-
         if ($statements_analyzer) {
             $root_file_path = $statements_analyzer->getRootFilePath();
             $checked_file_path = $statements_analyzer->getFilePath();
-
-            $file_storage = $this->file_storage_provider->get($root_file_path);
-
-            $function_analyzers = $statements_analyzer->getFunctionAnalyzers();
-
-            if (isset($function_analyzers[$function_id])) {
-                $function_id = $function_analyzers[$function_id]->getFunctionId();
-
-                if (isset($file_storage->functions[$function_id])) {
-                    return $file_storage->functions[$function_id];
-                }
-            }
-
-            // closures can be returned here
-            if (isset($file_storage->functions[$function_id])) {
-                return $file_storage->functions[$function_id];
-            }
-        } elseif ($root_file_path !== null) {
-            $file_storage = $this->file_storage_provider->get($root_file_path);
         }
 
         if (!$root_file_path || !$checked_file_path) {
-            if ($this->reflection->hasFunction($function_id)) {
-                return $this->reflection->getFunctionStorage($function_id);
-            }
-
-            return null;
+            return $this->reflection->hasFunction($function_id)
+                ? $this->reflection->getFunctionStorage($function_id)
+                : null;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        // a file sees its own functions first (closures included), also when it is analysed because another includes it
+        $checked_file_storage = $this->file_storage_provider->get($checked_file_path);
+
+        if (isset($checked_file_storage->functions[$function_id])) {
+            return $checked_file_storage->functions[$function_id];
+        }
+
+        $root_file_storage = $this->file_storage_provider->get($root_file_path);
+
+        if (isset($root_file_storage->functions[$function_id])) {
+            return $root_file_storage->functions[$function_id];
+        }
+
+        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id] ?? null;
+
+        // PHP skips a polyfill in an included file, but only when the analysed version has the function
+        if ($this->reflection->hasFunction($function_id)
+            && ($declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id))
+        ) {
             return $this->reflection->getFunctionStorage($function_id);
         }
 
-        if (!isset($file_storage->declaring_function_ids[$function_id])) {
-            if ($checked_file_path !== $root_file_path) {
-                $file_storage = $this->file_storage_provider->get($checked_file_path);
-
-                if (isset($file_storage->functions[$function_id])) {
-                    return $file_storage->functions[$function_id];
-                }
-            }
-
+        if ($declaring_file_path === null) {
             return null;
         }
-
-        $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
 
         $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
 
@@ -201,17 +198,9 @@ final class Functions
      */
     public function isNameOfAFunction(string $name, ?string $file_path): bool
     {
-        if (InternalCallMapHandler::inCallMap($name)) {
-            return true;
-        }
+        $function_id = strtolower(ltrim($name, '\\'));
 
-        $function_id = strtolower($name);
-
-        if ($function_id !== '' && $function_id[0] === '\\') {
-            $function_id = substr($function_id, 1);
-        }
-
-        if (isset(self::$stubbed_functions[$function_id])) {
+        if (isset(self::$stubbed_functions[$function_id]) || InternalCallMapHandler::inCallMap($function_id)) {
             return true;
         }
 
@@ -236,6 +225,27 @@ final class Functions
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * Makes a function that scanned code (not a stub) declares known in every file, if the functions of that code are.
+     * A polyfill of a native function must not replace the native signature (and its purity), whether the analysed
+     * version has the function or predates it: PHP skips the polyfill where the function exists. The polyfill is still
+     * known through its file.
+     */
+    public function addGlobalFunctionOfCode(
+        string $function_id,
+        FunctionStorage $storage,
+        string $file_path,
+        Codebase $codebase,
+    ): void {
+        if (($codebase->all_functions_global
+                || ($codebase->register_autoload_files && !$this->hasStubbedFunction($function_id)))
+            && !InternalCallMapHandler::isNativeFunction($function_id)
+            && !$this->isDeclaredInAnotherCodeFile($function_id, $file_path, $codebase->scanner)
+        ) {
+            $this->addGlobalFunction($function_id, $storage);
+        }
     }
 
     /**
@@ -363,13 +373,18 @@ final class Functions
             }
         }
 
-        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
-
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if ($this->reflection->hasFunction($function_id)) {
             return true;
         }
 
-        if ($this->reflection->hasFunction($function_id)) {
+        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
+
+        if (isset($file_storage->declaring_function_ids[$function_id])) {
+            if (InternalCallMapHandler::inCallMap($function_id)) {
+                // findStorage() gives it to the files that include a polyfill
+                $this->reflection->registerFunction($function_id);
+            }
+
             return true;
         }
 
@@ -377,19 +392,14 @@ final class Functions
             return true;
         }
 
-        if (isset($statements_analyzer->getFunctionAnalyzers()[$function_id])) {
+        if ($statements_analyzer->getFunctionAnalyzer($function_id) !== null) {
             return true;
         }
 
         $predefined_functions = $statements_analyzer->codebase->config->getPredefinedFunctions();
 
         if (isset($predefined_functions[$function_id])) {
-            /** @psalm-suppress ArgumentTypeCoercion */
-            if ($this->reflection->registerFunction($function_id) === false) {
-                return false;
-            }
-
-            return true;
+            return $this->reflection->registerFunction($function_id) !== false;
         }
 
         return false;
@@ -411,28 +421,17 @@ final class Functions
             return $function_name;
         }
 
-        $function_name_lcase = strtolower($function_name);
-
         $aliases = $source->getAliases();
+        $name_parts = explode('\\', $function_name, 2);
+        $first_part_lc = strtolower($name_parts[0]);
 
-        $imported_function_namespaces = $aliases->functions;
-        $imported_namespaces = $aliases->uses;
-
-        if (str_contains($function_name, '\\')) {
-            $function_name_parts = explode('\\', $function_name);
-            $first_namespace = array_shift($function_name_parts);
-            $first_namespace_lcase = strtolower($first_namespace);
-
-            if (isset($imported_namespaces[$first_namespace_lcase])) {
-                return $imported_namespaces[$first_namespace_lcase] . '\\' . implode('\\', $function_name_parts);
+        // `use function` imports a function, not a namespace: it says nothing of a qualified name
+        if (isset($name_parts[1])) {
+            if (isset($aliases->uses[$first_part_lc])) {
+                return $aliases->uses[$first_part_lc] . '\\' . $name_parts[1];
             }
-
-            if (isset($imported_function_namespaces[$first_namespace_lcase])) {
-                return $imported_function_namespaces[$first_namespace_lcase] . '\\' .
-                    implode('\\', $function_name_parts);
-            }
-        } elseif (isset($imported_function_namespaces[$function_name_lcase])) {
-            return $imported_function_namespaces[$function_name_lcase];
+        } elseif (isset($aliases->functions[$first_part_lc])) {
+            return $aliases->functions[$first_part_lc];
         }
 
         $namespace = $source->getNamespace();
@@ -489,32 +488,28 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
-        $current_namespace_aliases = self::getNamespaceAliases($file_storage, $offset);
+        $aliases = self::getNamespaceAliases($file_storage, $offset);
 
-        // We will search all functions for several patterns. This will
-        // be for all used namespaces, the global namespace and matched
-        // used functions.
-        $match_function_patterns = [
-            $stub . '*',
-        ];
+        $stub_lc = strtolower($stub);
+        $stub_parts = explode('\\', $stub);
+        $first_char = substr(end($stub_parts), 0, 1);
+
+        // the global namespace, the current one and the used ones are searched, and the functions imported
+        $prefixes = [$stub_lc];
+        $imported_functions = [];
 
         if ($stub_namespace) {
-            $match_function_patterns[] = $stub_namespace . '\\' . $stub . '*';
+            $prefixes[] = strtolower($stub_namespace) . '\\' . $stub_lc;
         }
 
-        if ($current_namespace_aliases) {
-            foreach ($current_namespace_aliases->functions as $alias_name => $function_name) {
-                if (str_starts_with($alias_name, $stub)) {
-                    try {
-                        $match_function_patterns[] = $function_name;
-                    } catch (Exception) {
-                    }
-                }
+        if ($aliases && !$fully_qualified) {
+            foreach ($aliases->uses as $namespace_name) {
+                $prefixes[] = strtolower($namespace_name) . '\\' . $stub_lc;
             }
 
-            if (!$fully_qualified) {
-                foreach ($current_namespace_aliases->uses as $namespace_name) {
-                    $match_function_patterns[] = $namespace_name . '\\' . $stub . '*';
+            foreach ($aliases->functions_flipped as $function_name => $alias) {
+                if (str_starts_with(strtolower($alias), $stub_lc) && str_starts_with($alias, $first_char)) {
+                    $imported_functions[$function_name] = true;
                 }
             }
         }
@@ -525,59 +520,38 @@ final class Functions
             + $codebase->config->getPredefinedFunctions();
 
         foreach ($function_map as $function_name => $function) {
-            foreach ($match_function_patterns as $pattern) {
-                if (str_ends_with($pattern, '*')) {
-                    $pattern_lc = strtolower($pattern);
+            $is_imported = isset($imported_functions[$function_name]);
 
-                    if (!str_starts_with($function_name, rtrim($pattern_lc, '*'))) {
-                        continue;
-                    }
-                } elseif ($function_name !== $pattern) {
+            if (!$is_imported
+                && !array_any(
+                    $prefixes,
+                    static fn(string $prefix): bool => str_starts_with($function_name, $prefix),
+                )
+            ) {
+                continue;
+            }
+
+            if (is_bool($function)) {
+                /** @var callable-string $function_name */
+                if ($this->reflection->registerFunction($function_name) === false) {
                     continue;
                 }
-                if (is_bool($function)) {
-                    /** @var callable-string $function_name */
-                    if ($this->reflection->registerFunction($function_name) === false) {
-                        continue;
-                    }
-                    $function = $this->reflection->getFunctionStorage($function_name);
-                }
-
-                if ($function->cased_name) {
-                    $cased_name_parts = explode('\\', $function->cased_name);
-                    $pattern_parts = explode('\\', $pattern);
-
-                    if (substr(end($cased_name_parts), 0, 1) !== substr(end($pattern_parts), 0, 1)) {
-                        continue;
-                    }
-                }
-
-                /** @var lowercase-string $function_name */
-                $matching_functions[$function_name] = $function;
+                $function = $this->reflection->getFunctionStorage($function_name);
             }
+
+            if (!$is_imported && $function->cased_name) {
+                $cased_name_parts = explode('\\', $function->cased_name);
+
+                if (substr(end($cased_name_parts), 0, 1) !== $first_char) {
+                    continue;
+                }
+            }
+
+            /** @var lowercase-string $function_name */
+            $matching_functions[$function_name] = $function;
         }
 
         return $matching_functions;
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    public static function isVariadic(Codebase $codebase, string $function_id, string $file_path): bool
-    {
-        $file_storage = $codebase->file_storage_provider->get($file_path);
-
-        if (!isset($file_storage->declaring_function_ids[$function_id])) {
-            return false;
-        }
-
-        $declaring_file_path = $file_storage->declaring_function_ids[$function_id];
-
-        $file_storage = $declaring_file_path === $file_path
-            ? $file_storage
-            : $codebase->file_storage_provider->get($declaring_file_path);
-
-        return isset($file_storage->functions[$function_id]) && $file_storage->functions[$function_id]->variadic;
     }
 
     /**
@@ -586,7 +560,6 @@ final class Functions
      */
     public function getCallMapFunctionCapabilities(
         ?StatementsAnalyzer $statements_analyzer,
-        ?Context $context,
         Codebase $codebase,
         string $function_id,
         ?array $args,
@@ -629,8 +602,8 @@ final class Functions
             }
         }
 
-        // like class_exists(), they trigger the autoloader for a class name, unless told not to
-        if ($function_id === 'class_implements' || $function_id === 'class_parents' || $function_id === 'class_uses') {
+        // they trigger the autoloader for a class name, unless told not to
+        if (in_array($function_id, self::AUTOLOADING_FUNCTIONS, true)) {
             $class_type = isset($args[0]) ? $type_provider?->getType($args[0]->value) : null;
             $autoload_type = isset($args[1]) ? $type_provider?->getType($args[1]->value) : null;
 
@@ -650,8 +623,7 @@ final class Functions
         if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
             // they print, unless they are told to return what they print
             && !(isset($args[1])
-                && (($args[1]->value instanceof ConstFetch
-                        && $args[1]->value->name->toLowerString() === 'true')
+                && (AssertionFinder::isBoolLiteral($args[1]->value, true)
                     || $type_provider?->getType($args[1]->value)?->isTrue()))
         ) {
             return Capabilities::IO;
@@ -704,59 +676,24 @@ final class Functions
             return Capabilities::NONE;
         }
 
-        if ((
-                $function_id === 'count'
-                || $function_id === 'sizeof'
-            )
-            && isset($args[0]) && $type_provider
-            && $statements_analyzer
-            && $context
-        ) {
-            $var = $args[0]->value;
-            $count_type = $type_provider->getType($var);
+        if (($function_id === 'count' || $function_id === 'sizeof') && isset($args[0]) && $statements_analyzer) {
+            return self::getCountCapabilities($statements_analyzer, $codebase, $args[0]->value);
+        }
 
-            if ($count_type) {
-                $mutations = Capabilities::NONE;
-                foreach ($count_type->getAtomicTypes() as $atomic_count_type) {
-                    if ($atomic_count_type instanceof TNamedObject) {
-                        $count_method_id = new MethodIdentifier(
-                            $atomic_count_type->value,
-                            'count',
-                        );
-
-                        try {
-                            $storage = $codebase->methods->getStorage($count_method_id);
-                        } catch (Exception) {
-                            continue;
-                        }
-                        $mutations |= MethodCallPurityAnalyzer::getMethodCapabilities(
-                            $statements_analyzer,
-                            $var,
-                            $storage,
-                        );
-
-                        $statements_analyzer->signalMutationOnlyInferred(
-                            $storage->capabilities,
-                            $storage,
-                            MethodCallPurityAnalyzer::receiverAllowsInternalMutations(
-                                $statements_analyzer,
-                                $var,
-                            ),
-                        );
-                    }
-                }
-                return $mutations;
-            }
+        if ($args === []) {
+            return Capabilities::ALL;
         }
 
         $function_callable = InternalCallMapHandler::getCallableFromCallMapById(
             $codebase,
             $function_id,
-            $args ?: [],
+            $args ?? [],
             null,
         );
 
-        if (!isset($function_callable->params) || ($args !== null && count($args) === 0)) {
+        $params = $function_callable->params;
+
+        if ($params === null) {
             return Capabilities::ALL;
         }
 
@@ -765,19 +702,23 @@ final class Functions
 
         $mutations = Capabilities::NONE;
         $writes_refs = false;
-        foreach ($function_callable->params as $i => $param) {
-            if ($type_provider && $param->type && $param->type->hasCallableType() && isset($args[$i])) {
-                $arg_type = $type_provider->getType($args[$i]->value);
 
+        foreach ($args ?? [] as $i => $arg) {
+            // the callback of array_udiff() comes after any number of arrays
+            $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $i);
+
+            if ($param === null) {
+                continue;
+            }
+
+            if ($type_provider && $statements_analyzer && $param->type?->hasCallableType()) {
                 // a closure literal: without what it does to the variables it captured by reference
-                $argument_purity = $statements_analyzer
-                    ? CallPurityResolver::getArgumentPurity($statements_analyzer, $args[$i])
-                    : null;
+                $argument_purity = CallPurityResolver::getArgumentPurity($statements_analyzer, $arg);
 
-                if ($argument_purity !== null && $statements_analyzer) {
+                if ($argument_purity !== null) {
                     $mutations |= CallPurityResolver::resolvePurity($argument_purity, $statements_analyzer);
-                } elseif ($arg_type) {
-                    foreach ($arg_type->getAtomicTypes() as $possible_callable) {
+                } else {
+                    foreach ($type_provider->getType($arg->value)?->getAtomicTypes() ?? [] as $possible_callable) {
                         $possible_callable = CallableTypeComparator::getCallableFromAtomic(
                             $codebase,
                             $possible_callable,
@@ -785,15 +726,16 @@ final class Functions
 
                         if ($possible_callable) {
                             // a purity template the caller inherits its purity from requires nothing here
-                            $mutations |= $statements_analyzer
-                                ? CallPurityResolver::resolvePurity($possible_callable->purity, $statements_analyzer)
-                                : $possible_callable->getCapabilities();
+                            $mutations |= CallPurityResolver::resolvePurity(
+                                $possible_callable->purity,
+                                $statements_analyzer,
+                            );
                         }
                     }
                 }
             }
 
-            if ($param->by_ref && isset($args[$i])) {
+            if ($param->by_ref) {
                 $must_use = false;
                 $writes_refs = true;
             }
@@ -806,6 +748,76 @@ final class Functions
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
         return $writes_refs ? $mutations | Capabilities::WRITE_REFS : $mutations;
+    }
+
+    /**
+     * What `count($counted)` costs: what the count() method of each object that $counted may be does
+     *
+     * @return CapabilitySet
+     */
+    private static function getCountCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Expr $counted,
+    ): int {
+        $capabilities = Capabilities::NONE;
+        $atomic_types = array_values(
+            $statements_analyzer->node_data->getType($counted)?->getAtomicTypes() ?? [],
+        );
+
+        while (($atomic_type = array_pop($atomic_types)) !== null) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $atomic_types = [...$atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type)];
+                continue;
+            }
+
+            $split_types = CastAnalyzer::splitByIntersectedTemplate($atomic_type);
+
+            if ($split_types !== null) {
+                $atomic_types = [...$atomic_types, ...$split_types];
+                continue;
+            }
+
+            $storage = $atomic_type instanceof TNamedObject
+                ? self::getCountMethodStorage($codebase, $atomic_type)
+                : null;
+
+            if ($storage === null) {
+                continue;
+            }
+
+            $capabilities |= MethodCallPurityAnalyzer::getMethodCapabilities($statements_analyzer, $counted, $storage);
+
+            $statements_analyzer->signalMutationOnlyInferred(
+                $storage->capabilities,
+                $storage,
+                MethodCallPurityAnalyzer::receiverAllowsInternalMutations($statements_analyzer, $counted),
+            );
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * The count() method of an object, inherited or not: of an intersection, that of the first type that has one
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getCountMethodStorage(Codebase $codebase, TNamedObject $type): ?MethodStorage
+    {
+        foreach ([$type, ...array_values($type->getIntersectionTypes())] as $part) {
+            if (!$part instanceof TNamedObject || !$codebase->classlike_storage_provider->has($part->value)) {
+                continue;
+            }
+
+            $method_id = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($part->value, 'count'));
+
+            if ($method_id !== null) {
+                return $codebase->methods->getStorage($method_id);
+            }
+        }
+
+        return null;
     }
 
     /**

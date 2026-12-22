@@ -141,6 +141,28 @@ final class AddTaintsInterfaceTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testTaintBadDataVariablesFirstReadAfterEval(): void
+    {
+        $this->setupProjectAnalyzerWithTaintBadDataPlugin();
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+
+            eval("");
+            foreach ($bad_data as $item) {
+                echo $item;
+            }
+            ',
+        );
+
+        $this->expectTaintedHtml();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testTaintsArePassedByTaintedAssignments(): void
     {
         $this->setupProjectAnalyzerWithTaintBadDataPlugin();

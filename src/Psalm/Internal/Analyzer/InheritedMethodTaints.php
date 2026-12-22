@@ -7,9 +7,9 @@ namespace Psalm\Internal\Analyzer;
 use InvalidArgumentException;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
-use PhpParser\Node\Identifier;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
@@ -205,13 +205,15 @@ final class InheritedMethodTaints
             || $context->self === null
             || !$stmt->var instanceof Variable
             || $stmt->var->name !== 'this'
-            || !$stmt->name instanceof Identifier
-            || !self::isPrivateIn($codebase, $context->self, $stmt->name->name)
         ) {
             return $property_id;
         }
 
-        return $codebase->classlike_storage_provider->get($context->self)->name . '::$' . $stmt->name->name;
+        $prop_name = Properties::splitPropertyId($property_id)[1];
+
+        return self::isPrivateIn($codebase, $context->self, $prop_name)
+            ? $codebase->classlike_storage_provider->get($context->self)->name . '::$' . $prop_name
+            : $property_id;
     }
 
     /**

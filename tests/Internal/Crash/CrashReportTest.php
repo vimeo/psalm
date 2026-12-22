@@ -17,6 +17,7 @@ use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\Shepherd;
 use Psalm\Tests\Internal\Crash\Plugin\PluginCode;
+use Psalm\Tests\Internal\Crash\Plugin\ThrowingFilePathProvider;
 use Psalm\Tests\Internal\Crash\Plugin\ThrowingHandler;
 use Psalm\Tests\TestCase;
 use RuntimeException;
@@ -69,6 +70,22 @@ final class CrashReportTest extends TestCase
             $this->assertSame(
                 'Psalm crashed in plugin acme/crash 1.2.0 (AfterCodebasePopulatedInterface, '
                     . ThrowingHandler::class . ')',
+                (new CrashReport($e, null, [self::package()]))->getHeadline(),
+            );
+        }
+    }
+
+    public function testAFilePathProviderThatThrowsIsAttributedToItsPackageAndHook(): void
+    {
+        $this->testConfig->eventDispatcher->registerClass(ThrowingFilePathProvider::class);
+
+        try {
+            $this->testConfig->findFilesForMissingClassLikes(['Acme\Missing']);
+            $this->fail('The provider should have thrown');
+        } catch (LogicException $e) {
+            $this->assertSame(
+                'Psalm crashed in plugin acme/crash 1.2.0 (ClassFilePathProviderInterface, '
+                    . ThrowingFilePathProvider::class . ')',
                 (new CrashReport($e, null, [self::package()]))->getHeadline(),
             );
         }

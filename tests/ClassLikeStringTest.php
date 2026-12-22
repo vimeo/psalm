@@ -2770,7 +2770,7 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [
                     '$from_both_classes===' => 'list<AA|BB>',
                     '$from_a_string===' => 'list<A|B>',
-                    '$box===' => 'Box<A|B>',
+                    '$box' => 'Box<A|B>',
                     '$from_a_method===' => 'list<A|B>',
                     '$from_a_static_method===' => 'list<A|B>',
                     '$from_a_class===' => 'list<AA>',

@@ -414,6 +414,84 @@ final class ScopeTest extends TestCase
                         return $db->prepare("x");
                     }',
             ],
+            'globalWrittenThroughGlobalsByACallIsForgotten' => [
+                'code' => '<?php
+                    function increment(): void { $GLOBALS["increment"]++; }
+                    function destructure(): void { [[$GLOBALS["destructured"]]] = [[5]]; }
+                    function iterate(): void { foreach (["k" => 1] as $GLOBALS["key"] => $GLOBALS["value"]) {} }
+                    function remove(): void { unset($GLOBALS["removed"]["k"]); }
+                    function reference(): void { $r = &$GLOBALS["referenced"]; $r = 2; }
+                    function match_a(): void { preg_match("/a/", "a", $GLOBALS["matches"]); }
+                    $increment = 0;
+                    $destructured = 0;
+                    $key = 0;
+                    $value = 0;
+                    $removed = ["k" => 1];
+                    $referenced = 1;
+                    $matches = null;
+                    increment();
+                    destructure();
+                    iterate();
+                    remove();
+                    reference();
+                    match_a();',
+                'assertions' => [
+                    '$increment===' => 'mixed',
+                    '$destructured===' => 'mixed',
+                    '$key===' => 'mixed',
+                    '$value===' => 'mixed',
+                    '$removed===' => 'mixed',
+                    '$referenced===' => 'mixed',
+                    '$matches===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedOperand', 'MixedArrayAccess'],
+            ],
+            'globalReadThroughGlobalsByACallIsKept' => [
+                'code' => '<?php
+                    function read(): void { $local = [$GLOBALS["g"]]; $local[0] = 2; echo isset($GLOBALS["g"]); }
+                    $g = 1;
+                    read();',
+                'assertions' => [
+                    '$g===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'globalWrittenByAClosureACalledFunctionRunsIsForgotten' => [
+                'code' => '<?php
+                    function write_global(): void { global $by_function; $by_function = 2; }
+                    final class Writer {
+                        public static function write(): void { global $by_method; $by_method = 2; }
+                    }
+                    function run(): void {
+                        array_map(function (int $_i): void { global $by_closure; $by_closure = 2; }, [1]);
+                        array_map(function (int $_i): void { write_global(); }, [1]);
+                        array_map(function (int $_i): void { Writer::write(); }, [1]);
+                        $assigned = function (): void { $GLOBALS["by_assigned_closure"] = 2; };
+                        $assigned();
+                    }
+                    $by_closure = 1;
+                    $by_function = 1;
+                    $by_method = 1;
+                    $by_assigned_closure = 1;
+                    run();',
+                'assertions' => [
+                    '$by_closure===' => 'mixed',
+                    '$by_function===' => 'mixed',
+                    '$by_method===' => 'mixed',
+                    '$by_assigned_closure===' => 'mixed',
+                ],
+            ],
+            'globalWrittenByAClosureACalledFunctionOnlyReturnsIsKept' => [
+                'code' => '<?php
+                    function make(): Closure {
+                        return function (): void { global $g; $g = 2; };
+                    }
+                    $g = 1;
+                    make();',
+                'assertions' => [
+                    '$g===' => '1',
+                ],
+            ],
             'globalUnsetThenReassignedKeepsTypeAfterCall' => [
                 'code' => '<?php
                     class Db {}
@@ -766,6 +844,91 @@ final class ScopeTest extends TestCase
                         takesA($a);
                     }',
             ],
+            'variableUnsetInABranchOfAConditionNarrowingItMayBeUnset' => [
+                'code' => '<?php
+                    function f(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                        }
+
+                        return isset($a) ? $a : "";
+                    }
+
+                    function g(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                        } else {
+                            echo $a;
+                        }
+
+                        $a ??= "";
+
+                        return $a;
+                    }
+
+                    function h(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                            $a = "";
+                        }
+
+                        return $a;
+                    }
+
+                    function i(?string $a): string {
+                        if ($a === null) {
+                            unset($a);
+                            return "";
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'elseAssigningTheTypeFromBeforeTheIfKeepsAllOfIt' => [
+                'code' => '<?php
+                    /** @return ?string */
+                    function maybe() {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    $a = maybe();
+                    if ($a === null) {
+                        $a = 1;
+                    } else {
+                        $a = maybe();
+                    }
+
+                    $b = maybe();
+                    if ($b === null) {
+                        $b = 1;
+                    } elseif (rand(0, 1)) {
+                        echo 1;
+                    } else {
+                        $b = maybe();
+                    }
+
+                    $c = maybe();
+                    if ($c === null) {
+                        $c = 1;
+                    } else {
+                        if (rand(0, 1)) {
+                            $c = maybe();
+                        }
+                    }
+
+                    $d = maybe();
+                    if ($d === null) {
+                        $d = 1;
+                    } else {
+                        $d = $d . "b";
+                    }',
+                'assertions' => [
+                    '$a===' => '1|null|string',
+                    '$b===' => '1|null|string',
+                    '$c===' => '1|null|string',
+                    '$d===' => '1|non-falsy-string',
+                ],
+            ],
             'propertyUnsetInABranchKeepsItsDeclaredType' => [
                 'code' => '<?php
                     final class A {
@@ -939,6 +1102,62 @@ final class ScopeTest extends TestCase
                             unset($x);
                         }
                         echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheConditionNarrowsUnsetInTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheConditionNarrowsUnsetInTheIfIsPossiblyUndefinedAfterTheElse' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            unset($x);
+                        } else {
+                            echo $x;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableTheIfAssignsUnsetInTheElseifIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(?string $x): void {
+                        if ($x === null) {
+                            $x = "a";
+                        } elseif (random_int(0, 1)) {
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableWithANonAsciiNameUnsetInTheIfIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(string $été): void {
+                        if (random_int(0, 1)) {
+                            unset($été);
+                        }
+                        echo $été;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableWithANonAsciiNameUnsetInASwitchCaseIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    function foo(string $été): void {
+                        switch (random_int(0, 1)) {
+                            case 1:
+                                unset($été);
+                                break;
+                        }
+                        echo $été;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

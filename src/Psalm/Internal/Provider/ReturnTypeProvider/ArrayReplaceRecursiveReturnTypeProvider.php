@@ -201,7 +201,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             if (isset($properties[$key])) {
                 $replaced_value = $properties[$key];
                 $value_type = self::replaceValue($replaced_value, $defined_value, $codebase);
-            } elseif ($replaced_fallback !== null) {
+            } elseif ($replaced_fallback !== null && MergedArray::canHoldKey($replaced_fallback[0], $key)) {
                 // the replaced array may have the key, with a value of its other keys
                 $replaced_value = $replaced_fallback[1]->setPossiblyUndefined(true);
                 $value_type = Type::combineUnionTypes(
@@ -224,7 +224,9 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         if ($replacement_fallback !== null) {
             // the replacement may have the keys only the replaced array is known to have, with a value of its others
             foreach ($replaced_properties as $key => $value) {
-                if (!isset($replacement_properties[$key])) {
+                if (!isset($replacement_properties[$key])
+                    && MergedArray::canHoldKey($replacement_fallback[0], $key)
+                ) {
                     $properties[$key] = Type::combineUnionTypes(
                         $value,
                         self::replaceValue($value, $replacement_fallback[1], $codebase),

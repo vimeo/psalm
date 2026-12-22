@@ -58,6 +58,19 @@ final class TemplateBound
     }
 
     /**
+     * Records where the bound was put on a type variable, for the issues raised against it
+     *
+     * @param array<string> $suppressed_issues
+     * @psalm-external-mutation-free
+     */
+    public function recordAt(?CodeLocation $pos, array $suppressed_issues, int $recorded_order): void
+    {
+        $this->pos = $pos;
+        $this->suppressed_issues = $suppressed_issues;
+        $this->recorded_order = $recorded_order;
+    }
+
+    /**
      * True for a lower bound that only mirrors an invariant argument's upper
      * bound (e.g. `Box<`_0>` passed to `Box<string>`): a requirement, not a
      * value the variable holds, so reconciliation ignores it as content.
@@ -126,7 +139,7 @@ final class TemplateBound
     /**
      * True for a constraint fallback for an argument that only matched parts of the parameter type not naming the
      * template (`null` for `(callable(): T)|null`): it says nothing about the template, unlike a bare `callable` or
-     * generic object, which infers the constraint. A template with a default and only such lower bounds takes it.
+     * generic object, which infers the constraint. A template with only such lower bounds is unbound.
      */
     public bool $from_template_free_argument = false;
 

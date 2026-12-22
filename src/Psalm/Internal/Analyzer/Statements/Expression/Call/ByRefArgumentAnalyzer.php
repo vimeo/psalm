@@ -9,7 +9,7 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -149,7 +149,7 @@ final class ByRefArgumentAnalyzer
         }
 
         if ($root instanceof Expr\PropertyFetch) {
-            $is_this = MethodCallPurityAnalyzer::isReceiverThis($root->var);
+            $is_this = ReturnsThisAnalyzer::isReceiverThis($root->var);
 
             // a property of an object nobody else holds, like a fresh clone, is like a local
             if (!$is_this && $statements_analyzer->node_data->isPureCompatible($root->var)) {

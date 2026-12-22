@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\IntMask;
+use Psalm\Plugin\EventHandler\ClassFilePathProviderInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\StatementsSource;
 use Psalm\Tests\Config\Plugin\EventHandler\TaintedCall\TaintedCallPlugin;
@@ -286,6 +287,34 @@ final class CollectorTest extends TestCase
             ],
             array_map(
                 static fn(array $hook): array => [$hook['handler'], $hook['hook'], $hook['origin'], $hook['calls']],
+                $result['hooks'],
+            ),
+        );
+    }
+
+    public function testHandlersOfClassFilePathsAreTimed(): void
+    {
+        $provider = new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return $class === self::class ? __FILE__ : null;
+            }
+        };
+        $dispatcher = new EventDispatcher();
+        $dispatcher->registerClass($provider::class);
+        Collector::start(null, []);
+
+        $this->assertSame(__FILE__, $dispatcher->dispatchClassFilePath($provider::class));
+
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [['ClassFilePathProvider', 1]],
+            array_map(
+                static fn(array $hook): array => [$hook['hook'], $hook['calls']],
                 $result['hooks'],
             ),
         );

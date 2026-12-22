@@ -154,6 +154,52 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodAnotherIntersectionMemberDeclaresWinsOverAMixinMethodOfATemplate' => [
+                'code' => '<?php
+                    final class Target {
+                        public function run(): string {
+                            return "";
+                        }
+                    }
+
+                    interface HasRun {
+                        public function run(): int;
+                    }
+
+                    /** @mixin Target */
+                    class A {
+                        public function __call(string $name, array $arguments): mixed {
+                            return [$name, $arguments];
+                        }
+                    }
+
+                    /** @mixin Target */
+                    class B {
+                        public function __call(string $name, array $arguments): mixed {
+                            return [$name, $arguments];
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param HasRun&T $x
+                     */
+                    function ofAUnion(object $x): int {
+                        return $x->run();
+                    }
+
+                    /**
+                     * @template T of A
+                     * @template U of T
+                     * @param HasRun&U $x
+                     */
+                    function ofATemplate(object $x): int {
+                        return $x->run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'mixinMethodOfAnIntersectionMemberIsUsedWhenNoOtherMemberDeclaresTheMethod' => [
                 'code' => '<?php
                     /** @method string read() */

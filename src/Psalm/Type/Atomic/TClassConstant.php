@@ -18,10 +18,15 @@ use Psalm\Type\Atomic;
 final class TClassConstant extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * @param bool $from_static whether the class replaces `static`, so a subclass may have other constants
+     */
     public function __construct(
         public string $fq_classlike_name,
         public string $const_name,
         bool $from_docblock = false,
+        public bool $from_static = false,
     ) {
         parent::__construct($from_docblock);
     }
