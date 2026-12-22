@@ -548,6 +548,10 @@ final class TypeComparatorTest extends TestCase
                 'non-empty-array<string, mixed>',
                 'array{a: int, ...<string, string>}',
             ],
+            'nonEmptyArrayOfMixedAcceptsShapeWithANeverItemFirst' => [
+                'non-empty-array',
+                'array{a: never, b: int}',
+            ],
             'arrayAcceptsShapeWithOnlyNeverItems' => [
                 'array<string, mixed>',
                 'array{a?: never, b?: never}',
