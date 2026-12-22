@@ -13961,6 +13961,41 @@ final class TaintTest extends TestCase
                     $admin->setName((string) $_GET["name"]);
                     $admin->printName();',
             ],
+            'dontTaintAPropertyOfASpecializedObjectWithWhatIsSetToAnotherByItsName' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct(string $p, string $q) {
+                            $this->{"p"} = $p;
+                            $this->{"q"} = $q;
+                        }
+                    }
+
+                    $a = new A((string) $_GET["x"], "safe");
+                    echo $a->q;
+                    echo $a->{"q"};',
+            ],
+            'dontTaintThePropertyOfAParentClassWithWhatIsSetByItsNameToTheOneRedeclaringIt' => [
+                'code' => '<?php
+                    class A {
+                        public string $p = "";
+                    }
+
+                    class B extends A {
+                        public string $p = "";
+                    }
+
+                    function show(A $a): void {
+                        echo $a->p;
+                    }
+
+                    $b = new B();
+                    $b->{"p"} = (string) $_GET["x"];
+                    show(new A());',
+            ],
             'dontTaintThePropertyOfASubclassWithWhatIsSetThroughAnotherSubclass' => [
                 'code' => '<?php // --taint-analysis
                     class Model {
@@ -31414,6 +31449,58 @@ final class TaintTest extends TestCase
                     function show(Model $model): void {
                         echo $model->get("title");
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfASpecializedObjectSetByItsNameIsRead' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct(string $p, string $q) {
+                            $this->{"p"} = $p;
+                            $this->{"q"} = $q;
+                        }
+                    }
+
+                    $a = new A((string) $_GET["x"], "safe");
+                    echo $a->q;
+                    echo $a->{"p"};',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetByItsNameThroughASubclassIsThePropertyOfTheParentClass' => [
+                'code' => '<?php
+                    class A {
+                        public string $p = "";
+                    }
+
+                    class B extends A {}
+
+                    function show(A $a): void {
+                        echo $a->p;
+                    }
+
+                    $b = new B();
+                    $b->{"p"} = (string) $_GET["x"];
+                    show($b);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetThroughTheParentClassIsReadByItsNameThroughASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public string $p = "";
+                    }
+
+                    class B extends A {}
+
+                    function fill(A $a): void {
+                        $a->p = (string) $_GET["x"];
+                    }
+
+                    $b = new B();
+                    fill($b);
+                    echo $b->{"p"};',
                 'error_message' => 'TaintedHtml',
             ],
             'propertySetUnderANameNotKnownIsEachProperty' => [

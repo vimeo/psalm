@@ -3081,7 +3081,6 @@ final class ArrayAssignmentAnalyzer
         foreach (InstancePropertyAssignmentAnalyzer::getPossibleAliases(
             $statements_analyzer,
             $context,
-            $root_var,
             $root_var_id,
         ) as $alias_id => $_) {
             $types_before_write = $context->vars_in_scope;
