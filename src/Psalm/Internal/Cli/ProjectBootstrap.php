@@ -100,8 +100,15 @@ final class ProjectBootstrap
         }
     }
 
-    public static function initProviders(array $options, Config $config, string $current_dir): Providers
-    {
+    /**
+     * @param CacheMode $mode of the caches the options keep in the cache directory
+     */
+    public static function initProviders(
+        array $options,
+        Config $config,
+        string $current_dir,
+        CacheMode $mode = CacheMode::Persistent,
+    ): Providers {
         self::writeOptionsToConfig($options, $config);
 
         if ($config->cache_directory === null || isset($options['i'])) {
@@ -113,8 +120,8 @@ final class ProjectBootstrap
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
             );
         } else {
-            $file_cache = isset($options['no-file-cache']) ? CacheMode::Memory : CacheMode::Persistent;
-            $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : CacheMode::Persistent;
+            $file_cache = isset($options['no-file-cache']) ? CacheMode::Memory : $mode;
+            $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : $mode;
             $providers = new Providers(
                 new FileProvider,
                 new ParserCacheProvider($config, $file_cache),
@@ -122,8 +129,8 @@ final class ProjectBootstrap
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 isset($options['no-reference-cache'])
                     ? null
-                    : new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ProjectCacheProvider(),
+                    : new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), $mode),
+                new ProjectCacheProvider($mode),
             );
         }
         return $providers;

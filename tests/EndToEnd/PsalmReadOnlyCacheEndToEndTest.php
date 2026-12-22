@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests\EndToEnd;
+
+use FilesystemIterator;
+use Override;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+use Psalm\Config;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
+use Symfony\Component\Process\Process;
+
+use function array_keys;
+use function chmod;
+use function file_put_contents;
+use function function_exists;
+use function hash_file;
+use function ksort;
+use function mkdir;
+use function posix_getuid;
+use function sys_get_temp_dir;
+use function uniqid;
+
+use const DIRECTORY_SEPARATOR;
+use const PHP_BINARY;
+use const PHP_EOL;
+
+/**
+ * --read-only-cache gives the answer of a run with the cache, and leaves the cache directory as it was
+ */
+final class PsalmReadOnlyCacheEndToEndTest extends TestCase
+{
+    use PsalmRunnerTrait;
+
+    private const VALID = "<?php\n\nfunction value(): int\n{\n    return 1;\n}\n";
+    private const INVALID = "<?php\n\nfunction value(): int\n{\n    return 'a';\n}\n";
+
+    private string $project;
+
+    #[Override]
+    public function setUp(): void
+    {
+        parent::setUp();
+
+        $this->project = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-read-only-cache-' . uniqid('', true);
+        mkdir($this->project . '/src', 0o777, true);
+        $this->writeConfig('cacheDirectory="cache"');
+        file_put_contents($this->project . '/src/a.php', self::INVALID);
+    }
+
+    #[Override]
+    public function tearDown(): void
+    {
+        Config::removeCacheDirectory($this->project);
+
+        parent::tearDown();
+    }
+
+    public function testReadsACacheDirectoryItCannotWriteTo(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\' || (function_exists('posix_getuid') && posix_getuid() === 0)) {
+            $this->markTestSkipped('needs a directory its owner cannot write to');
+        }
+
+        $this->psalm([]);
+        $warm = $this->psalm([]);
+        $cache = $this->readCacheDirectory();
+        $this->assertNotSame([], $cache);
+
+        $this->setWritable(false);
+        try {
+            $process = $this->psalm(['--read-only-cache']);
+        } finally {
+            $this->setWritable(true);
+        }
+
+        $this->assertSameAnswer($warm, $process);
+        $this->assertSame(2, $process->getExitCode());
+        $this->assertSame('', $process->getErrorOutput());
+        $this->assertSame($cache, $this->readCacheDirectory());
+    }
+
+    public function testLeavesAWritableCacheAsItWas(): void
+    {
+        file_put_contents($this->project . '/src/a.php', self::VALID);
+        $this->psalm([]);
+        $cache = $this->readCacheDirectory();
+
+        file_put_contents($this->project . '/src/a.php', self::INVALID);
+        $process = $this->psalm(['--read-only-cache']);
+
+        $this->assertSameAnswer($this->psalm(['--no-cache']), $process);
+        $this->assertSame(2, $process->getExitCode());
+        $this->assertSame('', $process->getErrorOutput());
+        $this->assertSame($cache, $this->readCacheDirectory());
+    }
+
+    public function testDoesNotCreateAMissingCacheDirectory(): void
+    {
+        $process = $this->psalm(['--read-only-cache']);
+
+        $this->assertSameAnswer($this->psalm(['--no-cache']), $process);
+        $this->assertSame(2, $process->getExitCode());
+        $this->assertDirectoryDoesNotExist($this->project . '/cache');
+    }
+
+    #[TestWith(['--no-cache'])]
+    #[TestWith(['--clear-cache'])]
+    #[TestWith(['--clear-global-cache'])]
+    #[TestWith(['--consolidate-cache'])]
+    public function testCannotBeCombinedWithAnOptionThatChangesTheCache(string $option): void
+    {
+        $this->psalm([]);
+        $cache = $this->readCacheDirectory();
+
+        $process = $this->psalm(['--read-only-cache', $option]);
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame(
+            'Cannot combine --read-only-cache with ' . $option . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+        $this->assertSame($cache, $this->readCacheDirectory());
+    }
+
+    private function assertSameAnswer(Process $expected, Process $actual): void
+    {
+        $this->assertStringContainsString('InvalidReturnStatement', $expected->getOutput());
+        $this->assertSame($expected->getOutput(), $actual->getOutput());
+    }
+
+    /** @return array<string, string> the modification time, and the contents of a file, by path */
+    private function readCacheDirectory(): array
+    {
+        $entries = [];
+        /**
+         * @var string $path
+         * @var SplFileInfo $entry
+         */
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->project . '/cache', FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST,
+        ) as $path => $entry) {
+            $entries[$path] = $entry->getMTime()
+                . ($entry->isFile() ? ' ' . (string) hash_file('xxh128', $path) : '');
+        }
+        ksort($entries);
+
+        return $entries;
+    }
+
+    private function setWritable(bool $writable): void
+    {
+        foreach ([$this->project . '/cache', ...array_keys($this->readCacheDirectory())] as $path) {
+            chmod($path, $writable ? 0o755 : 0o555);
+        }
+    }
+
+    private function writeConfig(string $attributes): void
+    {
+        file_put_contents(
+            $this->project . '/psalm.xml',
+            <<<XML
+                <?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                    resolveFromConfigFile="true"
+                    findUnusedCode="false"
+                    runTaintAnalysis="false"
+                    $attributes
+                    xmlns="https://getpsalm.org/schema/config"
+                >
+                    <projectFiles><directory name="src"/></projectFiles>
+                </psalm>
+                XML,
+        );
+    }
+
+    /** @param list<string> $args */
+    private function psalm(array $args): Process
+    {
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                $this->psalm,
+                '-c=' . $this->project . '/psalm.xml',
+                '--no-progress',
+                '--output-format=json',
+                '--threads=1',
+                ...$args,
+            ],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        return $process;
+    }
+}

@@ -15,6 +15,7 @@ use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
@@ -157,6 +158,7 @@ final class Psalm
         'no-reflection-cache',
         'no-file-cache',
         'no-reference-cache',
+        'read-only-cache',
         'output-format:',
         'plugin:',
         'report:',
@@ -229,6 +231,7 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
+        self::rejectOptionsOfAWritableCache($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -414,7 +417,12 @@ final class Psalm
         $issue_baseline = isset($options['i']) ? [] : self::readBaseline($options, $config, $paths_to_check);
 
         Perf\Collector::step('providers');
-        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+        $providers = ProjectBootstrap::initProviders(
+            $options,
+            $config,
+            $current_dir,
+            isset($options['read-only-cache']) ? CacheMode::ReadOnly : CacheMode::Persistent,
+        );
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
 
@@ -593,6 +601,20 @@ final class Psalm
 
         fwrite(STDERR, '--' . $name . ' expects a positive integer or "auto"' . PHP_EOL);
         exit(1);
+    }
+
+    private static function rejectOptionsOfAWritableCache(array $options): void
+    {
+        if (!isset($options['read-only-cache'])) {
+            return;
+        }
+
+        foreach (['no-cache', 'clear-cache', 'clear-global-cache', 'consolidate-cache'] as $option) {
+            if (isset($options[$option])) {
+                fwrite(STDERR, 'Cannot combine --read-only-cache with --' . $option . PHP_EOL);
+                exit(1);
+            }
+        }
     }
 
     /**
@@ -1089,7 +1111,10 @@ final class Psalm
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
 
-        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
+        // it creates the cache directory
+        if (!isset($options['read-only-cache'])) {
+            $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
+        }
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1610,6 +1635,10 @@ final class Psalm
 
             --no-cache
                 Runs Psalm without using cache
+
+            --read-only-cache
+                Reads the cache of an earlier run and writes nothing to the cache directory, not even the directory.
+                Cannot be combined with --no-cache, --clear-cache, --clear-global-cache or --consolidate-cache.
 
             --no-reflection-cache
                 Runs Psalm without using cached representations of unchanged classes and files.

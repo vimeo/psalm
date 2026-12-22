@@ -133,6 +133,49 @@ vendor/bin/psalm --taint-analysis --consolidate-cache
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
 
+### Reading the cache without writing to it
+
+`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory.
+On GitHub Actions, the main branch saves the cache and pull requests only read it:
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  psalm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+      - run: composer install
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/psalm
+          key: psalm-${{ github.run_id }}
+          restore-keys: psalm-
+
+      - if: github.event_name == 'pull_request'
+        run: vendor/bin/psalm --read-only-cache
+
+      - if: github.event_name == 'push'
+        run: vendor/bin/psalm
+      - if: github.event_name == 'push' && !cancelled()
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/psalm
+          key: psalm-${{ github.run_id }}
+```
+
+The cache is only read if the project has the same absolute path, and if the PHP version, the extensions, the Psalm version, `composer.lock`, the plugins, the config and the options are the same.
+Otherwise Psalm analyses without a cache, with the same result.
+
+`--read-only-cache` can't be combined with `--no-cache`, `--clear-cache`, `--clear-global-cache` or `--consolidate-cache`.
+
 ## Reviewing issues in your IDE of choice
 
 Psalm now offers a `psalm-review` tool which allows you to manually review issues one by one in your favorite IDE.  
