@@ -9,14 +9,17 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
+use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -26,18 +29,19 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TResource;
 use UnexpectedValueException;
 
-use function array_filter;
+use function array_diff_key;
 use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
 use function assert;
 use function count;
-use function in_array;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function substr;
@@ -181,8 +185,8 @@ final class Algebra
 
         foreach ($cloned_clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $var_possibilities) {
-                foreach ($var_possibilities as $possibility_key => $_) {
-                    $present_possibilities[$var_id][$possibility_key] = true;
+                foreach ($var_possibilities as $possibility_key => $possibility) {
+                    $present_possibilities[$var_id][$possibility_key] = $possibility;
                 }
             }
         }
@@ -238,14 +242,16 @@ final class Algebra
                         }
 
                         if (count($opposing_keys) === 1) {
-                            unset($cloned_clauses[$clause_a_hash]);
+                            $updated_clause = $clause_a->withVarPossibilities($opposing_keys[0], []);
 
-                            $clause_a = $clause_a->removePossibilities($opposing_keys[0]);
-
-                            if (!$clause_a) {
+                            // both contradictory clauses stay, as below
+                            if (!$updated_clause) {
                                 continue 2;
                             }
 
+                            unset($cloned_clauses[$clause_a_hash]);
+
+                            $clause_a = $updated_clause;
                             $cloned_clauses[$clause_a->hash] = $clause_a;
                             $clause_a_hash = $clause_a->hash;
                             $clause_a_keys = array_keys($clause_a->possibilities);
@@ -270,21 +276,27 @@ final class Algebra
                     => substr($only_key, 1),
                 default => (string) $only_type->getNegation(),
             };
-            $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
+            $var_present_possibilities = $present_possibilities[$clause_var];
+            $impossible_types = [];
 
-            // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
-            $remove_null = isset($present_possibilities[$clause_var]['null'])
-                && $only_type instanceof IsType
-                && ($only_type->type instanceof TNamedObject
-                    || $only_type->type instanceof TObject
-                    || $only_type->type instanceof Scalar
-                    || $only_type->type instanceof TArray
-                    || $only_type->type instanceof TKeyedArray
-                    || $only_type->type instanceof TIterable
-                    || $only_type->type instanceof TCallable
-                    || $only_type->type instanceof TResource);
+            if (isset($var_present_possibilities[$negated_clause_type_string])) {
+                $impossible_types[$negated_clause_type_string] = true;
+            }
 
-            if (!$remove_negation && !$remove_null) {
+            if ($only_key === 'null' || $only_key === '!isset') {
+                foreach ($var_present_possibilities as $possibility_key => $possibility) {
+                    if (self::rulesOutNull($possibility, $clause_var)) {
+                        $impossible_types[$possibility_key] = true;
+                    }
+                }
+            } elseif ((isset($var_present_possibilities['null']) || isset($var_present_possibilities['!isset']))
+                && self::rulesOutNull($only_type, $clause_var)
+            ) {
+                $impossible_types['null'] = true;
+                $impossible_types['!isset'] = true;
+            }
+
+            if ($impossible_types === []) {
                 continue;
             }
 
@@ -294,41 +306,23 @@ final class Algebra
                 }
 
                 if (isset($clause_b->possibilities[$clause_var])) {
-                    $clause_var_possibilities = $clause_b->possibilities[$clause_var];
-                    $has_negation = $remove_negation && isset($clause_var_possibilities[$negated_clause_type_string]);
-                    $has_null = $remove_null && isset($clause_var_possibilities['null']);
+                    $clause_var_possibilities = array_diff_key(
+                        $clause_b->possibilities[$clause_var],
+                        $impossible_types,
+                    );
 
-                    if ($has_negation || $has_null) {
-                        if ($has_negation) {
-                            unset($clause_var_possibilities[$negated_clause_type_string]);
+                    if (count($clause_var_possibilities) !== count($clause_b->possibilities[$clause_var])) {
+                        $updated_clause = $clause_b->withVarPossibilities($clause_var, $clause_var_possibilities);
+
+                        // nothing is left of the clause: it contradicts the unit clause, and both stay
+                        // for the reconciler to find the contradiction
+                        if (!$updated_clause) {
+                            continue;
                         }
 
-                        if ($has_null) {
-                            unset($clause_var_possibilities['null']);
-                        }
+                        unset($cloned_clauses[$clause_b_hash]);
 
-                        if (!$clause_var_possibilities) {
-                            $updated_clause = $clause_b->removePossibilities($clause_var);
-
-                            // nothing is left of the clause: it contradicts the unit clause, and both stay
-                            // for the reconciler to find the contradiction
-                            if (!$updated_clause) {
-                                continue;
-                            }
-
-                            unset($cloned_clauses[$clause_b_hash]);
-
-                            $cloned_clauses[$updated_clause->hash] = $updated_clause;
-                        } else {
-                            unset($cloned_clauses[$clause_b_hash]);
-
-                            $updated_clause = $clause_b->addPossibilities(
-                                $clause_var,
-                                $clause_var_possibilities,
-                            );
-
-                            $cloned_clauses[$updated_clause->hash] = $updated_clause;
-                        }
+                        $cloned_clauses[$updated_clause->hash] = $updated_clause;
                     }
                 }
             }
@@ -390,102 +384,139 @@ final class Algebra
         if ($clause_count > 2 && $clause_count <= self::MAX_FORMULA_CLAUSES) {
             $clauses = array_values($simplified_clauses);
 
-            // two clauses on one variable resolve to a clause without possibilities, which would have made both
-            // redundant above: only a pair with a clause on several variables can remove a resolvent
-            $all_indexes = array_keys($clauses);
-            $several_variables_indexes = array_keys(array_filter(
-                $clauses,
-                static fn(Clause $clause): bool => count($clause->possibilities) > 1,
-            ));
+            // two clauses only have a resolvent if each has a single possibility for a variable they share. Nothing
+            // is left of the resolvent of two clauses on one variable: such a clause, of which a `match` or `switch`
+            // makes one per arm, is only resolved with those on several variables
+            $indexes_by_var_id = [];
+            $several_variables_indexes_by_var_id = [];
 
-            for ($i = 0; $i < $clause_count; $i++) {
-                $clause_a = $clauses[$i];
+            foreach ($clauses as $i => $clause) {
+                if (!$clause->reconcilable || $clause->wedge) {
+                    continue;
+                }
 
+                foreach ($clause->possibilities as $var_id => $possibilities) {
+                    if (count($possibilities) === 1) {
+                        $indexes_by_var_id[$var_id][] = $i;
+
+                        if (count($clause->possibilities) > 1) {
+                            $several_variables_indexes_by_var_id[$var_id][] = $i;
+                        }
+                    }
+                }
+            }
+
+            foreach ($clauses as $i => $clause_a) {
                 if (!$clause_a->reconcilable || $clause_a->wedge || !isset($simplified_clauses[$clause_a->hash])) {
                     continue;
                 }
 
-                $other_indexes = count($clause_a->possibilities) > 1 ? $all_indexes : $several_variables_indexes;
+                $candidates_by_var_id = count($clause_a->possibilities) > 1
+                    ? $indexes_by_var_id
+                    : $several_variables_indexes_by_var_id;
+                $other_indexes = [];
 
-                foreach ($other_indexes as $k) {
-                    if ($k <= $i) {
-                        continue;
+                foreach ($clause_a->possibilities as $var_id => $possibilities) {
+                    if (count($possibilities) === 1) {
+                        foreach ($candidates_by_var_id[$var_id] ?? [] as $k) {
+                            if ($k > $i) {
+                                $other_indexes[$k] = true;
+                            }
+                        }
                     }
+                }
 
+                foreach ($other_indexes as $k => $_) {
                     $clause_b = $clauses[$k];
 
                     // a clause that was removed as a resolvent is no parent of another resolvent
-                    if (!$clause_b->reconcilable || $clause_b->wedge || !isset($simplified_clauses[$clause_b->hash])) {
+                    if (!isset($simplified_clauses[$clause_b->hash])) {
                         continue;
                     }
 
-                    $common_negated_keys = [];
+                    $negated_var_id = null;
 
-                    foreach ($clause_a->possibilities as $common_key => $a_possibilities) {
-                        if (!isset($clause_b->possibilities[$common_key]) || count($a_possibilities) !== 1) {
-                            continue;
-                        }
+                    foreach ($clause_a->possibilities as $var_id => $a_possibilities) {
+                        $b_possibilities = $clause_b->possibilities[$var_id] ?? [];
 
-                        $b_possibilities = $clause_b->possibilities[$common_key];
-
-                        if (count($b_possibilities) === 1
+                        if (count($a_possibilities) === 1
+                            && count($b_possibilities) === 1
                             && $a_possibilities[array_key_first($a_possibilities)]->isNegationOf(
                                 $b_possibilities[array_key_first($b_possibilities)],
                             )
                         ) {
-                            $common_negated_keys[] = $common_key;
+                            // the resolvent of clauses that clash on two variables is a tautology
+                            if ($negated_var_id !== null) {
+                                continue 2;
+                            }
+
+                            $negated_var_id = $var_id;
                         }
                     }
 
-                    // the resolvent of clauses that clash on two keys is a tautology
-                    if (count($common_negated_keys) === 1) {
-                        $new_possibilities = [];
+                    if ($negated_var_id === null) {
+                        continue;
+                    }
 
-                        foreach ($clause_a->possibilities as $var_id => $possibilities) {
-                            if (in_array($var_id, $common_negated_keys, true)) {
-                                continue;
-                            }
+                    $resolvent_possibilities = $clause_a->possibilities;
 
-                            if (!isset($new_possibilities[$var_id])) {
-                                $new_possibilities[$var_id] = $possibilities;
-                            } else {
-                                $new_possibilities[$var_id] += $possibilities;
-                            }
+                    foreach ($clause_b->possibilities as $var_id => $possibilities) {
+                        if (isset($resolvent_possibilities[$var_id])) {
+                            $resolvent_possibilities[$var_id] += $possibilities;
+                        } else {
+                            $resolvent_possibilities[$var_id] = $possibilities;
                         }
+                    }
 
-                        foreach ($clause_b->possibilities as $var_id => $possibilities) {
-                            if (in_array($var_id, $common_negated_keys, true)) {
-                                continue;
-                            }
+                    unset($resolvent_possibilities[$negated_var_id]);
 
-                            if (!isset($new_possibilities[$var_id])) {
-                                $new_possibilities[$var_id] = $possibilities;
-                            } else {
-                                $new_possibilities[$var_id] += $possibilities;
-                            }
-                        }
-
-                        $conflict_clause = (new Clause(
-                            $new_possibilities,
+                    // a resolvent on one variable (`$c is A || $c is B`) says more than its parents, which each
+                    // name another variable: only the reconciler can use it
+                    if (count($resolvent_possibilities) > 1) {
+                        $resolvent = new Clause(
+                            $resolvent_possibilities,
                             $clause_a->creating_conditional_id,
                             $clause_a->creating_conditional_id,
-                            false,
-                            true,
-                            true,
-                            [],
-                        ));
+                        );
 
-                        // a resolvent on one variable (`$c is A || $c is B`) says more than its parents, which each
-                        // name another variable: only the reconciler can use it
-                        if (count($new_possibilities) > 1) {
-                            unset($simplified_clauses[$conflict_clause->hash]);
-                        }
+                        unset($simplified_clauses[$resolvent->hash]);
                     }
                 }
             }
         }
 
         return array_values($simplified_clauses);
+    }
+
+    /**
+     * Whether a variable the assertion holds for is set and not null
+     *
+     * @psalm-pure
+     */
+    private static function rulesOutNull(Assertion $assertion, string $var_id): bool
+    {
+        if ($assertion instanceof IsNotType) {
+            // not being of a type that is not known says nothing
+            return $assertion->type instanceof TNull && $assertion->comparand === null;
+        }
+
+        if ($assertion instanceof IsType || $assertion instanceof IsIdentical) {
+            return $assertion->type instanceof TNamedObject
+                || $assertion->type instanceof TObject
+                || $assertion->type instanceof Scalar
+                || $assertion->type instanceof TArray
+                || $assertion->type instanceof TKeyedArray
+                || $assertion->type instanceof TIterable
+                || $assertion->type instanceof TCallable
+                || $assertion->type instanceof TResource;
+        }
+
+        if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
+            // isset() of an ArrayAccess offset only calls offsetExists(): offsetGet() may return null
+            return !str_ends_with($var_id, ']');
+        }
+
+        return $assertion instanceof Truthy || $assertion instanceof NonEmpty;
     }
 
     /**
@@ -559,42 +590,22 @@ final class Algebra
                     continue;
                 }
 
-                // if there's only one possible type, return it
-                if (count($possible_types) === 1) {
-                    $possible_type = array_pop($possible_types);
+                // if there's only one active clause, return all the non-negation clause members ORed together
+                $things_that_can_be_said = array_values($possible_types);
 
-                    if (isset($truths[$var]) && !isset($clause->redefined_vars[$var])) {
-                        $truths[$var][] = [$possible_type];
-                    } else {
-                        $truths[$var] = [[$possible_type]];
-                    }
+                if ($clause->generated && count($possible_types) > 1) {
+                    unset($cond_referenced_var_ids[$var]);
+                }
 
-                    if ($creating_conditional_id && $creating_conditional_id === $clause->creating_conditional_id) {
-                        if (!isset($active_truths[$var])) {
-                            $active_truths[$var] = [];
-                        }
-
-                        $active_truths[$var][count($truths[$var]) - 1] = [$possible_type];
-                    }
+                // every clause of the variable is true: `(X || A) && (X || B)` doesn't forget the first one
+                if (isset($truths[$var]) && !isset($clause->redefined_vars[$var])) {
+                    $truths[$var][] = $things_that_can_be_said;
                 } else {
-                    // if there's only one active clause, return all the non-negation clause members ORed together
-                    $things_that_can_be_said = array_values($possible_types);
+                    $truths[$var] = [$things_that_can_be_said];
+                }
 
-                    if ($clause->generated && count($possible_types) > 1) {
-                        unset($cond_referenced_var_ids[$var]);
-                    }
-
-                    // every clause of the variable is true: `(X || A) && (X || B)` doesn't forget the first one
-                    if (isset($truths[$var]) && !isset($clause->redefined_vars[$var])) {
-                        $truths[$var][] = $things_that_can_be_said;
-                    } else {
-                        $truths[$var] = [$things_that_can_be_said];
-                    }
-
-                    if ($creating_conditional_id && $creating_conditional_id === $clause->creating_conditional_id) {
-                        $active_truths[$var] ??= [];
-                        $active_truths[$var][count($truths[$var]) - 1] = $things_that_can_be_said;
-                    }
+                if ($creating_conditional_id && $creating_conditional_id === $clause->creating_conditional_id) {
+                    $active_truths[$var][count($truths[$var]) - 1] = $things_that_can_be_said;
                 }
             }
         }
@@ -791,31 +802,14 @@ final class Algebra
                         $impossible_type_string = $impossible_type_strings[$var][$index];
                         $new_clause_possibilities = $grouped_clause->possibilities;
 
-                        if (isset($new_clause_possibilities[$var])) {
-                            $new_clause_possibilities[$var][$impossible_type_string] = $impossible_type;
-
-                            foreach ($new_clause_possibilities[$var] as $ak => $av) {
-                                foreach ($new_clause_possibilities[$var] as $bk => $bv) {
-                                    if ($ak === $bk) {
-                                        break;
-                                    }
-
-                                    /**
-                                     * @psalm-suppress LooseEqualityComparison PHP turns the numeric key of a literal
-                                     * int into an int
-                                     */
-                                    if ($ak != $impossible_type_string && $bk != $impossible_type_string) {
-                                        continue;
-                                    }
-
-                                    if ($av->isNegationOf($bv)) {
-                                        continue 3;
-                                    }
-                                }
+                        // `$a || !$a` is always true
+                        foreach ($new_clause_possibilities[$var] ?? [] as $possibility) {
+                            if ($impossible_type->isNegationOf($possibility)) {
+                                continue 2;
                             }
-                        } else {
-                            $new_clause_possibilities[$var] = [$impossible_type_string => $impossible_type];
                         }
+
+                        $new_clause_possibilities[$var][$impossible_type_string] = $impossible_type;
 
                         $new_clause = new Clause(
                             $new_clause_possibilities,
@@ -863,6 +857,10 @@ final class Algebra
         array $right_clauses,
         int $conditional_object_id,
     ): array {
+        if ($left_clauses === [] || $right_clauses === []) {
+            return [new Clause([], $conditional_object_id, $conditional_object_id, true)];
+        }
+
         // each pair of clauses makes a clause, and simplifyCNF() gives up on more than MAX_COMBINATIONS of them
         if (count($left_clauses) * count($right_clauses) > self::MAX_COMBINATIONS) {
             Perf\Collector::cap('algebra.combine_ored_clauses');
@@ -875,24 +873,13 @@ final class Algebra
         // would otherwise grow to 2^k clauses
         $clause_hashes = [];
 
-        $all_wedges = true;
         $has_wedge = false;
-
-        foreach ($left_clauses as $left_clause) {
-            foreach ($right_clauses as $right_clause) {
-                $all_wedges = $all_wedges && ($left_clause->wedge && $right_clause->wedge);
-                $has_wedge = $has_wedge || ($left_clause->wedge && $right_clause->wedge);
-            }
-        }
-
-        if ($all_wedges) {
-            return [new Clause([], $conditional_object_id, $conditional_object_id, true)];
-        }
 
         foreach ($left_clauses as $left_clause) {
             foreach ($right_clauses as $right_clause) {
                 if ($left_clause->wedge && $right_clause->wedge) {
                     // handled below
+                    $has_wedge = true;
                     continue;
                 }
 
@@ -911,8 +898,9 @@ final class Algebra
 
                 foreach ($left_clause->possibilities as $var => $possible_types) {
                     // the right side assigned the variable, or the variable holding the array or object
-                    if (isset($right_clause->redefined_vars[$var])
-                        || isset($right_clause->redefined_vars[substr($var, 0, strcspn($var, '[-'))])
+                    if ($right_clause->redefined_vars !== []
+                        && (isset($right_clause->redefined_vars[$var])
+                            || isset($right_clause->redefined_vars[substr($var, 0, strcspn($var, '[-'))]))
                     ) {
                         // the left disjunct is about the previous value: the clause no longer lists all disjuncts
                         $can_reconcile = false;
@@ -920,11 +908,7 @@ final class Algebra
                         continue;
                     }
 
-                    if (isset($possibilities[$var])) {
-                        $possibilities[$var] += $possible_types;
-                    } else {
-                        $possibilities[$var] = $possible_types;
-                    }
+                    $possibilities[$var] = $possible_types;
                 }
 
                 foreach ($right_clause->possibilities as $var => $possible_types) {

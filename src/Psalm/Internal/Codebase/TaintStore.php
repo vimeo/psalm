@@ -27,6 +27,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -47,7 +48,6 @@ use Psalm\Type\Union;
 use function array_filter;
 use function array_pop;
 use function array_values;
-use function count;
 use function explode;
 use function in_array;
 use function ltrim;
@@ -110,7 +110,7 @@ final class TaintStore
 
         $key = null;
         if ($flow->store_key !== null) {
-            $key = self::getParamOffset($storage, $flow->store_key);
+            $key = $storage->getParamOffset($flow->store_key);
             if ($key === null) {
                 return;
             }
@@ -120,7 +120,7 @@ final class TaintStore
             // `Store::$data[$key] -> $callback()`: what the callables given to the parameter are called with
             $callable_param = null;
             if ($flow->callable_param !== null) {
-                $callable_param = self::getParamOffset($storage, $flow->callable_param);
+                $callable_param = $storage->getParamOffset($flow->callable_param);
                 if ($callable_param === null) {
                     return;
                 }
@@ -143,7 +143,7 @@ final class TaintStore
         foreach ($flow->sources as $source_param) {
             // what the callables given to the parameter return
             $is_callable = str_ends_with($source_param, '()');
-            $offset = self::getParamOffset($storage, $is_callable ? substr($source_param, 0, -2) : $source_param);
+            $offset = $storage->getParamOffset($is_callable ? substr($source_param, 0, -2) : $source_param);
             if ($offset === null) {
                 continue;
             }
@@ -586,47 +586,22 @@ final class TaintStore
     public static function getArgsByParam(FunctionLikeStorage $storage, array $args): ?array
     {
         $by_param = [];
-        $param_count = count($storage->params);
 
         foreach (array_values($args) as $index => $arg) {
             if ($arg->unpack) {
                 return null;
             }
 
-            $offset = $index;
-            if ($arg->name !== null) {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === $arg->name->name) {
-                        $offset = $i;
-                    }
-                }
+            $offset = ArgumentsAnalyzer::getParamOffsetOfArg($storage->params, $arg, $index);
 
-                if ($offset === null) {
-                    return null;
-                }
-            } elseif ($param_count !== 0 && $index >= $param_count && $storage->params[$param_count - 1]->is_variadic) {
-                $offset = $param_count - 1;
+            if ($offset === null && $arg->name !== null) {
+                return null;
             }
 
-            $by_param[$offset][] = $arg;
+            $by_param[$offset ?? $index][] = $arg;
         }
 
         return $by_param;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public static function getParamOffset(FunctionLikeStorage $storage, string $param_name): ?int
-    {
-        foreach ($storage->params as $i => $param_storage) {
-            if ($param_storage->name === $param_name) {
-                return $i;
-            }
-        }
-
-        return null;
     }
 
     /**

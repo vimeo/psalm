@@ -43,8 +43,8 @@ final class MissingTypeArgumentsTest extends TestCase
             'nativeParamAndReturn' => [
                 'function f(Coll $c): ?Coll { return $c; }',
                 [
-                    'MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
-                    'MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
+                    'MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'docblockParamAndReturn' => [
@@ -54,8 +54,8 @@ final class MissingTypeArgumentsTest extends TestCase
                   */
                  function f($c) { return $c; }',
                 [
-                    'MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
-                    'MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
+                    'MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'nativeIterables' => [
@@ -95,10 +95,10 @@ final class MissingTypeArgumentsTest extends TestCase
                   */
                  function f(array $a, Coll $b, array $c, callable $d): void {}',
                 [
-                    'MissingTypeArguments: The type of $a of f names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of $a of f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                     'MissingIterableValueType: The type of $b of f does not say what the array holds',
                     'MissingIterableValueType: The type of $c of f does not say what the iterable holds',
-                    'MissingTypeArguments: The type of $d of f names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of $d of f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                     'MissingIterableValueType: The type of $d of f does not say what the array holds',
                 ],
             ],
@@ -111,7 +111,7 @@ final class MissingTypeArgumentsTest extends TestCase
                  }
                  class B extends A {}',
                 [
-                    'MissingTypeArguments: The type of A::$native names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of A::$native names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                     'MissingIterableValueType: The type of A::$docblock does not say what the array holds',
                     'MissingIterableValueType: The type of A::$static does not say what the array holds',
                 ],
@@ -144,8 +144,8 @@ final class MissingTypeArgumentsTest extends TestCase
                     protected ?Coll $d = null;
                  }',
                 [
-                    'MissingTypeArguments: The type of A::$c names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
-                    'MissingTypeArguments: The type of B::$d names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of A::$c names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
+                    'MissingTypeArguments: The type of B::$d names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'methodOfATrait' => [
@@ -154,7 +154,7 @@ final class MissingTypeArgumentsTest extends TestCase
                  class B { use T; }',
                 [
                     'MissingIterableValueType: The type of $a of T::f does not say what the array holds',
-                    'MissingTypeArguments: The type of what T::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of what T::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'inheritedConstructor' => [
@@ -196,22 +196,22 @@ final class MissingTypeArgumentsTest extends TestCase
                  function f(iterable $a, Iterator $b, Both $c, iterable $d, Iterator $e, Both $f): void {}',
                 [
                     'MissingIterableValueType: The type of $a of f does not say what the iterable holds',
-                    'MissingTypeArguments: The type of $b of f names Iterator without its type arguments TKey, TValue: write them in the docblock, or Iterator<*, *> if they can be anything',
-                    'MissingTypeArguments: The type of $c of f names Both without its type arguments T: write them in the docblock, or Both<*> if they can be anything',
+                    'MissingTypeArguments: The type of $b of f names Iterator without its type arguments TKey, TValue: write them in the docblock, or use Iterator<*, *> to leave the type arguments unspecified',
+                    'MissingTypeArguments: The type of $c of f names Both without its type arguments T: write them in the docblock, or use Both<*> to leave the type arguments unspecified',
                 ],
             ],
             'builtinClassWithTemplatesAndPurity' => [
                 'function f(Traversable $t): void {}',
-                ['MissingTypeArguments: The type of $t of f names Traversable without its type arguments TKey, TValue: write them in the docblock, or Traversable<*, *> if they can be anything'],
+                ['MissingTypeArguments: The type of $t of f names Traversable without its type arguments TKey, TValue: write them in the docblock, or use Traversable<*, *> to leave the type arguments unspecified'],
             ],
             'onlyTheTemplatesWithoutADefault' => [
                 'function f(PartDefault $p, WithDefault $w): void {}',
-                ['MissingTypeArguments: The type of $p of f names PartDefault without its type arguments T: write them in the docblock, or PartDefault<*> if they can be anything'],
+                ['MissingTypeArguments: The type of $p of f names PartDefault without its type arguments T: write them in the docblock, or use PartDefault<*> to leave the type arguments unspecified'],
             ],
             'conditionalReturnType' => [
                 '/** @return ($a is array ? Coll : int) */
                  function f(mixed $a) { throw new Exception(); }',
-                ['MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything'],
+                ['MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified'],
             ],
             'paramOfAConditionalReturnTypeOnce' => [
                 '/** @return ($a is array ? $a : int) */
@@ -223,19 +223,19 @@ final class MissingTypeArgumentsTest extends TestCase
                  function g($a) { throw new Exception(); }',
                 [
                     'MissingIterableValueType: The type of $a of f does not say what the array holds',
-                    'MissingTypeArguments: The type of $a of g names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of $a of g names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'classAlias' => [
                 'class_alias(Coll::class, "Alias");
                  function f(Alias $c): void {}',
-                ['MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything'],
+                ['MissingTypeArguments: The type of $c of f names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified'],
             ],
             'abstractAndInterfaceMethods' => [
                 'interface I { public function f(array $a): Coll; }',
                 [
                     'MissingIterableValueType: The type of $a of I::f does not say what the array holds',
-                    'MissingTypeArguments: The type of what I::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of what I::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'inheritedDocblockIsReportedWhereItIsWritten' => [
@@ -251,7 +251,7 @@ final class MissingTypeArgumentsTest extends TestCase
                  }',
                 [
                     'MissingIterableValueType: The type of $a of I::f does not say what the array holds',
-                    'MissingTypeArguments: The type of what I::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything',
+                    'MissingTypeArguments: The type of what I::f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified',
                 ],
             ],
             'explicitTypes' => [
@@ -342,7 +342,7 @@ final class MissingTypeArgumentsTest extends TestCase
     {
         $this->assertFalse($this->testConfig->report_missing_iterable_value_type);
         $this->assertSame(
-            ['MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or Coll<*, *> if they can be anything'],
+            ['MissingTypeArguments: The type of what f returns names Coll without its type arguments TKey, TValue: write them in the docblock, or use Coll<*, *> to leave the type arguments unspecified'],
             $this->getMissingTypeIssues('function f(array $a): Coll { throw new Exception(); }', false),
         );
     }

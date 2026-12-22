@@ -47,6 +47,7 @@ final class MethodCallProhibitionAnalyzer
         CliOutput::checkMethodCall($statements_analyzer, $context, $method_id, $code_location);
         self::checkBuiltinDeprecation($statements_analyzer, $method_id, $code_location, $suppressed_issues);
         self::checkForbidden($statements_analyzer, $method_id, $code_location, $suppressed_issues);
+        self::checkDeprecated($statements_analyzer, $method_id, $code_location, $suppressed_issues);
 
         $method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
@@ -55,18 +56,6 @@ final class MethodCallProhibitionAnalyzer
         }
 
         $storage = $codebase_methods->getStorage($method_id);
-
-        if ($storage->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedMethod(
-                    'The method ' . $codebase_methods->getCasedMethodId($method_id) .
-                        ' has been marked as deprecated',
-                    $code_location,
-                    (string) $method_id,
-                ),
-                $suppressed_issues,
-            );
-        }
 
         if (!$context->collect_initializations
         ) {
@@ -87,6 +76,33 @@ final class MethodCallProhibitionAnalyzer
                     $suppressed_issues,
                 );
             }
+        }
+    }
+
+    /**
+     * Reports a call of a method marked as deprecated
+     *
+     * @param  string[]     $suppressed_issues
+     */
+    public static function checkDeprecated(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase_methods = $statements_analyzer->codebase->methods;
+        $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null && $codebase_methods->getStorage($declaring_method_id)->deprecated) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedMethod(
+                    'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
+                        ' has been marked as deprecated',
+                    $code_location,
+                    (string) $declaring_method_id,
+                ),
+                $suppressed_issues,
+            );
         }
     }
 
