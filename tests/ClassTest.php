@@ -813,6 +813,83 @@ final class ClassTest extends TestCase
                     '$b===' => 'int',
                 ],
             ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
