@@ -113,7 +113,7 @@ final class Pass
 
     /** What code only finds with a reference to the class, and what only the classes inheriting from it see */
     private const MEMBER_LEAVES = '#^/classlikes/[^/]+/(?:methods/(?!__invoke/)|pseudo_|\w+_ids/'
-        . '|initialized_properties/|properties/[^/]+/(?!(?:signature_)?type/|(?:set_)?visibility$|is_static$)'
+        . '|initialized_properties/|properties/[^/]+/(?!(?:signature_)?type(?:/|$)|(?:set_)?visibility$|is_static$)'
         . '|aliases/|(?:docblock_)?suppressed_issues/|string_starts/|description$)#';
 
     private const RANK = [
@@ -138,6 +138,11 @@ final class Pass
     ): string {
         // the process loaded the file as it is on disk, or the scan made what it declares known to every file
         if ($is_registry_file && preg_match('#^/file/(functions|constants)/#', $leaf)) {
+            return Strategy::FRESH;
+        }
+
+        // the scan skipped the declaration another file may have of it too
+        if ($kind === 'removed' && preg_match('#^/classlikes/[^/]+$#', $leaf)) {
             return Strategy::FRESH;
         }
 
