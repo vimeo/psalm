@@ -164,11 +164,11 @@ final class OverlayCommand
     private static function readRequest(array $options, string $cwd): Request
     {
         if (getenv(self::FRESH_ENV) === '1') {
-            // see startFreshProcess()
-            return Protocol::parseAnalyzeParams(
-                unserialize((string) stream_get_contents(STDIN), ['allowed_classes' => false]),
-                $cwd,
-            );
+            // the process that started this one wrote it, see startFreshProcess()
+            /** @psalm-taint-escape input */
+            $input = (string) stream_get_contents(STDIN);
+
+            return Protocol::parseAnalyzeParams(unserialize($input, ['allowed_classes' => false]), $cwd);
         }
 
         if (isset($options['overlays-from'])) {

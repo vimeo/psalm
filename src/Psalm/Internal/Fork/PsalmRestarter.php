@@ -366,7 +366,7 @@ final class PsalmRestarter extends XdebugHandler
         }
 
         // it stops once this process is gone: the caller may kill only the process it started
-        putenv(OverlayExitGuard::OWNER_ENV . '=' . getmypid());
+        putenv(OverlayExitGuard::OWNER_ENV . '=' . (string) getmypid());
         $process = @proc_open($command, [], $pipes);
         if ($process === false) {
             @unlink((string) $this->tmpIni);
