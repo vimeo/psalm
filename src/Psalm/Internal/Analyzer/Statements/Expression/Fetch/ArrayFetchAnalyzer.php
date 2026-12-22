@@ -2794,6 +2794,11 @@ final class ArrayFetchAnalyzer
                 $written_shapes[] = $shape;
             }
 
+            // reading the array a nested write goes through leaves its shapes as they are
+            if ($written_shapes === $type->disjoint_shapes) {
+                return;
+            }
+
             $written_type = TypeCombiner::combine($written_shapes, $codebase)->getSingleAtomic();
             assert($written_type instanceof TKeyedArray || $written_type instanceof TArray);
             $type = $written_type;

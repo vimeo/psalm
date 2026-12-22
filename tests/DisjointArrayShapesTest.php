@@ -1591,6 +1591,36 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: 5, b: string, t: \'b\'}|array{a: 5, t: \'a\'}',
                 ],
             ],
+            'writeToAnIntOffsetOfShapesThatAreNoListsKeepsThemApart' => [
+                'code' => '<?php
+                    /** @return array{5: "x", 7: 1, 9: int}|array{5: "y", 7: 2, 9: int} */
+                    function f(): array {
+                        return random_int(0, 1) ? [5 => "x", 7 => 1, 9 => 1] : [5 => "y", 7 => 2, 9 => 1];
+                    }
+
+                    $a = f();
+                    $a[9] = "z";',
+                'assertions' => ['$a===' => "array{5: 'x', 7: 1, 9: 'z'}|array{5: 'y', 7: 2, 9: 'z'}"],
+            ],
+            'nestedWriteToALiteralOffsetKeepsTheOtherKeysOfTheShapes' => [
+                'code' => '<?php
+                    /** @return array{a: 1, b: "x", c: array{n: int}, d?: 1}|array{a: 2, b: "y", c: array{n: int}} */
+                    function f(): array {
+                        return random_int(0, 1)
+                            ? ["a" => 1, "b" => "x", "c" => ["n" => 1]]
+                            : ["a" => 2, "b" => "y", "c" => ["n" => 1]];
+                    }
+
+                    $x = f();
+                    $x["c"]["n"] = "z";
+                    $b = $x["b"];
+                    $d = $x["d"] ?? null;',
+                'assertions' => [
+                    '$x===' => "array{a: 1, b: 'x', c: array{n: 'z'}, d?: 1}|array{a: 2, b: 'y', c: array{n: 'z'}}",
+                    '$b===' => "'x'|'y'",
+                    '$d===' => '1|null',
+                ],
+            ],
             'successiveWritesToLiteralOffsetsKeepTheShapesApart' => [
                 'code' => '<?php
                     /** @return array{t: "a", a: int}|array{t: "b", b: string} */
