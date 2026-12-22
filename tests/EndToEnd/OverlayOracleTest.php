@@ -234,6 +234,12 @@ final class OverlayOracleTest extends TestCase
             ['InvalidReturnStatement src/Cart.php:37', 'InvalidReturnType src/Cart.php:34'],
         ];
         yield 'changed literal, no new issue' => ['shop', ['src/Cart.php', 'return 1;', 'return 2;'], 'S0', []];
+        yield 'changed literal in the message of an old issue' => [
+            'edges', ['src/Cast.php', '"/foo"', '"/bar"'], 'S0', [],
+        ];
+        yield 'changed literal that ends like a type in the message of an old issue' => [
+            'edges', ['src/Join.php', "'Error' . ': '", "': ' . 'Error'"], 'S0', [],
+        ];
         yield 'swapped operator' => [
             'shop', ['src/Cart.php', '$price === null', '$price !== null'], 'S0',
             ['MixedReturnStatement src/Cart.php:25', 'NullReference src/Cart.php:25'],
@@ -254,6 +260,15 @@ final class OverlayOracleTest extends TestCase
         yield 'body of a trait' => [
             'shop', ['src/Rounding.php', '$cents - $cents % 5', '0.5'], 'S0',
             ['InvalidReturnType src/Rounding.php:9', 'UnusedParam src/Rounding.php:9'],
+        ];
+        yield 'issue of a trait that another class has already' => [
+            'edges', ['src/Second.php', 'string { return ""; }', 'int { return 1; }'], 'S2', [],
+        ];
+        yield 'issue of an included file that another file has already' => [
+            'edges', ['src/includes_b.php', '$x = "";', '$x = [];'], 'S0', [],
+        ];
+        yield 'issue reported once for all calls, at another call' => [
+            'edges', ['src/CallsVendorToo.php', '/* no call */', '$v->get();'], 'S2', [],
         ];
         yield 'removed assignment' => [
             'shop', ['src/Cart.php', '$this->prices[$name] = $price;', ''], 'S2', [],
@@ -284,7 +299,7 @@ final class OverlayOracleTest extends TestCase
             ],
         ];
         yield 'removed extends' => [
-            'shop', ['src/Discount.php', ' extends Price', ''], 'S2',
+            'shop', ['src/Discount.php', ' extends Price', ''], 'S3',
             [
                 'InvalidArgument src/Checkout.php:11',
                 'MixedArgument src/Discount.php:13',
@@ -300,12 +315,29 @@ final class OverlayOracleTest extends TestCase
                 'MissingPureAnnotation src/Checkout.php:14',
             ],
         ];
+        // Consumer.php gets a Thing from Maker.php, without its name
+        yield 'removed interface' => [
+            'edges', ['src/Thing.php', 'implements Named, Holds', 'implements Holds'], 'S3',
+            ['InvalidReturnStatement src/Consumer.php:4', 'InvalidReturnType src/Consumer.php:4'],
+        ];
+        yield 'other template argument of an interface' => [
+            'edges', ['src/Thing.php', 'Holds<int>', 'Holds<string>'], 'S3',
+            ['InvalidReturnStatement src/Consumer.php:6', 'InvalidReturnType src/Consumer.php:5'],
+        ];
+        yield 'signature of __invoke' => [
+            'edges', ['src/Thing.php', '__invoke(): string { return ""; }', '__invoke(): int { return 1; }'], 'S3',
+            ['InvalidReturnStatement src/Consumer.php:8', 'InvalidReturnType src/Consumer.php:7'],
+        ];
+        yield 'visibility of a property' => [
+            'edges', ['src/Thing.php', 'public int $p', 'protected int $p'], 'S3',
+            ['InvalidReturnStatement src/Consumer.php:10', 'InvalidReturnType src/Consumer.php:9'],
+        ];
         yield 'removed constant' => [
             'shop', ['src/Price.php', 'public const MIN_CENTS = 1;', ''], 'S3',
             ['MixedReturnStatement src/Cart.php:31', 'UndefinedConstant src/Cart.php:31'],
         ];
         yield 'class renamed to what an undefined reference names' => [
-            'shop', ['src/Tax.php', 'class Vat', 'class Tax'], 'S3',
+            'shop', ['src/Tax.php', 'class Vat', 'class Tax'], 'S3-fresh',
             ['InvalidReturnStatement src/Report.php:27', 'InvalidReturnType src/Report.php:25'],
             [
                 'MissingImmutableAnnotation src/Tax.php:7',
@@ -313,9 +345,21 @@ final class OverlayOracleTest extends TestCase
                 'UnusedClass src/Tax.php:7',
             ],
         ];
+        yield 'removed class that another file declares too' => [
+            'edges', ['src/A.php', 'final class X { public function f(): int { return 1; } }', ''], 'S3-fresh', [],
+        ];
+        yield 'removed class that a dependency declares too' => [
+            'edges', ['src/A2.php', 'final class Y { public function f(): int { return 1; } }', ''], 'S3-fresh', [],
+        ];
+        yield 'removed class of an autoload file' => [
+            'edges', ['src/loaded.php', 'final class Kid {}', ''], 'S3', ['UndefinedClass src/UsesKid.php:3'],
+        ];
         yield 'class constant' => [
             'shop', ['src/Price.php', 'MIN_CENTS = 1', 'MIN_CENTS = 0'], 'S3-fresh',
             ['InvalidReturnStatement src/Cart.php:31', 'InvalidReturnType src/Cart.php:28'],
+        ];
+        yield 'class constant in a file with bytes that are not UTF-8' => [
+            'edges', ['src/Latin.php', 'X = 1', 'X = 2'], 'S3-fresh', [],
         ];
         yield 'signature of a function in an autoload file' => [
             'shop', ['lib/functions.php', ': string', ': int'], 'S3-fresh',
@@ -325,6 +369,12 @@ final class OverlayOracleTest extends TestCase
                 'InvalidReturnType lib/functions.php:7',
                 'InvalidReturnType src/Cart.php:40',
             ],
+        ];
+        yield 'method body in an autoload file with functions' => [
+            'edges', ['src/functions.php', '* 2', '* 3'], 'S0', [],
+        ];
+        yield 'issue of the scan, on another line' => [
+            'edges', ['src/B.php', 'final class X', "\n\nfinal class X"], 'S3-fresh', [],
         ];
         yield 'rewritten code of a baselined issue' => ['shop', ['src/Legacy.php', 'return $id;', 'return -$id;'], 'S0', []];
         yield 'more issues than the baseline has entries' => [
