@@ -19499,6 +19499,17 @@ final class TaintTest extends TestCase
                         echo (string) $bag->__get("1");
                     }',
             ],
+            'magicGetterOfAnAnnotatedIntPropertyCalledDirectlyReturnsNoTaint' => [
+                'code' => '<?php
+                    /** @property int $id */
+                    final class Request {
+                        public function __get(string $key): mixed {
+                            return $_GET["id"];
+                        }
+                    }
+
+                    echo (new Request())->__get("id");',
+            ],
             'propertiesSetByKeyAreNotThoseOfOtherIntegerLikeNames' => [
                 'code' => '<?php
                     abstract class Bag {
@@ -21611,6 +21622,18 @@ final class TaintTest extends TestCase
                     function coalesce(R $r): void {
                         echo (string) ($r->b ?? "");
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAnAnnotatedPropertyCalledDirectlyReturnsItsTaint' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Request {
+                        public function __get(string $key): string {
+                            return (string) $_GET["name"];
+                        }
+                    }
+
+                    echo (new Request())->__get("name");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintSourceOnMagicGetterReadBehindIsset' => [
@@ -25885,6 +25908,21 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Cfg((string) $_GET["x"]))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedObjectKeepsItsTaintAfterACallWithASelfOut' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public function __construct(public string $name) {}
+
+                        /** @psalm-self-out self */
+                        public function touch(): void {}
+                    }
+
+                    $a = new A((string) $_GET["name"]);
+                    $a->touch();
+                    echo $a->name;',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAnImmutableObjectBuiltFromInputGivenToAParameterTakingStrings' => [
