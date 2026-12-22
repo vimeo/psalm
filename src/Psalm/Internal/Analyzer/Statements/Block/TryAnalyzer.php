@@ -34,7 +34,6 @@ use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
-use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
@@ -91,20 +90,7 @@ final class TryAnalyzer
 
         $was_inside_try = $context->inside_try;
         $outer_try_scope = $context->try_scope;
-        $try_scope = new TryScope($old_context);
-        $try_scope->outer = $outer_try_scope;
-        $try_scope->has_finally = $stmt->finally !== null;
-
-        foreach ($stmt->catches as $catch_i => $catch) {
-            foreach ($catch->types as $catch_type) {
-                $catch_class = $codebase->classlikes->getUnAliasedNameLc(
-                    ClassLikeAnalyzer::getFQCLNFromNameObject($catch_type, $statements_analyzer->getAliases()),
-                );
-
-                $try_scope->catch_classes[] = $catch_class;
-                $try_scope->catch_classes_by_catch[$catch_i][] = $catch_class;
-            }
-        }
+        $try_scope = self::createTryScope($statements_analyzer, $stmt, $old_context);
 
         $context->inside_try = true;
         $context->try_scope = $try_scope;
@@ -233,15 +219,10 @@ final class TryAnalyzer
         // the try was applied
         $original_context = clone $try_context;
 
-        foreach ($try_scope->overwritten_parent_nodes as $try_var_id => $overwritten_parent_nodes) {
-            foreach (array_filter([$original_context, $try_context->finally_scope]) as $try_exit_context) {
-                if (isset($try_exit_context->vars_in_scope[$try_var_id])) {
-                    $try_exit_context->vars_in_scope[$try_var_id] = $try_exit_context->vars_in_scope[$try_var_id]
-                        ->setParentNodes(
-                            $try_exit_context->vars_in_scope[$try_var_id]->parent_nodes + $overwritten_parent_nodes,
-                        );
-                }
-            }
+        self::addOverwrittenNodes($original_context->vars_in_scope, $try_scope);
+
+        if ($try_context->finally_scope) {
+            self::addOverwrittenNodes($try_context->finally_scope->vars_in_scope, $try_scope);
         }
 
         $finally_vars_possibly_in_scope = $try_context->vars_possibly_in_scope;
@@ -499,18 +480,7 @@ final class TryAnalyzer
         }
 
         if (!$stmt->finally) {
-            foreach ($mixed_assignment_offsets as $var_id => $offsets) {
-                unset($context->branch_assigned_var_offsets[$var_id]);
-
-                if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
-                    && $context->vars_in_scope[$var_id]->hasMixed()
-                ) {
-                    $context->branch_assigned_var_offsets[$var_id] = [
-                        $context->assigned_var_ids[$var_id],
-                        array_values(array_unique($offsets)),
-                    ];
-                }
-            }
+            self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
         foreach ($definitely_newly_assigned_var_ids as $var_id => $_) {
@@ -531,6 +501,69 @@ final class TryAnalyzer
             || $finally_has_returned;
 
         return null;
+    }
+
+    private static function createTryScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        Context $old_context,
+    ): TryScope {
+        $codebase = $statements_analyzer->codebase;
+
+        $try_scope = new TryScope($old_context);
+        $try_scope->outer = $old_context->try_scope;
+        $try_scope->has_finally = $stmt->finally !== null;
+
+        foreach ($stmt->catches as $catch_i => $catch) {
+            foreach ($catch->types as $catch_type) {
+                $catch_class = $codebase->classlikes->getUnAliasedNameLc(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($catch_type, $statements_analyzer->getAliases()),
+                );
+
+                $try_scope->catch_classes[] = $catch_class;
+                $try_scope->catch_classes_by_catch[$catch_i][] = $catch_class;
+            }
+        }
+
+        return $try_scope;
+    }
+
+    /**
+     * An exception may be thrown before an assignment of the body: where it leads, the variables may hold the values
+     * they had before it
+     *
+     * @param array<string, Union> $vars_in_scope
+     * @param-out array<string, Union> $vars_in_scope
+     */
+    private static function addOverwrittenNodes(array &$vars_in_scope, TryScope $try_scope): void
+    {
+        foreach ($try_scope->overwritten_parent_nodes as $var_id => $overwritten_parent_nodes) {
+            if (isset($vars_in_scope[$var_id])) {
+                $vars_in_scope[$var_id] = $vars_in_scope[$var_id]->setParentNodes(
+                    $vars_in_scope[$var_id]->parent_nodes + $overwritten_parent_nodes,
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<string, list<int>> $mixed_assignment_offsets the assignments whose value each mixed variable may
+     *                                                           hold after the try
+     */
+    private static function setMixedAssignmentOffsets(Context $context, array $mixed_assignment_offsets): void
+    {
+        foreach ($mixed_assignment_offsets as $var_id => $offsets) {
+            unset($context->branch_assigned_var_offsets[$var_id]);
+
+            if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
+                && $context->vars_in_scope[$var_id]->hasMixed()
+            ) {
+                $context->branch_assigned_var_offsets[$var_id] = [
+                    $context->assigned_var_ids[$var_id],
+                    array_values(array_unique($offsets)),
+                ];
+            }
+        }
     }
 
     /**
@@ -560,7 +593,7 @@ final class TryAnalyzer
      * The code after the try is also reached from a catch that goes on, which an exception thrown anywhere in the body
      * enters: the clauses of the body hold only where it ended normally
      *
-     * @param array<string, bool> $newly_assigned_var_ids
+     * @param array<string, int> $newly_assigned_var_ids
      * @param array<string, int> $unseen_changes the changes of the body that no exception leaves it after
      */
     private static function dropClausesOfBody(
