@@ -1710,6 +1710,87 @@ final class ArrayAssignmentTest extends TestCase
                     '$test===' => 'array<int|string, int>',
                 ],
             ],
+            'unsetUnderOneOfSeveralKeysKeepsTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int, c: string} $x
+                     * @param array{l: array{a: int, b: int, c: string}} $n
+                     */
+                    function f(array $x, array $n, bool $b): string {
+                        foreach (["a", "b"] as $k) {
+                            unset($x[$k]);
+                        }
+                        unset($n["l"][$b ? "a" : "b"]);
+
+                        return $x["c"] . $n["l"]["c"];
+                    }
+                    $two = [1 => "x", 2 => "y", 3 => "z"];
+                    unset($two[rand(0, 1) ? "1" : 2]);',
+                'assertions' => [
+                    '$two===' => "array{1?: 'x', 2?: 'y', 3: 'z'}",
+                ],
+            ],
+            'unsetUnderAnIntKeepsTheItemsUnderStrings' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var int<5, 9> $range */
+                    $range = 5;
+                    /** @var string $s */
+                    $s = "";
+                    $int = ["a" => 1, 0 => 2];
+                    unset($int[$i]);
+                    $in_range = ["a" => 1, 0 => 2, 5 => 3];
+                    unset($in_range[$range]);
+                    $string = ["a" => 1, 0 => 2];
+                    unset($string[$s]);',
+                'assertions' => [
+                    '$int===' => 'array{0?: 2, a: 1}',
+                    '$in_range===' => 'array{0: 2, 5?: 3, a: 1}',
+                    '$string===' => 'array{0?: 2, a?: 1}',
+                ],
+            ],
+            'unsetUnderAKeyAListCannotHaveKeepsTheList' => [
+                'code' => '<?php
+                    /** @var int<5, 9> $range */
+                    $range = 5;
+                    $list = [1, 2];
+                    unset($list[$range]);
+                    $list[] = 3;
+                    /** @var list{int, ...<int>} $open */
+                    $open = [1];
+                    unset($open[-1]);',
+                'assertions' => [
+                    '$list===' => 'list{1, 2, 3}',
+                    '$open===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'unsetOfAListItemUnderAnIntegerString' => [
+                'code' => '<?php
+                    $last = [1, 2];
+                    unset($last["1"]);
+                    $appended = $last;
+                    $appended[] = 3;
+                    /** @var list{int, ...<int>} $open */
+                    $open = [1];
+                    unset($open["1"]);',
+                'assertions' => [
+                    '$last===' => 'list{1}',
+                    '$appended===' => 'array{0: 1, 2: 3}',
+                    '$open===' => 'array{0: int, ...<0|int<2, max>, int>}',
+                ],
+            ],
+            'unsetOfAnItemUnderAClassNameKeepsTheOtherClassNames' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+                    $x = [A::class => 1, B::class => 2];
+                    unset($x[A::class]);',
+                'assertions' => [
+                    '$x===' => 'array{B::class: 2}',
+                ],
+            ],
             'appendAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
                 'code' => '<?php
                     $days = ["friday", "saturday", "monday"];
@@ -9797,6 +9878,70 @@ final class ArrayAssignmentTest extends TestCase
                     $days[] = "sunday";
                     echo $days[2];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'unsetUnderOneOfSeveralKeysMayRemoveEach' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int, c: string} $x */
+                    function f(array $x, bool $b): int {
+                        unset($x[$b ? "a" : "b"]);
+                        return $x["b"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetFromADocblockArrayKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string} $x */
+                    function f($x): void {
+                        unset($x["a"]);
+                        if (is_array($x)) {
+                            echo $x["b"];
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'unsetFromANonEmptyDocblockArrayKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int> $x */
+                    function f($x): void {
+                        unset($x["a"]);
+                        if (is_array($x)) {
+                            echo count($x);
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'unsetFromADocblockListKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param list{int, int} $x */
+                    function f(array $x): void {
+                        unset($x[1]);
+                        if (array_is_list($x)) {
+                            echo $x[0];
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsetOfANestedOffsetForgetsTheResultsOfCallsGivenTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x?: string}} $a
+                     * @psalm-pure
+                     */
+                    function getX(array $a): ?string {
+                        return $a["k"]["x"] ?? null;
+                    }
+                    /** @param array{k: array{x?: string}} $a */
+                    function f(array $a): string {
+                        $r = &$a;
+                        if (getX($r) !== null) {
+                            unset($a["k"]["x"]);
+                            return getX($r);
+                        }
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'unsetOfAStringOffsetIsInvalid' => [
                 'code' => '<?php
