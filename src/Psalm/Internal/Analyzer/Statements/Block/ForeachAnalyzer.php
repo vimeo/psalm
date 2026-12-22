@@ -767,8 +767,7 @@ final class ForeachAnalyzer
                 if ($value instanceof TLiteralInt) {
                     $offsets[] = $value->value;
                 } elseif ($value instanceof TLiteralString) {
-                    $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($value->value);
-                    $offsets[] = $int_key === false ? ExpressionIdentifier::quoteOffset($value->value) : $int_key;
+                    $offsets[] = ExpressionIdentifier::getLiteralOffsetId($value->value);
                 } else {
                     $offsets = null;
                     break;
