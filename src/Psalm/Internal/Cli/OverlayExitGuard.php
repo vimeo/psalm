@@ -108,6 +108,12 @@ final class OverlayExitGuard
     ];
     private const OVERLAY_OPTIONS = ['--overlay', '--overlays-from', '--overlay-timeout'];
 
+    /**
+     * Of the answers. 0 while overlay analysis is experimental: they may change without another number. It is here, as
+     * no autoloader is registered yet when some runs fail.
+     */
+    public const PROTOCOL_VERSION = 0;
+
     /** Set for the process that answers a request with fresh runs of the overlays, see Strategy::FRESH */
     public const FRESH_ENV = 'PSALM_OVERLAY_FRESH';
 
@@ -541,7 +547,7 @@ final class OverlayExitGuard
         if (self::$json) {
             // a message that is not valid UTF-8 is still an answer
             self::writeWithoutWaiting(STDOUT, json_encode(
-                ['protocol' => 1, 'error' => ['kind' => $kind, 'message' => $message]],
+                ['protocol' => self::PROTOCOL_VERSION, 'error' => ['kind' => $kind, 'message' => $message]],
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
             ) . "\n");
         }
