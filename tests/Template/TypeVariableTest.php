@@ -5428,6 +5428,107 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'conditionOnATemplateNothingBindsMayTakeEitherBranch' => [
+                'code' => '<?php
+                    class Dog {}
+
+                    /** @template T of object|null */
+                    final class Query {
+                        public function __construct(string $sql) {
+                            echo $sql;
+                        }
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+
+                        /** @return (T is null ? null : string) */
+                        public function name(): ?string {
+                            return null;
+                        }
+                    }
+
+                    /** @template T of int|string */
+                    final class Out {}
+
+                    /**
+                     * @template T of int|string
+                     * @param Out<T> $_out
+                     * @return (T is string ? 1 : 2)
+                     */
+                    function kind(Out $_out): int {
+                        return 1;
+                    }
+
+                    $query = new Query("");
+                    $key = $query->key();
+                    $name = $query->name();
+                    $kind = kind(new Out());
+
+                    if ($name !== null) {
+                        echo $name;
+                    }',
+                'assertions' => [
+                    '$key===' => 'int|string',
+                    '$name===' => 'null|string',
+                    '$kind===' => '1|2',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'conditionOnATemplateIsOnTheValuesTheObjectHasSoFar' => [
+                'code' => '<?php
+                    class Dog {}
+                    class Cat {}
+
+                    /** @template T of object */
+                    final class Pets {
+                        /** @param T $pet */
+                        public function add(object $pet): void {}
+
+                        /** @return (T is Dog ? int : string) */
+                        public function key(): int|string {
+                            return 1;
+                        }
+                    }
+
+                    $pets = new Pets();
+                    $of_any = $pets->key();
+                    $pets->add(new Dog());
+                    $of_dogs = $pets->key();
+                    $pets->add(new Cat());
+                    $of_both = $pets->key();',
+                'assertions' => [
+                    '$of_any===' => 'int|string',
+                    '$of_dogs===' => 'int',
+                    '$of_both===' => 'int|string',
+                ],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'branchOfAConditionOnATemplateStaysOpenToWidening' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param T $item */
+                        public function __construct(mixed $item) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /** @return (T is null ? null : Coll<T>) */
+                        public function filled(): ?Coll {
+                            return null;
+                        }
+                    }
+
+                    $filled = (new Coll(1))->filled();
+                    $filled->add("a");',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnStatement', 'InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
