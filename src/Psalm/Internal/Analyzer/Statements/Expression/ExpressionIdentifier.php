@@ -48,6 +48,11 @@ use function var_export;
  */
 final class ExpressionIdentifier
 {
+    /**
+     * What is before an id inside a key: `$v` is not part of `A::$v[0]`, nor `A::$v` of `BA::$v[0]`
+     */
+    public const ID_START_PATTERN = '(?<![\w\\\\\x80-\xff]|::)';
+
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
@@ -577,11 +582,10 @@ final class ExpressionIdentifier
     {
         // the characters that can directly follow a variable inside a key: the brackets
         // and operators of property/offset access, and the arithmetic operators of an
-        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey()); `A::$v[0]` is an item of a static
-        // property, not of `$v`
+        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
         return str_contains($key, $var_id)
             && $key !== $var_id
-            && preg_match('/(?<!::)' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+            && preg_match('/' . self::ID_START_PATTERN . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**
