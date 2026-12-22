@@ -22,6 +22,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_filter;
 use function array_map;
@@ -58,7 +59,7 @@ final class TypeVariableTracker
     private array $position_orders = [];
 
     /**
-     * The upper bounds addBoundsBetween() is comparing, by their variable and their type
+     * The upper bounds compared since addBounds() recorded a bound, by their variable and their type
      *
      * @var array<string, true>
      */
@@ -128,6 +129,7 @@ final class TypeVariableTracker
             foreach ($recorded_bounds as [$name, $bound]) {
                 if (isset($this->bounds[$name])) {
                     $bound->recordAt($pos, $suppressed_issues, $recorded_order);
+                    $this->compared_upper_bounds = [];
                     $this->record($name, $bound, $is_lower);
                 }
             }
@@ -137,12 +139,12 @@ final class TypeVariableTracker
     private function record(string $name, TemplateBound $bound, bool $is_lower): void
     {
         if ($is_lower) {
-            $has_type_variable = $this->hasTypeVariable($bound);
+            $has_type_variable = self::hasTypeVariable($bound);
             $this->bounds[$name]->addLowerBound($bound);
 
             if ($has_type_variable) {
                 foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
-                    if (!$this->hasTypeVariable($upper_bound)) {
+                    if (!self::hasTypeVariable($upper_bound)) {
                         $this->addBoundsBetween($name, $bound, $upper_bound);
                     }
                 }
@@ -153,9 +155,9 @@ final class TypeVariableTracker
 
         $this->bounds[$name]->upper_bounds[] = $bound;
 
-        if (!$this->hasTypeVariable($bound)) {
+        if (!self::hasTypeVariable($bound)) {
             foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
-                if ($this->hasTypeVariable($lower_bound)) {
+                if (self::hasTypeVariable($lower_bound)) {
                     $this->addBoundsBetween($name, $lower_bound, $bound);
                 }
             }
@@ -168,8 +170,8 @@ final class TypeVariableTracker
      * rather than only once the bounds are reconciled, so that a read before then resolves them (a `new WeakMap()`
      * stored in a `new WeakMap()` that a typed property holds).
      *
-     * An object that holds itself, given as a recursive type, puts the upper bound being compared on its own variable
-     * again.
+     * Objects that hold each other, given as a recursive type, put the same upper bound on their variables again and
+     * again: it is recorded once.
      */
     private function addBoundsBetween(string $name, TemplateBound $lower, TemplateBound $upper): void
     {
@@ -186,8 +188,7 @@ final class TypeVariableTracker
             return;
         }
 
-        $upper_bound_key = $name . ':' . $upper->type->getId();
-        $this->compared_upper_bounds[$upper_bound_key] = true;
+        $this->compared_upper_bounds[$name . ':' . $upper->type->getId()] = true;
 
         foreach (self::getNestedBounds($comparison_result, $lower) as [$nested_name, $is_lower, $nested_bound]) {
             if (isset($this->bounds[$nested_name])
@@ -197,8 +198,6 @@ final class TypeVariableTracker
                 $this->record($nested_name, $nested_bound, $is_lower);
             }
         }
-
-        unset($this->compared_upper_bounds[$upper_bound_key]);
     }
 
     /**
@@ -226,7 +225,7 @@ final class TypeVariableTracker
         return $nested_bounds;
     }
 
-    private function hasTypeVariable(TemplateBound $bound): bool
+    private static function hasTypeVariable(TemplateBound $bound): bool
     {
         if ($bound->has_type_variable === null) {
             $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
@@ -427,7 +426,7 @@ final class TypeVariableTracker
             // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
             if ($bounds->lower_bounds) {
                 foreach ($upper_bounds as $i => $upper_bound) {
-                    if ($this->hasTypeVariable($upper_bound)
+                    if (self::hasTypeVariable($upper_bound)
                         && (new ContainsTypeVariableVisitor($name))->isIn($upper_bound->type)
                     ) {
                         $resolved_bound = clone $upper_bound;
@@ -581,17 +580,31 @@ final class TypeVariableTracker
         CodeLocation $fallback_location,
         array $suppressed_issues,
     ): bool {
-        // suppressions in effect where either bound was recorded
-        // apply to the issue, as the statement-level suppression
-        // of an eagerly reported coercion would have (the keys are
-        // the suppressions' source offsets, which mark them as used)
-        $suppressed_issues += $lower_bound->suppressed_issues + $upper_bound->suppressed_issues;
-
         // a value passed or assigned after the requirement was set
         // (`$this->p = new Coll(); $this->p->add($v)`) is reported
         // there, as the issue the eager template model reported there
         $lower_bound_is_later = $lower_bound->recorded_order > $upper_bound->recorded_order
             && ($lower_bound->from_argument_value || $lower_bound->property_value_id !== null);
+
+        // argument requirements, and any requirement a mixed value reaches, point
+        // at the later of the two positions; return types and constraints point
+        // at where the value entered
+        $is_reported_at_requirement = !$lower_bound_is_later
+            && ($upper_bound->from_argument_requirement || $comparison_result->type_coerced_from_mixed);
+        $pos = $is_reported_at_requirement
+            ? ($upper_bound->pos ?? $lower_bound->pos ?? $fallback_location)
+            : ($lower_bound->pos ?? $upper_bound->pos ?? $fallback_location);
+
+        // suppressions in effect where either bound was recorded
+        // apply to the issue, as the statement-level suppression
+        // of an eagerly reported coercion would have (the keys are
+        // the suppressions' source offsets, which mark them as used);
+        // those of the construction only apply to what is reported there
+        $suppressed_issues += $upper_bound->suppressed_issues;
+
+        if ($lower_bound->recorded_order > 0 || $pos === $lower_bound->pos) {
+            $suppressed_issues += $lower_bound->suppressed_issues;
+        }
 
         $message = 'Type ' . $lower_bound->type->getId() . ' should be a subtype of ' . $upper_bound->type->getId();
 
@@ -613,22 +626,15 @@ final class TypeVariableTracker
 
             self::reportMixedCoercion(
                 $message,
+                $pos,
                 $lower_bound,
                 $upper_bound,
                 $lower_bound_is_later,
-                $fallback_location,
                 $suppressed_issues,
             );
 
             return true;
         }
-
-        // argument requirements point at the call site, unless the
-        // value was passed after them; return types and constraints
-        // point at where the value entered
-        $pos = $upper_bound->from_argument_requirement && !$lower_bound_is_later
-            ? ($upper_bound->pos ?? $lower_bound->pos ?? $fallback_location)
-            : ($lower_bound->pos ?? $upper_bound->pos ?? $fallback_location);
 
         [$from_argument, $property_id] = $lower_bound_is_later
             ? [$lower_bound->from_argument_value, $lower_bound->property_value_id]
@@ -648,7 +654,8 @@ final class TypeVariableTracker
 
     /**
      * Reports what the object was given after an invariant argument of its constructor (`Box<T>`) said what the type
-     * is. Arguments that say different things are already reported where the constructor is called.
+     * is. Arguments that say different things are reported where the constructor is called, and then say nothing of
+     * what it can be given.
      *
      * @param list<TemplateBound> $lower_bounds
      * @param non-empty-array<int, TemplateBound> $bounds_with_equality
@@ -661,11 +668,23 @@ final class TypeVariableTracker
         CodeLocation $fallback_location,
         array $suppressed_issues,
     ): bool {
+        $fixed_ids = [];
+
+        foreach ($bounds_with_equality as $bound) {
+            if (!self::hasTypeVariable($bound)) {
+                $fixed_ids[$bound->type->getId()] = true;
+            }
+        }
+
+        if (count($fixed_ids) > 1) {
+            return true;
+        }
+
         $has_issue = false;
 
         foreach ($lower_bounds as $lower_bound) {
             if ($lower_bound->equality_bound_classlike !== null
-                || array_any(
+                || array_all(
                     $bounds_with_equality,
                     static fn(TemplateBound $bound): bool => UnionTypeComparator::isContainedBy(
                         $codebase,
@@ -729,7 +748,7 @@ final class TypeVariableTracker
                                 . ' is not in ' . $exact_bound->type->getId() . ')',
                             $upper_bound->pos ?? $fallback_location,
                         ),
-                        $suppressed_issues,
+                        $suppressed_issues + $upper_bound->suppressed_issues + $exact_bound->suppressed_issues,
                     );
                 }
             }
@@ -815,6 +834,7 @@ final class TypeVariableTracker
                     + $earlier_bound->suppressed_issues;
 
                 $message = 'Type ' . $wider->type->getId() . ' should be a subtype of ' . $narrower->type->getId();
+                $pos = $requirement->pos ?? $fallback_location;
 
                 if ($comparison_result->type_coerced_from_mixed) {
                     if ($requirement->from_return_requirement && $comparison_result->type_coerced_from_as_mixed) {
@@ -823,16 +843,16 @@ final class TypeVariableTracker
 
                     self::reportMixedCoercion(
                         $message,
+                        $pos,
                         $wider,
                         $requirement,
                         false,
-                        $fallback_location,
                         $bound_suppressed_issues,
                     );
                 } else {
                     self::reportMismatch(
                         $message,
-                        $requirement->pos ?? $fallback_location,
+                        $pos,
                         $comparison_result,
                         $requirement->from_argument_requirement,
                         $requirement->property_requirement_id,
@@ -885,16 +905,12 @@ final class TypeVariableTracker
      */
     private static function reportMixedCoercion(
         string $message,
+        CodeLocation $pos,
         TemplateBound $lower_bound,
         TemplateBound $upper_bound,
         bool $lower_bound_is_later,
-        CodeLocation $fallback_location,
         array $suppressed_issues,
     ): void {
-        $pos = $lower_bound_is_later
-            ? ($lower_bound->pos ?? $fallback_location)
-            : ($upper_bound->pos ?? $lower_bound->pos ?? $fallback_location);
-
         if ($lower_bound_is_later) {
             $issue = $lower_bound->from_argument_value
                 ? new MixedArgumentTypeCoercion($message, $pos)
