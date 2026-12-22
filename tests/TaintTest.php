@@ -44590,6 +44590,26 @@ final class TaintTest extends TestCase
                     echo Page::$$name;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAStaticPropertyReadUnderALiteralName' => [
+                'code' => '<?php
+                    final class Page {
+                        public static string $title = "";
+                    }
+
+                    Page::$title = (string) $_GET["title"];
+                    echo Page::${"title"};',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStaticPropertyWrittenUnderALiteralName' => [
+                'code' => '<?php
+                    final class Page {
+                        public static string $title = "";
+                    }
+
+                    Page::${"title"} = (string) $_GET["title"];
+                    echo Page::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnAPromotedPropertyOfASpecializedClass' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
