@@ -548,6 +548,29 @@ final class UnusedVariableTest extends TestCase
                         return $f();
                     }',
             ],
+            'variablesCapturedThroughAnArrowFunctionAreUsed' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 4;
+
+                        return fn(): array => [
+                            fn(int $x): int => $x + $a,
+                            function () use ($b): int {
+                                return $b;
+                            },
+                            new class ($c) {
+                                public function __construct(public int $c) {}
+                            },
+                            $x,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheValue' => [
                 'code' => '<?php
                     function f(): array {
@@ -5556,6 +5579,45 @@ final class UnusedVariableTest extends TestCase
                         echo $a . $b;
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'arrowFunctionUnusedParamAfterExtract' => [
+                'code' => '<?php
+                    function f(array $values): Closure {
+                        extract($values);
+
+                        return fn(int $unused): int => 1;
+                    }',
+                'error_message' => 'UnusedClosureParam',
+            ],
+            'variableHiddenByAParamOfAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): int {
+                        $x = 1;
+                        $f = fn(int $x): int => $x;
+
+                        return $f(2);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAClosureInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => function (int $x): int {
+                            return $x;
+                        };
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'variableHiddenByAParamOfAnArrowFunctionInAnArrowFunction' => [
+                'code' => '<?php
+                    function f(): Closure {
+                        $x = 1;
+
+                        return fn(): Closure => fn(int $x): int => $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
             ],
             'arrowFunctionUnusedVariable' => [
                 'code' => '<?php
