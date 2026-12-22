@@ -24,6 +24,31 @@ final class SwitchTypeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testRepeatedEmptyCaseIsTheOnlyRedundantOne(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $x): void {
+                    switch ($x) {
+                        case 1:
+                            echo "a";
+                        case 1:
+                        case 2:
+                            echo "b";
+                            break;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame([6], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'line_from'));
+    }
+
     public function testVariablesAreDefinedAfterASwitchWithAnImpossibleDefault(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -791,9 +816,9 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
-            'groupedCasesOnAnIncrementedVariableEvaluateItOnce' => [
+            'groupedCasesOnAConditionThatWritesEvaluateItOnce' => [
                 'code' => '<?php
-                    function post(int $i): int {
+                    function post(int $i): void {
                         switch ($i++) {
                             case 1:
                                 echo "a";
@@ -801,19 +826,59 @@ final class SwitchTypeTest extends TestCase
                                 echo "b";
                                 break;
                         }
-
-                        return $i;
                     }
 
-                    function pre(int $i): int {
+                    function pre(int $i): void {
                         switch (--$i) {
                             case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $i = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function add(int $i): void {
+                        switch ($i += 2) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $i = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function assign(): void {
+                        switch ($x = rand(0, 5)) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                /** @psalm-check-type-exact $x = 1|2 */;
+                                break;
+                        }
+                    }
+
+                    function nested(int $i): void {
+                        switch ($i++ % 5) {
+                            case 1:
+                                echo "a";
                             case 2:
                                 echo "b";
                                 break;
                         }
-
-                        return $i;
+                    }',
+            ],
+            'caseOnAPostIncrementedVariableNarrowsIt' => [
+                'code' => '<?php
+                    function post(int $i): void {
+                        switch ($i++) {
+                            case 1:
+                                /** @psalm-check-type-exact $i = 2 */;
+                                break;
+                        }
                     }',
             ],
             'defaultFallingThroughInAPureFunction' => [

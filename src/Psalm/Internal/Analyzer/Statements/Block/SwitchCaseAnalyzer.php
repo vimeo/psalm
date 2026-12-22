@@ -197,7 +197,7 @@ final class SwitchCaseAnalyzer
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
             ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
-            : $stmt->cond;
+            : self::getVariableHoldingValue($stmt->cond);
 
         if ($case->cond) {
             $was_inside_conditional = $case_context->inside_conditional;
@@ -396,7 +396,7 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
-        if ($context->collect_exceptions) {
+        if ($context->collect_exceptions && !$is_impossible_default) {
             $context->mergeExceptions($case_context);
         }
 
@@ -932,7 +932,10 @@ final class SwitchCaseAnalyzer
         $fall_through_if = $switch_scope->fall_through_if;
 
         // the label of an empty case joins those before it, unless they have statements that it does not run
-        if (!$case->stmts && $fall_through_if && !self::hasOwnStatements($fall_through_if)) {
+        if (!$case->stmts
+            && $fall_through_if
+            && ($repeats_label || !self::hasOwnStatements($fall_through_if))
+        ) {
             $fall_through_if->cond = $group_equality_expr;
 
             return;
@@ -947,8 +950,6 @@ final class SwitchCaseAnalyzer
 
     /**
      * Whether the case the statement was made for has statements, besides those of the cases falling through to it
-     *
-     * @psalm-capabilities read-props
      */
     private static function hasOwnStatements(VirtualIf $fall_through_if): bool
     {
@@ -959,7 +960,6 @@ final class SwitchCaseAnalyzer
      * The conditional statements of the earlier cases falling through, which come first
      *
      * @param array<PhpParser\Node\Stmt> $stmts
-     * @psalm-capabilities read-props
      */
     private static function getInnerFallThroughIf(array $stmts): ?VirtualIf
     {
@@ -1094,6 +1094,26 @@ final class SwitchCaseAnalyzer
         }
 
         return count($type_statements) === 1 ? $type_statements[0] : null;
+    }
+
+    /**
+     * The variable that has the value of `$a = $b`, `$a += $b`, `++$a` or `--$a` afterwards, to compare it several
+     * times without writing it again
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getVariableHoldingValue(PhpParser\Node\Expr $condition): PhpParser\Node\Expr
+    {
+        while ($condition instanceof PhpParser\Node\Expr\Assign
+            || $condition instanceof PhpParser\Node\Expr\AssignRef
+            || $condition instanceof PhpParser\Node\Expr\AssignOp
+            || $condition instanceof PhpParser\Node\Expr\PreInc
+            || $condition instanceof PhpParser\Node\Expr\PreDec
+        ) {
+            $condition = $condition->var;
+        }
+
+        return $condition;
     }
 
     /**

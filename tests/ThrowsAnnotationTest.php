@@ -545,6 +545,29 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowOfAnImpossibleDefaultIsNotReported(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param "a"|"b" $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        case "a":
+                            return 1;
+                        case "b":
+                            return 2;
+                        default:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testCatchingTheThrowableOfAnIntersectionCoversTheGroup(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
