@@ -1695,13 +1695,16 @@ final class OverlayEndToEndTest extends TestCase
 
     /**
      * @param list<string> $arguments
+     * @param string $trace an x for every process that ran the function
      */
     #[DataProvider('provideAnswers')]
-    public function testAShutdownFunctionOfTheProjectDoesNotChangeTheExitCode(int $code, array $arguments): void
-    {
+    public function testAShutdownFunctionOfTheProjectDoesNotChangeTheExitCode(
+        int $code,
+        array $arguments,
+        string $trace,
+    ): void {
         $this->writeSlowProject();
         $this->recordReferences();
-        $trace = $this->project . '/shutdown.txt';
 
         $process = self::newProcess(
             // without opcache for the command line, Psalm restarts with it: the function is in both processes
@@ -1715,17 +1718,20 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame($code, $process->getExitCode(), $process->getErrorOutput());
         $this->assertJson($process->getOutput());
         // it runs all the same: it may have something to clean up
-        $this->assertSame('xx', file_get_contents($trace));
+        $this->assertSame($trace, file_get_contents($this->project . '/shutdown.txt'));
     }
 
     /**
-     * @return iterable<string, array{int, list<string>}>
+     * @return iterable<string, array{int, list<string>, string}>
      * @psalm-pure
      */
     public static function provideAnswers(): iterable
     {
-        yield 'no new error' => [0, ['--overlay=src/UseFn.php=src/UseFn.php']];
-        yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php']];
+        // on Windows, the pass without the overlays is a process that ends by itself; elsewhere it is killed
+        $trace = DIRECTORY_SEPARATOR === '/' ? 'xx' : 'xxx';
+
+        yield 'no new error' => [0, ['--overlay=src/UseFn.php=src/UseFn.php'], $trace];
+        yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php'], 'xx'];
     }
 
     /**
