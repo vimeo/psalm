@@ -40339,6 +40339,16 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintRemovedByANullableBranchOfAnEscape' => [
+                'code' => '<?php
+                    /** @psalm-taint-escape ($safe is true ? "html"|null : null) */
+                    function show(string $s, bool $safe): string {
+                        return $safe && rand(0, 1) ? htmlspecialchars($s) : $s;
+                    }
+
+                    echo show((string) $_GET["a"], true);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputFromFirstClassCallableOfARawDigest' => [
                 'code' => '<?php
                     function render(bool $raw): void {
