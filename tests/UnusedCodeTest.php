@@ -5019,6 +5019,24 @@ final class UnusedCodeTest extends TestCase
                     echo "unreachable";',
                 'error_message' => 'UnevaluatedCode',
             ],
+            'codeAfterATryThatReturnsWhoseCatchCallsANeverFunctionIsNotEvaluated' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void {
+                        exit(1);
+                    }
+
+                    function f(): int {
+                        try {
+                            return random_int(0, 1);
+                        } catch (Exception $e) {
+                            fail();
+                        }
+
+                        echo "never reached";
+                    }',
+                'error_message' => 'UnevaluatedCode - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25',
+            ],
             'unusedClass' => [
                 'code' => '<?php
                     final class A { }',
