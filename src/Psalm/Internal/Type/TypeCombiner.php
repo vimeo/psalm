@@ -2942,6 +2942,11 @@ final class TypeCombiner
             }
         }
 
+        // shapes the write makes the same: the array is what they combine to
+        if (count($written_shapes) === 1) {
+            return null;
+        }
+
         $properties = $array->properties;
         $properties[$key] = $item_type;
         $written_array = $array->setProperties($properties);
