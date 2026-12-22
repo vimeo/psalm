@@ -274,7 +274,7 @@ final class FileReferenceProvider
 
     /**
      * The code that references any of the class-likes, or a class-like that inherits from one of them or whose
-     * class-level code or type arguments reference one of them, and the methods of all these class-likes
+     * class-level code or docblock references one of them, and the methods of all these class-likes
      *
      * @param array<lowercase-string, true> $changed_classlikes
      * @return array<string, true> node ids of the code use graph
@@ -323,7 +323,7 @@ final class FileReferenceProvider
             }
 
             if ($changed_classlikes === []) {
-                $changed_classlikes = array_diff_key(self::getClassLikesWithTypeArguments($codebase, $done), $done);
+                $changed_classlikes = array_diff_key(self::getClassLikesMentioning($codebase, $done), $done);
             }
         }
 
@@ -336,26 +336,29 @@ final class FileReferenceProvider
 
     /**
      * The class-likes whose docblock mentions one of the given class-likes in the type arguments of what they extend,
-     * implement or use, or in a `@mixin`: the types of the members they get from it change with these class-likes
+     * implement or use, a `@mixin`, the default of a template or a `@psalm-yield`: the types their users see change
+     * with these class-likes
      *
      * @param array<lowercase-string, true> $changed_classlikes
      * @return array<lowercase-string, true>
-     * @psalm-capabilities read-props|write-props|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|read-globals
      */
-    private static function getClassLikesWithTypeArguments(Codebase $codebase, array $changed_classlikes): array
+    private static function getClassLikesMentioning(Codebase $codebase, array $changed_classlikes): array
     {
         $classlikes = [];
         $finder = new ContainsClassLikeVisitor($changed_classlikes);
 
         foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name => $storage) {
-            $mentions_classlike = $finder->isInAny($storage->namedMixins);
-
-            foreach ($storage->template_extended_params ?? [] as $type_arguments) {
-                $mentions_classlike = $mentions_classlike || $finder->isInAny($type_arguments);
-            }
-
-            if ($mentions_classlike) {
-                $classlikes[strtolower($fq_class_name)] = true;
+            foreach ([
+                $storage->namedMixins,
+                $storage->template_defaults,
+                $storage->yield !== null ? [$storage->yield] : [],
+                ...array_values($storage->template_extended_params ?? []),
+            ] as $types) {
+                if ($finder->isInAny($types)) {
+                    $classlikes[strtolower($fq_class_name)] = true;
+                    break;
+                }
             }
         }
 
