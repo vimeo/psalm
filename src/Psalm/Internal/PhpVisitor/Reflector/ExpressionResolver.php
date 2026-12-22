@@ -29,6 +29,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\KeyValuePair;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseNot;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Storage\FileStorage;
@@ -163,7 +164,20 @@ final class ExpressionResolver
             $left = $resolve($stmt->left);
             $right = $resolve($stmt->right);
 
-            return $left && $right ? new UnresolvedBinaryOp($left, $right, $stmt::class) : null;
+            if (!$left || !$right) {
+                return null;
+            }
+
+            // `$a && $b` is `$a ? (bool) $b : false`, and `$a || $b` is `$a ? true : (bool) $b`
+            if ($stmt instanceof Expr\BinaryOp\BooleanAnd || $stmt instanceof Expr\BinaryOp\LogicalAnd) {
+                return new UnresolvedTernary($left, self::castToBool($right), new ScalarValue(false));
+            }
+
+            if ($stmt instanceof Expr\BinaryOp\BooleanOr || $stmt instanceof Expr\BinaryOp\LogicalOr) {
+                return new UnresolvedTernary($left, new ScalarValue(true), self::castToBool($right));
+            }
+
+            return new UnresolvedBinaryOp($left, $right, $stmt::class);
         }
 
         if ($stmt instanceof Expr\Ternary) {
@@ -247,9 +261,7 @@ final class ExpressionResolver
                     => new UnresolvedBinaryOp(new ScalarValue(0), $operand, Expr\BinaryOp\Plus::class),
                 $stmt instanceof Expr\UnaryMinus
                     => new UnresolvedBinaryOp(new ScalarValue(0), $operand, Expr\BinaryOp\Minus::class),
-                // `~$i` is `$i ^ -1`
-                $stmt instanceof Expr\BitwiseNot
-                    => new UnresolvedBinaryOp($operand, new ScalarValue(-1), Expr\BinaryOp\BitwiseXor::class),
+                $stmt instanceof Expr\BitwiseNot => new UnresolvedBitwiseNot($operand),
                 default => new UnresolvedTernary($operand, new ScalarValue(false), new ScalarValue(true)),
             };
         }
@@ -295,6 +307,12 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /** @psalm-pure */
+    private static function castToBool(UnresolvedConstantComponent $component): UnresolvedTernary
+    {
+        return new UnresolvedTernary($component, new ScalarValue(true), new ScalarValue(false));
     }
 
     /**
@@ -405,7 +423,6 @@ final class ExpressionResolver
         return self::functionEvaluatesToTrue($codebase, $file_path, $expr, $declared_classlikes);
     }
 
-    /** @psalm-mutation-free */
     private static function isPhpVersionId(Expr $expr): bool
     {
         return $expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID'];
@@ -682,13 +699,11 @@ final class ExpressionResolver
         string $file_path,
         string $kind,
     ): bool {
-        $is_loaded = match ($kind) {
+        if (match ($kind) {
             'class' => class_exists($name, false),
             'interface' => interface_exists($name, false),
             'enum' => enum_exists($name, false),
-        };
-
-        if ($is_loaded) {
+        }) {
             $defining_file = (new ReflectionClass($name))->getFileName();
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);
