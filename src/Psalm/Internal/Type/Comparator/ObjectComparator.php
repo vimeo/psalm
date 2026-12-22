@@ -124,26 +124,32 @@ final class ObjectComparator
             }
 
             $any_inputs_contained = false;
+            $lacks_static = false;
 
             $container_type_is_interface = $allow_interface_equality
                 && $intersection_container_type_lower
                 && $codebase->interfaceExists($intersection_container_type_lower);
 
             foreach ($intersection_input_types as $input_type_key => $intersection_input_type) {
-                if ($container_type_is_interface
-                    && !isset($intersection_container_types[$input_type_key])
+                if (($container_type_is_interface
+                        && !isset($intersection_container_types[$input_type_key]))
+                    || self::isIntersectionShallowlyContainedBy(
+                        $codebase,
+                        $intersection_input_type,
+                        $intersection_container_type,
+                        $intersection_container_type_lower,
+                        $allow_interface_equality,
+                        $atomic_comparison_result,
+                    )
                 ) {
-                    $any_inputs_contained = true;
-                } elseif (self::isIntersectionShallowlyContainedBy(
-                    $codebase,
-                    $intersection_input_type,
-                    $intersection_container_type,
-                    $intersection_container_type_lower,
-                    $container_was_static,
-                    $allow_interface_equality,
-                    $atomic_comparison_result,
-                )) {
-                    $any_inputs_contained = true;
+                    if ($container_was_static
+                        && $intersection_input_type instanceof TNamedObject
+                        && !$intersection_input_type->is_static
+                    ) {
+                        $lacks_static = true;
+                    } else {
+                        $any_inputs_contained = true;
+                    }
                 }
             }
 
@@ -182,6 +188,10 @@ final class ObjectComparator
             }
 
             if (!$any_inputs_contained) {
+                if ($lacks_static && $atomic_comparison_result) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
                 return false;
             }
         }
@@ -232,7 +242,6 @@ final class ObjectComparator
         Atomic $intersection_input_type,
         Atomic $intersection_container_type,
         ?string $intersection_container_type_lower,
-        bool $container_was_static,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
@@ -333,8 +342,6 @@ final class ObjectComparator
             );
         }
 
-        $input_was_static = false;
-
         if ($intersection_input_type instanceof TIterable) {
             $intersection_input_type_lower = 'iterable';
         } elseif ($intersection_input_type instanceof TObjectWithProperties) {
@@ -342,8 +349,6 @@ final class ObjectComparator
         } elseif ($intersection_input_type instanceof TCallableObject) {
             $intersection_input_type_lower = 'callable-object';
         } else {
-            $input_was_static = $intersection_input_type->is_static;
-
             $intersection_input_type_lower = $codebase->classlikes->getUnAliasedNameLc($intersection_input_type->value);
         }
 
@@ -362,14 +367,6 @@ final class ObjectComparator
         }
 
         if ($intersection_container_type_lower === $intersection_input_type_lower) {
-            if ($container_was_static && !$input_was_static) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
-            }
-
             return true;
         }
 
@@ -411,14 +408,6 @@ final class ObjectComparator
                 $intersection_container_type_lower,
             )
         ) {
-            if ($container_was_static && !$input_was_static) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
-            }
-
             return true;
         }
 
