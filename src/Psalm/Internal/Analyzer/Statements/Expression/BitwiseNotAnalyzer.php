@@ -150,6 +150,7 @@ final class BitwiseNotAnalyzer
      * The types of the operand, with those a template or a type such as `scalar` stands for in its place
      *
      * @return non-empty-list<Atomic>
+     * @psalm-pure
      */
     private static function getOperandParts(Union $operand_type): array
     {
