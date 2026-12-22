@@ -13961,6 +13961,32 @@ final class TaintTest extends TestCase
                     $admin->setName((string) $_GET["name"]);
                     $admin->printName();',
             ],
+            'dontTaintAPrivatePropertyReadByItsNameWithWhatIsSetToTheOneOfASubclass' => [
+                'code' => '<?php // --taint-analysis
+                    class Model {
+                        private string $name = "safe";
+
+                        public function printName(): void {
+                            echo $this->{"name"};
+                        }
+                    }
+
+                    final class Admin extends Model {
+                        private string $name = "";
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    $admin = new Admin();
+                    $admin->setName((string) $_GET["name"]);
+                    $admin->printName();',
+            ],
             'dontTaintAPropertyOfASpecializedObjectWithWhatIsSetToAnotherByItsName' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -31448,6 +31474,112 @@ final class TaintTest extends TestCase
 
                     function show(Model $model): void {
                         echo $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'firstPropertyOfASpecializedObjectIsReadUnderOneOfTwoNames' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public function __construct(public string $p, public string $q) {}
+                    }
+
+                    /** @param "p"|"q" $name */
+                    function run(string $name): void {
+                        $a = new A((string) $_GET["x"], "safe");
+                        echo $a->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'secondPropertyOfASpecializedObjectIsReadUnderOneOfTwoNames' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public function __construct(public string $p, public string $q) {}
+                    }
+
+                    /** @param "p"|"q" $name */
+                    function run(string $name): void {
+                        $a = new A("safe", (string) $_GET["x"]);
+                        echo $a->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'firstPropertyOfASpecializedObjectIsSetUnderOneOfTwoNames' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public string $p = "";
+                        public string $q = "";
+
+                        /** @param "p"|"q" $name */
+                        public function __construct(string $name, string $value) {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    /** @param "p"|"q" $name */
+                    function run(string $name): void {
+                        $a = new A($name, (string) $_GET["x"]);
+                        echo $a->p;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'firstPropertyOfASpecializedObjectSetUnderOneOfTwoNamesIsReadByItsName' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public string $p = "";
+                        public string $q = "";
+
+                        /** @param "p"|"q" $name */
+                        public function __construct(string $name, string $value) {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    /** @param "p"|"q" $name */
+                    function run(string $name): void {
+                        $a = new A($name, (string) $_GET["x"]);
+                        echo $a->{"p"};
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'secondPropertyOfASpecializedObjectIsSetUnderOneOfTwoNames' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class A {
+                        public string $p = "";
+                        public string $q = "";
+
+                        /** @param "p"|"q" $name */
+                        public function __construct(string $name, string $value) {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    /** @param "p"|"q" $name */
+                    function run(string $name): void {
+                        $a = new A($name, (string) $_GET["x"]);
+                        echo $a->q;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAPropertyNamedByALiteralIsSetByReferenceInAForeach' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        public array $items = ["a"];
+                    }
+
+                    $a = new A();
+                    foreach ($a->{"items"} as &$item) {
+                        $item = (string) $_GET["x"];
+                    }
+                    unset($item);
+
+                    function show(A $a): void {
+                        echo implode("", $a->items);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
