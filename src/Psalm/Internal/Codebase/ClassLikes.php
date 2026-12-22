@@ -2359,6 +2359,9 @@ final class ClassLikes
                     $references = ($mixed_member_names[$method_name] ?? []) + $class_references;
                 } elseif ($parent_storage !== null
                     && self::isInherited($class_storage, $parent_storage, $method_name, $method_id)
+                    // a method named like its class is a constructor, though the ids stay those of the inherited one
+                    && !isset($class_storage->methods[$method_name])
+                    && ($parent_storage->methods[$method_name] ?? $method_storage) === $method_storage
                     && ($parent_storage->trait_visibility_map[$method_name] ?? null)
                         === ($class_storage->trait_visibility_map[$method_name] ?? null)
                 ) {
