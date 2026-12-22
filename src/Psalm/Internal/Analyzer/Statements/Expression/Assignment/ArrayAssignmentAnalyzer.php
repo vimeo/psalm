@@ -3171,12 +3171,13 @@ final class ArrayAssignmentAnalyzer
         $level = 0;
 
         // an item that may be missing becomes an array holding only what is written under it, and so do the items
-        // below it under literal keys; an item under several keys or a computed one is taken as one of an array that
-        // exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
+        // below it under keys written in the code; an item under a variable, several keys or a computed one is taken
+        // as one of an array that exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
         $items_may_be_missing = [];
         $item_above_may_be_missing = false;
         for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
-            $item_above_may_be_missing = count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1
+            $item_above_may_be_missing = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
+                && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1
                 && ($item_above_may_be_missing
                     || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
             $items_may_be_missing[$i] = $item_above_may_be_missing;
@@ -4012,6 +4013,21 @@ final class ArrayAssignmentAnalyzer
             $assign_value,
             $assignment_context,
         );
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isKeyWrittenInTheCode(?PhpParser\Node\Expr $dim): bool
+    {
+        if ($dim instanceof PhpParser\Node\Expr\UnaryMinus || $dim instanceof PhpParser\Node\Expr\UnaryPlus) {
+            $dim = $dim->expr;
+        }
+
+        return $dim instanceof PhpParser\Node\Scalar\String_
+            || $dim instanceof PhpParser\Node\Scalar\Int_
+            || $dim instanceof PhpParser\Node\Expr\ConstFetch
+            || $dim instanceof PhpParser\Node\Expr\ClassConstFetch;
     }
 
     /**
