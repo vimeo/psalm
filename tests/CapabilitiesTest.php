@@ -779,6 +779,70 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callOfATraitMethodReturnsThisWhateverItReturnsInAnotherClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Other {
+                        /** @psalm-pure */
+                        public function set(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param pure-callable(): R $callback
+                     * @return R
+                     * @psalm-pure
+                     */
+                    function call(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    trait SetsWhatFReturns {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callF(): void {
+                            $this->f()->set();
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function callFAsACallable(): void {
+                            call($this->f(...))->set();
+                        }
+                    }
+
+                    final class First {
+                        use SetsWhatFReturns;
+
+                        /** @psalm-pure */
+                        public function f(): Other {
+                            return new Other();
+                        }
+                    }
+
+                    final class Second {
+                        use SetsWhatFReturns;
+
+                        /**
+                         * @return $this
+                         * @psalm-pure
+                         */
+                        public function f(): static {
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities write-this-props */
+                        public function set(): void {
+                            $this->n = 1;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'parentSelfAndStaticCallsOfMethodReturningThisReturnThis' => [
                 'code' => <<<'PHP'
                     <?php
