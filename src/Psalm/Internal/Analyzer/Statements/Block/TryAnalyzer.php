@@ -150,38 +150,7 @@ final class TryAnalyzer
             ? []
             : StatementsAnalyzer::getMixedAssignmentOffsets($context);
 
-        $checks_of_try = [];
-
-        foreach ($context->vars_in_scope as $var_id => $type) {
-            if (!isset($try_context->vars_in_scope[$var_id])) {
-                $try_context->vars_in_scope[$var_id] = $type;
-                $is_check = ($var_id[0] ?? '') === '#';
-
-                if ($is_check && !$type->possibly_undefined) {
-                    $checks_of_try[$var_id] = true;
-                }
-
-                // a property that was fetched in the try is not a variable that may have not been defined
-                $context->vars_in_scope[$var_id] = self::isProperty($var_id)
-                    && !$is_check
-                    ? $type
-                    : $type->setPossiblyUndefined(true, true);
-            } else {
-                $try_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                    $try_context->vars_in_scope[$var_id],
-                    $type,
-                );
-            }
-        }
-
-        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
-        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
-            $try_context->remove($forgotten_var_id, false);
-
-            if ($try_context->finally_scope) {
-                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
-            }
-        }
+        $checks_of_try = self::addVarsOfBodyToTryContext($try_context, $context, $old_context);
 
         if ($try_context->finally_scope) {
             self::addVarsOfBodyToFinally(
@@ -256,33 +225,7 @@ final class TryAnalyzer
 
             self::addVarsBeforeTryToCatch($catch_context, $old_context, $newly_assigned_var_ids);
 
-            $fq_catch_classes = self::getCaughtClasses(
-                $statements_analyzer,
-                $stmt,
-                $catch,
-                $context,
-                $original_context->check_classes,
-            );
-
-            self::removeCaughtExceptions(
-                $fq_catch_classes,
-                [$original_context, $context],
-                $catch_context,
-                $codebase,
-            );
-
-            // discard all clauses because crazy stuff may have happened in try block
-            $catch_context->clauses = [];
-
-            if ($catch->var) {
-                self::assignCaughtException(
-                    $statements_analyzer,
-                    $catch->var,
-                    $fq_catch_classes,
-                    $catch_context,
-                    $context,
-                );
-            }
+            self::enterCatch($statements_analyzer, $stmt, $catch, $catch_context, $context, $original_context);
 
             $added_suppressions = array_values(
                 array_diff(self::ISSUES_SUPPRESSED_IN_CATCHES, $statements_analyzer->getSuppressedIssues()),
@@ -416,17 +359,7 @@ final class TryAnalyzer
             self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
-        foreach ($definitely_newly_assigned_var_ids as $var_id => $_) {
-            if (isset($context->vars_in_scope[$var_id])) {
-                if ($context->vars_in_scope[$var_id]->possibly_undefined_from_try) {
-                    $context->vars_in_scope[$var_id] =
-                        $context->vars_in_scope[$var_id]->setPossiblyUndefined(
-                            false,
-                            false,
-                        );
-                }
-            }
-        }
+        self::defineVars($context, $definitely_newly_assigned_var_ids);
 
         $context->mergeExceptions($old_context);
 
@@ -618,6 +551,109 @@ final class TryAnalyzer
         }
 
         return $changed_var_ids;
+    }
+
+    /**
+     * Where an exception leaves the body, the variables hold what they held before it or at its end
+     *
+     * @return array<string, true> the checks the body made
+     */
+    private static function addVarsOfBodyToTryContext(
+        Context $try_context,
+        Context $context,
+        Context $old_context,
+    ): array {
+        $checks_of_try = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (!isset($try_context->vars_in_scope[$var_id])) {
+                $try_context->vars_in_scope[$var_id] = $type;
+                $is_check = ($var_id[0] ?? '') === '#';
+
+                if ($is_check && !$type->possibly_undefined) {
+                    $checks_of_try[$var_id] = true;
+                }
+
+                // a property that was fetched in the try is not a variable that may have not been defined
+                $context->vars_in_scope[$var_id] = self::isProperty($var_id)
+                    && !$is_check
+                    ? $type
+                    : $type->setPossiblyUndefined(true, true);
+            } else {
+                $try_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $try_context->vars_in_scope[$var_id],
+                    $type,
+                );
+            }
+        }
+
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
+            }
+        }
+
+        return $checks_of_try;
+    }
+
+    private static function enterCatch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        PhpParser\Node\Stmt\Catch_ $catch,
+        Context $catch_context,
+        Context $context,
+        Context $original_context,
+    ): void {
+        $fq_catch_classes = self::getCaughtClasses(
+            $statements_analyzer,
+            $stmt,
+            $catch,
+            $context,
+            $original_context->check_classes,
+        );
+
+        self::removeCaughtExceptions(
+            $fq_catch_classes,
+            [$original_context, $context],
+            $catch_context,
+            $statements_analyzer->codebase,
+        );
+
+        // discard all clauses because crazy stuff may have happened in try block
+        $catch_context->clauses = [];
+
+        if ($catch->var) {
+            self::assignCaughtException(
+                $statements_analyzer,
+                $catch->var,
+                $fq_catch_classes,
+                $catch_context,
+                $context,
+            );
+        }
+    }
+
+    /**
+     * What the body and every catch that goes on assign is defined after the try
+     *
+     * @param array<string, bool|int> $var_ids
+     */
+    private static function defineVars(Context $context, array $var_ids): void
+    {
+        foreach ($var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                if ($context->vars_in_scope[$var_id]->possibly_undefined_from_try) {
+                    $context->vars_in_scope[$var_id] =
+                        $context->vars_in_scope[$var_id]->setPossiblyUndefined(
+                            false,
+                            false,
+                        );
+                }
+            }
+        }
     }
 
     /**
