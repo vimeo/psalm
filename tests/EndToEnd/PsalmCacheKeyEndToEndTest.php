@@ -8,14 +8,14 @@ use Override;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
+use Psalm\Internal\Mcp\Worker;
 use Symfony\Component\Process\Process;
 
-use function array_diff;
+use function array_diff_key;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
-use function array_values;
 use function basename;
 use function count;
 use function dirname;
@@ -27,6 +27,7 @@ use function glob;
 use function hash;
 use function implode;
 use function json_decode;
+use function json_encode;
 use function ksort;
 use function mkdir;
 use function preg_replace;
@@ -175,28 +176,58 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             "<?php\n\nfinal class A\n{\n    public function before(): void\n    {\n    }\n}\n",
         );
 
-        $this->psalm([]);
+        $this->assertSame([], $this->psalm([]));
         $keys = $this->getKeys('');
         $this->assertSame(
             ['classlike_cache', 'file_cache', 'file_reference', 'library-stubs', 'php-parser'],
             array_keys($keys),
         );
-        $this->psalm([]);
-        $this->psalm([$this->project . '/src/A.php']);
-        $this->runScript($this->psalter, ['--dry-run', '--issues=MissingReturnType', '--threads=1']);
-        $this->runScript($this->psalmRefactor, ['--dry-run', '--rename', 'A::before', '--to', 'A::after', '--threads=1']);
-        $this->runScript(dirname($this->psalm) . '/psalm-mcp', []);
+        $this->assertSame([], $this->psalm([]));
         $this->assertSame($keys, $this->getKeys(''));
 
-        // at the end of its input, once it opened its caches
-        $this->runScript(dirname($this->psalm) . '/psalm-language-server', []);
-        $this->assertSame($keys, $this->getKeys(''));
-        $server_keys = $this->getKeys('-s');
-        $this->assertSame(
-            ['classlike_cache', 'file_cache', 'file_reference', 'php-parser'],
-            array_values(array_diff(array_keys($server_keys), ['library-stubs'])),
-        );
-        $this->assertSame(array_intersect_key($keys, $server_keys), $server_keys);
+        $storage_keys = array_intersect_key($keys, ['classlike_cache' => true, 'file_cache' => true]);
+        $server = dirname($this->psalm) . '/psalm-language-server';
+        foreach ([
+            'psalm with a path' => [$this->psalm, [$this->project . '/src/A.php', '--threads=1'], 0, '', $keys],
+            'psalter' => [
+                $this->psalter,
+                ['--dry-run', '--issues=MissingReturnType', '--threads=1'],
+                0,
+                '',
+                $storage_keys,
+            ],
+            'psalm-refactor' => [
+                $this->psalmRefactor,
+                ['--dry-run', '--rename', 'A::before', '--to', 'A::after', '--threads=1'],
+                2,
+                '',
+                $storage_keys,
+            ],
+            // at the end of its input, before the analysis
+            'psalm-language-server' => [$server, [], 0, '-s', array_diff_key($keys, ['library-stubs' => true])],
+        ] as $name => [$script, $args, $exit_code, $suffix, $expected_keys]) {
+            Config::removeCacheDirectory($this->project . '/cache');
+            $process = $this->runScript($script, $args);
+            $this->assertSame($exit_code, $process->getExitCode(), $name . ': ' . $process->getErrorOutput());
+            $this->assertSame($expected_keys, $this->getKeys($suffix), $name);
+        }
+    }
+
+    public function testTheMcpServerCreatesNoCache(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class Answered {}\n");
+
+        $process = $this->runScript(dirname($this->psalm) . '/psalm-mcp', ['--worker', '--threads=1'], [], json_encode([
+            'name' => 'psalm_symbols',
+            'arguments' => ['query' => 'Answered'],
+            'report_path' => sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json',
+        ], JSON_THROW_ON_ERROR) . "\n");
+
+        $this->assertStringContainsString(Worker::ANSWER . '{"status":"text"', $process->getOutput());
+        $this->assertStringContainsString('Answered', $process->getOutput());
+        $this->assertSame([], $this->getKeys(''));
+        $this->assertSame([], $this->getKeys('-s'));
     }
 
     public function testAStubOfAPluginThatBecomesAProjectFileIsParsedAgain(): void
@@ -510,12 +541,17 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
      * @param list<string> $args
      * @param list<string> $php_options
      */
-    private function runScript(string $script, array $args, array $php_options = []): Process
-    {
+    private function runScript(
+        string $script,
+        array $args,
+        array $php_options = [],
+        ?string $input = null,
+    ): Process {
         $process = self::newProcess(
             [PHP_BINARY, ...$php_options, $script, '-c=' . $this->project . '/psalm.xml', ...$args],
             $this->project,
             self::agentEnvVarsToUnset(),
+            $input,
         );
         $process->run();
 
