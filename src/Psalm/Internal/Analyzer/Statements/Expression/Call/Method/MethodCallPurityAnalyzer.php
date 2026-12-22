@@ -1294,7 +1294,7 @@ final class MethodCallPurityAnalyzer
                         $codebase,
                         $property_type,
                         $declaring_class_storage,
-                        $codebase->properties->getAppearingClassForProperty($property_id) ?? $class_storage->name,
+                        $property_id,
                         $receiver_type,
                         $class_storage->final,
                     ),

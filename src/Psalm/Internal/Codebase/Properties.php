@@ -224,6 +224,20 @@ final class Properties
             ->properties[$property_name] ?? null;
     }
 
+    /**
+     * The class `self` is in the type of the property: of one declared in a trait, the class using the trait
+     */
+    public function getSelfStorage(ClassLikeStorage $declaring_class_storage, string $property_id): ClassLikeStorage
+    {
+        if (!$declaring_class_storage->is_trait) {
+            return $declaring_class_storage;
+        }
+
+        return $this->classlikes->getStorageFor(
+            $this->getAppearingClassForProperty($property_id) ?? explode('::$', $property_id)[0],
+        ) ?? $declaring_class_storage;
+    }
+
     public function getPropertyType(
         string $property_id,
         bool $property_set,
