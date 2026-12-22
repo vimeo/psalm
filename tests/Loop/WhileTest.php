@@ -4178,6 +4178,24 @@ final class WhileTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAnElseifMayAssignInAConditionBeforeABreakIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (true) {
+                            if (rand(0, 1)) {
+                                echo 1;
+                            } elseif (rand(0, 1)) {
+                                echo rand(0, 1) && ($x = rand(1, 2)) ? 1 : 2;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            unset($x);
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'variablePartOfAConditionAssignsBeforeAContinueIsPossiblyUndefinedAfterTheLoop' => [
                 'code' => '<?php
                     function f(): void {
