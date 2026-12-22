@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
+use Psalm\Node\Expr\PartialApplication;
 use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualIsset;
@@ -29,6 +30,9 @@ use Psalm\Type\Atomic\TLiteralString;
 
 use function array_all;
 use function is_string;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * @internal
@@ -36,6 +40,65 @@ use function is_string;
 final class NullsafeAnalyzer
 {
     private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
+
+    private const TEMPORARY_VAR_PREFIX = '$__tmp_nullsafe__';
+
+    /**
+     * The receivers that are evaluated into a temporary variable, by file and offset: the variable is
+     * `$__tmp_nullsafe__` followed by the offset, issue messages show the code of the receiver instead
+     *
+     * @var array<string, array<int, PhpParser\Node\Expr>>
+     */
+    private static array $receivers = [];
+
+    /**
+     * The id of a variable as issue messages show it: the temporary variable of a receiver is shown as the code of
+     * the receiver
+     *
+     * @return ($var_id is null ? null : string)
+     */
+    public static function getDisplayName(?string $var_id, string $file_path): ?string
+    {
+        if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
+            return $var_id;
+        }
+
+        $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
+        $receiver = self::$receivers[$file_path][$offset] ?? null;
+        // a property or an item of the receiver
+        $suffix = substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX . $offset));
+
+        if ($receiver === null || ($suffix !== '' && $suffix[0] !== '-' && $suffix[0] !== '[')) {
+            return $var_id;
+        }
+
+        $receiver_name = ExpressionIdentifier::getNameForMessage(null, $receiver);
+
+        // what follows the receiver must not bind to its last operand only
+        if ($receiver instanceof PhpParser\Node\Expr\New_
+            || (!$receiver instanceof PhpParser\Node\Expr\Variable
+                && !$receiver instanceof PhpParser\Node\Expr\CallLike
+                && !$receiver instanceof PartialApplication
+                && !$receiver instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ConstFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ClassConstFetch)
+        ) {
+            $receiver_name = '(' . $receiver_name . ')';
+        }
+
+        return $receiver_name . $suffix;
+    }
+
+    /**
+     * Forgets the receivers of the files analysed so far, whose statements are not kept
+     */
+    public static function clearReceivers(): void
+    {
+        self::$receivers = [];
+    }
 
     /**
      * Whether the receiver is a place that keeps its value: a property, a static property or an item of an array.
@@ -361,11 +424,15 @@ final class NullsafeAnalyzer
             if ($var_type
                 && !self::isStoredInPlace($statements_analyzer, $stmt->var)
             ) {
-                $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
+                // the offset makes it unique; issue messages show the code of the receiver
+                // ({@see self::getDisplayName()})
+                $receiver_offset = (int) $stmt->var->getAttribute('startFilePos');
+                $tmp_var_id = self::TEMPORARY_VAR_PREFIX . $receiver_offset;
+                self::$receivers[$statements_analyzer->getFilePath()][$receiver_offset] = $stmt->var;
 
-                $context->vars_in_scope['$' . $tmp_name] = $var_type;
+                $context->vars_in_scope[$tmp_var_id] = $var_type;
 
-                $tmp_var = new VirtualVariable($tmp_name, $stmt->var->getAttributes());
+                $tmp_var = new VirtualVariable(substr($tmp_var_id, 1), $stmt->var->getAttributes());
             } else {
                 $tmp_var = $stmt->var;
             }
@@ -491,7 +558,7 @@ final class NullsafeAnalyzer
         ) {
             $issue = new RedundantNullsafeOperator(
                 'The nullsafe operator is redundant: isset(), empty() and ?? already give null for a null receiver',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
             // the links of a chain start at the same place
             $issue->dupe_key = (string) $stmt->getEndFilePos();

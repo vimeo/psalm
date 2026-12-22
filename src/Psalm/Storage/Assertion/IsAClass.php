@@ -42,7 +42,7 @@ final class IsAClass extends Assertion
 
     public function __toString(): string
     {
-        return '' . ($this->strict_subclass ? 'subclass-' : 'isa-') . ($this->allow_string ? 'string-' : '')
+        return ($this->strict_subclass ? 'subclass-' : 'isa-') . ($this->allow_string ? 'string-' : '')
             . $this->type;
     }
 
