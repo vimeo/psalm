@@ -9,6 +9,7 @@ use Psalm\Internal\Perf\Collector;
 use Psalm\Tests\TestCase;
 
 use function array_keys;
+use function str_repeat;
 
 final class WorkCountTest extends TestCase
 {
@@ -126,6 +127,52 @@ final class WorkCountTest extends TestCase
                 }',
         );
 
+        return $this->countCombinations($file_name);
+    }
+
+    public function testWriteUnderAKeyDoesNotCombineTheOtherKeysOfDisjointShapes(): void
+    {
+        // the first two analyses also load what the next ones reuse
+        $this->countCombinationsOfWrites(1, 1);
+        $this->countCombinationsOfWrites(2, 2);
+
+        // one more write combines as many types whatever the number of keys it leaves alone
+        $this->assertSame(
+            $this->countCombinationsOfWrites(5, 2) - $this->countCombinationsOfWrites(5, 1),
+            $this->countCombinationsOfWrites(10, 2) - $this->countCombinationsOfWrites(10, 1),
+        );
+    }
+
+    /**
+     * The unions combined for $writes nested writes into an array of disjoint shapes, which also have $keys other keys
+     */
+    private function countCombinationsOfWrites(int $keys, int $writes): int
+    {
+        $items = '';
+
+        for ($i = 0; $i < $keys; $i++) {
+            $items .= '"k' . $i . '" => "", ';
+        }
+
+        $file_name = 'writes' . $keys . '_' . $writes . '.php';
+
+        $this->addFile(
+            $file_name,
+            '<?php
+                function w' . $keys . '_' . $writes . '(string $s, bool $b): array {
+                    $a = $b
+                        ? ["x" => 1, "y" => 1, "written" => ["n" => ""], ' . $items . ']
+                        : ["x" => 2, "y" => 2, "written" => ["n" => ""], ' . $items . '];
+                    ' . str_repeat('$a["written"]["n"] .= $s;' . "\n", $writes) . '
+                    return $a;
+                }',
+        );
+
+        return $this->countCombinations($file_name);
+    }
+
+    private function countCombinations(string $file_name): int
+    {
         Collector::start(null, []);
 
         try {

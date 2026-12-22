@@ -1075,6 +1075,27 @@ final class IncludeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variableWrittenByAnIncludeInALoopIsCheckedAgain' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        $x = 1;',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        function f(): void {
+                            $x = null;
+
+                            for (;;) {
+                                if ($x !== null) {
+                                    echo "again";
+                                }
+
+                                include "file1.php";
+                            }
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
+                ],
+            ],
             'appendingToAnEmptyArrayAfterAnUnresolvableIncludeInAWhileBuildsAList' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
