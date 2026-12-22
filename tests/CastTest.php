@@ -796,6 +796,138 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
+        yield 'castOfAnObjectWhoseToStringReturnsATemplateOrAConstant' => [
+            'code' => '<?php
+                /** @template T of string */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(private string $value) {}
+
+                    /** @return T */
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                class Level {
+                    const LOW = "low";
+                    const HIGH = "high";
+
+                    /** @return self::LOW|self::HIGH */
+                    public function __toString(): string {
+                        return rand(0, 1) ? self::LOW : self::HIGH;
+                    }
+                }
+
+                class SubLevel extends Level {
+                    /** @return parent::LOW */
+                    public function __toString(): string {
+                        return parent::LOW;
+                    }
+                }
+
+                /** @param "a"|"low"|"high" $value */
+                function take(string $value): void {
+                    echo $value;
+                }
+
+                /** @param Box<"a"> $box */
+                function f(Box $box, Level $level, SubLevel $sub): void {
+                    $box_cast = (string) $box;
+                    $box_strval = strval($box);
+                    $level_cast = (string) $level;
+                    $level_strval = strval($level);
+                    $sub_cast = (string) $sub;
+                    /** @psalm-check-type-exact $box_cast = \'a\' */
+                    /** @psalm-check-type-exact $box_strval = \'a\' */
+                    /** @psalm-check-type-exact $level_cast = \'low\'|\'high\' */
+                    /** @psalm-check-type-exact $level_strval = \'low\'|\'high\' */
+                    /** @psalm-check-type-exact $sub_cast = \'low\' */
+                    take("$box");
+                    take("$level");
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'intersectionWithATemplateBoundedByAStringableClassCastsToString' => [
+            'code' => '<?php
+                interface Named {
+                    /** @return non-empty-string */
+                    public function __toString(): string;
+                }
+
+                /**
+                 * @template T of Named
+                 * @param Countable&T $named
+                 */
+                function f($named): void {
+                    $cast = (string) $named;
+                    $strval = strval($named);
+                    /** @psalm-check-type-exact $cast = non-empty-string */
+                    /** @psalm-check-type-exact $strval = non-empty-string */
+                    echo "$named";
+                }
+            ',
+        ];
+        yield 'castsReadTheBoundOfATemplate' => [
+            'code' => '<?php
+                /**
+                 * @template TShape of array{a: int}
+                 * @template TScalar of int
+                 * @template TEither of string|list<string>
+                 * @template TNull of null
+                 * @template TMixed
+                 * @param TShape $shape
+                 * @param TScalar $scalar
+                 * @param TEither $either
+                 * @param TNull $null
+                 * @param TMixed $mixed
+                 * @param key-of<TShape> $key
+                 */
+                function f($shape, $scalar, $either, $null, $mixed, $key): void {
+                    $shape_array = (array) $shape;
+                    $shape_object = (object) $shape;
+                    $scalar_array = (array) $scalar;
+                    $either_array = (array) $either;
+                    $null_array = (array) $null;
+                    $mixed_array = (array) $mixed;
+                    $mixed_object = (object) $mixed;
+                    $key_strval = strval($key);
+                    /** @psalm-check-type-exact $shape_array = array{a: int} */
+                    /** @psalm-check-type-exact $shape_object = object{a: int}&stdClass */
+                    /** @psalm-check-type-exact $scalar_array = list{int} */
+                    /** @psalm-check-type-exact $either_array = list<string> */
+                    /** @psalm-check-type-exact $null_array = array<never, never> */
+                    /** @psalm-check-type-exact $mixed_array = array<array-key, mixed> */
+                    /** @psalm-check-type-exact $mixed_object = object */
+                    /** @psalm-check-type-exact $key_strval = \'a\' */
+                }
+            ',
+        ];
+        yield 'templateIntersectedWithACastableClassCastsToANumber' => [
+            'code' => '<?php
+                /**
+                 * @template T of object
+                 * @param T&SimpleXMLElement $element
+                 */
+                function f($element): int {
+                    return (int) $element + intval($element);
+                }
+            ',
+        ];
+        yield 'objectCastOfATemplateThatMayNotBeAnObjectIsNotRedundant' => [
+            'code' => '<?php
+                /**
+                 * @template T of object|int
+                 * @param T $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }
+            ',
+        ];
         yield 'interpolationWithClassStringUnionStaysNonEmpty' => [
             'code' => '<?php
                 /**
@@ -1131,6 +1263,38 @@ final class CastTest extends TestCase
             'error_message' => 'Redundant cast (bool) applied to false',
         ];
 
+        yield 'redundantObjectCastOnATemplateOfObjects' => [
+            'code' => '<?php
+                /**
+                 * @template T of Exception|stdClass
+                 * @param T $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }',
+            'error_message' => 'Redundant cast (object) applied to T:fn-f as Exception|stdClass',
+        ];
+
+        yield 'redundantObjectCastOnATemplateIntersectedWithAClass' => [
+            'code' => '<?php
+                /**
+                 * @template T
+                 * @param T&Countable $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }',
+            'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:28',
+        ];
+
+        yield 'classStringMapCastToIntIsRisky' => [
+            'code' => '<?php
+                /** @param class-string-map<T as Exception, T> $map */
+                function f(array $map): int {
+                    return (int) $map;
+                }',
+            'error_message' => 'RiskyCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+        ];
         yield 'unsetCastIsRemovedInPhpEight' => [
             'code' => '<?php
                 $foo = 1;

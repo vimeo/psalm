@@ -1106,7 +1106,7 @@ final class AtomicTypeComparator
      *
      * @return list<Union>
      */
-    private static function getToStringReturnTypes(Codebase $codebase, Atomic $object): array
+    public static function getToStringReturnTypes(Codebase $codebase, Atomic $object): array
     {
         if (!$object instanceof TNamedObject
             && !$object instanceof TObjectWithProperties
@@ -1170,9 +1170,21 @@ final class AtomicTypeComparator
                 $self_class = $object->value;
                 $return_type = $codebase->getMethodReturnType($method_id, $self_class);
 
-                return $return_type === null
-                    ? Type::getString()
-                    : CallableTypeComparator::bindReceiverTemplates($codebase, $return_type, $object, $method_id);
+                if ($return_type === null) {
+                    return Type::getString();
+                }
+
+                $return_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $return_type,
+                    $self_class,
+                    $object,
+                    $codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($self_class ?? $object->value),
+                    )->parent_class,
+                );
+
+                return CallableTypeComparator::bindReceiverTemplates($codebase, $return_type, $object, $method_id);
             }
 
             if ($codebase->analysis_php_version_id >= 8_00_00
