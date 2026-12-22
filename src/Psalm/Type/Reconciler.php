@@ -127,6 +127,7 @@ use function key;
 use function ksort;
 use function min;
 use function preg_match;
+use function preg_quote;
 use function reset;
 use function sort;
 use function str_contains;
@@ -1159,7 +1160,14 @@ class Reconciler
                     && $object_offset_type !== null
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
-                    && !$object_offset_type->hasTemplate()
+                    // a template of offsetGet() itself takes its type from the offset of each read
+                    && !array_any(
+                        $object_offset_type->getTemplateTypes(),
+                        static fn(TTemplateParam $template): bool => str_ends_with(
+                            $template->defining_class,
+                            '::offsetget',
+                        ),
+                    )
                 ) {
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
@@ -1689,10 +1697,10 @@ class Reconciler
 
         $other_uses = str_replace($index, '[]', $var_id);
 
-        if (str_contains($other_uses, $narrowed_var_id . '[')
-            || str_contains($other_uses, $narrowed_var_id . ']')
-            || str_contains($other_uses, $narrowed_var_id . '-')
-        ) {
+        if (preg_match(
+            '/' . ExpressionIdentifier::ID_START_PATTERN . preg_quote($narrowed_var_id, '/') . '[\[\]\-]/',
+            $other_uses,
+        ) === 1) {
             return true;
         }
 

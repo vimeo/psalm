@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_map;
+use function explode;
 use function implode;
 
 use const DIRECTORY_SEPARATOR;
@@ -104,6 +105,45 @@ final class ClassTemplateExtendsTest extends TestCase
                 '@template-use cannot be a union type',
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testArgumentsForMutuallyBoundedTemplatesUnfoldingTheOtherBoundFurtherAreBothChecked(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template E */
+                interface Node {}
+
+                /** @template N */
+                interface Edge {}
+
+                /**
+                 * @template N of Node<E>
+                 * @template E of Edge<N>
+                 */
+                abstract class Graph {
+                    /** @param Graph<Node<E>, Edge<Node<Edge<N>>>> $graph */
+                    public function f(Graph $graph): void {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'InvalidTemplateParam:13: Extended template param N',
+                'InvalidTemplateParam:13: Extended template param E',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from . ': '
+                    . explode(' of ', $issue->message)[0],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -689,6 +729,98 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newThroughAnInheritedConstructorBindsATemplateGivenToSeveralParentTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class Pair {
+                        /** @param B $b */
+                        final public function __construct(public mixed $b) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<T, T>
+                     */
+                    final class Twin extends Pair {}
+
+                    $value = (new Twin(1))->b;',
+                'assertions' => [
+                    '$value===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newThroughAnInheritedConstructorIgnoresTheParentTemplatesTheArgumentsSayNothingAbout' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class Pair {
+                        /**
+                         * @param A $a
+                         * @param list<B> $list
+                         */
+                        final public function __construct(public mixed $a, public array $list) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<T, T>
+                     */
+                    final class Twin extends Pair {}
+
+                    /**
+                     * @template T of int
+                     * @extends Pair<T, T>
+                     */
+                    final class IntTwin extends Pair {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class NullablePair {
+                        /**
+                         * @param A $a
+                         * @param B|null $b
+                         * @param list<B> $list
+                         */
+                        final public function __construct(
+                            public mixed $a,
+                            public mixed $b = null,
+                            public array $list = [],
+                        ) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends NullablePair<T, T>
+                     */
+                    final class NullableTwin extends NullablePair {}
+
+                    $twin = (new Twin(1, []))->a;
+                    $two_values_twin = (new Twin(1, [2]))->a;
+                    $omitted_twin = (new NullableTwin(1))->a;
+                    $null_twin = (new NullableTwin(1, null))->a;
+                    $null_and_values_twin = (new NullableTwin(1, null, [2]))->a;
+                    $null_value_twin = (new NullableTwin(1, null, [null]))->a;
+                    $int_twin = (new IntTwin(1, []))->a;',
+                'assertions' => [
+                    '$twin===' => '1',
+                    '$two_values_twin===' => '1|2',
+                    '$omitted_twin===' => '1',
+                    '$null_twin===' => '1',
+                    '$null_and_values_twin===' => '1|2',
+                    '$null_value_twin===' => '1|null',
+                    '$int_twin===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
                 'code' => '<?php
                     /** @template A */
@@ -1148,6 +1280,26 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     /** @param Graph<City, Road> $graph */
                     function f(Graph $graph): void {}',
+            ],
+            'templatesBoundedByEachOtherAreFilledInAClassNameWithoutTypeArguments' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    function f(Graph $graph): void {}
+
+                    function g(): ?Graph {
+                        return null;
+                    }',
             ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
@@ -7494,6 +7646,38 @@ final class ClassTemplateExtendsTest extends TestCase
                     return random_int(0, 1) ? 123 : yield new a;
                 }',
             ],
+            'yieldWithADescription' => [
+                'code' => '<?php
+                    /** @psalm-yield int the number of bytes */
+                    final class Read {}
+
+                    /** @return Generator<int, Read, mixed, int> */
+                    function read(): Generator {
+                        $bytes = yield new Read();
+                        return $bytes;
+                    }',
+            ],
+            'useWithADescription' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Holder {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class IntHolder {
+                        /** @use Holder<int> the numbers */
+                        use Holder;
+                    }
+
+                    $value = (new IntHolder(1))->value;',
+                'assertions' => ['$value===' => 'int'],
+            ],
             'multiLineTemplateExtends' => [
                 'code' => '<?php
                     interface IdInterface {}
@@ -8901,6 +9085,117 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'bareTemplateWrittenForATemplateBoundedByAnotherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<N>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @template T */
+                    interface Foo {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<Foo<N>>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateOfTheClassWrittenInsideTheBoundOfTheOtherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @template T */
+                    interface Foo {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<Edge<Foo<E>>>, Edge<Foo<E>>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - Extended template param E of',
+            ],
+            'argumentForAMutuallyBoundedTemplateUnfoldingItsOwnBoundFurtherIsChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<Edge<Node<E>>>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - Extended template param N of',
+            ],
+            'writtenTypeArgumentsOfTemplatesBoundedByEachOtherAreStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @param Graph<Node<int>, Edge<string>> $graph */
+                    function f(Graph $graph): void {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'argumentWrittenForAnUnboundedTemplateIsComparedWithTheBoundThatNamesIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface AType {}
+
+                    /**
+                     * @template T
+                     * @template B of AType<T>
+                     */
+                    final class BType {}
+
+                    /** @param BType<string, AType<int>> $_value */
+                    function f(BType $_value): void {}',
+                'error_message' => 'expects type AType<string>, type AType<int> given',
+            ],
             'inheritedIntersectionWithATemplateRefusesATypeWithoutItsMembers' => [
                 'code' => '<?php
                     class Foo {}
@@ -9200,6 +9495,12 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @implements */
                     final class C implements I {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21 - Implemented class cannot be empty in docblock for C',
+            ],
+            'invalidYieldType' => [
+                'code' => '<?php
+                    /** @psalm-yield int| */
+                    final class Read {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33',
             ],
             'useTagWithoutClass' => [
                 'code' => '<?php

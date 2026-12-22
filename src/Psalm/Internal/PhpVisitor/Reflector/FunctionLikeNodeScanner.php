@@ -9,7 +9,6 @@ use PhpParser;
 use PhpParser\Modifiers;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
@@ -578,19 +577,11 @@ final class FunctionLikeNodeScanner
 
                 //no docblock type was provided for param but we have one for property
                 if ($var_comment !== null && $var_comment_type) {
-                    $param_storage->type = $var_comment_type;
-
-                    if ($var_comment->type_start !== null
-                        && $var_comment->type_end !== null
-                        && $var_comment->line_number !== null
-                    ) {
-                        $param_storage->type_location = new DocblockTypeLocation(
-                            $this->file_scanner,
-                            $var_comment->type_start,
-                            $var_comment->type_end,
-                            $var_comment->line_number,
-                        );
-                    }
+                    $param_storage->type = $param_storage->signature_type
+                        ? TypeHintResolver::applyToDocblockType($param_storage->signature_type, $var_comment_type)
+                        : $var_comment_type;
+                    $param_storage->type_location = $var_comment->getTypeLocation($this->file_scanner)
+                        ?? $param_storage->type_location;
                 }
 
                 $property_storage = $classlike_storage->properties[$param_storage->name] = new PropertyStorage();
@@ -618,7 +609,7 @@ final class FunctionLikeNodeScanner
                 // the constructor only makes the parameter one
                 $property_storage->taint_source_types = $this->getTaintSources($param, $storage, true);
                 $param_storage->taint_source_types |= $property_storage->taint_source_types ?? 0;
-                self::applyPromotedPropertyDocblockAndAttributes($property_storage, $fq_classlike_name, $var_comment);
+                self::applyPromotedPropertyDocblockAndAttributes($property_storage, $classlike_storage, $var_comment);
                 $param_storage->promoted_property = true;
                 $property_storage->is_promoted = true;
 
@@ -917,10 +908,10 @@ final class FunctionLikeNodeScanner
      */
     private static function applyPromotedPropertyDocblockAndAttributes(
         PropertyStorage $property_storage,
-        string $fq_classlike_name,
+        ClassLikeStorage $classlike_storage,
         ?VarDocblockComment $var_comment,
     ): void {
-        $root_namespace = $fq_classlike_name !== '' ? NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name) : null;
+        $internal = ClassLikeNodeScanner::getInternalPropertyNamespace($classlike_storage);
 
         if ($var_comment !== null) {
             $property_storage->readonly = $property_storage->readonly || $var_comment->readonly;
@@ -930,8 +921,8 @@ final class FunctionLikeNodeScanner
             $property_storage->description = $var_comment->description;
             $property_storage->internal = $var_comment->psalm_internal;
 
-            if ($property_storage->internal === [] && $var_comment->internal && $root_namespace !== null) {
-                $property_storage->internal = [$root_namespace];
+            if ($property_storage->internal === [] && $var_comment->internal) {
+                $property_storage->internal = $internal;
             }
         }
 
@@ -940,11 +931,8 @@ final class FunctionLikeNodeScanner
                 $property_storage->deprecated = true;
             }
 
-            if ($attribute->fq_class_name === 'Psalm\\Internal'
-                && !$property_storage->internal
-                && $root_namespace !== null
-            ) {
-                $property_storage->internal = [$root_namespace];
+            if ($attribute->fq_class_name === 'Psalm\\Internal' && !$property_storage->internal) {
+                $property_storage->internal = $internal;
             }
 
             if ($attribute->fq_class_name === 'Psalm\\Readonly') {
