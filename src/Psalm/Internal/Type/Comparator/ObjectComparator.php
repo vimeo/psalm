@@ -41,11 +41,22 @@ final class ObjectComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // a template narrowed to a part of its bound is still the template: `T as int` is a `T of U|int`, which
+        // getIntersectionTypes() would reduce to `U`
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
-            && $container_type_part->defining_class != $input_type_part->defining_class
-            && 1 == count($container_type_part->as->getAtomicTypes())
-            && 1 == count($input_type_part->as->getAtomicTypes())
+            && !$container_type_part->extra_types
+            && $container_type_part->param_name === $input_type_part->param_name
+            && $container_type_part->defining_class === $input_type_part->defining_class
+        ) {
+            return true;
+        }
+
+        if ($container_type_part instanceof TTemplateParam
+            && $input_type_part instanceof TTemplateParam
+            && $container_type_part->defining_class !== $input_type_part->defining_class
+            && 1 === count($container_type_part->as->getAtomicTypes())
+            && 1 === count($input_type_part->as->getAtomicTypes())
             // a template of a callable type or of a closure literal is no template of a function this reads
             && !self::isTemplateOfACallable($container_type_part->defining_class)
             && !self::isTemplateOfACallable($input_type_part->defining_class)) {
@@ -70,7 +81,7 @@ final class ObjectComparator
                  && !$containerDefinedInFunction)
                 || ($inputDefinedInFunction
                     && !$containerDefinedInFunction
-                    && strtolower($inputDefiningClass) != strtolower($container_type_part->defining_class))) {
+                    && strtolower($inputDefiningClass) !== strtolower($container_type_part->defining_class))) {
                 $containerAs = current($container_type_part->as->getAtomicTypes());
                 $inputAs = current($input_type_part->as->getAtomicTypes());
                 if ($containerAs instanceof TNamedObject && $inputAs instanceof TNamedObject) {
@@ -104,10 +115,8 @@ final class ObjectComparator
             } else {
                 $container_was_static = $intersection_container_type->is_static;
 
-                $intersection_container_type_lower = strtolower(
-                    $codebase->classlikes->getUnAliasedName(
-                        $intersection_container_type->value,
-                    ),
+                $intersection_container_type_lower = $codebase->classlikes->getUnAliasedNameLc(
+                    $intersection_container_type->value,
                 );
             }
 
@@ -133,6 +142,25 @@ final class ObjectComparator
                 )) {
                     $any_inputs_contained = true;
                 }
+            }
+
+            // a class with the properties of the shape, or the __toString() of a stringable-object, as when the
+            // shape is alone; the other methods of a shape are not compared
+            if (!$any_inputs_contained
+                && $intersection_container_type instanceof TObjectWithProperties
+                && $input_type_part instanceof TNamedObject
+                && $input_type_part->value !== 'stdClass'
+                && ($intersection_container_type->methods === []
+                    || $intersection_container_type->is_stringable_object_only)
+            ) {
+                $any_inputs_contained = AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $intersection_container_type,
+                    $allow_interface_equality,
+                    true,
+                    $atomic_comparison_result?->stopRecordingReasons(),
+                );
             }
 
             if (!$any_inputs_contained) {
@@ -239,6 +267,11 @@ final class ObjectComparator
                     return false;
                 }
 
+                // the template of a class-string-map belongs to no class
+                if ($intersection_input_type->defining_class === 'class-string-map') {
+                    return false;
+                }
+
                 $input_class_storage = $codebase->classlike_storage_provider->get(
                     $intersection_input_type->defining_class,
                 );
@@ -293,11 +326,7 @@ final class ObjectComparator
         } else {
             $input_was_static = $intersection_input_type->is_static;
 
-            $intersection_input_type_lower = strtolower(
-                $codebase->classlikes->getUnAliasedName(
-                    $intersection_input_type->value,
-                ),
-            );
+            $intersection_input_type_lower = $codebase->classlikes->getUnAliasedNameLc($intersection_input_type->value);
         }
 
         // an object with __invoke() is a callable-object, of the signature of its __invoke()
@@ -347,12 +376,6 @@ final class ObjectComparator
             ) {
                 return true;
             }
-        }
-
-        if ($intersection_input_type_lower === 'traversable'
-            && $intersection_container_type_lower === 'iterable'
-        ) {
-            return true;
         }
 
         if ($allow_interface_equality

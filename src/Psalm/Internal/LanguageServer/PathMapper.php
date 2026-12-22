@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\LanguageServer;
 
+use function preg_match;
 use function rtrim;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function substr;
+use function ucfirst;
 
 /**
+ * Maps absolute paths with `/` separators between the file system of the client and that of the server
+ *
  * @internal
  * @psalm-external-mutation-free
  */
@@ -43,15 +48,9 @@ final class PathMapper
      */
     public function mapClientToServer(string $client_path): string
     {
-        if ($this->client_root === null) {
-            return $client_path;
-        }
-
-        if (str_starts_with($client_path, $this->client_root)) {
-            return $this->server_root . substr($client_path, strlen($this->client_root));
-        }
-
-        return $client_path;
+        return $this->client_root === null
+            ? $client_path
+            : self::replaceRoot($client_path, $this->client_root, $this->server_root);
     }
 
     /**
@@ -59,13 +58,20 @@ final class PathMapper
      */
     public function mapServerToClient(string $server_path): string
     {
-        if ($this->client_root === null) {
-            return $server_path;
-        }
-        if (str_starts_with($server_path, $this->server_root)) {
-            return $this->client_root . substr($server_path, strlen($this->server_root));
-        }
-        return $server_path;
+        return $this->client_root === null
+            ? $server_path
+            : self::replaceRoot($server_path, $this->server_root, $this->client_root);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function replaceRoot(string $path, string $root, string $new_root): string
+    {
+        // /app2 is not in /app, and c:/app is C:/app
+        return str_starts_with(ucfirst($path) . '/', ucfirst($root) . '/')
+            ? $new_root . substr($path, strlen($root))
+            : $path;
     }
 
     /**
@@ -76,6 +82,10 @@ final class PathMapper
     {
         if ($path === null) {
             return $path;
+        }
+        if (preg_match('/^[a-z]:/i', $path)) {
+            // the paths to map have `/` separators, also on Windows
+            $path = str_replace('\\', '/', $path);
         }
         return rtrim($path, '/');
     }

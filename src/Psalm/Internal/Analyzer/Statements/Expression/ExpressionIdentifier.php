@@ -17,13 +17,18 @@ use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function addcslashes;
+use function bin2hex;
 use function count;
 use function get_class;
 use function implode;
@@ -33,6 +38,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
+use function str_starts_with;
 use function stripslashes;
 use function strtolower;
 use function substr;
@@ -43,7 +49,24 @@ use function var_export;
  */
 final class ExpressionIdentifier
 {
+    /**
+     * What is before an id inside a key: `$v` is not part of `A::$v[0]`, nor `A::$v` of `BA::$v[0]`
+     */
+    public const ID_START_PATTERN = '(?<![\w\\\\\x80-\xff]|::)';
+
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
+
+    private const CONTAINED_PREFIX = '#contained (';
+
+    /**
+     * Whether the id is that of a variable, not of an offset, a property or a call
+     *
+     * @psalm-pure
+     */
+    public static function isPlainVarId(string $var_id): bool
+    {
+        return preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $var_id) === 1;
+    }
 
     /**
      * The string offset of an array variable id, escaped so that a key containing quotes can't be
@@ -120,15 +143,15 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->class instanceof PhpParser\Node\Name
+            && ($prop_name = self::getStaticPropertyName($stmt, $source)) !== null
         ) {
             if (count($stmt->class->getParts()) === 1
-                && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             ) {
-                $first_part_lc = strtolower($stmt->class->getFirst());
+                $class_name_lc = strtolower($stmt->class->toString());
 
-                $parent_class = $first_part_lc === 'parent' && $source instanceof StatementsAnalyzer
+                $parent_class = $class_name_lc === 'parent' && $source instanceof StatementsAnalyzer
                     ? $source->getParentFQCLN()
                     : null;
 
@@ -138,16 +161,16 @@ final class ExpressionIdentifier
                     && Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $parent_class,
-                        $stmt->name->name,
+                        $prop_name,
                     ) !== Context::getStaticPropertyDeclaringClass(
                         $source->getCodebase(),
                         $this_class_name,
-                        $stmt->name->name,
+                        $prop_name,
                     )
                 ) {
                     // the class redeclares the property of the class it extends: `parent` names another one
                     $fq_class_name = $parent_class;
-                } elseif (!$this_class_name || $first_part_lc === 'static') {
+                } elseif (!$this_class_name || $class_name_lc === 'static') {
                     // `static` may be a subclass redeclaring the property: it is not the property of `self`
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
@@ -162,7 +185,7 @@ final class ExpressionIdentifier
                     : implode('\\', $stmt->class->getParts());
             }
 
-            return $fq_class_name . '::$' . $stmt->name->name;
+            return $fq_class_name . '::$' . $prop_name;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch && $stmt->name instanceof PhpParser\Node\Identifier) {
@@ -182,6 +205,30 @@ final class ExpressionIdentifier
         }
 
         return null;
+    }
+
+    /**
+     * The name of `A::$name`, of `A::${'name'}`, or of `A::$$name` once `$name` is analysed
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStaticPropertyName(
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        ?FileSource $source,
+    ): ?string {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return $stmt->name->name;
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Scalar\String_) {
+            $name = $stmt->name->value;
+        } else {
+            $name = $source instanceof StatementsAnalyzer
+                ? InstancePropertyFetchAnalyzer::getPropertyName($source, $stmt)
+                : null;
+        }
+
+        return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
 
     public static function getRootVarId(
@@ -245,6 +292,63 @@ final class ExpressionIdentifier
         return '#found ' . $property_var_id;
     }
 
+    /**
+     * The comparand (see IsIdentical) of what `str_contains($haystack, $needle)` asserts of `$haystack`: the needle
+     * it contains. Null when the needle can't be told apart from another one.
+     */
+    public static function getContainedComparand(
+        PhpParser\Node\Expr $needle,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?string {
+        $needle_type = $source->node_data->getType($needle);
+
+        // an object may be cast to another string each time
+        if ($needle_type === null
+            || (!$needle_type->isString() && !$needle instanceof PhpParser\Node\Expr\ClassConstFetch)
+        ) {
+            return null;
+        }
+
+        // in hexadecimal, so that no character of it is taken for a part of an id
+        $needle_id = $needle_type->isSingleStringLiteral()
+            ? bin2hex($needle_type->getSingleStringLiteral()->value)
+            : self::getExtendedVarId($needle, $this_class_name, $source);
+
+        return $needle_id !== null ? self::CONTAINED_PREFIX . $needle_id . ')' : null;
+    }
+
+    /**
+     * The key that is in scope where $haystack_id was found to contain a needle: its type is the stamp of the check
+     * (see Context::containsNeedle()). Null when $comparand is not one of {@see self::getContainedComparand()}.
+     *
+     * @psalm-pure
+     */
+    public static function getContainedId(string $haystack_id, string $comparand): ?string
+    {
+        return str_starts_with($comparand, self::CONTAINED_PREFIX) ? $comparand . '(' . $haystack_id . ')' : null;
+    }
+
+    /**
+     * The variable that has the value of `$a = $b`, `$a ??= $b`, `$a += $b`, `++$a` or `--$a` afterwards, or the
+     * expression itself
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getVariableHoldingValue(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\AssignRef
+            || $expr instanceof PhpParser\Node\Expr\AssignOp
+            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\PreDec
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -294,7 +398,7 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                     && $stmt->dim->class instanceof PhpParser\Node\Name
-                    && $stmt->dim->class->getFirst() === 'static'
+                    && $stmt->dim->class->toString() === 'static'
                 ) {
                     $offset = 'static::' . $stmt->dim->name;
                 } elseif ($stmt->dim
@@ -302,7 +406,7 @@ final class ExpressionIdentifier
                     && ($stmt_dim_type = $source->node_data->getType($stmt->dim))
                     && (!$stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                         || !$stmt->dim->name instanceof PhpParser\Node\Identifier
-                        || $stmt->dim->name->name !== 'class'
+                        || $stmt->dim->name->toLowerString() !== 'class'
                     )
                 ) {
                     if ($stmt_dim_type->isSingleStringLiteral()) {
@@ -318,19 +422,19 @@ final class ExpressionIdentifier
                     } else {
                         $offset = $stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch
                             ? self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source)
-                            : self::getArithmeticOffsetKey($stmt->dim);
+                            : self::getArithmeticOffsetKey($stmt->dim, $source);
                     }
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                     $offset = self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                    || $stmt->dim instanceof PhpParser\Node\Expr\Cast
                 ) {
-                    $offset = self::getArithmeticOffsetKey($stmt->dim);
+                    $offset = self::getArithmeticOffsetKey($stmt->dim, $source);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
-                    /** @var string|null */
                     $resolved_name = $stmt->dim->class->getAttribute('resolvedName');
 
                     if ($resolved_name) {
@@ -350,7 +454,7 @@ final class ExpressionIdentifier
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                return $object_id . '->' . $stmt->name;
+                return $object_id . '->' . $stmt->name->name;
             }
 
             $stmt_name_type = $source instanceof StatementsAnalyzer
@@ -381,7 +485,6 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch
             && $stmt->name instanceof PhpParser\Node\Identifier
         ) {
-            /** @var string|null */
             $resolved_name = $stmt->class->getAttribute('resolvedName');
 
             if ($resolved_name) {
@@ -394,7 +497,7 @@ final class ExpressionIdentifier
                     $resolved_name = $this_class_name;
                 }
 
-                return $resolved_name . '::' . $stmt->name;
+                return $resolved_name . '::' . $stmt->name->name;
             }
         }
 
@@ -478,6 +581,33 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node may write variables of its scope without naming them: `$$name`, `include`, `eval()`, `extract()`,
+     * and before PHP 8 `parse_str()` and `mb_parse_str()` without a result
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayWriteAnyVariable(PhpParser\Node $node): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            return !is_string($node->name);
+        }
+
+        if (!$node instanceof PhpParser\Node\Expr\FuncCall) {
+            return $node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_;
+        }
+
+        // these functions can't be called dynamically
+        if (!$node->name instanceof PhpParser\Node\Name || $node->isFirstClassCallable()) {
+            return false;
+        }
+
+        $function_id = strtolower($node->name->name);
+
+        return $function_id === 'extract'
+            || (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($node->getArgs()) < 2);
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure
@@ -485,6 +615,15 @@ final class ExpressionIdentifier
     public static function isFunctionCallId(string $key): bool
     {
         return preg_match('/^[\w\\\\]+\\(.*\\)$/s', $key) === 1;
+    }
+
+    /**
+     * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
+     * `*` is no variable
+     */
+    public static function getPositionId(PhpParser\Node $node): string
+    {
+        return '*' . (int) $node->getAttribute('startFilePos') . ':' . (int) $node->getAttribute('endFilePos');
     }
 
     /**
@@ -500,21 +639,32 @@ final class ExpressionIdentifier
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
         return str_contains($key, $var_id)
-            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+            && $key !== $var_id
+            && preg_match('/' . self::ID_START_PATTERN . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**
-     * A canonical key for an arithmetic offset expression, parenthesizing every operation
-     * so distinct expressions can never share a key: `$i + 1` becomes `($i+1)` and
-     * `($i + 1) * 2` becomes `(($i+1)*2)`. Null when the expression is not arithmetic over
-     * variables and integer literals: keys of impure or non-arithmetic expressions cannot
-     * be tracked soundly, so they keep no id, as before. Float literals are untracked
-     * because their lossy string representation can make distinct offsets share a key.
+     * A canonical key for an arithmetic or int-cast offset expression, parenthesizing
+     * every operation so distinct expressions can never share a key: `$i + 1` becomes
+     * `($i+1)`, `($i + 1) * 2` becomes `(($i+1)*2)`, and `(int) $b` becomes `((int)$b)`.
+     * Supports `(int)` casts only when every atomic of the operand type is `int`, `bool`,
+     * or `null` (so mutable values such as arrays, objects, or strings cannot change the
+     * cast result without reassigning the variable). `(string)` casts are not tracked
+     * because they produce string keys, while only casts producing an integer key are
+     * supported here. `(float)` and `(bool)` casts are excluded because float and bool
+     * offsets are reported as `InvalidArrayOffset`, and tracking them would hide that
+     * issue on reads inside a narrowed branch.
+     * Null when the expression is not a supported arithmetic/cast expression over variables
+     * and integer literals: keys of impure or unsupported expressions cannot be tracked
+     * soundly, so they keep no id, as before. Float literals are untracked because their
+     * lossy string representation can make distinct offsets share a key.
      *
      * @psalm-capabilities read-props
      */
-    public static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
-    {
+    public static function getArithmeticOffsetKey(
+        PhpParser\Node\Expr $expr,
+        ?FileSource $source = null,
+    ): ?string {
         if ($expr instanceof PhpParser\Node\Scalar\Int_) {
             return (string) $expr->value;
         }
@@ -526,7 +676,7 @@ final class ExpressionIdentifier
         if ($expr instanceof PhpParser\Node\Expr\UnaryMinus
             || $expr instanceof PhpParser\Node\Expr\UnaryPlus
         ) {
-            $inner = self::getArithmeticOffsetKey($expr->expr);
+            $inner = self::getArithmeticOffsetKey($expr->expr, $source);
 
             if ($inner === null) {
                 return null;
@@ -537,6 +687,35 @@ final class ExpressionIdentifier
             return '(' . $sign . $inner . ')';
         }
 
+        if ($expr instanceof PhpParser\Node\Expr\Cast\Int_) {
+            if (!$source instanceof StatementsAnalyzer) {
+                return null;
+            }
+
+            $operand_type = $source->node_data->getType($expr->expr);
+
+            if ($operand_type === null) {
+                return null;
+            }
+
+            foreach ($operand_type->getAtomicTypes() as $atomic_type) {
+                if (!$atomic_type instanceof TInt
+                    && !$atomic_type instanceof TBool
+                    && !$atomic_type instanceof TNull
+                ) {
+                    return null;
+                }
+            }
+
+            $inner = self::getArithmeticOffsetKey($expr->expr, $source);
+
+            if ($inner === null) {
+                return null;
+            }
+
+            return '((int)' . $inner . ')';
+        }
+
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mul
@@ -544,8 +723,8 @@ final class ExpressionIdentifier
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow
         ) {
-            $left = self::getArithmeticOffsetKey($expr->left);
-            $right = self::getArithmeticOffsetKey($expr->right);
+            $left = self::getArithmeticOffsetKey($expr->left, $source);
+            $right = self::getArithmeticOffsetKey($expr->right, $source);
 
             if ($left === null || $right === null) {
                 return null;
@@ -603,7 +782,6 @@ final class ExpressionIdentifier
             }
         }
 
-        /** @var string|null $resolved_name */
         $resolved_name = $stmt->name->getAttribute('resolvedName');
 
         return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';

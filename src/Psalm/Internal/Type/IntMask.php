@@ -10,6 +10,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNumeric;
@@ -18,7 +19,9 @@ use Psalm\Type\Union;
 
 use function array_values;
 use function count;
+use function min;
 
+use const PHP_INT_MIN;
 use const PHP_INT_SIZE;
 
 /**
@@ -36,7 +39,7 @@ final class IntMask
     private const MAX_LITERAL_PAIRS = 256;
 
     /**
-     * Above this many bits, the sets of a mask's bits are not listed one by one: enough for the
+     * Above 2^this many sets, the ints of a mask are not listed one by one: enough for the
      * 9 bits of capability sets.
      */
     private const MAX_LITERAL_BITS = 9;
@@ -192,13 +195,39 @@ final class IntMask
             return Type::getInt(false, 0);
         }
 
-        if (count($single_bits) > self::MAX_LITERAL_BITS) {
-            Perf\Collector::cap('int_mask.literal_bits');
+        return new Union(self::getSets($single_bits));
+    }
 
-            return Type::getInt();
+    /**
+     * The ints made of any of the given values: listed when there are few enough of them, else their range (there
+     * would be up to 2^values literals, which the combiner widens anyway)
+     *
+     * @param non-empty-list<int> $values
+     * @return non-empty-list<TInt>
+     * @psalm-pure
+     */
+    public static function getSets(array $values, bool $from_docblock = false): array
+    {
+        $sets = TypeParser::getComputedIntsFromMask($values, $from_docblock, 1 << self::MAX_LITERAL_BITS);
+
+        if ($sets !== null) {
+            return $sets;
         }
 
-        return new Union(TypeParser::getComputedIntsFromMask($single_bits));
+        Perf\Collector::cap('int_mask.literal_bits');
+
+        // an OR only sets bits: with a negative value it is negative and at least that value
+        $min = 0;
+        $non_negative_bits = 0;
+        foreach ($values as $value) {
+            if ($value < 0) {
+                $min = min($min, $value);
+            } else {
+                $non_negative_bits |= $value;
+            }
+        }
+
+        return [new TIntRange($min === PHP_INT_MIN ? null : $min, $non_negative_bits, $from_docblock)];
     }
 
     /**

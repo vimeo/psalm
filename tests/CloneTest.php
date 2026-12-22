@@ -47,6 +47,40 @@ final class CloneTest extends TestCase
                         }
                     }',
             ],
+            'cloneProtectedMethodDeclaredInCommonParent' => [
+                'code' => '<?php
+                    class A {
+                        protected function __clone() {}
+                    }
+
+                    class B extends A {
+                        protected function __clone() {}
+                    }
+
+                    class C extends A {
+                        public function copy(B $b): B {
+                            return clone $b;
+                        }
+                    }',
+            ],
+            'cloneSubclassWhoseTraitOverridesTheProtectedCloneOfTheClass' => [
+                'code' => '<?php
+                    trait T {
+                        protected function __clone() {}
+                    }
+
+                    class A {
+                        protected function __clone() {}
+
+                        public function copy(B $b): B {
+                            return clone $b;
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+            ],
             'cloneWithPropertiesPreservesType' => [
                 'code' => '<?php
                     class Foo {
@@ -303,6 +337,31 @@ final class CloneTest extends TestCase
                     $a = rand(0, 1) ? 5 : new Exception();
                     clone $a;',
                 'error_message' => 'PossiblyInvalidClone',
+            ],
+            'possiblyInvalidMixedOrFalseClone' => [
+                'code' => '<?php
+                    function copyOf(mixed $user, bool $forbidden): void {
+                        if ($forbidden) {
+                            $user = false;
+                        }
+
+                        clone $user;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
+                'php_version' => '8.0',
+            ],
+            'possiblyInvalidUnboundedTemplateOrFalseClone' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|false $a
+                     */
+                    function foo($a): void {
+                        clone $a;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
             ],
             'invalidMixedClone' => [
                 'code' => '<?php

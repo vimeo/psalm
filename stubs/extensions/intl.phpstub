@@ -39,7 +39,6 @@ class NumberFormatter
     public const DURATION = 7;
     public const PATTERN_RULEBASED = 9;
     public const IGNORE = 0;
-    /** @php-from 7.4.1 */
     public const CURRENCY_ACCOUNTING = 12;
     public const DEFAULT_STYLE = 1;
     public const ROUND_CEILING = 0;
@@ -113,18 +112,23 @@ class NumberFormatter
 
     public function formatCurrency(float $amount, string $currency): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|float|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type = 0): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getPattern(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getSymbol(int $symbol): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getTextAttribute(int $attribute): false|string {}
 
     /**
@@ -175,26 +179,35 @@ class IntlDateFormatter
      */
     public static function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getCalendar(): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getCalendarObject(): IntlCalendar|false|null {}
 
+    /** @psalm-capabilities read-props */
     public function getDateType(): false|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type = 0): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getPattern(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeType(): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeZone(): IntlTimeZone|false {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeZoneId(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function isLenient(): bool {}
 
     /**
@@ -260,16 +273,19 @@ class Collator
 
     public static function create(string $locale): Collator|null {}
 
+    /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type): false|string {}
 
     public function getSortKey(string $string): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getStrength(): int {}
 
     public function setAttribute(int $attribute, int $value): bool {}
@@ -300,56 +316,370 @@ class Locale
     public const ACTUAL_LOCALE = 0;
     public const VALID_LOCALE = 1;
 
+    /** @psalm-pure */
     public static function acceptFromHttp(string $header): false|string {}
 
+    /** @psalm-pure */
     public static function canonicalize(string $locale): string|null {}
 
     /**
      * @param array<array-key, mixed> $subtags
+     * @psalm-pure
      */
     public static function composeLocale(array $subtags): false|string {}
 
+    /** @psalm-pure */
     public static function filterMatches(string $languageTag, string $locale, bool $canonicalize = false): bool|null {}
 
     /**
      * @return array<array-key, mixed>|null
+     * @psalm-pure
      */
     public static function getAllVariants(string $locale): array|null {}
 
+    /** @psalm-capabilities read-globals */
     public static function getDefault(): string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayLanguage(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayName(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayRegion(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayScript(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayVariant(string $locale, string|null $displayLocale = null): false|string {}
 
     /**
      * @return array<array-key, mixed>|false|null
+     * @psalm-pure
      */
     public static function getKeywords(string $locale): array|false|null {}
 
+    /** @psalm-pure */
     public static function getPrimaryLanguage(string $locale): string|null {}
 
+    /** @psalm-pure */
     public static function getRegion(string $locale): string|null {}
 
+    /** @psalm-pure */
     public static function getScript(string $locale): string|null {}
 
     /**
      * @param array<array-key, mixed> $languageTag
+     * @psalm-pure
      */
     public static function lookup(array $languageTag, string $locale, bool $canonicalize = false, string|null $defaultLocale = null): string|null {}
 
     /**
      * @return array<array-key, mixed>|null
+     * @psalm-pure
      */
     public static function parseLocale(string $locale): array|null {}
 
+    /** @psalm-pure */
+    public static function isRightToLeft(string $locale): bool {}
+
+    /** @psalm-pure */
+    public static function addLikelySubtags(string $locale): false|string {}
+
+    /** @psalm-pure */
+    public static function minimizeSubtags(string $locale): false|string {}
+
+    /** @psalm-capabilities write-globals */
     public static function setDefault(string $locale): true {}
+}
+
+/**
+ * The return types are those of the call map. The getters change what getErrorCode() and getErrorMessage() return, which
+ * are impure for that reason.
+ */
+class IntlCalendar
+{
+    public const FIELD_ERA = 0;
+    public const FIELD_YEAR = 1;
+    public const FIELD_MONTH = 2;
+    public const FIELD_WEEK_OF_YEAR = 3;
+    public const FIELD_WEEK_OF_MONTH = 4;
+    public const FIELD_DATE = 5;
+    public const FIELD_DAY_OF_YEAR = 6;
+    public const FIELD_DAY_OF_WEEK = 7;
+    public const FIELD_DAY_OF_WEEK_IN_MONTH = 8;
+    public const FIELD_AM_PM = 9;
+    public const FIELD_HOUR = 10;
+    public const FIELD_HOUR_OF_DAY = 11;
+    public const FIELD_MINUTE = 12;
+    public const FIELD_SECOND = 13;
+    public const FIELD_MILLISECOND = 14;
+    public const FIELD_ZONE_OFFSET = 15;
+    public const FIELD_DST_OFFSET = 16;
+    public const FIELD_YEAR_WOY = 17;
+    public const FIELD_DOW_LOCAL = 18;
+    public const FIELD_EXTENDED_YEAR = 19;
+    public const FIELD_JULIAN_DAY = 20;
+    public const FIELD_MILLISECONDS_IN_DAY = 21;
+    public const FIELD_IS_LEAP_MONTH = 22;
+    /** @var int */
+    public const FIELD_FIELD_COUNT = 24;
+    public const FIELD_DAY_OF_MONTH = 5;
+    public const DOW_SUNDAY = 1;
+    public const DOW_MONDAY = 2;
+    public const DOW_TUESDAY = 3;
+    public const DOW_WEDNESDAY = 4;
+    public const DOW_THURSDAY = 5;
+    public const DOW_FRIDAY = 6;
+    public const DOW_SATURDAY = 7;
+    public const DOW_TYPE_WEEKDAY = 0;
+    public const DOW_TYPE_WEEKEND = 1;
+    public const DOW_TYPE_WEEKEND_OFFSET = 2;
+    public const DOW_TYPE_WEEKEND_CEASE = 3;
+    public const WALLTIME_FIRST = 1;
+    public const WALLTIME_LAST = 0;
+    public const WALLTIME_NEXT_VALID = 2;
+
+    private function __construct() {}
+
+    public static function createInstance(IntlTimeZone|DateTimeZone|string|null $timezone = null, ?string $locale = null) {}
+
+    /** @psalm-capabilities read-props */
+    public function equals(IntlCalendar $other) {}
+
+    public function fieldDifference(float $timestamp, int $field) {}
+
+    public function add(int $field, int $value) {}
+
+    /** @psalm-capabilities read-props */
+    public function after(IntlCalendar $other) {}
+
+    /** @psalm-capabilities read-props */
+    public function before(IntlCalendar $other) {}
+
+    public function clear(?int $field = null) {}
+
+    public static function fromDateTime(DateTime|string $datetime, ?string $locale = null) {}
+
+    /** @psalm-capabilities read-props */
+    public function get(int $field) {}
+
+    /** @psalm-capabilities read-props */
+    public function getActualMaximum(int $field) {}
+
+    /** @psalm-capabilities read-props */
+    public function getActualMinimum(int $field) {}
+
+    /** @psalm-pure */
+    public static function getAvailableLocales() {}
+
+    /** @psalm-capabilities read-props */
+    public function getDayOfWeekType(int $dayOfWeek) {}
+
+    public function getErrorCode() {}
+
+    public function getErrorMessage() {}
+
+    /** @psalm-capabilities read-props */
+    public function getFirstDayOfWeek() {}
+
+    /** @psalm-capabilities read-props */
+    public function getGreatestMinimum(int $field) {}
+
+    /** @psalm-pure */
+    public static function getKeywordValuesForLocale(string $keyword, string $locale, bool $onlyCommon) {}
+
+    /** @psalm-capabilities read-props */
+    public function getLeastMaximum(int $field) {}
+
+    /** @psalm-capabilities read-props */
+    public function getLocale(int $type) {}
+
+    /** @psalm-capabilities read-props */
+    public function getMaximum(int $field) {}
+
+    /** @psalm-capabilities read-props */
+    public function getMinimalDaysInFirstWeek() {}
+
+    public function setMinimalDaysInFirstWeek(int $days) {}
+
+    /** @psalm-capabilities read-props */
+    public function getMinimum(int $field) {}
+
+    /** @psalm-capabilities time */
+    public static function getNow() {}
+
+    /** @psalm-capabilities read-props */
+    public function getRepeatedWallTimeOption() {}
+
+    /** @psalm-capabilities read-props */
+    public function getSkippedWallTimeOption() {}
+
+    /** @psalm-capabilities read-props */
+    public function getTime() {}
+
+    /** @psalm-capabilities read-props */
+    public function getTimeZone() {}
+
+    /** @psalm-capabilities read-props */
+    public function getType() {}
+
+    /** @psalm-capabilities read-props */
+    public function getWeekendTransition(int $dayOfWeek) {}
+
+    /** @psalm-capabilities read-props */
+    public function inDaylightTime() {}
+
+    /** @psalm-capabilities read-props */
+    public function isEquivalentTo(IntlCalendar $other) {}
+
+    /** @psalm-capabilities read-props */
+    public function isLenient() {}
+
+    /** @psalm-capabilities read-props */
+    public function isWeekend(?float $timestamp = null) {}
+
+    public function roll(int $field, int|bool $value) {}
+
+    /** @psalm-capabilities read-props */
+    public function isSet(int $field) {}
+
+    public function set(int $year, int $month, int $dayOfMonth = 0, int $hour = 0, int $minute = 0, int $second = 0) {}
+
+    public function setDate(int $year, int $month, int $dayOfMonth) {}
+
+    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null) {}
+
+    public function setFirstDayOfWeek(int $dayOfWeek) {}
+
+    public function setLenient(bool $lenient) {}
+
+    public function setRepeatedWallTimeOption(int $option) {}
+
+    public function setSkippedWallTimeOption(int $option) {}
+
+    public function setTime(float $timestamp) {}
+
+    public function setTimeZone(IntlTimeZone|DateTimeZone|string|null $timezone) {}
+
+    /** @psalm-capabilities read-props */
+    public function toDateTime() {}
+}
+
+class IntlGregorianCalendar extends IntlCalendar
+{
+    public static function createFromDate(int $year, int $month, int $dayOfMonth) {}
+
+    public static function createFromDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null) {}
+
+    public function __construct(mixed $timezoneOrYear = null, mixed $localeOrMonth = null, mixed $day = null, mixed $hour = null, mixed $minute = null, mixed $second = null) {}
+
+    public function setGregorianChange(float $timestamp) {}
+
+    /** @psalm-capabilities read-props */
+    public function getGregorianChange() {}
+
+    /** @psalm-capabilities read-props */
+    public function isLeapYear(int $year) {}
+}
+
+class IntlTimeZone
+{
+    public const DISPLAY_SHORT = 1;
+    public const DISPLAY_LONG = 2;
+    public const DISPLAY_SHORT_GENERIC = 3;
+    public const DISPLAY_LONG_GENERIC = 4;
+    public const DISPLAY_SHORT_GMT = 5;
+    public const DISPLAY_LONG_GMT = 6;
+    public const DISPLAY_SHORT_COMMONLY_USED = 7;
+    public const DISPLAY_GENERIC_LOCATION = 8;
+    public const TYPE_ANY = 0;
+    public const TYPE_CANONICAL = 1;
+    public const TYPE_CANONICAL_LOCATION = 2;
+
+    private function __construct() {}
+
+    /** @psalm-pure */
+    public static function countEquivalentIDs(string $timezoneId) {}
+
+    /** @psalm-capabilities read-globals */
+    public static function createDefault() {}
+
+    /** @psalm-pure */
+    public static function createEnumeration(string|int|null $countryOrRawOffset = null) {}
+
+    /** @psalm-pure */
+    public static function createTimeZone(string $timezoneId) {}
+
+    /** @psalm-pure */
+    public static function createTimeZoneIDEnumeration(int $type, ?string $region = null, ?int $rawOffset = null) {}
+
+    /** @psalm-pure */
+    public static function fromDateTimeZone(DateTimeZone $timezone) {}
+
+    /**
+     * @param-out bool $isSystemId
+     * @psalm-capabilities write-refs
+     */
+    public static function getCanonicalID(string $timezoneId, mixed &$isSystemId = null) {}
+
+    /** @psalm-capabilities ($locale is null ? read-props|read-globals : read-props) */
+    public function getDisplayName(bool $dst = false, int $style = IntlTimeZone::DISPLAY_LONG, ?string $locale = null) {}
+
+    /** @psalm-capabilities read-props */
+    public function getDSTSavings() {}
+
+    /** @psalm-pure */
+    public static function getEquivalentID(string $timezoneId, int $offset) {}
+
+    public function getErrorCode() {}
+
+    public function getErrorMessage() {}
+
+    /** @psalm-pure */
+    public static function getGMT() {}
+
+    /** @psalm-pure */
+    public static function getIanaID(string $timezoneId) {}
+
+    /** @psalm-capabilities read-props */
+    public function getID() {}
+
+    /**
+     * @param-out int $rawOffset
+     * @param-out int $dstOffset
+     * @psalm-capabilities read-props|write-refs
+     */
+    public function getOffset(float $timestamp, bool $local, mixed &$rawOffset, mixed &$dstOffset) {}
+
+    /** @psalm-capabilities read-props */
+    public function getRawOffset() {}
+
+    /** @psalm-pure */
+    public static function getRegion(string $timezoneId) {}
+
+    /** @psalm-pure */
+    public static function getTZDataVersion() {}
+
+    /** @psalm-pure */
+    public static function getUnknown() {}
+
+    /** @psalm-pure */
+    public static function getWindowsID(string $timezoneId) {}
+
+    /** @psalm-pure */
+    public static function getIDForWindowsID(string $timezoneId, ?string $region = null) {}
+
+    /** @psalm-capabilities read-props */
+    public function hasSameRules(IntlTimeZone $other) {}
+
+    /** @psalm-capabilities read-props */
+    public function toDateTimeZone() {}
+
+    /** @psalm-capabilities read-props */
+    public function useDaylightTime() {}
 }
 
 /** @since 8.5 */

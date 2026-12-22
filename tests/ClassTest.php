@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -14,8 +15,10 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_any;
 use function array_column;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function getcwd;
+use function implode;
 use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
@@ -91,6 +94,40 @@ final class ClassTest extends TestCase
         $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
     }
 
+    public function testTheCodeAfterADuplicateClassDeclaredAfterATopLevelReturnDoesNotRun(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $first_path = self::$src_dir_path . 'first.php';
+        $second_path = self::$src_dir_path . 'second.php';
+
+        $this->addFile($first_path, '<?php
+            class Duplicate {}');
+        $this->addFile($second_path, '<?php
+            return;
+
+            class Duplicate {}
+
+            if (rand(0, 1)) {
+                class Later {}
+            }');
+        $this->addFile($file_path, '<?php
+            new Later();');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToDeepScan([$first_path => $first_path]);
+        $codebase->scanFiles();
+        $codebase->scanner->addFilesToDeepScan([$second_path => $second_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -126,6 +163,144 @@ final class ClassTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerClassLikesThatExtendEachOther')]
+    public function testClassLikesThatExtendEachOtherAreReported(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesThatExtendEachOther(): iterable
+    {
+        return [
+            'propertyOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'propertyOfClassesWithoutTemplates' => [
+                'code' => '<?php
+                    class A extends B { public int $p = 1; }
+                    class B extends C { public int $p = 1; }
+                    class C extends A { public int $p = 1; }
+                    final class Child extends B { public int $p = 1; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'propertyOfAClassThatExtendsItself' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class A extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    new A();',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'newObjectOfTemplatedClasses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T */
+                        private $t;
+                        /** @param T $t */
+                        public function __construct($t) { $this->t = $t; }
+                        /** @return T */
+                        public function get() { return $this->t; }
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {}
+                    /** @extends B<int> */
+                    final class Child extends B {}
+                    function takesString(string $s): void {}
+                    takesString((new A(1))->get());
+                    takesString((new B(1))->get());
+                    takesString((new Child(1))->get());',
+                'expected_issues' => [
+                    '6 CircularReference',
+                    '22 InvalidScalarArgument',
+                    '23 InvalidScalarArgument',
+                    '24 InvalidScalarArgument',
+                ],
+            ],
+            'iterationOfTemplatedInterfaces' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface A extends B, IteratorAggregate {}
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    interface B extends A {}
+                    /** @param A<string> $a */
+                    function f(A $a): void {
+                        foreach ($a as $value) {
+                            echo $value;
+                        }
+                    }',
+                'expected_issues' => ['7 CircularReference'],
+            ],
+            'constantOfAClass' => [
+                'code' => '<?php
+                    class A extends B { const int X = 1; }
+                    class B extends A { const int Y = self::X; }
+                    echo A::X, B::X, B::Y;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constantOfAnInterface' => [
+                'code' => '<?php
+                    interface A extends B { const int X = 1; }
+                    interface B extends A { const int Y = self::X; }
+                    final class C implements A {}
+                    echo A::X, B::X, B::Y, C::X;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+        ];
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function testExtendsMysqli(): void
@@ -155,6 +330,72 @@ final class ClassTest extends TestCase
                     }
                 }',
         );
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideReservedNamesByPhpVersion')]
+    public function testClassLikesNamedAfterAReservedNameAreReported(
+        string $kind,
+        string $php_version,
+        bool $namespaced,
+        array $expected,
+    ): void {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $names = [
+            'bool', 'false', 'float', 'int', 'null', 'string', 'true', 'iterable', 'void', 'object', 'mixed', 'never',
+            'integer',
+        ];
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            "<?php\n" . ($namespaced ? "namespace A;\n" : '') . implode('', array_map(
+                static fn(string $name): string => $kind . ' ' . $name . " {}\n",
+                $names,
+            )),
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            array_map(static fn(string $name): string => 'ReservedWord: ' . $name . ' is a reserved word', $expected),
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideReservedNamesByPhpVersion(): iterable
+    {
+        $reserved_in_70 = ['bool', 'false', 'float', 'int', 'null', 'string', 'true'];
+        $reserved = [
+            '7.0' => $reserved_in_70,
+            '7.1' => [...$reserved_in_70, 'iterable', 'void'],
+            '7.2' => [...$reserved_in_70, 'iterable', 'void', 'object'],
+            '7.4' => [...$reserved_in_70, 'iterable', 'void', 'object'],
+            '8.0' => [...$reserved_in_70, 'iterable', 'void', 'object', 'mixed'],
+            '8.1' => [...$reserved_in_70, 'iterable', 'void', 'object', 'mixed', 'never'],
+        ];
+
+        foreach ($reserved as $php_version => $names) {
+            foreach (['final class', 'interface', 'trait', 'enum'] as $kind) {
+                if ($kind === 'enum' && $php_version !== '8.1') {
+                    continue;
+                }
+
+                yield $kind . ' in PHP ' . $php_version => [$kind, $php_version, false, $names];
+                yield 'namespaced ' . $kind . ' in PHP ' . $php_version => [$kind, $php_version, true, $names];
+            }
+        }
     }
 
     public function testArrayOfClassStringChecksItsLiteralsAsClassNames(): void
@@ -437,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
@@ -572,6 +844,83 @@ final class ClassTest extends TestCase
                     '$b===' => 'int',
                 ],
             ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -700,6 +1049,70 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'newOfTheClassOfAFinalObject' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $s) {}
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    function f(A $a): A {
+                        return new ($a::class)("x");
+                    }
+
+                    function g(A|B $a): Base {
+                        $class = $a::class;
+                        return new $class("x");
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function h(string $class): A {
+                        return new $class("x");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnUnknownClassRunsItsArgumentsOnce' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): int {
+                        $i = 0;
+                        new $class($i++);
+                        return $i;
+                    }
+
+                    /** @var class-string $class */
+                    $class = stdClass::class;
+                    $i = 0;
+                    $list = [];
+                    $object = new $class($i++, $list[] = "a");',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$list===' => "list{'a'}",
+                ],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'newParentInAClosureOfAClassExtendingAnAlias' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+                    class_alias(A::class, "AliasOfA");
+
+                    class B extends AliasOfA {
+                        /** @return Closure(): A */
+                        public function f(): Closure {
+                            return fn(): A => new parent(1);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringNewOfGenericClassKeepsTheTemplateArguments' => [
                 'code' => '<?php
                     /**
@@ -740,6 +1153,81 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ReservedWord'],
                 'php_version' => '8.1',
+            ],
+            'referenceToAClassWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    namespace A;
+
+                    final class mixed {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class never {}
+
+                    function f(mixed $a): int {
+                        return $a->foo();
+                    }
+
+                    f(new mixed());
+                    $n = new never();',
+                'assertions' => [
+                    '$n===' => 'A\never',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'referenceToAGlobalClassLikeWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    interface Object {
+                        public function foo(): int;
+                    }
+
+                    final class Mixed implements Object {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    interface Iterable {}
+
+                    final class Void implements Iterable {}
+
+                    function f(Mixed $a, Object $b): int {
+                        return $a->foo() + $b->foo();
+                    }
+
+                    function g(Iterable $a): Void {
+                        return $a instanceof Void ? $a : new Void();
+                    }
+
+                    f(new Mixed(), new Mixed());
+                    g(new Void());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.0',
+            ],
+            'interfaceAndTraitNamedResource' => [
+                'code' => '<?php
+                    namespace A {
+                        interface resource {}
+                    }
+
+                    namespace {
+                        trait resource {}
+                    }',
+            ],
+            'suppressedReservedNames' => [
+                'code' => '<?php
+                    /** @psalm-suppress ReservedWord */
+                    final class int {}
+
+                    /** @psalm-suppress ReservedWord */
+                    interface string {}
+
+                    /** @psalm-suppress ReservedWord */
+                    trait float {}',
             ],
             'newStaticOfAClassImplementingAnInterfaceWithAConstructor' => [
                 'code' => '<?php
@@ -967,6 +1455,7 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [
                     'UndefinedClass',
                     'MissingReturnType',
+                    'UnanalyzedCode',
                 ],
             ],
             'subclassWithSimplerArg' => [
@@ -1188,6 +1677,7 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [
                     'UndefinedClass',
+                    'UnanalyzedCode',
                 ],
             ],
             'noCrashWhenIgnoringUndefinedParam' => [
@@ -1356,6 +1846,13 @@ final class ClassTest extends TestCase
 
                     echo A_A::class;',
             ],
+            'classAliasWithAFunctionNameInUppercase' => [
+                'code' => '<?php
+                    class A {}
+                    CLASS_ALIAS("A", "B");
+
+                    function b(): B { return new B(); }',
+            ],
             'classAliasTrait' => [
                 'code' => '<?php
                     trait FeatureV1 {}
@@ -1381,6 +1878,306 @@ final class ClassTest extends TestCase
                     }
                     class_alias(A::class, B::class);
                     B::$prop = 123;',
+            ],
+            'classAliasOverADeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    namespace Lib;
+
+                    if (false) {
+                        class OldName {}
+                        interface OldI {}
+                        trait OldT {}
+                        enum OldE {}
+                    }
+
+                    class NewName {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function get(): string { return "new!"; }
+                        public static function make(): int { return 1; }
+                    }
+                    interface NewI { public function i(): int; }
+                    trait NewT { public function t(): int { return 1; } }
+                    enum NewE { case A; }
+
+                    class_alias(NewName::class, OldName::class);
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewT::class, OldT::class);
+                    class_alias(NewE::class, OldE::class);
+
+                    class Child extends OldName {}
+                    class Impl implements OldI {
+                        use OldT;
+                        #[\Override]
+                        public function i(): int { return 1; }
+                    }
+
+                    function takesOld(OldName $o): OldName { return $o; }
+                    function takesInterface(OldI $i): int { return $i->i(); }
+
+                    $get = (new OldName())->get();
+                    $const = OldName::C;
+                    $static = OldName::$s;
+                    $call = OldName::make();
+                    $case = OldE::A->name;
+                    $inherited = (new Child())->get();
+                    $property = takesOld(new NewName())->p;
+                    $interface = takesInterface(new Impl());
+                    $trait = (new Impl())->t();',
+                'assertions' => [
+                    '$get' => 'string',
+                    '$const' => 'int',
+                    '$static' => 'int',
+                    '$call' => 'int',
+                    '$case' => 'string',
+                    '$inherited' => 'string',
+                    '$property' => 'int',
+                    '$interface' => 'int',
+                    '$trait' => 'int',
+                ],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.3',
+            ],
+            'membersOfADeclarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {
+                            private int $count = 1;
+                            public function __construct(private string $name) {}
+                            public function describe(int $times): string {
+                                return $this->name . $this->count . $times . self::make()->describe(1);
+                            }
+                            public static function make(): self { return new self("a"); }
+                        }
+                        interface OldI { public function only(): int; }
+                        trait OldT { private int $n = 1; public function only(): int { return $this->n; } }
+                    }
+                    class NewName {}
+                    interface NewI {}
+                    trait NewT {}
+                    class_alias(NewName::class, OldName::class);
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    class A extends OldName implements OldI { use OldT; }
+                    new OldName();
+                    new A();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'classAliasBeforeTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    class NewName {
+                        public function get(): string { return "new!"; }
+                    }
+                    class_alias(NewName::class, OldName::class);
+
+                    if (\FALSE) {
+                        class OldName {}
+                    }
+
+                    echo (new OldName())->get();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'declarationThatNeverRunsIsKeptWithoutAnAliasOfAKnownClass' => [
+                'code' => '<?php
+                    if (false) {
+                        class Generated {
+                            public function get(): string { return ""; }
+                        }
+                        class Optional {
+                            public function get(): string { return ""; }
+                        }
+                    }
+                    class_alias("Missing\Vendor", "Optional");
+
+                    echo (new Generated())->get();
+                    echo (new Optional())->get();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'typeArgumentsOfAliasedParents' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface NewI { /** @return T */ public function i(): mixed; }
+                    /** @template T */
+                    interface NewParentI { /** @return T */ public function p(): mixed; }
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    /** @template T */
+                    trait NewT { /** @return T */ abstract public function t(): mixed; }
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewParentI::class, OldParentI::class);
+                    class_alias(NewC::class, OldC::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    /** @extends OldParentI<int> */
+                    interface ChildI extends OldParentI {}
+
+                    /**
+                     * @extends OldC<int>
+                     * @implements OldI<int>
+                     */
+                    abstract class A extends OldC implements OldI, ChildI {
+                        /** @use OldT<int> */
+                        use OldT;
+                    }
+
+                    /** @param OldI<int> $i */
+                    function takesI(OldI $i): int { return $i->i(); }
+                    /** @param OldC<int> $c */
+                    function takesC(OldC $c): int { return $c->c(); }
+                    function takesA(A $a): int {
+                        return takesI($a) + takesC($a) + $a->t() + $a->p();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starTypeArgumentOfAnAliasedParent' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    class_alias(NewC::class, OldC::class);
+                    /** @extends OldC<*> */
+                    abstract class A extends OldC {}
+                    function takesA(A $a): int { return $a->c(); }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+                'php_version' => '8.0',
+            ],
+            'typeArgumentsOfAliasedParentsDeclaredWhereTheyNeverRun' => [
+                'code' => '<?php
+                    if (false) {
+                        /**
+                         * @template T
+                         * @extends NewI<T>
+                         */
+                        interface OldI extends NewI {}
+                        /** @template T */
+                        interface OldParentI {}
+                        /**
+                         * @template T
+                         * @extends NewC<T>
+                         */
+                        abstract class OldC extends NewC {}
+                        /** @template T */
+                        trait OldT {}
+                    }
+                    /** @template T */
+                    interface NewI { /** @return T */ public function i(): mixed; }
+                    /** @template T */
+                    interface NewParentI { /** @return T */ public function p(): mixed; }
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    /** @template T */
+                    trait NewT { /** @return T */ abstract public function t(): mixed; }
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewParentI::class, OldParentI::class);
+                    class_alias(NewC::class, OldC::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    /** @extends OldParentI<int> */
+                    interface ChildI extends OldParentI {}
+
+                    /**
+                     * @extends OldC<int>
+                     * @implements OldI<int>
+                     */
+                    abstract class A extends OldC implements OldI, ChildI {
+                        /** @use OldT<int> */
+                        use OldT;
+                    }
+
+                    /** @param OldI<int> $i */
+                    function takesI(OldI $i): int { return $i->i(); }
+                    /** @param OldC<int> $c */
+                    function takesC(OldC $c): int { return $c->c(); }
+                    function takesA(A $a): int {
+                        return takesI($a) + takesC($a) + $a->t() + $a->p();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'deprecatedAliasNamedAsATypeInheritedFromAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        class Foo {}
+                        class Api {
+                            /** @param Foo $p */
+                            public function m($p): void {}
+                        }
+                    }
+                    namespace App {
+                        if (false) {
+                            /** @deprecated */
+                            class Foo {}
+                        }
+                        class Bar {}
+                        class_alias("App\Bar", "App\Foo");
+                        class Kid extends \Lib\Api {
+                            public function m($p): void {}
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType', 'MissingParamType'],
+            ],
+            'childOfAnAliasWhoseDeclarationThatNeverRunsIsFinal' => [
+                'code' => '<?php
+                    if (false) {
+                        final class OldName {}
+                    }
+                    class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    class Child extends OldName {}',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'aliasedInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements NewI */
+                    trait T {}
+
+                    class A implements OldI {
+                        use T;
+                    }
+
+                    class B extends A {
+                        use T;
+                    }
+
+                    function takesNew(NewI $_): void {}
+                    takesNew(new A());
+                    takesNew(new B());',
+            ],
+            'aliasOfTheInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements OldI */
+                    trait T {}
+
+                    class A implements NewI {
+                        use T;
+                    }
+
+                    class NewC {}
+                    class_alias(NewC::class, OldC::class);
+
+                    /** @psalm-require-extends OldC */
+                    trait U {}
+
+                    class B extends NewC {
+                        use U;
+                    }',
             ],
             'classAliasInterfaceMethodCall' => [
                 'code' => '<?php
@@ -1664,6 +2461,60 @@ final class ClassTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'symbolsCheckedByAnElseIfThatReturnsExistAfterIt' => [
+                'code' => '<?php
+                    function checkedClass(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        }
+
+                        Missing\\A::run();
+                    }
+
+                    function checkedFunction(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!function_exists("missing_function")) {
+                            return;
+                        }
+
+                        missing_function();
+                    }
+
+                    function checkedInTheElse(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!function_exists("missing_function")) {
+                            echo 2;
+                        } else {
+                            missing_function();
+                        }
+                    }
+
+                    function checkedConstant(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!defined("MISSING_CONSTANT")) {
+                            echo 2;
+                        } else {
+                            print_r(MISSING_CONSTANT);
+                        }
+                    }
+
+                    function checkedConstantAfterTheIf(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!defined("OTHER_CONSTANT")) {
+                            return;
+                        }
+
+                        print_r(OTHER_CONSTANT);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
             ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php
@@ -1963,6 +2814,126 @@ final class ClassTest extends TestCase
                     function hoisted(): string {
                         return "declared when the file is compiled";
                     }',
+            ],
+            'functionDeclaredAfterATopLevelReturnAndAClosureIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    return;
+
+                    $f = static fn(): int => 1;
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
+            'functionDeclaredPerPhpVersionAfterAClosureInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $f = static function (): int { return 1; };
+                        echo $f();
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        function version(): string { return "5"; }
+                    } else {
+                        function version(): int { return 7; }
+                    }
+
+                    $v = version();',
+                'assertions' => ['$v' => 'int'],
+            ],
+            'classDeclaredPerPhpVersionAfterAnArrowFunctionInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Old {
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a, [1]); }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAPropertyHookInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Old {
+                            public int $p { get => 1; }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Feature { public function before80(): void {} }
+                    } else {
+                        final class Feature { public function since80(): void {} }
+                    }
+
+                    (new Feature())->since80();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'anonymousClassUsingATraitInASkippedBranch' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): int { return 1; }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class { use T; };
+                        echo $o->f();
+                    }',
+            ],
+            'anonymousClassWithAnArrowFunctionInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class {
+                            public int $p = 1;
+
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a + $this->p, [1]); }
+                        };
+
+                        foreach ($o->f() as $i) {
+                            echo $i;
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAnAnonymousClassInASkippedFunction' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        function old(): object {
+                            return new class {
+                                public function f(): int {
+                                    final class Nested { public function g(): int { return (fn(): int => 1)(); } }
+
+                                    return 1;
+                                }
+                            };
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
             ],
             'classDeclaredAfterATopLevelReturnIsDeclared' => [
                 'code' => '<?php
@@ -2573,8 +3544,131 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>>',
-                    '$b===' => 'Box<Bag<int>>',
+                    '$a===' => 'Box<`_1:Bag<int>>',
+                    '$b===' => 'Box<`_1:Bag<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticNarrowedInAGenericClassIsNotBoundToLaterReceivers' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {}
+
+                    /**
+                     * @template T
+                     * @implements Collection<T>
+                     */
+                    class ListCollection implements Collection {
+                        /** @param Collection<int> $collection */
+                        public function test(Collection $collection): void {
+                            if ($collection instanceof static) {
+                                $a = box($collection)->same()->same();
+                                /** @psalm-check-type-exact $a = Box<ListCollection<int>&Collection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T of int */
+                    class IntCollection {
+                        public function test(object $object): void {
+                            if ($object instanceof static) {
+                                $b = box($object)->same()->same();
+                                /** @psalm-check-type-exact $b = Box<IntCollection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Factory {
+                        /** @return static */
+                        abstract public static function make(): self;
+
+                        /** @return static|null */
+                        abstract public static function makeOrNull(): ?self;
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Concrete extends Factory {
+                        public static function make(): self {
+                            return new static();
+                        }
+
+                        public static function makeOrNull(): ?self {
+                            return new static();
+                        }
+                    }
+
+                    class Child extends Concrete {
+                        public function onlyOnChild(): void {}
+                    }
+
+                    $child = Child::make();
+                    $child->onlyOnChild();
+                    $child_or_null = Child::makeOrNull();
+                    if ($child_or_null) {
+                        $child_or_null->onlyOnChild();
+                    }',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$child_or_null===' => 'Child|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericStaticOfAnInheritedStaticFactoryIsBoundToTheFinalCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Collection {
+                        /** @return static<T> */
+                        abstract public static function empty(): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T>
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class ListCollection extends Collection {
+                        public static function empty(): static {
+                            return new static();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends ListCollection<T>
+                     */
+                    final class Leaf extends ListCollection {
+                        public function onlyOnLeaf(): void {}
+                    }
+
+                    $leaf = Leaf::empty();
+                    $leaf->onlyOnLeaf();',
+                'assertions' => [
+                    '$leaf===' => 'Leaf<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2690,6 +3784,26 @@ final class ClassTest extends TestCase
                      */
                     class BaseClass {}
                     class FooClass extends BaseClass {}
+                    PHP,
+            ],
+            'inheritorsNamedByATypeAliasAreAllowed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass|BarClass
+                     * @psalm-inheritors Allowed
+                     */
+                    interface BaseInterface {}
+                    class FooClass implements BaseInterface {}
+                    class BarClass implements BaseInterface {}
+
+                    /**
+                     * @psalm-import-type Allowed from BaseInterface as Imported
+                     * @psalm-inheritors Imported|ChildInterface
+                     */
+                    interface OtherInterface {}
+                    class BazClass extends FooClass implements OtherInterface {}
+                    interface ChildInterface extends OtherInterface {}
                     PHP,
             ],
             'unionInheritorIsAllowed' => [
@@ -3193,6 +4307,37 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newOfTheClassOfAFinalObjectChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $val) {}
+                    }
+                    final class A extends Base {}
+
+                    function f(A $a): A {
+                        return new ($a::class)();
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAFinalClassNewChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $val) {}
+                    }
+                    final class A extends Base {}
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classStringNewWithTooManyArguments' => [
                 'code' => '<?php
                     /**
@@ -3530,6 +4675,51 @@ final class ClassTest extends TestCase
                         return new $class(5);
                     }',
                 'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfTheGetClassOfAnObjectIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+
+                    function f(A $a): A {
+                        return new (get_class($a))(1);
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnObjectThatMayBeOfAChildClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+
+                    function f(A $given, bool $use_given): A {
+                        $a = new A(1);
+                        if ($use_given) {
+                            $a = $given;
+                        }
+                        return new $a(2);
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newParentInAClosureChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+                    class B extends A {
+                        public function f(): void {
+                            $new = fn(): A => new parent("a");
+                            $new();
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3947,6 +5137,204 @@ final class ClassTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsNew' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    new OldName();',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:21 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsClassConstant' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    echo OldName::C;',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsClassName' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    echo OldName::class;',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:26 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsStaticCall' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function make(): int { return OldName::make(); }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:51 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsStaticProperty' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function s(): int { return OldName::$s; }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:48 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsParamType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function f(OldName $_o): void {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsFullyQualifiedParamType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function f(\Lib\OldName $_o): void {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsParent' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    class Child extends OldName {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsGenericDocblockType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /**
+                         * @deprecated
+                         * @template T
+                         */
+                        interface OldI {}
+                    }
+                    /** @template T */
+                    interface NewI {}
+                    class_alias("Lib\NewI", "Lib\OldI");
+                    /** @param OldI<int> $_i */
+                    function f($_i): void {}',
+                'error_message' => 'DeprecatedInterface - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - Interface Lib\OldI is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'childOfAnAliasOfAFinalClass' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {}
+                    }
+                    final class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    class Child extends OldName {}',
+                'error_message' => 'InvalidExtendClass',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'methodNotMatchingTheTypeArgumentOfAnAliasedParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    class_alias(NewC::class, OldC::class);
+                    /** @extends OldC<int> */
+                    class Child extends OldC {
+                        public function c(): string { return ""; }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingTypeArgumentOfAnAliasedParentInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+                    interface Child extends OldI {}',
+                'error_message' => 'MissingTemplateParam',
+            ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    class A implements OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'methodOfAnAliasedInterfaceNotImplemented' => [
+                'code' => '<?php
+                    if (false) {
+                        interface OldI {}
+                    }
+                    interface NewI { public function run(): int; }
+                    class_alias(NewI::class, OldI::class);
+                    class A implements OldI {}',
+                'error_message' => 'UnimplementedInterfaceMethod',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'bodyOfAClassImplementingAnAliasedInterface' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+                    class A implements OldI {
+                        public function run(): int { return "a"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'traitAliasDeprecatedByTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ trait OldT {}
+                    }
+                    trait NewT {}
+                    class_alias("NewT", "OldT");
+                    class A { use OldT; }',
+                'error_message' => 'DeprecatedTrait',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
             'cannotOverrideFinalType' => [
                 'code' => '<?php
                     class P {
@@ -4069,6 +5457,72 @@ final class ClassTest extends TestCase
                 ',
                 'error_message' => 'ReservedWord',
             ],
+            'bodyOfAGlobalClassWhoseNameALaterPhpVersionReservesIsAnalysed' => [
+                'code' => '<?php
+                    final class mixed {
+                        public function foo(): int {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'classNamedResource' => [
+                'code' => '<?php
+                    final class resource {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - resource is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitNamedSelf' => [
+                'code' => '<?php
+                    trait self {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - self is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitNamedParent' => [
+                'code' => '<?php
+                    trait parent {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - parent is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classNamedAfterAReservedNameInAnotherCase' => [
+                'code' => '<?php
+                    final class Never {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalClassNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        final class never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalInterfaceNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        interface never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:35 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalTraitNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        trait never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'newOnObject' => [
                 'code' => '<?php
                     function f(object $o): object
@@ -4109,6 +5563,30 @@ final class ClassTest extends TestCase
                 'error_message' => 'DirectConstructorCall',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'directConstructorCallOnAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    class B {
+                        public function __construct(public A $a) {}
+                    }
+                    (new B(new A))->a->__construct();
+                ',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'directConstructorCallByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    $name = "__construct";
+                    (new A)->$name();
+                ',
+                'error_message' => 'DirectConstructorCall',
             ],
             'directConstructorCallOnThis' => [
                 'code' => '<?php
@@ -4186,6 +5664,19 @@ final class ClassTest extends TestCase
                     PHP,
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
+            ],
+            'classCannotExtendIfNotInInheritorsNamedByATypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass
+                     * @psalm-inheritors Allowed
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
             ],
             'classCannotExtendIfNotInInheritorsUsingPhpstanSealed' => [
                 'code' => <<<'PHP'
@@ -4317,7 +5808,7 @@ final class ClassTest extends TestCase
                     final class Tagged {}
                     (new ReflectionClass(Tagged::class))->getAttributes("TagAlias");',
                 'error_message' => 'Attribute TagAlias cannot be used on a class',
-                'error_levels' => [],
+                'error_levels' => ['ArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'classAliasCallableArray' => [

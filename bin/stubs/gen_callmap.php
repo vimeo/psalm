@@ -11,6 +11,7 @@ use Psalm\Tests\TestConfig;
 use Webmozart\Assert\Assert;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function Psalm\Internal\Stubs\normalizeCallMap;
 use function Psalm\Internal\Stubs\normalizeCallMapDelta;
 use function Psalm\Internal\Stubs\normalizeParameters;
@@ -130,15 +131,13 @@ foreach (glob(__DIR__."/../../dictionaries/autogen/CallMap_*.php") as $file) {
         ];
     }
     if (isset($baseMaps[$version]['file_get_contents']['flags='])) {
-        unset($baseMaps[$version]['file_get_contents']['flags=']);
-        $baseMaps[$version]['file_get_contents']['use_include_path='] = 'bool';
-    }
-    if (isset($baseMaps[$version]['date_time_set'])) {
-        foreach ($baseMaps[$version]['date_time_set'] as &$t) {
-            if ($t === 'mixed') {
-                $t = 'int';
-            }
-        } unset($t);
+        // renamed in place: the order of the parameters matters
+        $entry = $baseMaps[$version]['file_get_contents'];
+        $entry['flags='] = 'bool';
+        $baseMaps[$version]['file_get_contents'] = array_combine(
+            str_replace('flags=', 'use_include_path=', array_keys($entry)),
+            $entry,
+        );
     }
 
     foreach ($baseMaps[$version] as $func => &$ret) {
@@ -176,9 +175,11 @@ $excludes = json_decode(
 
 $previous = null;
 $previousExtensions = [];
+$extensionsByVersion = [];
 foreach ($baseMaps as $version => &$baseMap) {
     /** @var array<string, string> $extensions */
     $extensions = require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
+    $extensionsByVersion[(int) $version] = $extensions;
     if ($previous !== null) {
         $unbuilt = $excludes[intdiv((int) $version, 10) . '.' . ((int) $version % 10)] ?? [];
         foreach ($baseMaps[$previous] as $func => $params) {
@@ -196,6 +197,7 @@ foreach ($baseMaps as $version => &$baseMap) {
     $previous = $version;
     $previousExtensions = $extensions;
 } unset($baseMap);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
 
 // Load+normalize hand-written diff maps
 $customMaps = [
@@ -241,7 +243,7 @@ foreach ($customMaps as $version => &$data) {
     foreach ($data as $func => &$params) {
         if (isset($baseMaps[$version][$func])) {
             $baseParams = $baseMaps[$version][$func];
-            $params = assertEntryParameters($func, $baseParams, $params);
+            $params = assertEntryParameters($func, $baseParams, $params, isset($data["$func'1"]));
         } elseif (!str_contains($func, "'")
             && !str_starts_with($func, 'apache')
             && !str_starts_with($func, 'ftp')

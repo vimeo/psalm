@@ -6,7 +6,9 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function in_array;
@@ -37,11 +39,22 @@ final class GuardedClasses
     }
 
     /**
+     * The classes that are not checked in the expression (see checkedIn())
+     *
+     * @param array<lowercase-string, true> $classes
+     * @return array<lowercase-string, true>
+     */
+    public static function notCheckedIn(array $classes, PhpParser\Node\Expr $expr): array
+    {
+        return $classes ? array_diff_key($classes, self::checkedIn($expr)) : [];
+    }
+
+    /**
      * The classes of the checks that whenResult() reads in the expression, whatever its result
      *
      * @return array<lowercase-string, true>
      */
-    public static function checkedIn(PhpParser\Node\Expr $expr): array
+    private static function checkedIn(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
             return self::checkedIn($expr->expr);
@@ -109,21 +122,13 @@ final class GuardedClasses
         if ($result
             && $expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && in_array(strtolower($expr->name->getFirst()), self::FUNCTIONS, true)
+            && in_array($expr->name->toLowerString(), self::FUNCTIONS, true)
             && isset($expr->getArgs()[0])
         ) {
-            $arg = $expr->getArgs()[0]->value;
+            $class = AssertionFinder::getLiteralClassName($expr->getArgs()[0]->value);
 
-            if ($arg instanceof PhpParser\Node\Scalar\String_) {
-                return [strtolower($arg->value) => true];
-            }
-
-            if ($arg instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $arg->class instanceof PhpParser\Node\Name
-                && $arg->name instanceof PhpParser\Node\Identifier
-                && $arg->name->name === 'class'
-            ) {
-                return [strtolower((string) $arg->class->getAttribute('resolvedName')) => true];
+            if ($class !== null) {
+                return [strtolower($class) => true];
             }
         }
 

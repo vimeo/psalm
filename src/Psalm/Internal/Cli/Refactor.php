@@ -6,6 +6,7 @@ namespace Psalm\Internal\Cli;
 
 use AssertionError;
 use Psalm\Exception\RefactorException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
@@ -54,14 +55,6 @@ final class Refactor
 {
     private const IDENTIFIER = '[a-zA-Z_\\x80-\\xff][a-zA-Z0-9_\\x80-\\xff]*';
     private const CLASS_NAME = '(?:' . self::IDENTIFIER . '\\\\)*' . self::IDENTIFIER;
-
-    /**
-     * Names PHP reserves for types, which are not keywords but still cannot name a class.
-     */
-    private const RESERVED_CLASS_NAMES = [
-        'bool', 'false', 'float', 'int', 'iterable', 'mixed', 'never', 'null', 'object', 'parent', 'self', 'string',
-        'true', 'void',
-    ];
 
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
@@ -199,7 +192,6 @@ final class Refactor
 
         // `--move=X` is the same as `--move X`.
         $args = [];
-        $expects_destination = false;
 
         foreach (CliUtils::getArguments() as $arg) {
             $separator = strpos($arg, '=');
@@ -208,20 +200,13 @@ final class Refactor
                 $option = substr($arg, 0, $separator);
 
                 if (in_array($option, ['--move', '--into', '--rename', '--to'], true)) {
-                    $value_start = $separator + 1;
-                    if (($option === '--into' || $option === '--to') && substr($arg, $value_start, 1) === '\\') {
-                        ++$value_start;
-                    }
-
                     $args[] = $option;
-                    $args[] = substr($arg, $value_start);
-                    $expects_destination = false;
+                    $args[] = substr($arg, $separator + 1);
                     continue;
                 }
             }
 
-            $args[] = $expects_destination && str_starts_with($arg, '\\') ? substr($arg, 1) : $arg;
-            $expects_destination = $arg === '--into' || $arg === '--to';
+            $args[] = $arg;
         }
 
         $operation = null;
@@ -290,6 +275,8 @@ final class Refactor
                     fwrite(STDERR, 'Expecting a previous argument' . PHP_EOL);
                     exit(1);
                 }
+
+                $arg = self::stripLeadingBackslash($arg);
 
                 if (trim($arg) === '') {
                     fwrite(STDERR, $expects_a_value($operation));
@@ -409,7 +396,7 @@ final class Refactor
         return count($tokens) !== 2
             || !is_array($tokens[1])
             || $tokens[1][0] !== T_STRING
-            || in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true);
+            || isset(ClassLikeAnalyzer::RESERVED_CLASS_NAMES[strtolower($name)]);
     }
 
     private static function exitOnShapeError(string $source, string $destination): void

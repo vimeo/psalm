@@ -11,20 +11,22 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
-use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function count;
 use function strcspn;
 use function strpos;
 use function strtolower;
@@ -45,6 +47,8 @@ final class StaticPropertyAssignmentAnalyzer
         Union $assignment_value_type,
         Context $context,
     ): ?bool {
+        $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt,
             $context->self,
@@ -65,9 +69,10 @@ final class StaticPropertyAssignmentAnalyzer
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
-        $prop_name = $stmt->name;
+        // the fetch of the target analysed the name
+        $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) ?? '';
 
         $fq_class_names = [];
 
@@ -86,20 +91,11 @@ final class StaticPropertyAssignmentAnalyzer
             }
         }
 
+        $stored_value_type = null;
+        $is_converted = false;
+
         foreach ($fq_class_names as $fq_class_name) {
-            if (!$prop_name instanceof PhpParser\Node\Identifier) {
-                $was_inside_general_use = $context->inside_general_use;
-
-                $context->inside_general_use = true;
-
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $prop_name, $context) === false) {
-                    $context->inside_general_use = $was_inside_general_use;
-
-                    return false;
-                }
-
-                $context->inside_general_use = $was_inside_general_use;
-
+            if ($prop_name === '') {
                 if (!$context->ignore_variable_property) {
                     $codebase->analyzer->addMixedMemberName(
                         strtolower($fq_class_name) . '::$',
@@ -107,7 +103,7 @@ final class StaticPropertyAssignmentAnalyzer
                     );
                 }
 
-                return null;
+                continue;
             }
 
             $property_id = $fq_class_name . '::$' . $prop_name;
@@ -144,7 +140,7 @@ final class StaticPropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -153,7 +149,7 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             $declaring_property_class = (string) $codebase->properties->getDeclaringClassForProperty(
-                $fq_class_name . '::$' . $prop_name->name,
+                $property_id,
                 false,
             );
 
@@ -165,7 +161,7 @@ final class StaticPropertyAssignmentAnalyzer
                     $context,
                     $fq_class_name,
                     $declaring_property_class,
-                    $prop_name->name,
+                    $prop_name,
                 );
             }
 
@@ -204,11 +200,9 @@ final class StaticPropertyAssignmentAnalyzer
                 if ($source_analyzer instanceof ClassAnalyzer
                     && $fq_class_name === $source_analyzer->getFQCLN()
                 ) {
-                    $prop_name_name = $prop_name->name;
-
-                    $source_analyzer->inferred_property_types[$prop_name_name] = Type::combineUnionTypes(
+                    $source_analyzer->inferred_property_types[$prop_name] = Type::combineUnionTypes(
                         $assignment_value_type,
-                        $source_analyzer->inferred_property_types[$prop_name_name] ?? null,
+                        $source_analyzer->inferred_property_types[$prop_name] ?? null,
                     );
                 }
             }
@@ -218,24 +212,25 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             if ($class_property_type->hasMixed()) {
-                return null;
+                // a property of any type stores the value as it is
+                $stored_value_type = Type::combineUnionTypes($stored_value_type, $assignment_value_type, $codebase);
+
+                continue;
             }
 
-            $class_property_type = TypeExpander::expandUnion(
+            $class_property_type = AtomicPropertyFetchAnalyzer::expandSelfAndStatic(
                 $codebase,
                 $class_property_type,
+                $class_storage,
+                $property_id,
                 $fq_class_name,
-                $fq_class_name,
-                $class_storage->parent_class,
-                true,
-                false,
                 $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_class_name),
                 )->final,
             );
 
             $assignment_location = new CodeLocation(
-                $statements_analyzer->getSource(),
+                $statements_analyzer,
                 $assignment_value ?? $stmt,
                 $context->include_location,
             );
@@ -263,6 +258,17 @@ final class StaticPropertyAssignmentAnalyzer
                 );
             }
 
+            $not_callable_here = CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                $statements_analyzer,
+                $assignment_value_type,
+                $class_property_type,
+                $context,
+            );
+
+            if ($not_callable_here !== []) {
+                $type_match_found = false;
+            }
+
             $mismatch_reporter = new PropertyTypeMismatchReporter(
                 $statements_analyzer,
                 $assignment_value_type,
@@ -271,6 +277,7 @@ final class StaticPropertyAssignmentAnalyzer
                 $var_id ?? $property_id,
                 $property_id,
                 $context->strict_types,
+                can_fit: count($not_callable_here) < count($assignment_value_type->getAtomicTypes()),
             );
 
             if ($mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)
@@ -279,10 +286,32 @@ final class StaticPropertyAssignmentAnalyzer
                 $mismatch_reporter->reportNullAndFalse();
             }
 
+            $stored_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                $codebase,
+                $assignment_value_type,
+                $class_storage->properties[$prop_name]->signature_type ?? null,
+            );
+
+            // the value of the assignment is what the property of any of the classes holds
+            $is_converted = $is_converted || $stored_type !== $assignment_value_type;
+            $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
+
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
-                $context->vars_in_scope[$var_id] = $assignment_value_type;
+                $context->vars_in_scope[$var_id] = $stored_type;
             }
+
+            if ($type_match_found) {
+                InstancePropertyAssignmentAnalyzer::bindObjectsBuiltEmpty(
+                    $codebase,
+                    $context,
+                    $union_comparison_results,
+                );
+            }
+        }
+
+        if ($is_converted) {
+            $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, $stored_value_type);
         }
 
         return null;

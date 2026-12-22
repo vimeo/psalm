@@ -16,7 +16,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_flip;
-use function array_search;
 use function in_array;
 use function is_array;
 use function is_int;
@@ -26,10 +25,7 @@ use const FILTER_DEFAULT;
 use const FILTER_FLAG_NONE;
 use const FILTER_REQUIRE_ARRAY;
 use const FILTER_VALIDATE_REGEXP;
-use const INPUT_COOKIE;
 use const INPUT_ENV;
-use const INPUT_GET;
-use const INPUT_POST;
 use const INPUT_SERVER;
 
 /**
@@ -72,21 +68,16 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $function_id   = $event->getFunctionId();
         $code_location = $event->getCodeLocation();
-        $codebase      = $statements_analyzer->getCodebase();
+        $codebase      = $statements_analyzer->codebase;
 
         if (! isset($call_args[0]) || ! isset($call_args[1])) {
-            return FilterUtils::missingFirstArg($codebase);
+            return FilterUtils::getInvalidArgType($codebase);
         }
 
         $first_arg_type = $statements_analyzer->node_data->getType($call_args[0]->value);
         if ($first_arg_type && ! $first_arg_type->isInt()) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                // throws
-                return Type::getNever();
-            }
-
             // default option won't be used in this case
-            return Type::getNull();
+            return FilterUtils::getInvalidArgType($codebase);
         }
 
         $filter_int_used = FILTER_DEFAULT;
@@ -133,17 +124,8 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
-        [
-            $default,
-            $min_range,
-            $max_range,
-            $has_range,
-            $regexp,
-            $default_possibly_undefined,
-            $decimal,
-        ] = FilterUtils::getOptions(
+        $filter_options = FilterUtils::getOptions(
             $filter_int_used,
-            $flags_int_used,
             $options,
             $statements_analyzer,
             $code_location,
@@ -166,11 +148,11 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetTypeWithDefault(
             $flags_int_used,
             $throws_on_failure,
-            $default,
-            $default_possibly_undefined,
+            $filter_options->default,
+            $filter_options->default_possibly_undefined,
         );
 
-        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $filter_options->regexp === null) {
             if ($codebase->analysis_php_version_id >= 8_00_00) {
                 // throws
                 return Type::getNever();
@@ -180,17 +162,9 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return $fails_or_not_set_type;
         }
 
-        $possible_types = [
-            '$_GET' => INPUT_GET,
-            '$_POST' => INPUT_POST,
-            '$_COOKIE' => INPUT_COOKIE,
-            '$_SERVER' => INPUT_SERVER,
-            '$_ENV' => INPUT_ENV,
-        ];
-
         $first_arg_type_type = $first_arg_type->getSingleIntLiteral();
-        $global_name = array_search($first_arg_type_type->value, $possible_types);
-        if (!$global_name) {
+        $global_name = FilterUtils::INPUT_GLOBALS[$first_arg_type_type->value] ?? null;
+        if ($global_name === null) {
             // invalid
             if ($codebase->analysis_php_version_id >= 8_00_00) {
                 // throws
@@ -216,23 +190,27 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return null;
         }
 
+        // the "default" option is used for a variable that isn't set, not for a value of the wrong shape
+        $fails_or_not_set_without_default_type = Type::combineUnionTypes(
+            $not_set_type,
+            FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+        );
+
         // in all these cases it can fail or be not set, depending on whether the variable is set or not
-        $redundant_error_return_type = FilterUtils::checkRedundantFlags(
+        if (FilterUtils::checkRedundantFlags(
             $filter_int_used,
             $flags_int_used,
-            $fails_or_not_set_type,
             $statements_analyzer,
             $code_location,
             $codebase,
-        );
-        if ($redundant_error_return_type !== null) {
-            return $redundant_error_return_type;
+        )) {
+            return $fails_or_not_set_without_default_type;
         }
 
         if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-            && in_array($first_arg_type_type->value, [INPUT_COOKIE, INPUT_SERVER, INPUT_ENV], true)) {
+            && in_array($first_arg_type_type->value, [INPUT_SERVER, INPUT_ENV], true)) {
             // these globals can never be an array
-            return $fails_or_not_set_type;
+            return $fails_or_not_set_without_default_type;
         }
 
         // @todo eventually this needs to be changed when we fully support filter_has_var
@@ -261,22 +239,25 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return null;
         }
 
+        FilterUtils::reportRedundantNullOnFailure(
+            $filter_int_used,
+            $flags_int_used,
+            $filter_options,
+            $input_type,
+            $statements_analyzer,
+            $code_location,
+        );
+
         return FilterUtils::getReturnType(
             $filter_int_used,
             $flags_int_used,
+            $filter_options,
             $input_type,
             $fails_type,
             $not_set_type,
             $statements_analyzer,
             $code_location,
-            $codebase,
             $function_id,
-            $has_range,
-            $min_range,
-            $max_range,
-            $regexp,
-            false,
-            $decimal,
         );
     }
 }

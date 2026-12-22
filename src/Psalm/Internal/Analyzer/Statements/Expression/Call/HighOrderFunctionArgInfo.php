@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
@@ -15,6 +16,7 @@ use Psalm\Type\Union;
 /**
  * @internal
  * @psalm-immutable
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class HighOrderFunctionArgInfo
 {
@@ -26,6 +28,7 @@ final class HighOrderFunctionArgInfo
     /**
      * @psalm-param HighOrderFunctionArgInfo::TYPE_* $type
      * @param ?non-empty-lowercase-string $callable_id the function or the declaring method called
+     * @param CapabilitySet|null $capabilities those of the function, if its storage doesn't tell them
      * @psalm-mutation-free
      */
     public function __construct(
@@ -33,6 +36,7 @@ final class HighOrderFunctionArgInfo
         private readonly FunctionLikeStorage $function_storage,
         private readonly ?ClassLikeStorage $class_storage = null,
         private readonly ?string $callable_id = null,
+        private readonly ?int $capabilities = null,
     ) {
     }
 
@@ -72,7 +76,7 @@ final class HighOrderFunctionArgInfo
                 new TClosure(
                     $this->function_storage->params,
                     $this->function_storage->return_type,
-                    $this->function_storage->capabilities,
+                    $this->capabilities ?? $this->function_storage->capabilities,
                     callable_id: $this->callable_id,
                 ),
             ]),
@@ -80,7 +84,7 @@ final class HighOrderFunctionArgInfo
                 new TCallable(
                     $this->function_storage->params,
                     $this->function_storage->return_type,
-                    $this->function_storage->capabilities,
+                    $this->capabilities ?? $this->function_storage->capabilities,
                     callable_id: $this->callable_id,
                 ),
             ]),

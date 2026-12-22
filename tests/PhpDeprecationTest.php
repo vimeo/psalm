@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -18,6 +21,37 @@ final class PhpDeprecationTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testNamespacedConstantShadowsADeprecatedGlobalOneOfAnotherFile(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $global = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'global.php';
+        $declaring = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'declaring.php';
+        $using = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'using.php';
+
+        $this->addFile(
+            $global,
+            '<?php
+                /** @deprecated */
+                const OLD_LIMIT = 5;',
+        );
+        $this->addFile(
+            $declaring,
+            '<?php
+                namespace App;
+                const OLD_LIMIT = 10;',
+        );
+        $this->addFile(
+            $using,
+            '<?php
+                namespace App;
+                echo OLD_LIMIT;',
+        );
+
+        $this->analyzeFile($using, new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -25,6 +59,30 @@ final class PhpDeprecationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namespacedConstantNamedLikeADeprecatedNativeOneIsNotDeprecated' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const E_STRICT = 2048;
+                    const SORT_LOCALE_STRING = 5;
+
+                    echo E_STRICT;
+                    $list = ["b", "a"];
+                    sort($list, SORT_LOCALE_STRING);',
+            ],
+            'namespacedConstantNamedLikeADeprecatedUserOneIsNotDeprecated' => [
+                'code' => '<?php
+                    namespace {
+                        /** @deprecated */
+                        const OLD_LIMIT = 5;
+                    }
+
+                    namespace App {
+                        const OLD_LIMIT = 10;
+
+                        echo OLD_LIMIT;
+                    }',
+            ],
             'arrayObjectSortingIsNotDeprecated' => [
                 'code' => '<?php
                     $o = new ArrayObject(["b" => 2, "a" => 1]);
@@ -393,6 +451,17 @@ final class PhpDeprecationTest extends TestCase
                     $q = http_build_query(new stdClass());',
                 'error_message' => 'Passing an object as the data argument of http_build_query() is deprecated since PHP 8.6',
             ],
+            'templateBoundedByAnObjectPassedToHttpBuildQuery' => [
+                'code' => '<?php
+                    /**
+                     * @template T of stdClass
+                     * @param T $data
+                     */
+                    function f(stdClass $data): string {
+                        return http_build_query($data);
+                    }',
+                'error_message' => 'Passing an object as the data argument of http_build_query() is deprecated since PHP 8.6',
+            ],
             'objectPassedToDeflateInit' => [
                 'code' => '<?php
                     $c = deflate_init(ZLIB_ENCODING_DEFLATE, new stdClass());',
@@ -640,6 +709,15 @@ final class PhpDeprecationTest extends TestCase
                     }',
                 'error_message' => 'The method SplObjectStorage::attach is deprecated since PHP 8.5, use SplObjectStorage::offsetSet',
             ],
+            'methodOfAPdoDriverDeprecatedInPhp85' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $pdo->sqliteCreateFunction("f", "strtoupper");
+                    }',
+                'error_message' => 'The method PDO::sqliteCreateFunction is deprecated since PHP 8.5',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
             'constantDeprecatedInPhp81' => [
                 'code' => '<?php
                     $a = filter_var("a", FILTER_SANITIZE_STRING);',
@@ -648,6 +726,15 @@ final class PhpDeprecationTest extends TestCase
             'constantDeprecatedInPhp84' => [
                 'code' => '<?php
                     error_reporting(E_ALL & ~E_STRICT);',
+                'error_message' => 'The constant E_STRICT is deprecated since PHP 8.4',
+            ],
+            'nativeConstantNamedInANamespaceWithoutItsOwnIsDeprecated' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const SORT_LOCALE_STRING = 5;
+
+                    echo E_STRICT;',
                 'error_message' => 'The constant E_STRICT is deprecated since PHP 8.4',
             ],
             'classConstantDeprecatedInPhp85' => [
