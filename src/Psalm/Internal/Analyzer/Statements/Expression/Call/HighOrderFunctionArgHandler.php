@@ -249,7 +249,7 @@ final class HighOrderFunctionArgHandler
                     $storage,
                     callable_id: $function_id,
                     capabilities: $input_arg_expr->isFirstClassCallable()
-                        ? self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage)
+                        ? self::getNativeCapabilities($statements_analyzer, $function_id, $storage)
                         : null,
                 );
             }
@@ -394,7 +394,6 @@ final class HighOrderFunctionArgHandler
      */
     private static function getNativeCapabilities(
         StatementsAnalyzer $statements_analyzer,
-        Context $context,
         string $function_id,
         FunctionLikeStorage $storage,
     ): ?int {
@@ -406,7 +405,6 @@ final class HighOrderFunctionArgHandler
 
         return $codebase->functions->getCallMapFunctionCapabilities(
             $statements_analyzer,
-            $context,
             $codebase,
             $function_id,
             null,
@@ -449,7 +447,7 @@ final class HighOrderFunctionArgHandler
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
                 $storage,
                 callable_id: $callable_id,
-                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $callable_id, $storage),
+                capabilities: self::getNativeCapabilities($statements_analyzer, $callable_id, $storage),
             );
         }
 

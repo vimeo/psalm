@@ -863,7 +863,6 @@ final class CallableTypeComparator
                 $purity = InternalCallMapHandler::inCallMap($function_id)
                     ? $codebase->functions->getCallMapFunctionCapabilities(
                         $statements_analyzer,
-                        $context,
                         $codebase,
                         $function_id,
                         null,
@@ -1430,7 +1429,6 @@ final class CallableTypeComparator
             $matching_callable->return_type,
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
-                $context,
                 $codebase,
                 $function_id,
                 null,
