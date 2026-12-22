@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Psalm\Config;
 
 use function array_flip;
+use function array_keys;
 use function basename;
 use function dirname;
 use function file_get_contents;
@@ -16,11 +17,13 @@ use function file_put_contents;
 use function get_extension_funcs;
 use function get_loaded_extensions;
 use function glob;
+use function implode;
 use function json_decode;
 use function ksort;
 use function mkdir;
 use function preg_replace;
 use function sort;
+use function str_contains;
 use function str_replace;
 use function strtolower;
 use function sys_get_temp_dir;
@@ -285,9 +288,11 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             $kept[strtolower((string) preg_replace('/^ext-/', '', $package))] = true;
         }
 
+        // the restart drops every extension whose ini line contains the name: `xml` takes `simplexml` with it
+        $kept_names = implode("\n", array_keys($kept));
         foreach (get_loaded_extensions() as $name) {
             $functions = get_extension_funcs($name);
-            if (!isset($kept[strtolower($name)]) && $functions !== false && $functions !== []) {
+            if (!str_contains($kept_names, strtolower($name)) && $functions !== false && $functions !== []) {
                 return [$name, $functions[0]];
             }
         }
