@@ -4210,6 +4210,25 @@ final class ClosureTest extends TestCase
                         [1, 2, 3]
                     );',
             ],
+            'variadicClosureArgTakesEveryArgument' => [
+                'code' => '<?php
+                    /** @param Closure(int, string): bool $c */
+                    function takesTwo(Closure $c): void {
+                        $c(1, "a");
+                    }
+
+                    /** @param Closure(int...): bool $c */
+                    function takesAny(Closure $c): void {
+                        $c(1, 2);
+                    }
+
+                    takesTwo(function (...$a): bool {
+                        return $a !== [];
+                    });
+                    takesAny(function ($a, $b): bool {
+                        return $a > $b;
+                    });',
+            ],
             'returnsTypedClosure' => [
                 'code' => '<?php
                     /**
