@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
@@ -1341,6 +1342,9 @@ final class AtomicTypeComparator
             return true;
         }
 
+        $type1_part = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
+        $type2_part = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
+
         if ($type1_part instanceof TIterable && $type2_part instanceof TNamedObject) {
             $type1_part = self::getTraversableHalf($codebase, $type1_part, $type2_part, false) ?? $type1_part;
         } elseif ($type2_part instanceof TIterable && $type1_part instanceof TNamedObject) {
@@ -1777,6 +1781,19 @@ final class AtomicTypeComparator
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
             && !$codebase->classlike_storage_provider->get($object->value)->final;
+    }
+
+    /**
+     * The object without the methods `method_exists()` found (`A&object{foo()}`) if $other, or a child of it, may
+     * have them
+     */
+    private static function withoutPossibleMethods(Codebase $codebase, Atomic $object, Atomic $other): Atomic
+    {
+        return $object instanceof TNamedObject
+            && ($methods = AssertionReconciler::getCheckedMethods($object)) !== null
+            && AssertionReconciler::getShapedObject($codebase, $methods, $other) !== null
+                ? AssertionReconciler::withoutCheckedMethods($object)
+                : $object;
     }
 
     /**
