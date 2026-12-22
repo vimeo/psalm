@@ -2909,6 +2909,185 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classConstantArrayImplicitKeyAfterAnotherConstant' => [
+                'code' => '<?php
+                    class A {
+                        public const FIVE = "5";
+                        public const KNOWN = [self::FIVE => "a", "b"];
+                        public const LATE = [self::FIVE => "a", self::LATER];
+                        public const LOWER_KNOWN = [10 => "a", 2 => "b", "c"];
+                        public const LOWER_LATE = [10 => "a", 2 => "b", self::LATER];
+                        public const NEGATIVE_LATE = ["-5" => "a", self::LATER];
+                        public const LATER = "z";
+                    }
+
+                    $known = A::KNOWN;
+                    $late = A::LATE;
+                    $lower_known = A::LOWER_KNOWN;
+                    $lower_late = A::LOWER_LATE;
+                    $negative_late = A::NEGATIVE_LATE;
+                ',
+                'assertions' => [
+                    '$known===' => 'array{5: \'a\', 6: \'b\'}',
+                    '$late===' => 'array{5: \'a\', 6: \'z\'}',
+                    '$lower_known===' => 'array{10: \'a\', 11: \'c\', 2: \'b\'}',
+                    '$lower_late===' => 'array{10: \'a\', 11: \'z\', 2: \'b\'}',
+                    '$negative_late===' => 'array{-4: \'z\', -5: \'a\'}',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantArrayKeysAreCast' => [
+                'code' => '<?php
+                    class A {
+                        public const BOOLS = [true => "a", false => "b", "c"];
+                        public const BOOLS_LATE = [true => "a", false => "b", self::LATER];
+                        public const NULL_KEY = [null => "a"];
+                        public const NULL_KEY_LATE = [null => self::LATER];
+                        public const FLOAT_KEY = [1.7 => "a", "b"];
+                        public const FLOAT_KEY_LATE = [1.7 => "a", self::LATER];
+                        public const LATER = "z";
+                    }
+
+                    $bools = A::BOOLS;
+                    $bools_late = A::BOOLS_LATE;
+                    $null_key = A::NULL_KEY;
+                    $null_key_late = A::NULL_KEY_LATE;
+                    $float_key = A::FLOAT_KEY;
+                    $float_key_late = A::FLOAT_KEY_LATE;
+                ',
+                'assertions' => [
+                    '$bools===' => 'array{0: \'b\', 1: \'a\', 2: \'c\'}',
+                    '$bools_late===' => 'array{0: \'b\', 1: \'a\', 2: \'z\'}',
+                    '$null_key===' => 'array{\'\': \'a\'}',
+                    '$null_key_late===' => 'array{\'\': \'z\'}',
+                    '$float_key===' => 'array{1: \'a\', 2: \'b\'}',
+                    '$float_key_late===' => 'array{1: \'a\', 2: \'z\'}',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantArrayKeyOfUnknownValueHidesTheNextKey' => [
+                'code' => '<?php
+                    class A {
+                        /** @var string */
+                        public const NAME = "7";
+                        /** @var int<5, max> */
+                        public const FROM_FIVE = 7;
+                        public const AFTER_STRING = [self::NAME => "a", "b"];
+                        public const AFTER_RANGE = [self::FROM_FIVE => "a", "b"];
+                        public const AFTER_NAME = ["n" => "a", "b"];
+                    }
+
+                    $after_string = A::AFTER_STRING;
+                    $after_range = A::AFTER_RANGE;
+                    $after_name = A::AFTER_NAME;
+                ',
+                'assertions' => [
+                    '$after_string===' => 'non-empty-array<int|string, \'a\'|\'b\'>',
+                    '$after_range===' => 'non-empty-array<int<5, max>, \'a\'|\'b\'>',
+                    '$after_name===' => 'array{0: \'b\', n: \'a\'}',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingAnOptionalKeyKeepsThePreviousValue' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array{a?: int, b?: int} */
+                        public const OPTIONAL = ["a" => 1];
+                        public const KNOWN = ["a" => "x", ...self::OPTIONAL];
+                        public const LATE = ["a" => "x", ...self::OPTIONAL_LATE, "l" => self::LATER];
+                        public const LIST_LATE = [...self::OPTIONAL_LIST_LATE, "b"];
+                        public const LATER = "z";
+                        public const OPTIONAL_LATE = \PHP_OS_FAMILY === "Windows" ? ["a" => 1] : [];
+                        public const OPTIONAL_LIST_LATE = \PHP_OS_FAMILY === "Windows" ? ["x"] : [];
+                    }
+
+                    $known = A::KNOWN;
+                    $late = A::LATE;
+                    $list_late = A::LIST_LATE;
+                ',
+                'assertions' => [
+                    '$known===' => 'array{a: \'x\'|int, b?: int}',
+                    '$late===' => 'array{a: \'x\'|1, l: \'z\'}',
+                    '$list_late===' => 'non-empty-list<\'b\'|\'x\'>',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingAnUnknownArray' => [
+                'code' => '<?php
+                    class A {
+                        /** @var mixed */
+                        public const UNKNOWN = ["k" => 1];
+                        public const COPY = [...self::UNKNOWN, "a"];
+                    }
+
+                    $copy = A::COPY;
+                ',
+                'assertions' => [
+                    '$copy===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantArrayKeepsItsClassStringKeys' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    class A {
+                        public const KNOWN = [Foo::class => 1];
+                        public const LATE = [Foo::class => self::LATER];
+                        public const LATE_COPY = [...self::LATE, "z" => 1];
+                        public const LATER = 2;
+                    }
+
+                    $known = A::KNOWN;
+                    $late = A::LATE;
+                    $late_copy = A::LATE_COPY;
+                ',
+                'assertions' => [
+                    '$known===' => 'array{Foo::class: 1}',
+                    '$late===' => 'array{Foo::class: 2}',
+                    '$late_copy===' => 'array{Foo::class: 2, z: 1}',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'classConstantArrayNegativeKeyBeforePhp8' => [
+                'code' => '<?php
+                    class A {
+                        public const KNOWN = [-5 => "a", "b"];
+                        public const LATE = [-5 => "a", self::LATER];
+                        public const LATER = "z";
+                    }
+
+                    $known = A::KNOWN;
+                    $late = A::LATE;
+                ',
+                'assertions' => [
+                    '$known===' => 'array{-5: \'a\', 0: \'b\'}',
+                    '$late===' => 'array{-5: \'a\', 0: \'z\'}',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '7.4',
+            ],
+            'classConstantArrayPastPhpIntMax' => [
+                'code' => '<?php
+                    class A {
+                        public const LATE = [9223372036854775807 => self::LATER, "b"];
+                        public const LATER = "z";
+                    }
+
+                    $late = A::LATE;
+                ',
+                'assertions' => [
+                    '$late===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['MissingClassConstType', 'InvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
             'lateConstantResolutionSpreadEmptyArray' => [
                 'code' => '<?php
                     class A {
