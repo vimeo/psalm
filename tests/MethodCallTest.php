@@ -2542,6 +2542,46 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfTheClassATemplateIsIntersectedWith' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function bar(): int { return 1; }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&Foo $object
+                     */
+                    function foo(object $object): int {
+                        $result = $object::bar();
+                        return $result;
+                    }',
+            ],
+            'staticMethodOfATemplateNarrowedToAMissingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     */
+                    function guarded(object $object): void {
+                        if (class_exists("Missing") && $object instanceof Missing) {
+                            $object::bar();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $object
+                     */
+                    function suppressed(mixed $object): void {
+                        if ($object instanceof OtherMissing) {
+                            $object::bar();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
                 'code' => '<?php
                     /** @template T */
