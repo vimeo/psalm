@@ -42,14 +42,12 @@ use UnexpectedValueException;
 
 use function array_diff_key;
 use function array_filter;
-use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
 use function assert;
 use function count;
-use function ksort;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -305,30 +303,28 @@ final class Algebra
                 $other_indexes = [];
 
                 foreach ($clause_a->possibilities as $var_id => $possibilities) {
-                    if (count($possibilities) === 1 && isset($candidates_by_var_id[$var_id])) {
-                        $possibility_key = array_key_first($possibilities);
-                        // the possibility of a clause on one variable is not met again
-                        $keys = $has_several_variables
-                            ? $opposite_keys[$var_id][$possibility_key] ??= self::getOppositeKeys(
-                                $possibilities[$possibility_key],
-                                $single_possibilities[$var_id],
-                            )
-                            : self::getOppositeKeys(
-                                $possibilities[$possibility_key],
-                                array_intersect_key($single_possibilities[$var_id], $candidates_by_var_id[$var_id]),
-                            );
+                    if (count($possibilities) !== 1 || !isset($candidates_by_var_id[$var_id])) {
+                        continue;
+                    }
 
-                        foreach ($keys as $opposite_key) {
-                            foreach ($candidates_by_var_id[$var_id][$opposite_key] ?? [] as $k) {
-                                if ($k > $i) {
-                                    $other_indexes[$k] = true;
-                                }
+                    $possibility_key = array_key_first($possibilities);
+                    // the next clauses with the same possibility are only resolved with some of the same clauses
+                    $keys = $opposite_keys[(int) $has_several_variables][$var_id][$possibility_key]
+                        ??= self::getOppositeKeysAfter(
+                            $i,
+                            $possibilities[$possibility_key],
+                            $single_possibilities[$var_id],
+                            $candidates_by_var_id[$var_id],
+                        );
+
+                    foreach ($keys as $opposite_key) {
+                        foreach ($candidates_by_var_id[$var_id][$opposite_key] as $k) {
+                            if ($k > $i) {
+                                $other_indexes[$k] = true;
                             }
                         }
                     }
                 }
-
-                ksort($other_indexes);
 
                 foreach ($other_indexes as $k => $_) {
                     $clause_b = $clauses[$k];
@@ -413,7 +409,7 @@ final class Algebra
             }
         }
 
-        $opposite_keys = [];
+        $opposed_possibilities = [];
         $pending_clauses = $clauses;
 
         while ($pending_clauses !== []) {
@@ -432,18 +428,17 @@ final class Algebra
 
                 if (count($clause_a->possibilities) !== 1 || count($clause_a->possibilities[$clause_var]) !== 1) {
                     foreach ($clause_a->possibilities as $var_id => $var_possibilities) {
-                        if (count($var_possibilities) !== 1) {
+                        if (count($var_possibilities) !== 1 || count($present_possibilities[$var_id]) === 1) {
                             continue;
                         }
 
                         $possibility_key = array_key_first($var_possibilities);
-                        $opposite_keys[$var_id][$possibility_key] ??= self::getOppositeKeys(
-                            $var_possibilities[$possibility_key],
-                            $present_possibilities[$var_id],
-                        );
 
                         // no clause says the opposite of a variable otherwise
-                        if ($opposite_keys[$var_id][$possibility_key] !== []) {
+                        if ($opposed_possibilities[$var_id][$possibility_key] ??= self::isOpposed(
+                            $var_possibilities[$possibility_key],
+                            $present_possibilities[$var_id],
+                        )) {
                             $clause_a = self::removeOpposedVariables($clause_a, $clauses);
 
                             break;
@@ -528,21 +523,45 @@ final class Algebra
     }
 
     /**
+     * The keys of the possibilities that are the negation of the assertion, among those of a clause after $index
+     *
      * @param array<string, Assertion> $possibilities
-     * @return list<string> the keys of the possibilities that are the negation of the assertion
+     * @param array<string, non-empty-list<int>> $indexes_by_key the clauses that have each possibility
+     * @return list<string>
      * @psalm-pure
      */
-    private static function getOppositeKeys(Assertion $assertion, array $possibilities): array
-    {
+    private static function getOppositeKeysAfter(
+        int $index,
+        Assertion $assertion,
+        array $possibilities,
+        array $indexes_by_key,
+    ): array {
         $opposite_keys = [];
 
-        foreach ($possibilities as $possibility_key => $possibility) {
-            if ($assertion->isNegationOf($possibility)) {
+        foreach ($indexes_by_key as $possibility_key => $indexes) {
+            if ($indexes[count($indexes) - 1] > $index && $assertion->isNegationOf($possibilities[$possibility_key])) {
                 $opposite_keys[] = $possibility_key;
             }
         }
 
         return $opposite_keys;
+    }
+
+    /**
+     * Whether one of the possibilities is the negation of the assertion
+     *
+     * @param array<string, Assertion> $possibilities
+     * @psalm-pure
+     */
+    private static function isOpposed(Assertion $assertion, array $possibilities): bool
+    {
+        foreach ($possibilities as $possibility) {
+            if ($assertion->isNegationOf($possibility)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
