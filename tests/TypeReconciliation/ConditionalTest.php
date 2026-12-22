@@ -7313,6 +7313,18 @@ final class ConditionalTest extends TestCase
 
                     function destructured(): bool {
                         return ([$x] = [get()])[0]?->s !== null && $x !== null;
+                    }
+
+                    final class L { /** @var list<A> */ public array $l = []; }
+
+                    function getList(): ?L { return rand(0, 1) ? new L() : null; }
+
+                    function item(): bool {
+                        if (($l = getList())?->l[0]?->s !== null) {
+                            return $l->l[0]->ok();
+                        }
+
+                        return false;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7422,7 +7434,7 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'ternaryIdenticalToABoolNarrowsAsTheTernary' => [
+            'ternaryOrComparisonIdenticalToABoolNarrowsAsItself' => [
                 'code' => '<?php
                     final class A {
                         public bool $ok = true;
@@ -7439,7 +7451,25 @@ final class ConditionalTest extends TestCase
 
                     function negated(?A $a): bool {
                         return ($a === null ? true : $a->ok) === false && $a->ok();
+                    }
+
+                    function match_(?A $a): bool {
+                        return (match (true) { $a === null => false, default => $a->ok }) === true && $a->ok();
+                    }
+
+                    function greater(?A $a): bool {
+                        return ($a?->n > 5) === true && $a->ok();
+                    }
+
+                    function arm(?A $a): int {
+                        return match (true) {
+                            $a?->n > 5 => $a->n,
+                            default => 0,
+                        };
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nullsafeMethodChainWithAFalsyDefault' => [
                 'code' => '<?php
@@ -7454,6 +7484,10 @@ final class ConditionalTest extends TestCase
 
                     function f(?A $a): bool {
                         return ($a?->me()->ok() ?? false) && $a->ok();
+                    }
+
+                    function property(?A $a): bool {
+                        return ($a?->me()->ok ?? false) && $a->ok();
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7464,6 +7498,14 @@ final class ConditionalTest extends TestCase
                     final class R {
                         /** @var int<0, 10> */
                         public int $max = 5;
+
+                        /** @var int<0, 10> */
+                        public static int $static_max = 5;
+
+                        /** @return int<min, 9> */
+                        public function staticProperty(int $a): int {
+                            return $a >= self::$static_max ? 0 : $a;
+                        }
 
                         /** @return int<min, 10> */
                         public function f(int $a): int {
@@ -12776,7 +12818,7 @@ final class ConditionalTest extends TestCase
                         return ($a?->n >= 0) && $a->ok();
                     }',
                 'error_message' => 'PossiblyNullReference',
-                'error_levels' => ['LooseEqualityComparison'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'nullsafeChainSmallerThanOneKeepsTheReceiverNullable' => [
@@ -12794,7 +12836,7 @@ final class ConditionalTest extends TestCase
                         return ($a?->n < 1) && $a->ok();
                     }',
                 'error_message' => 'PossiblyNullReference',
-                'error_levels' => ['LooseEqualityComparison'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'negatedNullsafeChainGreaterThanZeroKeepsTheReceiverNullable' => [
@@ -12812,7 +12854,7 @@ final class ConditionalTest extends TestCase
                         return (!($a?->n > 0)) && $a->ok();
                     }',
                 'error_message' => 'PossiblyNullReference',
-                'error_levels' => ['LooseEqualityComparison'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'shortTernaryWithAnotherConditionKeepsTheVarNullable' => [
@@ -12830,7 +12872,18 @@ final class ConditionalTest extends TestCase
                         return (($a !== null) ?: rand(0, 1) === 1) && $a->ok();
                     }',
                 'error_message' => 'PossiblyNullReference',
-                'error_levels' => ['LooseEqualityComparison'],
+            ],
+            'shortTernaryWhoseElseAssignsTheVarKeepsItNullable' => [
+                'code' => '<?php
+                    final class A { public function ok(): bool { return true; } }
+
+                    /** @psalm-assert-if-true !null $x */
+                    function check(?A $x): bool { return $x !== null; }
+
+                    function f(?A $a): bool {
+                        return (check($a) ?: ($a = rand(0, 1) ? new A() : null) === null) && $a->ok();
+                    }',
+                'error_message' => 'PossiblyNullReference',
             ],
             'lateStaticNarrowedToAChildWithOtherTypeArgumentsIsAContradiction' => [
                 'code' => '<?php
