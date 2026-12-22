@@ -4099,6 +4099,62 @@ final class TaintTest extends TestCase
         );
     }
 
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testPluginPropertyTaintSourcesNeedNoTaintHandler(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property-read string $email */
+            class User { public function __get(string $n): string { return ""; } }
+            class Admin extends User {}
+            class Guest extends User {}
+
+            function fresh(User $u): void { error_log("x" . $u->email); }
+            function scoped(User $u): void { $first = $u->email; error_log("x" . $u->email); }
+            function child(Admin $a): void { error_log("x" . $a->email); }
+            function optedOut(Guest $g): void { error_log("x" . $g->email); }
+            function unknownName(User $u, string $name): void { error_log("x" . (string) $u->$name); }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $storage = $event->getStorage();
+                if ($storage->name === 'User') {
+                    $storage->addPropertyReadTaintSource('email', TaintKind::PII);
+                } elseif ($storage->name === 'Guest') {
+                    $storage->addPropertyReadTaintSource('email', 0);
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertFalse($codebase->config->eventDispatcher->plugins_change_taints);
+        self::assertEqualsCanonicalizing(
+            [[7, 'TaintedPii'], [8, 'TaintedPii'], [9, 'TaintedPii']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
     public function testTaintAddedByAPluginToASuperglobalStartsAFlowAtEachRead(): void
     {
         $this->testConfig->throw_exception = false;
