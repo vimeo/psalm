@@ -35,16 +35,8 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
-        $source = $event->getStatementsSource();
-        $node_type_provider = $source->getNodeTypeProvider();
-        $arg_types = [];
-
-        foreach (['start', 'end', 'step'] as $position => $name) {
-            $arg = ArgumentsAnalyzer::getArgByPositionOrName($event->getCallArgs(), $position, $name);
-            $arg_types[] = $arg === null ? null : $node_type_provider->getType($arg->value);
-        }
-
-        [$start_type, $end_type, $step_type] = $arg_types;
+        $start_type = self::getArgType($event, 0, 'start');
+        $end_type = self::getArgType($event, 1, 'end');
 
         foreach ([$start_type, $end_type] as $bound_type) {
             if ($bound_type?->isFloat() === true) {
@@ -52,11 +44,13 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             }
         }
 
+        $step_type = self::getArgType($event, 2, 'step');
+
         if ($start_type === null
             || $end_type === null
             || $step_type === null
             || !$step_type->allFloatLiterals()
-            || $source->getCodebase()->analysis_php_version_id < 8_03_00
+            || $event->getStatementsSource()->getCodebase()->analysis_php_version_id < 8_03_00
         ) {
             return null;
         }
@@ -81,6 +75,13 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
                 $start_type->from_docblock || $end_type->from_docblock || $step_type->from_docblock,
             ))
             : null;
+    }
+
+    private static function getArgType(FunctionReturnTypeProviderEvent $event, int $position, string $name): ?Union
+    {
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($event->getCallArgs(), $position, $name);
+
+        return $arg === null ? null : $event->getStatementsSource()->getNodeTypeProvider()->getType($arg->value);
     }
 
     /**
