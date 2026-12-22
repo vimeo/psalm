@@ -3751,10 +3751,19 @@ final class ArrayFetchAnalyzer
             } elseif ($offset_type instanceof TTemplateParam) {
                 $held_types = $offset_type->as->getAtomicTypes();
             } elseif ($offset_type instanceof TTemplateKeyOf || $offset_type instanceof TTemplateValueOf) {
-                $held_types = TypeExpander::expandTemplateKeyOfAndValueOf(
-                    $codebase,
-                    new Union([$offset_type]),
-                )->getAtomicTypes();
+                $offset_union = new Union([$offset_type]);
+                $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
+
+                if ($expanded_offset_type === $offset_union) {
+                    // a key of a bound that can't be resolved is still an array key
+                    if ($offset_type instanceof TTemplateKeyOf) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                $held_types = $expanded_offset_type->getAtomicTypes();
             } else {
                 continue;
             }
