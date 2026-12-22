@@ -970,7 +970,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @return list<PhpParser\Node\Stmt> the statements of the blocks of a statement
      * @psalm-capabilities read-props
      */
-    private static function getNestedStatements(PhpParser\Node\Stmt $stmt): array
+    public static function getNestedStatements(PhpParser\Node\Stmt $stmt): array
     {
         $blocks = match (true) {
             $stmt instanceof PhpParser\Node\Stmt\If_ => [$stmt, ...$stmt->elseifs, $stmt->else],

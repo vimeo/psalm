@@ -195,8 +195,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/FileAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$namespace_name]]></code>
-      <code><![CDATA[$namespace_name]]></code>
       <code><![CDATA[$this->root_file_name]]></code>
       <code><![CDATA[$this->root_file_path]]></code>
     </RiskyTruthyFalsyComparison>
