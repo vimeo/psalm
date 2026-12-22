@@ -81,9 +81,9 @@ final class ClassTemplateParamCollector
         ?Atomic $lhs_type_part = null,
         bool $self_call = false,
     ): ?array {
-        if (!$class_storage->template_types
-            && !$static_class_storage->template_types
-            && !$static_class_storage->template_extended_params
+        if (($class_storage->template_types ?? []) === []
+            && ($static_class_storage->template_types ?? []) === []
+            && ($static_class_storage->template_extended_params ?? []) === []
         ) {
             return null;
         }
@@ -102,7 +102,7 @@ final class ClassTemplateParamCollector
             $method_name,
         );
 
-        if (!$template_types) {
+        if ($template_types === []) {
             return null;
         }
 
@@ -200,7 +200,7 @@ final class ClassTemplateParamCollector
         $template_types = $class_storage->template_types ?? [];
         $candidate_class_storages = [$class_storage];
 
-        if ($static_class_storage->template_extended_params && $method_name) {
+        if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
             $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
 
             foreach ($non_trait_class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
@@ -208,7 +208,7 @@ final class ClassTemplateParamCollector
                     $overridden_method_id->fq_class_name,
                 );
 
-                if ($overridden_class_storage->template_types) {
+                if ($overridden_class_storage->template_types !== null) {
                     $template_types += $overridden_class_storage->template_types;
                     $candidate_class_storages[] = $overridden_class_storage;
                 }
