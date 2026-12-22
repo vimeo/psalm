@@ -41,8 +41,6 @@ final class SwitchAnalyzer
         PhpParser\Node\Stmt\Switch_ $stmt,
         Context $context,
     ): ?bool {
-        $codebase = $statements_analyzer->codebase;
-
         $was_inside_conditional = $context->inside_conditional;
 
         $context->inside_conditional = true;
@@ -63,10 +61,15 @@ final class SwitchAnalyzer
 
         $temporary_switch_var_id = null;
 
+        // evaluated once, although the comparisons of several cases may be analysed one after the other
         if (!$switch_var_id
             && ($stmt->cond instanceof PhpParser\Node\Expr\FuncCall
                 || $stmt->cond instanceof PhpParser\Node\Expr\MethodCall
                 || $stmt->cond instanceof PhpParser\Node\Expr\StaticCall
+                || $stmt->cond instanceof PhpParser\Node\Expr\PreInc
+                || $stmt->cond instanceof PhpParser\Node\Expr\PreDec
+                || $stmt->cond instanceof PhpParser\Node\Expr\PostInc
+                || $stmt->cond instanceof PhpParser\Node\Expr\PostDec
             )
         ) {
             $temporary_switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
@@ -149,7 +152,6 @@ final class SwitchAnalyzer
 
             if (SwitchCaseAnalyzer::analyze(
                 $statements_analyzer,
-                $codebase,
                 $stmt,
                 $switch_var_id,
                 $case,

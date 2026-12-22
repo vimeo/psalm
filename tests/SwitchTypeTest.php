@@ -462,6 +462,23 @@ final class SwitchTypeTest extends TestCase
                         if (isset($s) && $s === 1) {}
                     }',
             ],
+            'variableDefinedBeforeANestedBreakOfACaseThatReturnsKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $s = "a";
+                                    break;
+                                }
+                                return;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'variablePossiblyDefinedWithNoTypeBeforeTheSwitchStaysUntyped' => [
                 'code' => '<?php
                     function f(int $n): void {
@@ -755,6 +772,83 @@ final class SwitchTypeTest extends TestCase
                         }
 
                         /** @psalm-check-type-exact $x = 1|null */;
+                    }',
+            ],
+            'emptyCasesAfterACaseFallingThroughItsStatementsDoNotRunThem' => [
+                'code' => '<?php
+                    /** @param 1 $x */
+                    function one(int $x): void {}
+
+                    function f(int $x): void {
+                        switch ($x) {
+                            case 1:
+                                one($x);
+                            case 2:
+                            case 3:
+                            case 4:
+                                /** @psalm-check-type-exact $x = 1|2|3|4 */;
+                                break;
+                        }
+                    }',
+            ],
+            'groupedCasesOnAnIncrementedVariableEvaluateItOnce' => [
+                'code' => '<?php
+                    function post(int $i): int {
+                        switch ($i++) {
+                            case 1:
+                                echo "a";
+                            case 2:
+                                echo "b";
+                                break;
+                        }
+
+                        return $i;
+                    }
+
+                    function pre(int $i): int {
+                        switch (--$i) {
+                            case 1:
+                            case 2:
+                                echo "b";
+                                break;
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'defaultFallingThroughInAPureFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function f(int $i): int {
+                        switch ($i) {
+                            default:
+                            case 1:
+                                return 1;
+                            case 2:
+                                return 2;
+                        }
+                    }',
+            ],
+            'switchOnABoolWithBothValues' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        switch ($b) {
+                            case true:
+                                return 1;
+                            case false:
+                                return 2;
+                        }
+                    }
+
+                    function g(?bool $b): int {
+                        switch ($b) {
+                            case null:
+                                return 0;
+                            case false:
+                                return 1;
+                            case true:
+                                return 2;
+                        }
                     }',
             ],
             'groupedCasesOnAPropertyAnOffsetOrACall' => [
@@ -3452,6 +3546,55 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableUnsetBeforeABreakOfACaseThatReturnsIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $x = 1;
+                        switch ($i) {
+                            case 1:
+                                if ($c) {
+                                    unset($x);
+                                    break;
+                                }
+                                return;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'impossibleDefaultAssigningTheVariable' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $s */
+                    function f(string $s): string {
+                        switch ($s) {
+                            case "a":
+                                break;
+                            case "b":
+                                break;
+                            default:
+                                $s = "c";
+                        }
+
+                        return $s;
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
+            'repeatedLastValueOfABool' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        switch ($b) {
+                            case true:
+                                echo 1;
+                                break;
+                            case false:
+                                echo 2;
+                                break;
+                            case false:
+                                echo 3;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+            ],
             'variableACaseOnlyReadsStaysUndefinedAfterTheSwitch' => [
                 'code' => '<?php
                     function g(int $i): void {

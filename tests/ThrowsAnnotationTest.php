@@ -525,6 +525,26 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testThrowOfASwitchCaseThatNeverReachesItsEnd(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $i): void {
+                    switch ($i) {
+                        case 1:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testCatchingTheThrowableOfAnIntersectionCoversTheGroup(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
