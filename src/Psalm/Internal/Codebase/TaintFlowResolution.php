@@ -91,12 +91,6 @@ final class TaintFlowResolution
     private const PROPERTY_FAMILY = 1;
 
     /**
-     * The prefix of the type of an edge from an array to the array it becomes once its value under a key is replaced
-     * (see ArrayAssignmentAnalyzer::getOverwritePathType())
-     */
-    private const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
-
-    /**
      * The class (see getClass()) of an open assignment of an array key: a fetch of an array value ignores
      * it, a fetch of an array key doesn't.
      */
@@ -1479,12 +1473,12 @@ final class TaintFlowResolution
 
         // most ids are of no specialization: they are told apart here rather than by a call for each
         foreach ($forward_edges as $from_id => $destinations) {
-            if (str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+            if (str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) && !isset($links[$from_id])) {
                 self::linkSpecialization($links, $from_id);
             }
 
             foreach ($destinations as $to_id => $_) {
-                if (str_contains($to_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                if (str_contains($to_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) && !isset($links[$to_id])) {
                     self::linkSpecialization($links, $to_id);
                 }
             }
@@ -1494,13 +1488,17 @@ final class TaintFlowResolution
         // well (see linkSpecialization()). Sinks are registered in $nodes too, but sources are not. A row the
         // table encodes is specialized only with the id of its specialization (see NodeTable::encode()).
         foreach ($nodes as $id => $row) {
-            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+            if (!is_string($row)
+                || (str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) && !isset($links[$id]))
+            ) {
                 self::linkSpecializationByField($links, $id, $row, $table);
             }
         }
 
         foreach ($sources as $id => $row) {
-            if (!is_string($row) || str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+            if (!is_string($row)
+                || (str_contains($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) && !isset($links[$id]))
+            ) {
                 self::linkSpecializationByField($links, $id, $row, $table);
             }
         }
@@ -2011,7 +2009,7 @@ final class TaintFlowResolution
 
         if (str_ends_with($path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)) {
             $this->array_conversion_path_types[$id] = true;
-        } elseif (str_starts_with($path_type, self::OVERWRITE_PREFIX)) {
+        } elseif (str_starts_with($path_type, DataFlowGraph::OVERWRITE_PREFIX)) {
             $this->overwrite_path_types[$id] = true;
         } elseif ($this->path_type_effects[$id] === [-1, null, -1, -1, null, false]) {
             $this->neutral_path_types[$id] = true;
@@ -2048,8 +2046,8 @@ final class TaintFlowResolution
             $foreach_marker = substr($path_type, (int) strpos($path_type, '@') + 1);
         }
 
-        if (str_starts_with($path_type, self::OVERWRITE_PREFIX)) {
-            return [-1, '!' . substr($path_type, strlen(self::OVERWRITE_PREFIX)), -1, -1, null, false];
+        if (str_starts_with($path_type, DataFlowGraph::OVERWRITE_PREFIX)) {
+            return [-1, '!' . substr($path_type, strlen(DataFlowGraph::OVERWRITE_PREFIX)), -1, -1, null, false];
         }
 
         if ($path_type === DataFlowGraph::SERIALIZATION_PATH_TYPE) {
@@ -2269,7 +2267,7 @@ final class TaintFlowResolution
             // A fetch from an array the flow is anywhere in but under the keys overwritten (see addOverwrite()):
             // not of one of those, and else anywhere in what it fetches (see applyPathType())
             $overwrite = $observed_family === self::ARRAY_FAMILY && $observed_key !== ''
-                ? $this->path_type_ids[self::OVERWRITE_PREFIX . (string) $observed_key] ?? -1
+                ? $this->path_type_ids[DataFlowGraph::OVERWRITE_PREFIX . (string) $observed_key] ?? -1
                 : -1;
 
             $next = $overwrite !== -1 && in_array($overwrite, $array_assignments, true)
@@ -4611,34 +4609,7 @@ final class TaintFlowResolution
             return true;
         }
 
-        foreach (self::getFetchedKeys($fetched_key) as $key) {
-            if (DataFlowGraph::keysMayBeEqual(substr($class, 1), $key)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The keys a fetch of key $fetched_key may fetch: the quoted keys a fetch of a key that is one of a few literals
-     * separates by '|' (see ArrayFetchAnalyzer::getFetchedKeys()), or that key
-     *
-     * @return non-empty-list<string>
-     * @psalm-pure
-     */
-    public static function getFetchedKeys(string $fetched_key): array
-    {
-        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
-            return [$fetched_key];
-        }
-
-        $keys = [];
-        foreach (explode("'|'", substr($fetched_key, 1, -1)) as $key) {
-            $keys[] = "'" . $key . "'";
-        }
-
-        return $keys;
+        return DataFlowGraph::fetchMayTake(substr($class, 1), $fetched_key);
     }
 
     /**
