@@ -4986,6 +4986,35 @@ final class MethodCallTest extends TestCase
                         return $a->total() + $b->total() + $c->total();
                     }',
             ],
+            'staticOfAnInterfaceIntersectedWithAnIterableIsIterable' => [
+                'code' => '<?php
+                    interface Sheet {
+                        public function same(): static;
+                    }
+
+                    /**
+                     * @param iterable<int>&Sheet $a
+                     * @return iterable<int>&Sheet
+                     */
+                    function iterableFirst($a) {
+                        return $a->same();
+                    }
+
+                    /**
+                     * @param Sheet&iterable<int> $a
+                     * @return Sheet&iterable<int>
+                     */
+                    function iterableLast($a) {
+                        foreach ($a->same() as $i) {
+                            echo $i + 1;
+                        }
+
+                        return $a->same();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeCallOnAnAssignmentIsEvaluatedOnceAndNarrowed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9722,6 +9751,26 @@ final class MethodCallTest extends TestCase
                      */
                     function total($sheet): void {
                         $sheet->missing();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod',
+            ],
+            'undefinedMethodOfAConditionalBoundOfAnIntersectedTemplate' => [
+                'code' => '<?php
+                    interface Sheet {}
+                    interface Other {}
+
+                    interface A {
+                        public function total(): int;
+                    }
+
+                    /**
+                     * @template M
+                     * @template T of (M is string ? Other : A)|A
+                     * @param T&Sheet $sheet
+                     * @param M $m
+                     */
+                    function f($sheet, $m): void {
+                        $sheet->total();
                     }',
                 'error_message' => 'PossiblyUndefinedMethod',
             ],
