@@ -9687,6 +9687,11 @@ return array (
     70 => 'redis',
     86 => NULL,
   ),
+  'redisblessscaniterator::' => 
+  array (
+    74 => 'redis',
+    86 => NULL,
+  ),
   'rediscluster::' => 
   array (
     70 => 'redis',
