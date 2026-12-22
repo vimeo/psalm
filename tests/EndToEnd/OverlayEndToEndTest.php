@@ -1345,15 +1345,23 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
-     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
+     * As a project declares its functions: Composer loads src/functions.php into every process
      */
-    private function writeSlowProject(): void
+    private function autoloadFunctions(): void
     {
         file_put_contents(
             $this->project . '/composer.json',
             '{"autoload": {"psr-4": {"App\\\\": "src/"}, "files": ["src/functions.php"]}}',
         );
         self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+    }
+
+    /**
+     * Composer loads functions.php into every Psalm process: it does what PSALM_TEST_SLOW names, mostly sleep
+     */
+    private function writeSlowProject(): void
+    {
+        $this->autoloadFunctions();
         $this->writeFiles(['functions.php' => self::slowFunctions('int'), 'UseFn.php' => self::USE_FN]);
     }
 
@@ -1539,6 +1547,38 @@ final class OverlayEndToEndTest extends TestCase
     }
 
     /**
+     * Each of the two alone has an answer
+     */
+    public function testAFreshProcessCannotForgetAClassOfAnAutoloadedFile(): void
+    {
+        $functions = '<?php namespace App; function helper(int $i): int { return $i; } final class X {}';
+        $constant = '<?php namespace App; final class A { public const Y = 1; }';
+        $this->writeFiles([
+            'functions.php' => $functions,
+            'A.php' => $constant,
+            'C.php' => '<?php namespace App;
+                final class C { public function g(object $o): bool { return $o instanceof X; } }',
+        ]);
+        $this->autoloadFunctions();
+        $this->recordReferences();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--overlays-from=-', '--output-format=json', '--no-progress', '--threads=1'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+            json_encode(['overlays' => [
+                ['path' => 'src/functions.php', 'contents' => str_replace(' final class X {}', '', $functions)],
+                ['path' => 'src/A.php', 'contents' => str_replace('Y = 1', 'Y = 2', $constant)],
+            ]], JSON_THROW_ON_ERROR),
+        );
+        $process->run();
+
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('unsupported', self::decodeError($process->getOutput()), $process->getOutput());
+        $this->assertStringContainsString('cannot remove the class app\\x from it', $process->getErrorOutput());
+    }
+
+    /**
      * The dependents the reference index finds, and the files a change reaches without an edge
      *
      * @param array<string, string> $files
@@ -1556,12 +1596,7 @@ final class OverlayEndToEndTest extends TestCase
         $this->writeFiles($files);
 
         if (isset($files['functions.php'])) {
-            // as a project declares its functions
-            file_put_contents(
-                $this->project . '/composer.json',
-                '{"autoload": {"psr-4": {"App\\\\": "src/"}, "files": ["src/functions.php"]}}',
-            );
-            self::newProcess(['composer', 'dump-autoload', '--quiet'], $this->project)->mustRun();
+            $this->autoloadFunctions();
         }
 
         $this->recordReferences();
