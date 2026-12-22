@@ -2361,6 +2361,27 @@ final class OverlayEndToEndTest extends TestCase
         $this->assertSame($extensions, file_get_contents($this->project . '/fresh-extensions.txt'));
     }
 
+    public function testTheFreshProcessHasTheJitOfTheRestartedOne(): void
+    {
+        $level = '<?php namespace App; final class Level { public const LOW = 1; }';
+        $this->writeFiles(['A.php' => self::A, 'Level.php' => $level]);
+        $record = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--record-references', '--no-progress', '--threads=1', '--force-jit'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        );
+        $record->run();
+        if (str_contains($record->getErrorOutput(), 'JIT is not available')) {
+            $this->markTestSkipped('This PHP has no JIT');
+        }
+        $this->assertContains($record->getExitCode(), [0, 2], $record->getErrorOutput());
+
+        $overlay = ['src/Level.php' => str_replace('1', '2', $level)];
+        [$code, $envelope] = $this->overlay($overlay, options: ['--force-jit']);
+
+        $this->assertSame([0, 'S3-fresh'], [$code, $envelope['strategy']]);
+    }
+
     /**
      * The settings of this PHP, which can load opcache but doesn't
      */

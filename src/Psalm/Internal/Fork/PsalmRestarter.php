@@ -249,9 +249,17 @@ final class PsalmRestarter extends XdebugHandler
                 }
             }
 
-            // not an option of the command: overlay mode starts processes with this file, to have the same extensions
+            // not only options of the command: overlay mode starts processes with this file, to have the same
+            // extensions, and the JIT that --force-jit insists on
             if (!$opcache_loaded) {
                 $content .= 'zend_extension=opcache' . PHP_EOL;
+            }
+            if ($this->enableJit) {
+                $settings = $this->getEffectiveOpcacheSettings();
+                $settings['memory_consumption'] = $this->getRequiredMemoryConsumption();
+                foreach ($settings as $name => $value) {
+                    $content .= 'opcache.' . $name . '=' . $value . PHP_EOL;
+                }
             }
 
             file_put_contents($this->tmpIni, $content);
