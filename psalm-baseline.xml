@@ -173,13 +173,9 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$appearing_property_class]]></code>
-      <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[!$declaring_property_class]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$parent_storage->template_types]]></code>
       <code><![CDATA[$resolved_name]]></code>
-      <code><![CDATA[$storage->template_extended_params]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/ClosureAnalyzer.php">
@@ -285,17 +281,11 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/ProjectAnalyzer.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$destination_parts[1]]]></code>
-      <code><![CDATA[$destination_parts[1]]]></code>
-      <code><![CDATA[$destination_parts[1]]]></code>
       <code><![CDATA[$php_minor_version]]></code>
-      <code><![CDATA[$source_parts[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$this_context->self]]></code>
-      <code><![CDATA[$destination_pos = strpos($destination, '*')]]></code>
       <code><![CDATA[$potential_file_path]]></code>
-      <code><![CDATA[$source_pos = strpos($source, '*')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/ForeachAnalyzer.php">
@@ -347,20 +337,15 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/SwitchAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$switch_var_id]]></code>
-      <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
-      <code><![CDATA[$switch_scope->possibly_redefined_vars]]></code>
       <code><![CDATA[$switch_scope->redefined_vars]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/SwitchCaseAnalyzer.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$new_case_equality_expr->getArgs()[1]]]></code>
-      <code><![CDATA[$switch_scope->leftover_statements[0]]]></code>
       <code><![CDATA[$traverser->traverse([$switch_condition])[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$nested_or_options]]></code>
-      <code><![CDATA[$switch_var_id]]></code>
       <code><![CDATA[$switch_var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -697,10 +682,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/NamedFunctionCallHandler.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$get_class_name = $statements_analyzer->getFQCLN()]]></code>
-      <code><![CDATA[$path_to_file]]></code>
-      <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[strpos($var_id, '>')]]></code>
-      <code><![CDATA[strpos($var_id, '[')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/NewAnalyzer.php">
@@ -724,12 +705,9 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/StaticMethod/AtomicStaticCallAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$lhs_type_part]]></code>
-      <code><![CDATA[$lhs_type_part->as]]></code>
       <code><![CDATA[$method_id]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$context->self]]></code>
-      <code><![CDATA[!$fq_class_name]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1656,9 +1634,6 @@
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="src/Psalm/Internal/Type/Comparator/CallableTypeComparator.php">
-    <MoreSpecificReturnType>
-      <code><![CDATA[TCallable|TClosure|null]]></code>
-    </MoreSpecificReturnType>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$class_name]]></code>
       <code><![CDATA[$calling_method_id]]></code>
@@ -1707,9 +1682,6 @@
       <code><![CDATA[$existing_var_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$count]]></code>
-      <code><![CDATA[$key]]></code>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>

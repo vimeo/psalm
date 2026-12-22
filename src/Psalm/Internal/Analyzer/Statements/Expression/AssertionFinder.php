@@ -25,7 +25,6 @@ use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -4273,17 +4272,8 @@ final class AssertionFinder
                 $var_type = self::getParentClassName($this_class_name, $source);
             }
 
-            if ($var_type
-                && ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                    $source,
-                    $var_type,
-                    new CodeLocation($source, $whichclass_expr),
-                    null,
-                    $source->getSuppressedIssues(),
-                    new ClassLikeNameOptions(true),
-                ) !== false
-                && $var_name
-            ) {
+            // a missing class is reported where the class constant is analyzed
+            if ($var_type && $var_name) {
                 $if_types[$var_name] = [[self::withPolarity(new IsClassEqual($var_type), $negated)]];
             }
         } else {
@@ -4560,16 +4550,11 @@ final class AssertionFinder
                 $source instanceof StatementsAnalyzer ? $source->node_data : null,
             );
 
-            while ($operand instanceof PhpParser\Node\Expr\Assign
-                || $operand instanceof PhpParser\Node\Expr\AssignRef
-                || $operand instanceof PhpParser\Node\Expr\AssignOp
-                || $operand instanceof PhpParser\Node\Expr\PreInc
-                || $operand instanceof PhpParser\Node\Expr\PreDec
-            ) {
-                $operand = $operand->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getRootVarId($operand, $this_class_name, $source);
+            $root_var_id = ExpressionIdentifier::getRootVarId(
+                ExpressionIdentifier::getVariableHoldingValue($operand),
+                $this_class_name,
+                $source,
+            );
 
             if ($root_var_id === null ? $written_var_ids !== [] : isset($written_var_ids[$root_var_id])) {
                 return null;

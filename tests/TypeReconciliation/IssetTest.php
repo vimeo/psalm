@@ -2720,6 +2720,21 @@ final class IssetTest extends TestCase
                         return new A();
                     }',
             ],
+            'issetOfAPropertyOfAPropertyThatMayBeFalseAffirmsTheObject' => [
+                'code' => '<?php
+                    final class Inner {
+                        public ?int $number = null;
+                        public string $name = "";
+                    }
+                    final class Outer {
+                        /** @var Inner|false */
+                        public $inner = false;
+                    }
+
+                    function check(Outer $outer): string {
+                        return isset($outer->inner->number) ? $outer->inner->name : "";
+                    }',
+            ],
             'issetVariableKeysWithoutChange' => [
                 'code' => '<?php
                     $arr = [[1, 2, 3], null, [1, 2, 3], null];

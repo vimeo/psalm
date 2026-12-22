@@ -358,6 +358,51 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
     }
 
+    public function testPseudoMethodsOfAStubAreNotOverloadsOfThoseOfTheClassItStubs(): void
+    {
+        $this->addFile(
+            'Base.php',
+            '<?php
+                /**
+                 * @method static int foo()
+                 * @method int bar()
+                 */
+                class Base {
+                    public static function __callStatic(string $name, array $args) {
+                        return null;
+                    }
+
+                    public function __call(string $name, array $args) {
+                        return null;
+                    }
+                }',
+        );
+
+        $this->addStubFile(
+            'base.phpstub',
+            '<?php
+                /**
+                 * @method static string foo()
+                 * @method string bar()
+                 */
+                class Base {}',
+        );
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $foo = Base::foo();
+                $bar = (new Base)->bar();',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
+        $this->assertSame('string', (string) $context->vars_in_scope['$bar']);
+    }
+
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdIsInherited(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
@@ -410,6 +455,68 @@ final class MagicMethodAnnotationTest extends TestCase
         }
 
         $this->assertSame('string', (string) $context->vars_in_scope['$foo']);
+    }
+
+    public function testPseudoMethodsAPluginAddsWithoutDeclaringIdAreCallable(): void
+    {
+        $hook = new class implements AfterClassLikeVisitInterface {
+            /**
+             * @return void
+             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
+             */
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            {
+                $storage = $event->getStorage();
+
+                if ($storage->name === 'Magic') {
+                    $method_storage = new MethodStorage();
+                    $method_storage->cased_name = 'foo';
+                    $method_storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
+                    $method_storage->return_type = Type::getInt();
+                    $storage->pseudo_methods['foo'] = $method_storage;
+
+                    $static_method_storage = clone $method_storage;
+                    $static_method_storage->cased_name = 'bar';
+                    $static_method_storage->is_static = true;
+                    $storage->pseudo_static_methods['bar'] = $static_method_storage;
+                }
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Magic {
+                    public function __call(string $name, array $args): int {
+                        return 1;
+                    }
+
+                    public static function __callStatic(string $name, array $args): int {
+                        return 1;
+                    }
+                }
+
+                /** @return callable(): int */
+                function ofObject(Magic $magic): callable {
+                    return [$magic, "foo"];
+                }
+
+                /** @return callable(): int */
+                function ofClass(): callable {
+                    return [Magic::class, "bar"];
+                }
+
+                $closure = Closure::fromCallable([new Magic(), "foo"]);',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('Closure[impure]():int', $context->vars_in_scope['$closure']->getId());
     }
 
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdYieldsToProtectedMethodWhereItIsVisible(): void
@@ -1403,6 +1510,77 @@ final class MagicMethodAnnotationTest extends TestCase
                 'assertions' => [
                     '$byName===' => 'int',
                     '$byId===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMagicMethodOverloadsAreInherited' => [
+                'code' => '<?php
+                    /**
+                     * @method static int load(string $id)
+                     * @method static string load(int $id)
+                     */
+                    class Repository {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class UserRepository extends Repository {}
+
+                    $byName = UserRepository::load("a");
+                    $byId = UserRepository::load(1);',
+                'assertions' => [
+                    '$byName===' => 'int',
+                    '$byId===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfAMagicStaticMethodCalledThroughParentIsTheCallingClass' => [
+                'code' => '<?php
+                    /** @method static static make() */
+                    class Base {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    class Child extends Base {
+                        public static function create(): static { return parent::make(); }
+                    }
+
+                    $child = Child::create();
+                    $base = Base::make();',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$base===' => 'Base',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'magicStaticMethodsOfAUnionOfClassStringsGiveTheTypesOfEach' => [
+                'code' => '<?php
+                    final class Declared {
+                        public static function make(): string { return ""; }
+                    }
+
+                    final class Hidden {
+                        private static function make(): void {}
+
+                        public static function __callStatic(string $name, array $args): int { self::make(); return 1; }
+                    }
+
+                    /** @var class-string<Declared>|class-string<Hidden> $class */
+                    $class = Declared::class;
+                    $made = $class::make();
+
+                    /** @var class-string<Hidden>|class-string<Declared> $class */
+                    $class = Declared::class;
+                    $madeInReverse = $class::make();',
+                'assertions' => [
+                    '$made===' => 'int|string',
+                    '$madeInReverse===' => 'int|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

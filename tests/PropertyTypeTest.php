@@ -6503,6 +6503,33 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'protectedPropertyOfTheTraitOfAParentRedeclaredInASubclassAccessedFromASibling' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        protected string $prop = "";
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B extends A
+                    {
+                        protected string $prop = "b";
+                    }
+
+                    class C extends A
+                    {
+                        public function read(B $b): string
+                        {
+                            $b->prop = "c";
+
+                            return $b->prop;
+                        }
+                    }',
+            ],
             'protectedPropertyRedeclaredByATraitAccessedFromASibling' => [
                 'code' => '<?php
                     class A
@@ -13031,6 +13058,55 @@ final class PropertyTypeTest extends TestCase
                         {
                             return $b->prop;
                         }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'privatePropertyOfTheTraitOfAParentRedeclaredInASubclassIsInaccessibleFromASibling' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        private string $prop = "";
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B extends A
+                    {
+                        protected string $prop = "b";
+                    }
+
+                    class C extends A
+                    {
+                        public function read(B $b): string
+                        {
+                            return $b->prop;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36 - Cannot access protected property B::$prop from context C',
+            ],
+            'privatePropertyOfATraitIsInaccessibleFromAnotherClassUsingIt' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        private int $prop = 1;
+
+                        public function read(B $b): int
+                        {
+                            return $b->prop;
+                        }
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B
+                    {
+                        use T;
                     }',
                 'error_message' => 'InaccessibleProperty',
             ],

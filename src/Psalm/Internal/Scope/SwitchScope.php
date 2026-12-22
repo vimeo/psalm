@@ -6,6 +6,7 @@ namespace Psalm\Internal\Scope;
 
 use PhpParser;
 use Psalm\Internal\Clause;
+use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
@@ -47,14 +48,14 @@ final class SwitchScope
     public ?array $redefined_vars = null;
 
     /**
-     * @var array<string, Union>|null
+     * @var array<string, Union>
      */
-    public ?array $possibly_redefined_vars = null;
+    public array $possibly_redefined_vars = [];
 
     /**
-     * @var array<PhpParser\Node\Stmt>
+     * The statements of the cases that fall through to the case being analysed, under the conditions they run in
      */
-    public array $leftover_statements = [];
+    public ?VirtualIf $fall_through_if = null;
 
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
