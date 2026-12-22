@@ -874,26 +874,25 @@ final class FunctionLikeNodeScanner
 
         $template_types = $this->existing_function_template_types + ($classlike_storage->template_types ?: []);
 
-        try {
-            $var_comments = CommentAnalyzer::getTypeFromComment(
-                $this->codebase,
-                $doc_comment,
-                $this->file_scanner,
-                $this->aliases,
-                $template_types,
-                $this->type_aliases,
-            );
+        $location = new CodeLocation($this->file_scanner, $param, null, true);
 
-            return array_pop($var_comments);
-        } catch (DocblockParseException $e) {
-            $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
-                $e,
-                $cased_function_id,
-                new CodeLocation($this->file_scanner, $param, null, true),
-            );
-        }
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            $doc_comment,
+            $this->file_scanner,
+            $this->aliases,
+            $template_types,
+            $this->type_aliases,
+            static function (DocblockParseException $e) use ($storage, $cased_function_id, $location): void {
+                $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                    $e,
+                    $cased_function_id,
+                    $location,
+                );
+            },
+        );
 
-        return null;
+        return array_pop($var_comments);
     }
 
     /**
