@@ -33,6 +33,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_key_first;
 use function count;
 use function implode;
@@ -66,6 +67,10 @@ final class AttributesAnalyzer
         int $target,
         array $suppressed_issues,
     ): void {
+        if ($attribute_groups === []) {
+            return;
+        }
+
         $codebase = $source->getCodebase();
         $appearing_non_repeatable_attributes = [];
         $has_delayed_target_validation = false;
@@ -286,7 +291,8 @@ final class AttributesAnalyzer
         // keep the char-offset keys so --find-unused-psalm-suppress can mark
         // these suppressions as used (array_values would turn them into a list,
         // which addSuppressedIssues re-keys by issue name, defeating the check)
-        $statements_analyzer->addSuppressedIssues($suppressed_issues);
+        $added_suppressions = array_diff_key($suppressed_issues, $statements_analyzer->getSuppressedIssues());
+        $statements_analyzer->addSuppressedIssues($added_suppressions);
 
         $had_returned = $context->has_returned;
         $context->has_returned = false;
@@ -299,6 +305,7 @@ final class AttributesAnalyzer
             // Use a new Context for the Attribute attribute so that it can't access `self`
             strtolower($fq_attribute_name) === "attribute" ? new Context() : $context,
         );
+        $statements_analyzer->removeSuppressedIssues($added_suppressions);
         $context->has_returned = $had_returned;
         $context->inside_attribute = $was_inside_attribute;
 

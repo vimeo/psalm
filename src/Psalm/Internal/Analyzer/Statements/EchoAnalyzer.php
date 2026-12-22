@@ -69,7 +69,7 @@ final class EchoAnalyzer
                 $context,
                 null,
                 $echo_param,
-                false,
+                null,
                 null,
                 true,
                 true,
