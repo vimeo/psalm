@@ -952,40 +952,61 @@ final class UnusedCodeTest extends TestCase
         $codebase->scanFiles();
 
         $names = ['p::' => ['P::run' => true, 'outside' => true], 'c::' => ['C::run' => true]];
-        $collect = static function () use ($codebase, $names): array {
-            $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
-            foreach ($calls as $source => $classes) {
-                foreach ($classes as $class => $methods) {
-                    $calls[$source][$class] = array_keys($methods);
-                }
-            }
-
-            return $calls;
-        };
-
         // the calls on C are possible only if it is reached, whether or not P is
-        $calls = $collect();
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
-            $calls['func p::run']['class c'],
+            array_keys($calls['func p::run']['class c']),
         );
 
         $codebase->code_use_graph->addEdge('class c', 'class p');
         $codebase->code_use_graph->addEdge('class d', 'class p');
-        $calls = $collect();
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
 
         self::assertEqualsCanonicalizing(
             ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            $calls['func p::run']['class p'],
+            array_keys($calls['func p::run']['class p']),
         );
         // P has c() as protected
-        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], $calls['func p::run']['class c']);
-        self::assertEqualsCanonicalizing(['func d::a', 'func t::b', 'func u::c'], $calls['func p::run']['class d']);
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], array_keys($calls['func p::run']['class c']));
+        self::assertEqualsCanonicalizing(
+            ['func d::a', 'func t::b', 'func u::c'],
+            array_keys($calls['func p::run']['class d']),
+        );
         // C::run() calls methods on C only, the inherited ones included
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            $calls['func c::run']['class c'],
+            array_keys($calls['func c::run']['class c']),
         );
+    }
+
+    public function testDynamicCallsOfAConstructorNamedLikeAClassAreCollectedForTheClassInheritingItsIds(): void
+    {
+        // before PHP 8 such a method is the constructor, with ids of its own
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class O { private function __construct() {} }
+            class P extends O {}
+            class C extends P { public function c(): void {} }
+            class G { public function __construct() {} }
+            class H extends G { protected function h(): void {} }
+            class I extends H {}');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+        $codebase->code_use_graph->addEdge('class p', 'class o');
+        $codebase->code_use_graph->addEdge('class c', 'class p');
+        $codebase->code_use_graph->addEdge('class h', 'class g');
+        $codebase->code_use_graph->addEdge('class i', 'class h');
+
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls([
+            'p::' => ['outside' => true],
+            'h::' => ['outside' => true],
+        ]);
+
+        self::assertArrayHasKey('func o::__construct', $calls[CodeUseGraph::PUBLIC_API]['class c']);
+        self::assertArrayNotHasKey('class h', $calls[CodeUseGraph::PUBLIC_API]);
+        self::assertArrayHasKey('func g::__construct', $calls[CodeUseGraph::PUBLIC_API]['class i']);
     }
 
     public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
