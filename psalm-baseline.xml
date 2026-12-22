@@ -636,10 +636,6 @@
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
-      <code><![CDATA[$result->non_existent_class_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_class_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_interface_method_ids[0]]]></code>
-      <code><![CDATA[$result->non_existent_interface_method_ids[0]]]></code>
       <code><![CDATA[$result->non_existent_magic_method_ids[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
