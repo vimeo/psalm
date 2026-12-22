@@ -6606,6 +6606,35 @@ final class TypeAlgebraTest extends TestCase
                         return 1;
                     }',
             ],
+            'staticPropertyPropertyStaysNarrowedWhenACallWritesAPropertyOfAVariableOfTheSameName' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public ?int $y = null;
+                    }
+
+                    final class Box {
+                        public ?Leaf $p = null;
+
+                        /** @psalm-external-mutation-free */
+                        public function set(): void {
+                            $this->p = new Leaf();
+                        }
+                    }
+
+                    final class A {
+                        public static ?Box $x = null;
+                    }
+
+                    function f(Box $x): int {
+                        if (A::$x === null || A::$x->p === null || A::$x->p->y === null) {
+                            return 0;
+                        }
+
+                        $x->set();
+
+                        return A::$x->p->y;
+                    }',
+            ],
             'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedAndThenAnOffsetIsWritten' => [
                 'code' => '<?php
                     $a = ["test" => rand(0, 1) ? null : "x"];
