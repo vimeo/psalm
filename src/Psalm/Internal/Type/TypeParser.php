@@ -849,7 +849,7 @@ final class TypeParser
             if (!$has_object) {
                 if ($bounds === []) {
                     throw new TypeParseTreeException(
-                        'Invalid templated classname \'' . $as->getId() . '\'',
+                        'Invalid templated classname \'' . $as->getSingleAtomic()->getId() . '\'',
                     );
                 }
 

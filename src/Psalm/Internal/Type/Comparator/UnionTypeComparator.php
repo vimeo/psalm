@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -1002,7 +1003,16 @@ final class UnionTypeComparator
                 continue;
             }
 
-            if ($input_part instanceof TTemplateParamClass && $input_part->union_bound !== null) {
+            if ($input_part instanceof TTemplateParamClass
+                && $input_part->union_bound !== null
+                && !array_any(
+                    $container_parts,
+                    static fn(Atomic $container_part): bool => $container_part instanceof TTypeVariable
+                        || ($container_part instanceof TTemplateParamClass
+                            && $container_part->param_name === $input_part->param_name
+                            && $container_part->defining_class === $input_part->defining_class),
+                )
+            ) {
                 $bound_class_strings = ClassLikeStringComparator::expandUnionBound($input_part);
 
                 if ($bound_class_strings !== []) {
