@@ -345,9 +345,15 @@ final class ErrorFixTest extends TestCase
         $this->assertCount(2, $issues[$src . 'B.php'] ?? []);
     }
 
+    /**
+     * @param list<string> $issues
+     */
     #[DataProvider('providerTypesOfADeclaration')]
-    public function testClassHeaderChangeReachedThroughTheTypesOfADeclaration(string $declaration, string $user): void
-    {
+    public function testClassHeaderChangeReachedThroughTheTypesOfADeclaration(
+        string $declaration,
+        string $user,
+        array $issues = ['InvalidReturnStatement', 'InvalidReturnType'],
+    ): void {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->diff_methods = true;
@@ -373,13 +379,13 @@ final class ErrorFixTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         $this->assertSame(
-            ['InvalidReturnStatement', 'InvalidReturnType'],
+            $issues,
             array_column(IssueBuffer::clear()[$src . 'B.php'] ?? [], 'type'),
         );
     }
 
     /**
-     * @return array<string, array{string, string}> what mentions the class E, and code using it
+     * @return array<string, array{0: string, 1: string, 2?: list<string>}> what mentions the class E, and code using it
      * @psalm-pure
      */
     public static function providerTypesOfADeclaration(): array
@@ -451,6 +457,21 @@ final class ErrorFixTest extends TestCase
                     public static function get(int|string $x): object|string { return is_int($x) ? new E() : $x; }
                 }',
                 'class B { public function bar(): I { return D::get(1); } }',
+            ],
+            'templateDefaultOfAClass' => [
+                '/** @template T of object = E */ class D {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }',
+                'class B { public function bar(): I { return (new D())->get(); } }',
+            ],
+            'yield' => [
+                '/** @psalm-yield E */ class D {}',
+                'class B {
+                    public function bar(D $d): Generator { $this->take(yield $d); }
+                    private function take(I $i): void { echo get_class($i); }
+                }',
+                ['InvalidArgument'],
             ],
             'typeArgumentOfTheParent' => [$box . ' /** @extends Box<E> */ class D extends Box {}', $use_box],
             'typeArgumentOfAnAncestor' => [
