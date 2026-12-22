@@ -512,7 +512,11 @@ final class ConstFetchAnalyzer
         // the storages are keyed by the lowercase path
         $file_path = strtolower($file_path);
 
-        foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$declared_constants[$const_name] = true;
+        }
+
+        foreach (\Psalm\Internal\ReadLog::withoutReads(FileStorageProvider::getAll(...)) as $other_file_path => $file_storage) {
             if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
                 return true;
             }
@@ -616,7 +620,11 @@ final class ConstFetchAnalyzer
      */
     public static function isDeclaredInCode(Codebase $codebase, string $const_name): bool
     {
-        foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$declared_constants[$const_name] = true;
+        }
+
+        foreach (\Psalm\Internal\ReadLog::withoutReads(FileStorageProvider::getAll(...)) as $file_path => $file_storage) {
             if (isset($file_storage->constants[$const_name]) && !$codebase->scanner->isStubFile($file_path)) {
                 return true;
             }
@@ -875,14 +883,15 @@ final class ConstFetchAnalyzer
             return null;
         }
 
-        if (\Psalm\Internal\ReadLog::$on) {
-            \Psalm\Internal\ReadLog::$lists['constants'] = true;
-        }
-
         $const_names = $codebase->global_constant_names ??= \Psalm\Internal\ReadLog::withoutReads(
             static fn(): array => self::getGlobalConstNames($codebase),
         );
         $const_name = $type->imported_constant ?? $type->value;
+
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$declared_constants[$const_name] = true;
+            \Psalm\Internal\ReadLog::$declared_constants[$type->text ?? $const_name] = true;
+        }
 
         if (!isset($const_names[$const_name])) {
             // an unqualified name of a namespace falls back to the global constant, as in PHP

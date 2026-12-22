@@ -1053,7 +1053,11 @@ final class SimpleTypeInferer
      */
     private static function isNamespaceConstantDeclared(string $fq_const_name): bool
     {
-        foreach (FileStorageProvider::getAll() as $file_storage) {
+        if (\Psalm\Internal\ReadLog::$on) {
+            \Psalm\Internal\ReadLog::$declared_constants[$fq_const_name] = true;
+        }
+
+        foreach (\Psalm\Internal\ReadLog::withoutReads(FileStorageProvider::getAll(...)) as $file_storage) {
             if (isset($file_storage->constants[$fq_const_name])
                 || isset($file_storage->unresolved_constants[$fq_const_name])
             ) {

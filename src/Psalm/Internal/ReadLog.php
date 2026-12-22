@@ -52,12 +52,13 @@ final class ReadLog
     /** @var array<string, true> paths checked for existence */
     public static array $paths = [];
 
-    /**
-     * 'classes' and 'files' for a loop over all of them, 'constants' and 'news' for the names of all the global
-     * constants and the `new` of all the classes, which one loop collects for the run
-     *
-     * @var array<string, true>
-     */
+    /** @var array<string, true> constants whose declarations in all the files were asked for, by name */
+    public static array $declared_constants = [];
+
+    /** @var array<string, true> classes whose `new` in all the classes were asked for, by lowercase name */
+    public static array $news = [];
+
+    /** @var array<string, true> 'classes' and 'files' for a loop over all of them */
     public static array $lists = [];
 
     /** @var array{string, string}|null */
@@ -67,6 +68,7 @@ final class ReadLog
     {
         self::$classes = self::$files = self::$names = self::$functions = [];
         self::$constants = self::$sources = self::$positions = self::$paths = self::$lists = [];
+        self::$declared_constants = self::$news = [];
         self::$on = true;
 
         $trace = (string) getenv('PSALM_READLOG_TRACE');
@@ -97,6 +99,8 @@ final class ReadLog
             'k:' => self::$constants,
             's:' => self::$sources,
             'e:' => self::$paths,
+            'd:' => self::$declared_constants,
+            'w:' => self::$news,
             '*' => self::$lists,
         ] as $prefix => $names) {
             foreach ($names as $name => $_) {

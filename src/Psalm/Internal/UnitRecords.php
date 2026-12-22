@@ -16,13 +16,9 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
-use Psalm\Internal\Overlay\IssueDiff;
-use Psalm\Internal\Overlay\StorageFingerprint;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
-use Psalm\Type\Atomic;
-use Psalm\Type\Union;
 
 use function array_keys;
 use function count;
@@ -34,14 +30,14 @@ use function getenv;
 use function hash;
 use function hash_file;
 use function hrtime;
-use function is_array;
+use function implode;
 use function is_dir;
-use function is_object;
 use function json_encode;
 use function ksort;
 use function ltrim;
+use function preg_match_all;
+use function preg_replace;
 use function serialize;
-use function spl_object_id;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -56,6 +52,8 @@ use function substr;
  * PSALM_UNIT_RECORDS=<file>  keeps the results, reads and parts there (- keeps nothing: only the merge)
  * PSALM_UNIT_BASE=<file>     takes the results of the valid files from there
  * PSALM_UNIT_STATS=<file>    writes what was analysed again and why, the sizes and the times there, as JSON
+ * PSALM_UNIT_READS=<file>    only records what each file reads, as numbers of names, in an ordinary run, and writes how
+ *                            many there; PSALM_UNIT_PARTS=<file> only hashes the parts, and writes how long it took
  * PSALM_UNIT_FAULT=<faults>  separated by commas: "read:<key>" hides a read, "kind:<prefix>" those of a kind,
  *                            "dispatch" has only the first virtual call of the run add the dispatch of a method
  *
@@ -71,12 +69,90 @@ final class UnitRecords
     /** @var array<string, string> the hashes of the storages, as of the end of populate */
     private static array $parts = [];
 
+    private static int $hashed_bytes = 0;
+
+    /** @var array<string, string> the hashes of the locations in the storages */
+    private static array $locations = [];
+
     /** @var array<string, string>|null */
     private static ?array $class_names = null;
+
+    /** @var array<string, array<string, array{string, mixed}>>|null constant => file => type */
+    private static ?array $declared_constants = null;
+
+    /** @var array<string, array<string, string>>|null class => class making it => arguments */
+    private static ?array $news = null;
 
     public static function isOn(): bool
     {
         return (string) getenv('PSALM_UNIT_RECORDS') !== '' || (string) getenv('PSALM_UNIT_BASE') !== '';
+    }
+
+    /** @var array<string, int> */
+    private static array $key_ids = [];
+
+    /** @var array<string, string> packed ids of the keys each file read */
+    private static array $reads = [];
+
+    /** @var array<string, int> */
+    private static array $unit_us = [];
+
+    /**
+     * An ordinary analysis, with what the measurements of the cost ask for
+     *
+     * @param array<string, string> $files
+     * @param callable(string): mixed $analyze
+     */
+    public static function measure(Codebase $codebase, array $files, callable $analyze): bool
+    {
+        $reads_path = (string) getenv('PSALM_UNIT_READS');
+        $parts_path = (string) getenv('PSALM_UNIT_PARTS');
+        $times_path = (string) getenv('PSALM_UNIT_TIMES');
+        if ($reads_path . $parts_path . $times_path === '') {
+            return false;
+        }
+
+        // with the reads, only the parts read are hashed, when a file first reads them
+        $ns = 0;
+        if ($parts_path !== '' && $reads_path === '') {
+            $start = hrtime(true);
+            self::hashStorages();
+            file_put_contents($parts_path, (int) ((hrtime(true) - $start) / 1e6) . ' ms, ' . count(self::$parts) . ' parts of ' . self::$hashed_bytes . " bytes\n", \FILE_APPEND);
+        }
+        foreach ($files as $path => $_) {
+            $start = hrtime(true);
+            if ($reads_path !== '') {
+                ReadLog::start($path);
+                $analyze($path);
+                $ids = [];
+                $reads = ReadLog::stop();
+                foreach ($reads as $key => $_read) {
+                    $ids[] = self::$key_ids[$key] ??= count(self::$key_ids);
+                }
+                if ($parts_path !== '') {
+                    $hash_start = hrtime(true);
+                    foreach ($reads as $key => $_read) {
+                        self::hashPart($key[0] === '*' || $key[0] === '!' ? 'n:' : $key);
+                    }
+                    $ns += hrtime(true) - $hash_start;
+                }
+                self::$reads[$path] = \pack('V*', ...$ids);
+            } else {
+                $analyze($path);
+            }
+            self::$unit_us[$path] = (int) ((hrtime(true) - $start) / 1000);
+        }
+        if ($ns > 0) {
+            file_put_contents($parts_path, (int) ($ns / 1e6) . ' ms, ' . count(self::$parts) . ' parts of ' . self::$hashed_bytes . " bytes, only those read\n", \FILE_APPEND);
+        }
+        if ($reads_path !== '') {
+            file_put_contents($reads_path, count(self::$key_ids) . ' keys, ' . strlen(implode('', self::$reads)) / 4 . " pairs\n", \FILE_APPEND);
+        }
+        if ($times_path !== '') {
+            file_put_contents($times_path, json_encode(self::$unit_us));
+        }
+
+        return true;
     }
 
     public static function hasFault(string $fault): bool
@@ -95,7 +171,7 @@ final class UnitRecords
         ksort($files);
 
         $start = hrtime(true);
-        self::hashStorages($codebase);
+        self::hashStorages();
         $stats['parts_ms'] = (int) ((hrtime(true) - $start) / 1e6);
         $stats['parts'] = count(self::$parts);
 
@@ -313,64 +389,91 @@ final class UnitRecords
     }
 
     /**
-     * The parts of the codebase that files read and the analysis may change: hashed before it starts
+     * The parts are hashes of the serialized storages, without the locations in them, which go to the part `p:` of
+     * their file. What the patterns miss makes a part change too often, never too rarely.
      */
-    private static function hashStorages(Codebase $codebase): void
+    private static function hashStorages(): void
     {
-        foreach (ClassLikeStorageProvider::getAll() as $name => $storage) {
-            $path = ($storage->stmt_location ?? $storage->location)?->file_path;
-            self::$parts['c:' . $name] = self::hash(self::withoutPositions($codebase, $path, $storage));
+        foreach (ClassLikeStorageProvider::getAll() as $name => $_) {
+            self::hashPart('c:' . $name);
         }
-        foreach (FileStorageProvider::getAll() as $path => $storage) {
-            self::$parts['f:' . $path] = self::hash(self::withoutPositions($codebase, $storage->file_path, $storage));
-            $positions = [];
-            $seen = [];
-            self::collectPositions($storage, $positions, $seen);
-            foreach ($storage->classlikes_in_file as $name) {
-                self::collectPositions(ClassLikeStorageProvider::getAll()[strtolower($name)] ?? null, $positions, $seen);
-            }
-            self::$parts['p:' . $path] = self::hash($positions);
+        foreach (FileStorageProvider::getAll() as $path => $_) {
+            self::hashPart('f:' . $path);
+            self::hashPart('p:' . $path);
         }
-        foreach ((new \ReflectionClass(Functions::class))->getStaticPropertyValue('stubbed_functions') as $name => $storage) {
-            self::$parts['fn:' . $name] = self::hash(self::withoutPositions($codebase, $storage->location?->file_path, $storage));
+        foreach (Functions::getStubbed() as $name => $_) {
+            self::hashPart('fn:' . $name);
         }
     }
 
-    private static function withoutPositions(Codebase $codebase, ?string $path, object $storage): mixed
+    private static function hashPart(string $key): void
     {
-        static $strip = null;
-        $strip ??= Closure::bind(
-            static fn(Codebase $codebase, array $generated, object $storage): mixed
-                => self::withoutPositions($codebase, $generated, $storage),
-            null,
-            StorageFingerprint::class,
+        if (isset(self::$parts[$key])) {
+            return;
+        }
+
+        [$kind, $name] = explode(':', $key, 2);
+        if ($kind === 'p') {
+            $storage = FileStorageProvider::getAll()[$name] ?? null;
+            if ($storage === null) {
+                return;
+            }
+            self::hashPart('f:' . $name);
+            $locations = self::$locations['f:' . $name];
+            foreach ($storage->classlikes_in_file as $class) {
+                $class = 'c:' . strtolower($class);
+                self::hashPart($class);
+                $locations .= self::$locations[$class] ?? '-';
+            }
+            self::$parts[$key] = hash('xxh128', $locations, true);
+
+            return;
+        }
+
+        $storage = match ($kind) {
+            'c' => ClassLikeStorageProvider::getAll()[$name] ?? null,
+            'f' => FileStorageProvider::getAll()[$name] ?? null,
+            'fn' => Functions::getStubbed()[$name] ?? null,
+            default => null,
+        };
+        if ($storage !== null) {
+            self::$parts[$key] = self::hashStorage($storage, self::$locations[$key]);
+        }
+    }
+
+    /** @param-out string $locations */
+    private static function hashStorage(object $storage, ?string &$locations): string
+    {
+        $bytes = serialize($storage);
+        self::$hashed_bytes += strlen($bytes);
+
+        preg_match_all('~O:\d+:"Psalm\\\\CodeLocation[^"]*":\d+:\{[^{}]*\}~', $bytes, $matches);
+        $locations = hash('xxh128', implode('', $matches[0]), true);
+
+        $bytes = preg_replace(
+            [
+                '~O:\d+:"Psalm\\\\CodeLocation[^"]*":\d+:\{[^{}]*\}~',
+                // offsets, and the hash of the whole file
+                '~"(?:\0[^\0]*\0)?(?:offset_start|offset_end|line_number|start_offset|end_offset|uses_start|uses_end'
+                    . '|namespace_first_stmt_start|docblock_line_number)";i:\d+;~',
+                '~"hash";s:32:"[0-9a-f]{32}";~',
+                '~i:\d+;(?=O:\d+:"Psalm\\\\Aliases")~',
+                // closures are named by their offset
+                '~\d+:"([^":]*):\d+:\d+(?=:-:closure)~',
+            ],
+            ['N;', '', '', '', ':"$1'],
+            $bytes,
         );
-
-        return $strip($codebase, $path === null ? [] : IssueDiff::getGeneratedNames([$path]), $storage);
-    }
-
-    /**
-     * @param list<int> $positions
-     * @param array<int, true> $seen
-     */
-    private static function collectPositions(mixed $value, array &$positions, array &$seen): void
-    {
-        if (is_array($value)) {
-            foreach ($value as $item) {
-                if (is_array($item) || is_object($item)) {
-                    self::collectPositions($item, $positions, $seen);
-                }
-            }
-        } elseif ($value instanceof CodeLocation) {
-            $positions[] = $value->raw_file_start;
-            $positions[] = $value->raw_file_end;
-            $positions[] = $value->raw_line_number;
-        } elseif (is_object($value) && !$value instanceof Union && !$value instanceof Atomic
-            && !isset($seen[spl_object_id($value)])
-        ) {
-            $seen[spl_object_id($value)] = true;
-            self::collectPositions((array) $value, $positions, $seen);
+        if (\str_contains($bytes, 'suppressed_issues";a:')) {
+            // keyed by offset
+            $bytes = \preg_replace_callback(
+                '~suppressed_issues";a:\d+:\{(?:i:\d+;s:\d+:"[^"]*";)+\}~',
+                static fn(array $match): string => (string) preg_replace('~i:\d+;~', '', $match[0]),
+                $bytes,
+            );
         }
+
+        return hash('xxh128', $bytes, true);
     }
 
     private static function hash(mixed $value): string
@@ -427,17 +530,50 @@ final class UnitRecords
                         $names[$name][] = 'never declared';
                     }
 
-                    return \array_map(static fn(array $facts): string => \implode(',', $facts), $names);
+                    return \array_map(static fn(array $facts): string => implode(',', $facts), $names);
                 }, null, ClassLikes::class)($codebase->classlikes);
 
                 return self::$class_names[ltrim($name, '\\')] ?? '-';
 
+            case 'd':
+                if (self::$declared_constants === null) {
+                    self::$declared_constants = [];
+                    foreach (FileStorageProvider::getAll() as $path => $storage) {
+                        foreach ($storage->constants as $constant => $type) {
+                            self::$declared_constants[$constant][$path] = [
+                                $type->getId(true),
+                                $storage->unresolved_constants[$constant] ?? null,
+                            ];
+                        }
+                    }
+                }
+
+                return self::hash([
+                    self::$declared_constants[$name] ?? null,
+                    isset($codebase->getAllStubbedConstants()[$name]),
+                    \array_key_exists($name, $codebase->config->getPredefinedConstants()),
+                ]);
+
+            case 'w':
+                if (self::$news === null) {
+                    self::$news = [];
+                    foreach (ClassLikeStorageProvider::getAll() as $class => $storage) {
+                        foreach ($storage->string_starts as $start => $calls) {
+                            if (substr($start, 0, 4) === 'new:') {
+                                self::$news[substr($start, 4)][$class] = $calls;
+                            }
+                        }
+                    }
+                }
+
+                return self::hash(self::$news[$name] ?? null);
+
             case '*':
-                $prefix = $name === 'classes' || $name === 'news' ? 'c:' : 'f:';
+                $prefix = $name === 'classes' ? 'c:' : 'f:';
                 $parts = [];
                 foreach (self::$parts as $part => $hash) {
                     if ($part[0] . $part[1] === $prefix) {
-                        $parts[$part] = $name === 'constants' || $name === 'news' ? self::getListed($name, substr($part, 2)) : $hash;
+                        $parts[$part] = $hash;
                     }
                 }
                 ksort($parts);
@@ -446,17 +582,5 @@ final class UnitRecords
         }
 
         throw new \LogicException('No part for ' . $key);
-    }
-
-    /**
-     * What the names of all the constants, and the `new` of all the classes, take from one file or class
-     *
-     * @return array<string>
-     */
-    private static function getListed(string $list, string $name): array
-    {
-        return $list === 'constants'
-            ? array_keys(FileStorageProvider::getAll()[$name]->constants ?? [])
-            : ClassLikeStorageProvider::getAll()[$name]->string_starts ?? [];
     }
 }

@@ -566,7 +566,11 @@ final class Analyzer
                 $this->files_to_analyze,
                 fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
             );
-        } elseif (!\Psalm\Internal\UnitLog::runIsolated(
+        } elseif (!\Psalm\Internal\UnitRecords::measure(
+            $codebase,
+            $this->files_to_analyze,
+            fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
+        ) && !\Psalm\Internal\UnitLog::runIsolated(
             $this->files_to_analyze,
             fn(string $file_path): int => self::analysisWorker($this->config, $this->progress, $file_path),
         )) {

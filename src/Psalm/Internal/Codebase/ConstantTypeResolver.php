@@ -134,7 +134,11 @@ final class ConstantTypeResolver
             // files may define the constant with different values
             $types = [];
 
-            foreach (FileStorageProvider::getAll() as $file_storage) {
+            if (\Psalm\Internal\ReadLog::$on) {
+                \Psalm\Internal\ReadLog::$declared_constants[$name] = true;
+            }
+
+            foreach (\Psalm\Internal\ReadLog::withoutReads(FileStorageProvider::getAll(...)) as $file_storage) {
                 if (isset($file_storage->unresolved_constants[$name])) {
                     $types = [...$types, ...array_values(self::resolveUnion(
                         $classlikes,

@@ -64,6 +64,7 @@ use const SIGKILL;
  * PSALM_UNIT_ORDER=<order>  forward (default), reverse, shuffle:<seed>, isolated (each unit in a child of its own,
  *                           forked after the codebase is populated; the run then ends without a report)
  * PSALM_UNIT_SAMPLE=<n>     isolated: only n units, spread evenly over the path order
+ * PSALM_UNITLOG_TRACE=<text> writes the call stack of the first entry with the text to <dir>/trace
  * PSALM_UNITLOG_DROP=<op>:<n>  fault injection: leaves out the n-th distinct entry of the operation, every time it is
  *                           added, and writes it to <dir>/dropped. The operation "read" is a storage fetched.
  *
@@ -106,6 +107,8 @@ final class UnitLog
 
     /** @var array{string, string}|null the unit and the entry left out */
     private static ?array $dropped = null;
+
+    private static ?string $traced = null;
 
     /** How often the operation of the injected fault was called with the entry left out */
     private static int $drops = 0;
@@ -348,6 +351,15 @@ final class UnitLog
 
         if (self::isDropped($kind, $op, $entry)) {
             return;
+        }
+
+        if (self::$traced === null) {
+            self::$traced = (string) getenv('PSALM_UNITLOG_TRACE');
+        }
+        if (self::$traced !== '' && \str_contains($entry, self::$traced)) {
+            file_put_contents((string) self::dir() . '/trace', self::$unit . ' ' . $entry . "\n"
+                . (new \Exception())->getTraceAsString() . "\n", FILE_APPEND);
+            self::$traced = '';
         }
 
         self::$entries[$kind][$entry] = (self::$entries[$kind][$entry] ?? 0) + 1;

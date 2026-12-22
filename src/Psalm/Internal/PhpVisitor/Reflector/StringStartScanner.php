@@ -359,7 +359,7 @@ final class StringStartScanner
     private static function getNews(Codebase $codebase, string $class): array
     {
         if (\Psalm\Internal\ReadLog::$on) {
-            \Psalm\Internal\ReadLog::$lists['news'] = true;
+            \Psalm\Internal\ReadLog::$news[strtolower($class)] = true;
         }
 
         if ($codebase->constructor_argument_starts === null) {

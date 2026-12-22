@@ -62,6 +62,15 @@ final class Functions
 
     public DynamicFunctionStorageProvider $dynamic_storage_provider;
 
+    /**
+     * @return array<string, FunctionStorage>
+     * @psalm-external-mutation-free
+     */
+    public static function getStubbed(): array
+    {
+        return self::$stubbed_functions;
+    }
+
     public function __construct(
         private readonly FileStorageProvider $file_storage_provider,
         private readonly Reflection $reflection,

@@ -67,7 +67,11 @@ $failed = $failed || !$equal || $stats['again'] !== [];
 
 $edits = [];
 if (isset($options['edits'])) {
-    foreach (json_decode(file_get_contents($options['edits']), true, 512, JSON_THROW_ON_ERROR) as $edit) {
+    $list = json_decode(file_get_contents($options['edits']), true, 512, JSON_THROW_ON_ERROR);
+    foreach ($list['edits'] ?? $list as $edit) {
+        if (isset($list['base64'])) {
+            $edit['changes'] = array_map(static fn(?string $c): ?string => $c === null ? null : base64_decode($c), $edit['changes']);
+        }
         foreach ($edit['replace'] ?? [] as $path => [$from, $to]) {
             $contents = file_get_contents("$copy/$path");
             if (substr_count($contents, $from) !== 1) {
