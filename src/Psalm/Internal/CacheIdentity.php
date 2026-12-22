@@ -95,6 +95,16 @@ final class CacheIdentity
         'taint_analysis_ignored_files' => 'declared in psalm.xml, and holds the files on the disk',
     ];
 
+    /**
+     * The settings a run may change after it opened its caches, and why
+     */
+    private const CHANGED_BY_A_RUN = [
+        'config.hide_external_errors' => 'ProjectAnalyzer::checkPaths() sets it for the files it is given',
+        'config.php_extensions' => 'Config::visitStubFiles() enables random from the PHP version, a component',
+        'config.stub_files' => 'plugins register stubs, and their files are a component',
+        'config.file_extensions' => 'plugins register file extensions, and their files are a component',
+    ];
+
     /** The settings that the scan doesn't read */
     private const ANALYSIS_ONLY = [
         'config.find_unused_code' => true,
@@ -209,6 +219,28 @@ final class CacheIdentity
                 $storage_dir . 'UnserializeMemoryUsageSuppressionTrait.php',
             ]),
         ];
+    }
+
+    /**
+     * The settings that are not what they were when the components were taken, without those a run may change: with
+     * any of them the caches hold what another config gives
+     *
+     * @param array<string, string> $components
+     * @return list<string>
+     */
+    public static function getChangedSettings(array $components, Config $config): array
+    {
+        $changed = [];
+        foreach (self::ofConfig($config) as $name => $value) {
+            if (isset($components[$name])
+                && $components[$name] !== $value
+                && !isset(self::CHANGED_BY_A_RUN[$name])
+            ) {
+                $changed[] = $name;
+            }
+        }
+
+        return $changed;
     }
 
     /**

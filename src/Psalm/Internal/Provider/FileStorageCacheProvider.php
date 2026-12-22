@@ -33,6 +33,15 @@ final class FileStorageCacheProvider
         );
     }
 
+    /**
+     * @return array<string, string> what the cache was opened with (see CacheIdentity), empty for one in memory
+     * @psalm-capabilities read-props
+     */
+    public function getComponents(): array
+    {
+        return $this->cache->components;
+    }
+
     public function consolidate(): void
     {
         $this->cache->consolidate();

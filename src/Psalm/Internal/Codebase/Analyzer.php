@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
@@ -443,6 +444,17 @@ final class Analyzer
                 ? $scanned_files
                 : [],
         );
+
+        // a setting that changed while the caches were open puts what one config gives where another one reads it
+        $changed_settings = CacheIdentity::getChangedSettings(
+            $codebase->file_storage_provider->cache?->getComponents() ?? [],
+            $this->config,
+        );
+        if ($changed_settings !== []) {
+            $this->progress->debug(
+                'Changed after the caches were opened: ' . implode(', ', $changed_settings) . PHP_EOL,
+            );
+        }
 
         Perf\Collector::step('unused_suppressions');
 

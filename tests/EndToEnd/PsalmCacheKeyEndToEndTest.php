@@ -198,6 +198,41 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertSame(array_intersect_key($keys, $server_keys), $server_keys);
     }
 
+    public function testDebugOutputNamesTheSettingsAPluginChanges(): void
+    {
+        $this->writeConfig('<plugins><plugin filename="tools/SettingChanger.php"/></plugins>');
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        mkdir($this->project . '/tools');
+        file_put_contents($this->project . '/tools/stub.phpstub', "<?php\n\nfinal class Stubbed {}\n");
+        file_put_contents(
+            $this->project . '/tools/SettingChanger.php',
+            <<<'PHP'
+                <?php
+
+                use Psalm\Config;
+                use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+                use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+
+                Config::getInstance()->addStubFile(__DIR__ . '/stub.phpstub');
+
+                final class SettingChanger implements AfterClassLikeVisitInterface
+                {
+                    public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+                    {
+                        $event->getCodebase()->config->max_string_length = 5;
+                    }
+                }
+                PHP,
+        );
+
+        $output = $this->runScript($this->psalm, ['--debug', '--threads=1'])->getErrorOutput();
+
+        $this->assertStringContainsString(
+            "Changed after the caches were opened: config.max_string_length\n",
+            str_replace("\r\n", "\n", $output),
+        );
+    }
+
     public function testACacheOfARuntimeWithAnotherExtensionIsNotRead(): void
     {
         $extension = $this->findExtensionToDisable();

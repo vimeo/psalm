@@ -11,6 +11,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheIdentity;
 use Psalm\Internal\Codebase\MutationLevelResolver;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
@@ -158,6 +159,7 @@ abstract class TestCase extends BaseTestCase
         $this->project_analyzer->initExtraFiles();
         $this->project_analyzer->initProjectFiles();
         $codebase = $this->project_analyzer->getCodebase();
+        $settings = CacheIdentity::ofConfig($codebase->config);
 
         if ($taint_flow_tracking) {
             $this->project_analyzer->trackTaintedInputs();
@@ -190,6 +192,14 @@ abstract class TestCase extends BaseTestCase
 
         if ($track_unused_suppressions) {
             IssueBuffer::processUnusedSuppressions($codebase->file_provider);
+        }
+
+        $changed_settings = CacheIdentity::getChangedSettings($settings, $codebase->config);
+        if ($changed_settings !== []) {
+            self::fail(
+                'The analysis changed what keys the caches: ' . implode(', ', $changed_settings)
+                    . '. Set it before the caches are opened, or list it in CacheIdentity',
+            );
         }
     }
 

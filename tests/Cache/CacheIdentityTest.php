@@ -130,6 +130,21 @@ final class CacheIdentityTest extends TestCase
         $this->assertNotSame($hashes[0], $hashes[1]);
     }
 
+    public function testNamesTheSettingsThatChangedAfterTheCachesWereOpened(): void
+    {
+        $config = $this->newConfig();
+        $components = CacheIdentity::ofStorages($config, '');
+        $this->assertSame([], CacheIdentity::getChangedSettings($components, $config));
+
+        $config->level = 5;
+        $config->hide_external_errors = true;
+        $config->addStubFile('stub.phpstub');
+
+        $this->assertSame(['config.level'], CacheIdentity::getChangedSettings($components, $config));
+        // a cache in memory has no components
+        $this->assertSame([], CacheIdentity::getChangedSettings([], $config));
+    }
+
     private static function getOtherValue(string $type, mixed $value): mixed
     {
         if (class_exists($type)) {
