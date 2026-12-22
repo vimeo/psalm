@@ -85,6 +85,7 @@ final class EventDispatcherTest extends TestCase
         $file_path = dirname(__DIR__) . '/fixtures/ClassGivenByAPlugin/given.php';
         $config = $this->testConfig;
         $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
             #[Override]
             public static function getClassFilePath(string $class): ?string
             {
@@ -92,6 +93,7 @@ final class EventDispatcherTest extends TestCase
             }
         })::class);
         $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
             #[Override]
             public static function getClassFilePath(string $class): ?string
             {
@@ -101,15 +103,22 @@ final class EventDispatcherTest extends TestCase
         self::assertSame([], $config->findFilesForMissingClassLikes([$class]));
 
         $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
             #[Override]
             public static function getClassFilePath(string $class): ?string
             {
-                return $class === 'Acme\GivenByAPlugin'
-                    ? dirname(__DIR__) . '/fixtures/ClassGivenByAPlugin/given.php'
-                    : null;
+                return dirname(__DIR__) . '/fixtures/ClassGivenByAPlugin/given.php';
             }
         })::class);
-        self::assertSame([$file_path], $config->findFilesForMissingClassLikes([$class, 'Acme\Unknown']));
+        $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return __FILE__;
+            }
+        })::class);
+        self::assertSame([$file_path], $config->findFilesForMissingClassLikes([$class]));
 
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->queueClassLikeForScanning($class);
