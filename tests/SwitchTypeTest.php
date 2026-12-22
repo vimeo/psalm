@@ -472,6 +472,47 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
             ],
+            'variableSeveralCasesChangeBetweenCasesThatLeaveItAloneKeepsEveryType' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, string>} $a */
+                    function f(string $s, array $a, int $i): void {
+                        $b = null;
+
+                        switch ($s) {
+                            case "1":
+                                break;
+                            case "2":
+                                $a = [$i];
+                                $b = 1;
+                                break;
+                            case "3":
+                            case "4":
+                                break;
+                            case "5":
+                                echo "5";
+                                break;
+                            case "6":
+                                $b = "x";
+                                break;
+                            case "7":
+                                echo "7";
+                                break;
+                            case "8":
+                                $b = 1.5;
+                                break;
+                            case "9":
+                                unset($b);
+                                break;
+                            case "10":
+                                echo "10";
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $a = non-empty-array{0?: int, a?: int, ...<string, string>} */
+                        /** @psalm-check-type-exact $b? = 1|1.5|\'x\'|null */
+                        echo "end";
+                    }',
+            ],
             'variableDefinedByALastCaseWithoutBreakKeepsItsType' => [
                 'code' => '<?php
                     function g(int $i): void {
